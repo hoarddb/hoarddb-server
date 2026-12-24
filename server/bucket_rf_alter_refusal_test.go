@@ -9,12 +9,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The alter's refusals (bucket-replication-rev8-spec §4.3; build doc steps
-// 2.5 to 2.7). Every refusal is judged before the entry is logged, so a
-// refused alter is in no node's log. The CLI's exit class is the fixed mapping
-// of the wire code (cli/classify.go: UNAVAILABLE exits ExitUnavailable, every
-// other code and a success: false body ExitRefused); the server package
-// cannot import cli, so the code is what these tests assert.
+// The alter's refusals. Every refusal is judged before the entry is logged, so
+// a refused alter is in no node's log. The CLI's exit class is the fixed
+// mapping of the wire code (cli/classify.go: UNAVAILABLE exits
+// ExitUnavailable, every other code and a success: false body ExitRefused);
+// the server package cannot import cli, so the code is what these tests
+// assert.
 
 // alterRefusalBody is the message of an alter refused with a success: false
 // body; an error frame or an accepted alter fails the test.
@@ -38,7 +38,7 @@ func alterRefusalBody(t *testing.T, frame *transport.Frame) string {
 var createRemedies = []string{"leave replication_factor out", "create the bucket", "or create", "asks for replication_factor"}
 
 // requireAlterWords fails if message is the create's refusal rather than the
-// alter's (spec §4.3, B F-4).
+// alter's.
 func requireAlterWords(t *testing.T, message string, want ...string) {
 	t.Helper()
 	for _, remedy := range createRemedies {

@@ -753,7 +753,7 @@ func TestConfirmReflectsTheNewestState(t *testing.T) {
 	}
 }
 
-// u36Handoff is a node of the real barrier wiring (U33) with a Reader over it.
+// u36Handoff is a node of the real barrier wiring with a Reader over it.
 type u36Handoff struct {
 	node   *u33Node
 	fx     *fixture
@@ -784,6 +784,7 @@ type u36HandoffTopo struct {
 }
 
 func (t *u36HandoffTopo) Committed() uint64                      { return 2 }
+func (t *u36HandoffTopo) StepDownMs() int64                      { return 2000 }
 func (t *u36HandoffTopo) Self() string                           { return t.self }
 func (t *u36HandoffTopo) Members() int                           { return 2 }
 func (t *u36HandoffTopo) Table() *cluster.SlotTable              { return t.table }

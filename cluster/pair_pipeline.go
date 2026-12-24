@@ -2,12 +2,11 @@ package cluster
 
 import "sync"
 
-// The owner's write pipeline over one pair (pair-lock-across-fsync spec 3). An RF 1 write is two
-// sections of the pair's lock around its WAL fsync: the first assigns the position, appends
-// unsynced and pushes a PendingWrite; the second, after the fsync, applies the durable entries
-// at the head of the list in position order. Every other user of the lock (With, WithHeld,
-// Snapshot, Drop) first waits for the list to be empty, so it sees the states it could see
-// before the pipeline existed.
+// The owner's write pipeline over one pair. An RF 1 write is two sections of the pair's lock
+// around its WAL fsync: the first assigns the position, appends unsynced and pushes a
+// PendingWrite; the second, after the fsync, applies the durable entries at the head of the list
+// in position order. Every other user of the lock (With, WithHeld, Snapshot, Drop) first waits
+// for the list to be empty, so it sees the states it could see before the pipeline existed.
 //
 // Lock order, which no path may invert: a pair entry's mu, then the map lock of its PairSet.
 // The second section needs only mu, the WAL's sync lock, the replicator's lock and the
@@ -25,7 +24,9 @@ type Pipeline struct {
 // section locks that entry and never a fresh map lookup: a Drop followed by a re-create
 // cannot hand the second section an entry without the pending list.
 type PipelineRef struct {
-	e *pairEntry
+	e   *pairEntry
+	set *PairSet
+	key pairKey
 }
 
 // WithPipeline is the owner write's first section: it runs fn on the pair's state under the
@@ -46,9 +47,9 @@ func (p *PairSet) WithPipeline(slot uint16, db uint64, fn func(*Pair, *Pipeline)
 			entry.mu.Unlock()
 			continue
 		}
-		entry.publish()
+		entry.publish(p, key)
 		entry.mu.Unlock()
-		return &PipelineRef{e: entry}
+		return &PipelineRef{e: entry, set: p, key: key}
 	}
 }
 
@@ -60,7 +61,10 @@ func (r *PipelineRef) With(fn func(*Pair, *Pipeline)) {
 	r.e.mu.Lock()
 	defer r.e.mu.Unlock()
 	fn(&r.e.state, &Pipeline{e: r.e})
-	r.e.publish()
+	if beforePublish != nil {
+		beforePublish(r.key.slot, r.key.db)
+	}
+	r.e.publish(r.set, r.key)
 }
 
 // Len is the number of pending writes.

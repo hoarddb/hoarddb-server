@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// writeBlogDump writes the spec 7.3 example dataset into dir: users.bson (200
+// writeBlogDump writes the example dataset into dir: users.bson (200
 // documents), posts.bson (2,000) and comments.bson (24,000). The generator is
 // seeded, so every run writes the same bytes and testdata/plan/blog.model.json
 // is what it yields. Two comments name a post that does not exist, so the

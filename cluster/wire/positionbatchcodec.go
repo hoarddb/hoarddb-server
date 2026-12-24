@@ -25,7 +25,7 @@ type PositionBatchEntry struct {
 
 // PositionBatchReplaying is the entry state of a pair whose boot replay has not finished: the
 // peer gives no position for it, as a POSITION_QUERY for it is answered with an error. It is not
-// a slot-record state of conv section 12.
+// a slot-record state.
 const PositionBatchReplaying uint8 = 0
 
 // positionBatchEntrySize is [slot:2][state:1][appliedPos:16].

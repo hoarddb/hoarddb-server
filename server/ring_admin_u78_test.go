@@ -186,8 +186,8 @@ func TestU78ShowDatabasesWorkAndAllocationAreBoundedByThePage(t *testing.T) {
 }
 
 // TestU78EveryNewClassIsRuledByItsLegacyOpcode: describe_database needs what LIST_BUCKETS
-// needs (reader on the database); show_databases is ruled by LIST_DATABASES, which carries no
-// action, so the filter, not a denial, is its rule.
+// needs (reader on the database); show_databases is authorized by LIST_DATABASES, which
+// carries no action, so the filter, not a denial, is its rule.
 func TestU78EveryNewClassIsRuledByItsLegacyOpcode(t *testing.T) {
 	action, err := ringAction(wire.RingClassDescribeDatabase)
 	if err != nil || action != opRules[transport.OpListBuckets].Action {
@@ -197,7 +197,7 @@ func TestU78EveryNewClassIsRuledByItsLegacyOpcode(t *testing.T) {
 		t.Fatalf("show_databases stands for %v", ringLegacyOpcode[wire.RingClassShowDatabases])
 	}
 	if rule := opRules[transport.OpListDBs]; rule.Action != ActionNone || rule.Scope != ScopeNone {
-		t.Fatalf("LIST_DATABASES is now ruled %+v: show_databases must follow it", rule)
+		t.Fatalf("LIST_DATABASES now needs %+v: show_databases must follow it", rule)
 	}
 	authz := newTestServer(t).RingAuthorizer()
 	cases := []struct {

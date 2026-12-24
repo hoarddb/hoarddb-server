@@ -9,10 +9,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// loadedPeerLink is a peer on a host short of CPU: it answers a position batch only when the
-// caller allows at least batchNeeds for it and otherwise is still working when the caller gives
-// up, and it answers no single query before the caller's deadline. It records how long each batch
-// was allowed, read from the context, so the test waits on no clock of its own.
+// loadedPeerLink is a peer on a host short of CPU: it answers a position batch after batchNeeds,
+// or not at all when the call's context ends first, and it answers no single query before the
+// caller's deadline. A Tick's wait is shorter than batchNeeds for the first batch, so the batch is
+// late and runs on (BUG-1032 cause 4). It records how long each batch was allowed.
 type loadedPeerLink struct {
 	*u33Link
 	batchNeeds time.Duration
@@ -23,13 +23,13 @@ type loadedPeerLink struct {
 }
 
 func (l *loadedPeerLink) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
-	deadline, bounded := ctx.Deadline()
-	allowed := time.Until(deadline)
+	deadline, _ := ctx.Deadline()
 	l.mu.Lock()
-	l.allowed = append(l.allowed, allowed)
+	l.allowed = append(l.allowed, time.Until(deadline))
 	l.mu.Unlock()
-	if bounded && allowed < l.batchNeeds {
-		<-ctx.Done()
+	select {
+	case <-time.After(l.batchNeeds):
+	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	return l.u33Link.QueryPositions(ctx, peer, db, slots)
@@ -121,10 +121,10 @@ func TestABatchThatWasLateIsGivenLongerOnTheNextTick(t *testing.T) {
 // between in time and late; and it returns to handoffBatchWait when the answers are fast again.
 func TestTheBatchWaitIsCappedAndGoesBackWhenAnswersAreFastAgain(t *testing.T) {
 	ask := batchPeer{peer: "B", db: u33DB}
-	batchOf := func(call batchCall) *positionBatch {
-		return &positionBatch{calls: map[batchPeer]*batchCall{ask: &call}}
+	batchOf := func(call *batchCall) *positionBatch {
+		return &positionBatch{calls: map[batchPeer]*batchCall{ask: call}}
 	}
-	late, slow, fast := batchOf(batchCall{late: true}), batchOf(batchCall{took: handoffBatchWait - time.Millisecond}), batchOf(batchCall{took: time.Millisecond})
+	late, slow, fast := batchOf(&batchCall{late: true}), batchOf(&batchCall{took: handoffBatchWait - time.Millisecond}), batchOf(&batchCall{took: time.Millisecond})
 	wait := handoffBatchWait
 	for range 5 {
 		next := nextBatchWait(wait, late)

@@ -37,8 +37,8 @@ func lapseRows() []lapseRow {
 	}
 }
 
-// TestALapseRecordsWhenAndWhy is spec lease-renewer-cadence section 6, O1: one row per condition
-// that ends validity, with the cause and the time the machine fixed on the event itself.
+// TestALapseRecordsWhenAndWhy: one row per condition that ends validity, with the cause and the
+// time the machine fixed on the event itself.
 func TestALapseRecordsWhenAndWhy(t *testing.T) {
 	t.Run("the first cause wins inside one lapse", theFirstCauseWinsInsideOneLapse)
 	t.Run("the first grant ends the never held lapse", theFirstGrantEndsTheNeverHeldLapse)

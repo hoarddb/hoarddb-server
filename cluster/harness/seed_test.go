@@ -40,8 +40,8 @@ func seedRegisterMessage(t *testing.T, epoch uint64, slot uint16, db uint64, id 
 	return seedMessage(t, payload, err)
 }
 
-// seedPull is the test receiver of T2: it registers, follows one redirect, acks for each
-// chunk and keeps what it was sent in a scratch map. The real pull is T3.
+// seedPull is the test receiver: it registers, follows one redirect, acks for each chunk
+// and keeps what it was sent in a scratch map. The real pull is wire's Puller.
 type seedPull struct {
 	t        *testing.T
 	c        *harness.Cluster
@@ -299,7 +299,7 @@ func TestAKilledSourceStopsCleanlyWithAPin(t *testing.T) {
 	dbID := uint64(c.Node(owner).State().Databases[0].ID)
 	epoch := uint64(c.Node(owner).State().Epoch)
 	// A source serves a pair it holds a ready record for; an idle pair's record is the interim
-	// the owner's first pass over the new database writes (seeding S0), so wait for it.
+	// the owner's first pass over the new database writes, so wait for it.
 	c.Await("the owner's record of the pair", 10*time.Second, func() bool {
 		return c.Node(owner).SlotRecordState(slot, dbID) == machine.SlotReady
 	})

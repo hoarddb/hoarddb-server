@@ -105,6 +105,48 @@ func refuseSeedFingerprintsEnv() error {
 	return nil
 }
 
+// removedTCPKey is a tcp key that no longer exists: nodes talk on the peer port only, and no
+// node binds the earlier node-to-node listener. Before the first release there is no alias, so a
+// start that still sets it is refused by name rather than ignored, for the file and the environment.
+type removedTCPKey struct {
+	// key is the path in the configuration file, env its variable.
+	key, env, reason string
+}
+
+// removedTCPKeys lists the removed tcp keys in the order the refusal reports them.
+var removedTCPKeys = []removedTCPKey{
+	{
+		key: "tcp.internode_listen",
+		env: "HOARDDB_TCP_INTERNODE_LISTEN",
+		reason: "nodes reach each other on the peer port only (server.listen, HOARDDB_LISTEN, or cluster.listen when it is set), " +
+			"and this build binds no separate node-to-node port. Close the port it named in your firewall",
+	},
+}
+
+// removedTCPFileKey returns the refusal for a configuration file key in the tcp section that was
+// removed, or "" when the key is not one of them.
+func removedTCPFileKey(path, line, key string) string {
+	for _, removed := range removedTCPKeys {
+		if removed.key == "tcp."+key {
+			return fmt.Sprintf("Key %q (config file %q, line %s) is no longer a setting: %s. Remove it from the configuration file (and unset %s), then restart this node.",
+				removed.key, path, line, removed.reason, removed.env)
+		}
+	}
+	return ""
+}
+
+// refuseRemovedTCPEnv returns an error naming a removed tcp variable that is set, or nil.
+func refuseRemovedTCPEnv() error {
+	for _, removed := range removedTCPKeys {
+		if os.Getenv(removed.env) == "" {
+			continue
+		}
+		return fmt.Errorf("environment: %s", fmt.Sprintf("Key %q is set through %s, but it is no longer a setting: %s. Unset %s, then restart this node.",
+			removed.key, removed.env, removed.reason, removed.env))
+	}
+	return nil
+}
+
 // removedAuthKey is an auth setting that only shaped login tokens, or the work factor. A login
 // is a challenge-response exchange now and nothing it opens expires, so the setting has nothing
 // to change. Before the first release there is no alias, so a start

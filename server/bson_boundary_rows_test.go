@@ -12,14 +12,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Build step 7b: every boundary where bytes from outside this node's own
-// store enter makes them a bson.Document through Validate, at that site's own
-// depth limit. One test per boundary holds each (site, limit) row: the limit
-// is written out here as a number, so a row whose number changes in the
-// server turns its test red, in either direction. Each test also sends bytes
-// the depth scan accepts and Validate refuses (a boolean byte that is neither
-// 0 nor 1), which only a boundary that validates refuses before anything
-// decodes them.
+// Every boundary where bytes from outside this node's own store enter makes
+// them a bson.Document through Validate, at that site's own depth limit. One
+// test per boundary holds each (site, limit) row: the limit is written out
+// here as a number, so a row whose number changes in the server turns its
+// test red, in either direction. Each test also sends bytes the depth scan
+// accepts and Validate refuses (a boolean byte that is neither 0 nor 1),
+// which only a boundary that validates refuses before anything decodes them.
 
 // badBooleanDocument is {flag: <boolean byte 2>}: framed correctly at every
 // level, so the depth scan, which skips a boolean by its size, accepts it,
@@ -105,93 +104,6 @@ func TestGetFastStaysExempt(t *testing.T) {
 	if _, err := validateRequest(transport.OpGetFast, mustGetFastPayload(t, "app", "docs", "k")); err != nil {
 		t.Errorf("validateRequest(GET_FAST) = %v, want the exemption", err)
 	}
-}
-
-// restoreChunkAnswer starts a restore of bucket b of bucketType with stores
-// declared and sends record as one chunk of section, returning the chunk's
-// error.
-func restoreChunkAnswer(t *testing.T, bucketType BucketType, stores []DumpStore, section string, record []byte) error {
-	t.Helper()
-	dest := newTestServer(t)
-	started, err := dest.startRestore(rootContext(), RestoreStartRequest{
-		Database: "app", Bucket: "b", FormatVersion: 3, StoreType: bucketType, Stores: stores, Bytes: 1,
-	})
-	if err != nil {
-		t.Fatalf("starting the restore: %v", err)
-	}
-	_, err = dest.restoreChunk(rootContext(), RestoreChunkRequest{
-		Database: "app", Bucket: "b", SessionID: started.SessionID, Data: record, Section: section,
-	})
-	return err
-}
-
-// TestRestoreBoundaryLimits holds the restore rows: a chunk's records at the
-// limit of their kind (recordDepthLimit's recordDumped and recordDead rows,
-// storeElementRecordDepthLimit's wider blob row for the stores section), an
-// element record at its own engine's limit once the engine is known (101 for
-// hash, 102 for blob), and a dumped document's own 100. A record is nested
-// from bytes, so at the limit it may still be refused for its shape, but
-// never for its depth.
-func TestRestoreBoundaryLimits(t *testing.T) {
-	elementFields := func(field string) [][]byte {
-		return [][]byte{wireString("field", field), wireString("owner", "p1"), wireString("key", "e"),
-			wireDocument("value", wireRequest())}
-	}
-	for _, row := range []struct {
-		name       string
-		bucketType BucketType
-		section    string
-		stores     []DumpStore
-		limit      int
-		// rootElements go into the record's root ahead of the nesting.
-		rootElements [][]byte
-	}{
-		{name: "hash document", bucketType: BucketTypeHash, limit: 100},
-		{name: "fifo document", bucketType: BucketTypeFIFO, limit: 100},
-		{name: "heap document", bucketType: BucketTypeHeap, limit: 101},
-		{name: "blob document", bucketType: BucketTypeBlob, limit: 101},
-		{name: "fifo dead entry", bucketType: BucketTypeFIFO, section: dumpSectionDead, limit: 101},
-		{name: "heap dead entry", bucketType: BucketTypeHeap, section: dumpSectionDead, limit: 102},
-		{name: "undeclared store element", bucketType: BucketTypeHash, section: dumpSectionStores, limit: 102},
-		{name: "hash store element", bucketType: BucketTypeHash, section: dumpSectionStores,
-			stores: []DumpStore{{Name: "F", Engine: "hash"}}, limit: 101, rootElements: elementFields("F")},
-		{name: "blob store element", bucketType: BucketTypeHash, section: dumpSectionStores,
-			stores: []DumpStore{{Name: "F", Engine: "blob"}}, limit: 102, rootElements: elementFields("F")},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			for _, arrays := range []bool{false, true} {
-				if err := restoreChunkAnswer(t, row.bucketType, row.stores, row.section,
-					nestedDocumentBytes(row.limit, arrays, row.rootElements...)); errors.Is(err, ErrDocumentTooDeep) {
-					t.Errorf("arrays=%t: a record %d levels deep was refused for its depth: %v", arrays, row.limit, err)
-				}
-				if err := restoreChunkAnswer(t, row.bucketType, row.stores, row.section,
-					nestedDocumentBytes(row.limit+1, arrays, row.rootElements...)); !errors.Is(err, ErrDocumentTooDeep) {
-					t.Errorf("arrays=%t: a record %d levels deep = %v, want ErrDocumentTooDeep", arrays, row.limit+1, err)
-				}
-			}
-		})
-	}
-
-	t.Run("dumped document", func(t *testing.T) {
-		for _, arrays := range []bool{false, true} {
-			if _, err := decodeRestoreDocument(nestedDocumentBytes(100, arrays)); err != nil {
-				t.Errorf("arrays=%t: a dumped document 100 levels deep was refused: %v", arrays, err)
-			}
-			if _, err := decodeRestoreDocument(nestedDocumentBytes(101, arrays)); !errors.Is(err, ErrDocumentTooDeep) {
-				t.Errorf("arrays=%t: a dumped document 101 levels deep = %v, want ErrDocumentTooDeep", arrays, err)
-			}
-		}
-	})
-
-	t.Run("a value only Validate refuses", func(t *testing.T) {
-		record := wireRequest(wireString("_id_", "k"), wireDocument("data", badBooleanDocument()))
-		if err := restoreChunkAnswer(t, BucketTypeHash, nil, "", record); !errors.Is(err, ErrMalformedPayload) {
-			t.Errorf("a dumped record holding a boolean byte of 2 = %v, want ErrMalformedPayload", err)
-		}
-		if _, err := decodeRestoreDocument(badBooleanDocument()); !errors.Is(err, ErrMalformedPayload) {
-			t.Errorf("a dumped document holding a boolean byte of 2 = %v, want ErrMalformedPayload", err)
-		}
-	})
 }
 
 // TestUpdateResultBoundaryLimit: the result of an update that can deepen a

@@ -2,8 +2,8 @@ package server
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// The BATCH metrics (batch-request spec §6). Aggregates only: no bucket or
-// database label, so 10^6 buckets add no series.
+// The BATCH metrics. Aggregates only: no bucket or database label, so 10^6
+// buckets add no series.
 var (
 	batchRequestsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hoarddb_batch_requests_total",

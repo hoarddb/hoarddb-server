@@ -32,8 +32,8 @@ func dumpOnHost(t *testing.T, addr string, args ...string) (code int, stdout, st
 }
 
 // dumpTestBucket is the one bucket dumpTestDatabase creates: a run that writes no bucket
-// is refused as an empty dump (section 5), so a database with nothing in it cannot show
-// what a dump of a database looks like.
+// is refused as an empty dump, so a database with nothing in it cannot show what a dump
+// of a database looks like.
 const dumpTestBucket = "Seed"
 
 // dumpTestDatabase creates the database a dump needs to get past the zero-databases
@@ -96,7 +96,7 @@ func requireNoDumpFile(t *testing.T, path string) {
 
 // TestDumpFlagErrorsNameTheFix pins the flag rules of step Da1: a bucket is scoped by
 // exactly one database, a database the session cannot see is a refusal that names what
-// exists, and neither writes a file (AGENTS.md rule 3, section 3.1).
+// exists, and neither writes a file.
 func TestDumpFlagErrorsNameTheFix(t *testing.T) {
 	addr, _ := newRingDriverHost(t)
 	outDir := t.TempDir()
@@ -156,8 +156,7 @@ func TestDumpFlagErrorsNameTheFix(t *testing.T) {
 }
 
 // TestDumpOfARingWithNoDatabasesIsAnErrorNotAnEmptyFile: a ring that holds no database the
-// session may see is refused with the text of section 3.2 item 1, and no empty file is
-// written (review F-15).
+// session may see is refused with the text, and no empty file is written.
 func TestDumpOfARingWithNoDatabasesIsAnErrorNotAnEmptyFile(t *testing.T) {
 	addr, _ := newRingDriverHost(t)
 	outDir := t.TempDir()
@@ -185,7 +184,7 @@ func TestDumpOfARingWithNoDatabasesIsAnErrorNotAnEmptyFile(t *testing.T) {
 }
 
 // TestDumpHeaderRecordsTheUser: the first record says which user's view the file holds, so
-// a non-root dump is a subset by construction and says so (section 3.2 item 1).
+// a non-root dump is a subset by construction and says so.
 func TestDumpHeaderRecordsTheUser(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
@@ -217,10 +216,10 @@ func TestDumpHeaderRecordsTheUser(t *testing.T) {
 	}
 }
 
-// TestDumpHeaderSaysNotPointInTime: every dump writes the one consistency word of format
-// version 1, and the file passes the whole-file check restore --verify runs (section 3.1,
-// D14).
+// TestDumpHeaderSaysNotPointInTime: every dump writes the consistency word of how it was
+// read, and the file passes the whole-file check restore --verify runs.
 func TestDumpHeaderSaysNotPointInTime(t *testing.T) {
+	const word = dumpSnapshotConsistencyWord
 	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
@@ -233,22 +232,23 @@ func TestDumpHeaderSaysNotPointInTime(t *testing.T) {
 	if !isHeader {
 		t.Fatalf("the first record of %s is not the header", outPath)
 	}
-	if header.Consistency != dumpConsistencyWord {
-		t.Errorf("the header's consistency is %q, want %q", header.Consistency, dumpConsistencyWord)
+	if header.Consistency != word {
+		t.Errorf("the header's consistency is %q, want %q", header.Consistency, word)
 	}
 	verification, err := verifyDump(outPath)
 	if err != nil {
 		t.Fatalf("the dump %s does not pass the check restore --verify runs: %v", outPath, err)
 	}
-	if verification.Consistency != dumpConsistencyWord {
-		t.Errorf("the verification reads consistency %q, want %q", verification.Consistency, dumpConsistencyWord)
+	if verification.Consistency != word {
+		t.Errorf("the verification reads consistency %q, want %q", verification.Consistency, word)
 	}
 }
 
 // TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd: the statement goes to stderr
 // before the first progress line, and the end line that repeats it is the last line of the
-// run (section 3.1, "What the tool prints").
+// run.
 func TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd(t *testing.T) {
+	const statement = dumpSnapshotStartStatement
 	addr, client := newRingDriverHost(t)
 	dumpTestDatabase(t, client, "app")
 	outPath := filepath.Join(t.TempDir(), "app.hoarddump")
@@ -260,9 +260,9 @@ func TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd(t *testing.T) {
 	if stdout != "" {
 		t.Errorf("a text run wrote to stdout: %q (progress and the report go to stderr)", stdout)
 	}
-	start := strings.Index(stderr, dumpStartStatement)
+	start := strings.Index(stderr, statement)
 	if start < 0 {
-		t.Fatalf("the start of the output does not carry the not-point-in-time statement %q:\nstderr: %s", dumpStartStatement, stderr)
+		t.Fatalf("the start of the output does not carry the consistency statement %q:\nstderr: %s", statement, stderr)
 	}
 	for _, want := range []string{
 		`Dumped what user "root" may see. Databases that user may not see are not in this file.`,
@@ -282,7 +282,7 @@ func TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd(t *testing.T) {
 	if done < start {
 		t.Errorf("the end line came before the start statement:\nstderr: %s", stderr)
 	}
-	// Only the list of what the file left out follows the end line (spec 4.5).
+	// Only the list of what the file left out follows the end line.
 	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
 	doneAt := dumpDoneLineAt(stderr)
 	for _, line := range lines[doneAt+1:] {
@@ -296,8 +296,7 @@ func TestDumpPrintsTheNotPointInTimeStatementAtStartAndEnd(t *testing.T) {
 }
 
 // TestDumpHelpSaysNotPointInTime: the help text carries the statement and the queue
-// sentence, so a reader who never runs a dump is told what the file is not (section 3.1,
-// rev 7.1).
+// sentence, so a reader who never runs a dump is told what the file is not.
 func TestDumpHelpSaysNotPointInTime(t *testing.T) {
 	code, stdout, stderr := runRingDumpForTest(t, "--help")
 	if code != ExitOK {
@@ -308,7 +307,8 @@ func TestDumpHelpSaysNotPointInTime(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Usage: hoarddb dump",
-		dumpStartStatement,
+		dumpSnapshotStartStatement,
+		"A cluster that is not finalized to version 8 yet has no snapshots",
 		"Queue messages that are claimed or dead-lettered are not included in this dump.",
 		// The flags as fs.PrintDefaults prints them, one dash.
 		"-out string",

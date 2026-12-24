@@ -2,8 +2,10 @@ package storage
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -37,13 +39,30 @@ func appendKeyed(t *testing.T, w *WAL, first, n int) {
 }
 
 // headerOnlySegment is what a crash leaves when an open had named its new
-// segment and written nothing to it: a v2 header in the given key mode.
-func headerOnlySegment(keys WALKeySource) []byte {
+// segment and written nothing to it: the header of segment number in the given
+// key mode.
+func headerOnlySegment(keys WALKeySource, number int) []byte {
 	var epoch uint64
 	if keys != nil {
 		epoch = keys.CurrentEpoch()
 	}
-	return newWALv2Format(keys != nil, epoch).header
+	return newWALv3Format(keys != nil, epoch, number).encodedHeader()
+}
+
+// withHeaderNumber is the format 3 segment raw as if it had been born under
+// number: a whole header over entries that do not belong there.
+func withHeaderNumber(raw []byte, number int) []byte {
+	renumbered := append([]byte(nil), raw...)
+	binary.BigEndian.PutUint32(renumbered[walV3NumberOffset:], uint32(number))
+	return withHeaderChecksum(renumbered)
+}
+
+// withHeaderChecksum is raw with the header checksum its bytes give, for a test
+// of what the checks behind that checksum do with an edited header.
+func withHeaderChecksum(raw []byte) []byte {
+	summed := append([]byte(nil), raw...)
+	binary.BigEndian.PutUint32(summed[walV3ChecksumOffset:], crc32.Checksum(summed[:walV3ChecksumOffset], crc32cTable))
+	return summed
 }
 
 // segmentSize is the size of segment index in dir.
@@ -66,14 +85,14 @@ func nonZeroExtent(b []byte) int64 {
 	return 0
 }
 
-// TestWALRestartTwiceWithoutWritesKeepsSequence (P1): an open that writes
-// nothing still leaves a new, empty segment as the highest one, and the next
-// open must find the last sequence below it, in the highest segment that holds
-// an entry. The crash variant is the same log after a crash between an open
-// naming its segment and any write: no Close, no state file. Break by: scanning
-// only the last segment (the crash variant has no previous incarnation above 0
-// to hide it). Fails on the parent: it scans the last segment only, finds no
-// entry there, and gives sequence 1 again.
+// TestWALRestartTwiceWithoutWritesKeepsSequence: an open that writes nothing
+// still leaves a new, empty segment as the highest one, and the next open must
+// find the last sequence below it, in the highest segment that holds an entry.
+// The crash variant is the same log after a crash between an open naming its
+// segment and any write: no Close, no state file. Break by: scanning only the
+// last segment (the crash variant has no previous incarnation above 0 to hide
+// it). Fails on the parent: it scans the last segment only, finds no entry
+// there, and gives sequence 1 again.
 func TestWALRestartTwiceWithoutWritesKeepsSequence(t *testing.T) {
 	for _, mode := range walKeyModes {
 		t.Run(mode.name+"/restart without a write", func(t *testing.T) {
@@ -98,7 +117,7 @@ func TestWALRestartTwiceWithoutWritesKeepsSequence(t *testing.T) {
 			closeWAL(t, w)
 			highest := w.listSegments()
 			next := highest[len(highest)-1].index + 1
-			if err := os.WriteFile(segmentFilePath(dir, next), headerOnlySegment(keys), 0o600); err != nil {
+			if err := os.WriteFile(segmentFilePath(dir, next), headerOnlySegment(keys, next), 0o600); err != nil {
 				t.Fatalf("writing the header-only segment: %v", err)
 			}
 			if err := os.Remove(filepath.Join(dir, "state.bson")); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -130,10 +149,10 @@ func requireNextAppend(t *testing.T, w *WAL, want uint64) {
 	requireSeqs(t, "ReadFrom(1)", entries, int(want))
 }
 
-// TestWALOpenFloorsAtThePreviousIncarnation (BD-2): when the chain's last link
-// has a base above the last entry the open finds, the log continues above the
-// base, never below it: a sequence peers may already hold is never given again.
-// The missing sequences read as a hole. Break by: dropping the floor in
+// TestWALOpenFloorsAtThePreviousIncarnation: when the chain's last link has a
+// base above the last entry the open finds, the log continues above the base,
+// never below it: a sequence peers may already hold is never given again. The
+// missing sequences read as a hole. Break by: dropping the floor in
 // mintIncarnation. Fails on the parent: the next append is 4.
 func TestWALOpenFloorsAtThePreviousIncarnation(t *testing.T) {
 	dir := t.TempDir()
@@ -141,12 +160,12 @@ func TestWALOpenFloorsAtThePreviousIncarnation(t *testing.T) {
 	appendKeyed(t, w, 0, 3)
 	closeWAL(t, w)
 
-	chain, skips, _, err := loadIncarnationChain(dir)
+	record, _, err := loadIncarnationChain(dir)
 	if err != nil {
 		t.Fatalf("loading the chain: %v", err)
 	}
-	chain[len(chain)-1].Base = 10
-	if err := writeIncarnationChain(dir, chain, skips); err != nil {
+	record.links[len(record.links)-1].Base = 10
+	if err := writeIncarnationChain(dir, record); err != nil {
 		t.Fatalf("raising the last link's base: %v", err)
 	}
 
@@ -339,11 +358,11 @@ func requireRemovedAfterTheNewName(t *testing.T, events []string, newName string
 
 // TestWALBirthNeverReplacesASegment: a birth refuses a target name that already
 // exists rather than renaming over it, whatever led to the index, so a segment
-// holding entries can never be replaced by an empty one (the S4 verifier's
-// carry: a stale state.bson could set the active index below the highest
-// segment). The error names the file and says to start with a new data
-// directory. Break by: a plain rename (os.Rename replaces). Fails on the
-// parent: the rename replaces segment 1 and its entries are gone.
+// holding entries can never be replaced by an empty one (a stale state.bson
+// could set the active index below the highest segment). The error names the
+// file and says to start with a new data directory. Break by: a plain rename
+// (os.Rename replaces). Fails on the parent: the rename replaces segment 1 and
+// its entries are gone.
 func TestWALBirthNeverReplacesASegment(t *testing.T) {
 	for _, mode := range walKeyModes {
 		t.Run(mode.name, func(t *testing.T) {
@@ -412,12 +431,12 @@ func TestWALv2CleanZeroTailIsNotARecovery(t *testing.T) {
 }
 
 // TestWALv2TornTailAtEveryByteAtOpen is TestWALv2TornTailAtEveryByte at the
-// open (spec §7.1): for every k, the last entry cut to k bytes, zero padded or
-// not. The open keeps the two entries before it, cuts the segment where the
-// torn entry starts, reports exactly the non-zero bytes it dropped (no report
-// when there are none), and the next append goes to a new segment with the
-// next sequence. Break by: measuring the drop to the file size. Fails on the
-// parent: it reports the zero padding as dropped.
+// open: for every k, the last entry cut to k bytes, zero padded or not. The
+// open keeps the two entries before it, cuts the segment where the torn entry
+// starts, reports exactly the non-zero bytes it dropped (no report when there
+// are none), and the next append goes to a new segment with the next sequence.
+// Break by: measuring the drop to the file size. Fails on the parent: it
+// reports the zero padding as dropped.
 func TestWALv2TornTailAtEveryByteAtOpen(t *testing.T) {
 	for _, padded := range []bool{true, false} {
 		for _, mode := range walKeyModes {
@@ -470,13 +489,12 @@ func TestWALv2TornTailAtEveryByteAtOpen(t *testing.T) {
 }
 
 // TestWALv2TornEntryWithZeroWordAndWrittenBody: sector writes are not
-// ordered, so a torn entry can keep a zero length word while a later, complete
-// and valid entry of the same generation landed behind it. The open must never
-// write over that region: an append of exactly the torn entry's length at the
-// end of the log would make the later entry follow it, and read back, with a
-// sequence the log gives again. Break by: appending at validEnd instead of
-// retiring the tail. Fails on the parent: it appends in place and the stale
-// entry reads back.
+// ordered, so a zero length word can stand while a later, complete and valid
+// entry of the same generation landed behind it. That is damage with a whole
+// frame after it: the open refuses and writes nothing over the region, instead
+// of cutting it and risking an append that the later entry would follow.
+// Break by: treating a zero length word as the end of the log regardless of
+// the bytes after it.
 func TestWALv2TornEntryWithZeroWordAndWrittenBody(t *testing.T) {
 	for _, mode := range walKeyModes {
 		t.Run(mode.name, func(t *testing.T) {
@@ -486,31 +504,36 @@ func TestWALv2TornEntryWithZeroWordAndWrittenBody(t *testing.T) {
 			image := append([]byte(nil), raw[:end]...)
 			copy(image[offsets[1]:offsets[1]+8], make([]byte, 8))
 			dir := t.TempDir()
-			if err := os.WriteFile(segmentFilePath(dir, 1), image, 0o600); err != nil {
+			path := segmentFilePath(dir, 1)
+			if err := os.WriteFile(path, image, 0o600); err != nil {
 				t.Fatalf("writing the image: %v", err)
 			}
 
-			w := openWALOrFail(t, dir, keys)
-			appendKeyed(t, w, 1, 1)
-			closeWAL(t, w)
-
-			w = openWALOrFail(t, dir, keys)
-			defer closeWAL(t, w)
-			entries, err := w.ReadFrom(1)
-			if err != nil {
-				t.Fatalf("ReadFrom(1): %v", err)
+			w, err := OpenWAL(dir, keys)
+			if err == nil {
+				_ = w.Close()
+				t.Fatal("OpenWAL accepted a zero length word with a whole frame behind it")
 			}
-			requireSeqs(t, "ReadFrom(1)", entries, 2)
-			for _, entry := range entries {
-				if string(entry.Key) == "key002" {
-					t.Fatalf("the entry written behind the torn one read back as sequence %d", entry.Seq)
-				}
+			var damaged *WALDamagedError
+			if !errors.As(err, &damaged) {
+				t.Fatalf("OpenWAL error = %v (%T), want *WALDamagedError", err, err)
+			}
+			if damaged.Offset != int64(offsets[1]) || damaged.LastGoodSeq != 1 || damaged.Whole != 1 ||
+				damaged.FirstWholeSeq != 3 || damaged.LastWholeSeq != 3 {
+				t.Fatalf("OpenWAL refusal = %+v, want offset %d, last good 1, one whole frame at sequence 3", damaged, offsets[1])
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the segment after the refused open: %v", err)
+			}
+			if !bytes.Equal(after, image) {
+				t.Fatal("the refused open changed the segment")
 			}
 		})
 	}
 }
 
-// TestWALOpenReportsBytesDroppedFromAWalkedOverSegment (BD-3): a segment the
+// TestWALOpenReportsBytesDroppedFromAWalkedOverSegment: a segment the
 // walk-back steps over, because it holds no entry, can still hold non-zero
 // bytes after its header (a torn first entry whose word stayed zero). Those
 // bytes are cut and reported, and the report names that segment. Break by:
@@ -525,18 +548,18 @@ func TestWALOpenReportsBytesDroppedFromAWalkedOverSegment(t *testing.T) {
 			next := (&WAL{dir: dir}).listSegments()
 			index := next[len(next)-1].index + 1
 			stray := append(append(make([]byte, 8), bytes.Repeat([]byte{0xab}, 100)...), make([]byte, 50)...)
-			if err := os.WriteFile(segmentFilePath(dir, index), append(headerOnlySegment(keys), stray...), 0o600); err != nil {
+			if err := os.WriteFile(segmentFilePath(dir, index), append(headerOnlySegment(keys, index), stray...), 0o600); err != nil {
 				t.Fatalf("writing the walked-over segment: %v", err)
 			}
 
 			w := openWALOrFail(t, dir, keys)
 			defer closeWAL(t, w)
 			recovery := w.Recovery()
-			if recovery == nil || recovery.Segment != index || recovery.RecoveredTo != walFileHeaderLen || recovery.DroppedBytes != 108 {
-				t.Fatalf("the open reported %+v, want segment %d recovered to %d with 108 bytes dropped", recovery, index, walFileHeaderLen)
+			if recovery == nil || recovery.Segment != index || recovery.RecoveredTo != WALSegmentHeaderLen || recovery.DroppedBytes != 108 {
+				t.Fatalf("the open reported %+v, want segment %d recovered to %d with 108 bytes dropped", recovery, index, WALSegmentHeaderLen)
 			}
-			if got := segmentSize(t, dir, index); got != walFileHeaderLen {
-				t.Fatalf("the walked-over segment is %d bytes after the open, want its %d-byte header", got, walFileHeaderLen)
+			if got := segmentSize(t, dir, index); got != WALSegmentHeaderLen {
+				t.Fatalf("the walked-over segment is %d bytes after the open, want its %d-byte header", got, WALSegmentHeaderLen)
 			}
 			requireNextAppend(t, w, 4)
 		})
@@ -545,23 +568,22 @@ func TestWALOpenReportsBytesDroppedFromAWalkedOverSegment(t *testing.T) {
 
 // TestWALOpenWalksOverATailWhoseFirstEntryDoesNotRise: at open, the highest
 // segment's first entry must rise above the first sequence of the previous
-// non-empty segment (the rising-sequence check of spec §3.3, at open). A segment whose entries start
-// again from 1 is not the log's tail: it is walked over and cut, and the log
-// continues after the segment below it. Break by: scanning the candidate with
-// no previous sequence.
+// non-empty segment (at open). A segment whose entries start again from 1 is not the log's tail: it
+// is walked over and cut, and the log continues after the segment below it. Break by: scanning the
+// candidate with no previous sequence.
 func TestWALOpenWalksOverATailWhoseFirstEntryDoesNotRise(t *testing.T) {
 	dir := t.TempDir()
 	writeLog(t, dir, nil, 3)
 	stale := writeLog(t, t.TempDir(), nil, 1)
 	listed := (&WAL{dir: dir}).listSegments()
 	index := listed[len(listed)-1].index + 1
-	if err := os.WriteFile(segmentFilePath(dir, index), stale, 0o600); err != nil {
+	if err := os.WriteFile(segmentFilePath(dir, index), withHeaderNumber(stale, index), 0o600); err != nil {
 		t.Fatalf("writing the stale segment: %v", err)
 	}
 	w := openWALOrFail(t, dir, nil)
 	defer closeWAL(t, w)
-	if got := segmentSize(t, dir, index); got != walFileHeaderLen {
-		t.Fatalf("the stale segment is %d bytes after the open, want its %d-byte header", got, walFileHeaderLen)
+	if got := segmentSize(t, dir, index); got != WALSegmentHeaderLen {
+		t.Fatalf("the stale segment is %d bytes after the open, want its %d-byte header", got, WALSegmentHeaderLen)
 	}
 	requireNextAppend(t, w, 4)
 }
@@ -609,7 +631,7 @@ func TestReopenStartsANewSegmentAndKey(t *testing.T) {
 // TestWALFirstOpenOfAV1LogStartsAV2Segment replaces
 // TestWALv1TailKeepsItsFormatUntilARotation: a v1 tail is never appended to.
 // The first open on this build repairs and fsyncs it by v1 rules and starts a
-// v2 segment beside it, in both key modes; the v1 segment stays byte for byte
+// format 3 segment beside it, in both key modes; the v1 segment stays byte for byte
 // what the earlier build wrote. Break by: appending to the tail.
 func TestWALFirstOpenOfAV1LogStartsAV2Segment(t *testing.T) {
 	cases := []struct {
@@ -621,10 +643,10 @@ func TestWALFirstOpenOfAV1LogStartsAV2Segment(t *testing.T) {
 	}{
 		{"plain", func(*testing.T) WALKeySource { return nil }, func(*testing.T, WALKeySource) []byte {
 			return append([]byte(nil), fixtureRefPlaintextWALSegment...)
-		}, 3, 0x01},
+		}, 3, 0x04},
 		{"sealed", func(t *testing.T) WALKeySource { return newSealedTestKeySource(t) }, func(t *testing.T, keys WALKeySource) []byte {
 			return buildV1SealedSegment(t, keys, 1, [][]byte{v1EntryBody(OpInsert, "b", "k1", "d1"), v1EntryBody(OpInsert, "b", "k2", "d2")})
-		}, 2, 0x03},
+		}, 2, 0x06},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -643,7 +665,7 @@ func TestWALFirstOpenOfAV1LogStartsAV2Segment(t *testing.T) {
 				t.Fatalf("reading segment 2: %v", err)
 			}
 			if !hasSegmentHeader(raw) || raw[6] != tc.wantFlags {
-				t.Fatalf("segment 2 begins % x, want a v2 header with flags %#02x", raw[:min(len(raw), walFileHeaderLen)], tc.wantFlags)
+				t.Fatalf("segment 2 begins % x, want a format 3 header with flags %#02x", raw[:min(len(raw), WALSegmentHeaderLen)], tc.wantFlags)
 			}
 		})
 	}
@@ -653,8 +675,7 @@ func TestWALFirstOpenOfAV1LogStartsAV2Segment(t *testing.T) {
 // a start with preallocation on is removed by an open that does not
 // preallocate, with one INFO line, since nothing would ever take it and it
 // holds a segment's worth of disk; an open that preallocates keeps it, validates
-// it and takes it as its new segment (spec §2.1 "At open", §3.4 step 7). Break
-// by: leaving it.
+// it and takes it as its new segment. Break by: leaving it.
 func TestWALOpenWithoutPreallocateRemovesTheReadySpare(t *testing.T) {
 	for _, preallocate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("preallocate=%v", preallocate), func(t *testing.T) {
@@ -665,7 +686,7 @@ func TestWALOpenWithoutPreallocateRemovesTheReadySpare(t *testing.T) {
 
 			dir := t.TempDir()
 			readyPath := filepath.Join(dir, walSpareReadyName)
-			spare := append(headerOnlySegment(nil), make([]byte, 4096)...)
+			spare := append(headerOnlySegment(nil, 1), make([]byte, 4096)...)
 			if err := os.WriteFile(readyPath, spare, 0o600); err != nil {
 				t.Fatalf("writing %s: %v", walSpareReadyName, err)
 			}

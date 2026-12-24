@@ -36,13 +36,12 @@ func handleListDatabases(ctx context.Context, frame *transport.Frame, s *Server)
 const NoDatabasesMessage = "no databases yet — create one with 'create database <name>'"
 
 // databasesVisibleTo narrows a database listing to what the caller may see: the
-// databases a user holds a role on, or every one for a role on "*". A cluster
-// member asking for its part of a listing, and a call with no session, see
-// them all; the member that answers the client narrows the merged listing. The
+// databases a user holds a role on, or every one for a role on "*". A call with no
+// session sees them all; the member that answers the client narrows the merged listing. The
 // cost is the databases times the caller's grants, never the buckets.
 func databasesVisibleTo(ctx context.Context, listing *ListDatabasesResponse) *ListDatabasesResponse {
 	sess, ok := transport.SessionFromContext(ctx)
-	if !ok || sess == nil || sess.Peer {
+	if !ok || sess == nil {
 		return listing
 	}
 	identity, ok := sess.Identity()

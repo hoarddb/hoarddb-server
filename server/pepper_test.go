@@ -10,24 +10,22 @@ import (
 	"github.com/hoarddb/hoarddb-server/authscram"
 )
 
-// The stored credential record as a cluster member holds it (cluster-always-on spec 7.3, step A3):
-// a salt, the work factor, a mask nonce the proposing node drew, and StoredKey and ServerKey each
-// masked under the cluster's password key. These tests were written over the one-voter users.json
-// store and the auth.token.key keyring, which A4 deletes (spec 7.5); the record a cluster node
-// checks a login against is the row of the committed table (server/ring_users_follower.go:
-// clusterUserRecord), so every claim below is made on that row.
+// The stored credential record as a cluster member holds it: a salt, the work factor, a mask nonce
+// the proposing node drew, and StoredKey and ServerKey each masked under the cluster's password
+// key. The record a cluster node checks a login against is the row of the committed table
+// (server/ring_users_follower.go: clusterUserRecord), so every claim below is made on that row.
 
-// pepperMemberManager is an AuthManager as a cluster member builds it (ring user store spec 5.5,
-// 6.2): no users file, no keyring pepper, the records installed from the cluster's table and the
-// cluster's password key as the only pepper.
+// pepperMemberManager is an AuthManager as a cluster member builds it: no users file, no keyring
+// pepper, the records installed from the cluster's table and the cluster's password key as the
+// only pepper.
 func pepperMemberManager(t *testing.T) *AuthManager {
 	t.Helper()
 	return NewAuthManager(AuthOptions{ClusterMember: true}, discardLogger())
 }
 
 // TestUserRecordRoundTripsPeppered asserts on the committed row: what the cluster stores is the
-// masked form of the client's keys, never the keys themselves (spec 8.9), and the record the login
-// path builds from that row verifies the password.
+// masked form of the client's keys, never the keys themselves, and the record the login path
+// builds from that row verifies the password.
 func TestUserRecordRoundTripsPeppered(t *testing.T) {
 	const password = "correct-horse-battery"
 	qs, root := clusterUsersServer(t)
@@ -71,8 +69,7 @@ func TestUserRecordRoundTripsPeppered(t *testing.T) {
 
 // TestPepperVerifiesOnlyUnderItsOwnKid puts a row written under one cluster password key in front
 // of a member that holds another key under the same kid and requires the verification to fail: the
-// mask is bound to the key, not to the kid the row names. Under its own key the row logs in (spec
-// 6.2.1).
+// mask is bound to the key, not to the kid the row names. Under its own key the row logs in.
 func TestPepperVerifiesOnlyUnderItsOwnKid(t *testing.T) {
 	am := pepperMemberManager(t)
 	pepper, key := clusterPepperForTest(t)
@@ -90,12 +87,12 @@ func TestPepperVerifiesOnlyUnderItsOwnKid(t *testing.T) {
 }
 
 // TestPepperMissingKidNamesTheFix requires the error to name the key material rather than "invalid
-// password" (build-doc trap 6), so the operator does not go looking in the wrong place: a row whose
-// pepper_kid this member does not hold names the row's kid and this node's.
+// password", so the operator does not go looking in the wrong place: a row whose pepper_kid this
+// member does not hold names the row's kid and this node's.
 //
-// The users.json arm's text also carries "restore the key material ... --reset-password"; that arm
-// is the keyring path A4 deletes (spec 7.5), and the cluster arm's text names both keys but no
-// remedy. Asserting the remedy here would need a production change, which this unit does not make.
+// The users.json arm's text also carries "restore the key material ... --reset-password"; the
+// cluster arm's text names both keys but no remedy. Asserting the remedy here would need a
+// production change, which this unit does not make.
 func TestPepperMissingKidNamesTheFix(t *testing.T) {
 	am := pepperMemberManager(t)
 	pepper, key := clusterPepperForTest(t)

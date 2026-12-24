@@ -35,10 +35,11 @@ func vectorClusterID() [16]byte {
 	return id
 }
 
-// TestTheConstructionMatchesTheSpecVector pins spec 5.1 to numbers computed outside Go (Python's
-// hmac and hashlib): key = HKDF-SHA256(pepper, "hoarddb-cluster-pepper-v1", "cluster-pepper-v1:" +
-// hex(cluster id)), kid = first 8 hex of SHA-256(HKDF(pepper, same salt, "cluster-pepper-kid-v1")).
-// The mask over the key is authscram's (TestKeyMaskIsAuthscramMaskUnderTheKey).
+// TestTheConstructionMatchesTheSpecVector pins the construction to numbers computed outside Go
+// (Python's hmac and hashlib): key = HKDF-SHA256(pepper, "hoarddb-cluster-pepper-v1",
+// "cluster-pepper-v1:" + hex(cluster id)), kid = first 8 hex of SHA-256(HKDF(pepper, same salt,
+// "cluster-pepper-kid-v1")). The mask over the key is authscram's
+// (TestKeyMaskIsAuthscramMaskUnderTheKey).
 func TestTheConstructionMatchesTheSpecVector(t *testing.T) {
 	p := vectorPepper(t)
 	if got := p.KID(); got != "647fb06d" {
@@ -50,9 +51,9 @@ func TestTheConstructionMatchesTheSpecVector(t *testing.T) {
 	}
 }
 
-// TestThePepperKeyIsBoundToTheClusterID (spec 5.1): one pepper under two cluster ids gives two
-// keys, so a credential masked in one cluster unmasks nothing in another. Break: leave the cluster
-// id out of the HKDF info; red.
+// TestThePepperKeyIsBoundToTheClusterID: one pepper under two cluster ids gives two keys, so a
+// credential masked in one cluster unmasks nothing in another. Break: leave the cluster id out of
+// the HKDF info; red.
 func TestThePepperKeyIsBoundToTheClusterID(t *testing.T) {
 	p := vectorPepper(t)
 	a, b := vectorClusterID(), vectorClusterID()
@@ -185,10 +186,10 @@ type pepperHolder struct {
 	Derived Key
 }
 
-// TestAPepperHeldInAnotherStructNeverPrintsItsBytes (review F4): a pepper or key that is a field
-// of another value, unexported or exported, by value or behind a pointer, prints no byte form
-// under any fmt verb, &holder, or slog's text and JSON handlers. Break: hold the bytes in the
-// struct by value ([Len]byte); red.
+// TestAPepperHeldInAnotherStructNeverPrintsItsBytes: a pepper or key that is a field of another
+// value, unexported or exported, by value or behind a pointer, prints no byte form under any fmt
+// verb, &holder, or slog's text and JSON handlers. Break: hold the bytes in the struct by value
+// ([Len]byte); red.
 func TestAPepperHeldInAnotherStructNeverPrintsItsBytes(t *testing.T) {
 	p := vectorPepper(t)
 	key := p.Key(vectorClusterID())
@@ -228,8 +229,8 @@ func TestSecretFormsCoverQuotedAndSpacedHex(t *testing.T) {
 	}
 }
 
-// TestMoveAsideOfAGoneFileSaysSo (review G1): moving aside a file that is no longer at its path
-// (an operator moved it by hand) reports ErrSourceGone, not a plain failure, and picks no name.
+// TestMoveAsideOfAGoneFileSaysSo: moving aside a file that is no longer at its path (an
+// operator moved it by hand) reports ErrSourceGone, not a plain failure, and picks no name.
 func TestMoveAsideOfAGoneFileSaysSo(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, FileName)

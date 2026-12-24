@@ -11,10 +11,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The tests below are the handoff target root fix (the handoff target root-fix build doc):
-// BUG-0934, where the only old copy of a pair answers retired and the target was never computed,
-// and the open case of BUG-0926, where a returning owner's hold that a further epoch turns into a
-// sending hold forgot the copy it was waiting for.
+// The tests below are the handoff target root fix: BUG-0934, where the only old copy of a pair
+// answers retired and the target was never computed, and the open case of BUG-0926, where a
+// returning owner's hold that a further epoch turns into a sending hold forgot the copy it was
+// waiting for.
 
 // rootFixRing is a ring of self, b and c at RF 2 whose slot ranks self then c, through four
 // epochs from base: all active, self committed down (c orders the pair alone), all active again
@@ -329,7 +329,7 @@ func TestAJoinerOpensDegradedWhenTheSilentCopyIsCommittedDown(t *testing.T) {
 }
 
 // TestAnEarlyRequestOverAFinishedBarrierForgetsItsCopies pins the Handoff.OnHandoffReq reset
-// (BUG-0926 S4): a barrier that finished with READY stays in the map until the next epoch, and a
+// (BUG-0926): a barrier that finished with READY stays in the map until the next epoch, and a
 // HANDOFF_REQ ahead of a commit this node has not applied opens a new awaiting hold on that entry.
 // The copies the finished barrier gathered must not survive into it, or the commit that follows
 // reads the hold as one still owed from an earlier epoch and carries them.
@@ -369,7 +369,7 @@ func TestAnEarlyRequestOverAFinishedBarrierForgetsItsCopies(t *testing.T) {
 	}
 }
 
-// TestTheDegradedNoteSaysMajorityOnlyWhenItIsOne (BUG-0926 S4): an RF 3 pair with one copy down
+// TestTheDegradedNoteSaysMajorityOnlyWhenItIsOne (BUG-0926): an RF 3 pair with one copy down
 // opens on the two that answered, and the log must not claim a majority is down.
 func TestTheDegradedNoteSaysMajorityOnlyWhenItIsOne(t *testing.T) {
 	one := degradedNote(7, 1, shortfall{need: 2, rf: 3, answers: 1, live: 2, down: 1, fromEpoch: 4})

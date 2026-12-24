@@ -16,10 +16,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The lease verbs on the wire (claim-ack-spec 9): claim, ack, release and
-// extend on a fifo, lifo or heap bucket. A single node logs nothing, so these
-// handlers read their own clock and crypto/rand; on a cluster the owner stamps
-// both before the entry is logged and every copy decodes the same values.
+// The lease verbs on the wire: claim, ack, release and extend on a fifo, lifo
+// or heap bucket. A single node logs nothing, so these handlers read their own
+// clock and crypto/rand; on a cluster the owner stamps both before the entry
+// is logged and every copy decodes the same values.
 
 // ErrClaimLimit is under every refusal of a claim's limit: negative, or above
 // store.MaxClaimLimit. It reaches the wire as INVALID_ARGUMENT.
@@ -30,10 +30,9 @@ var ErrClaimLimit = errors.New("invalid claim limit")
 // returned, too many item ids. It reaches the wire as INVALID_ARGUMENT.
 var ErrLeaseOption = errors.New("invalid lease")
 
-// ErrClaimEntryTooLarge is a claim whose first entry is over the hard cap
-// (claim-ack-spec 4.4): too large to claim and then return in one batch. The
-// store answers it as a result, so the return step's work committed; nothing
-// was claimed.
+// ErrClaimEntryTooLarge is a claim whose first entry is over the hard cap:
+// too large to claim and then return in one batch. The store answers it as a
+// result, so the return step's work committed; nothing was claimed.
 var ErrClaimEntryTooLarge = errors.New("claim refused")
 
 // claimLimit is requestLimit for a claim. bucket names the fix in the user's
@@ -140,7 +139,7 @@ func itemIDsOf(texts []string, bucketType BucketType, bucket string) ([][]byte, 
 // resolveClaim refuses, before anything is logged, a claim whose limit or
 // lease is out of bounds. The bounds are the same on every node, so the door
 // can apply them; the handler repeats them, because on a node that logs
-// nothing the door never runs (claim-ack-spec 9.3).
+// nothing the door never runs.
 func resolveClaim(payload []byte) error {
 	raw := bson.Raw(payload)
 	bucket, _ := raw.Lookup("bucket").StringValueOK()
@@ -236,11 +235,11 @@ func (s *Server) leaseClockMillis() int64 {
 	return time.Now().UnixMilli()
 }
 
-// leaseNow is the time a lease verb runs under (claim-ack-spec 5.1, the trust
-// rule). A logged entry carries the time its owner stamped, which every copy
-// decodes; a request nothing logged is run at this node's clock, and any value
-// the client put in the payload is ignored. A logged lease verb without a
-// stamp cannot be produced by this build: every copy refuses it alike.
+// leaseNow is the time a lease verb runs under (the trust rule). A logged
+// entry carries the time its owner stamped, which every copy decodes; a
+// request nothing logged is run at this node's clock, and any value the client
+// put in the payload is ignored. A logged lease verb without a stamp cannot be
+// produced by this build: every copy refuses it alike.
 func (s *Server) leaseNow(ctx context.Context, verb string, stamped int64) (int64, error) {
 	if applySeqFrom(ctx) == 0 {
 		return s.leaseClockMillis(), nil
@@ -251,10 +250,9 @@ func (s *Server) leaseNow(ctx context.Context, verb string, stamped int64) (int6
 	return stamped, nil
 }
 
-// leaseHasEnded is the hint a read gives (claim-ack-spec 8.2): the soonest lease
-// of the state it read has ended by this node's clock, so the next claim or pop
-// returns it first. It is never logged and is a hint on a replica, whose clock
-// is its own.
+// leaseHasEnded is the hint a read gives: the soonest lease of the state it read
+// has ended by this node's clock, so the next claim or pop returns it first. It
+// is never logged and is a hint on a replica, whose clock is its own.
 func (s *Server) leaseHasEnded(counts store.DeliveryCounts) bool {
 	return counts.NextDeadline != 0 && counts.NextDeadline <= s.leaseClockMillis()
 }
@@ -317,8 +315,8 @@ func (s *Server) ClaimCtx(ctx context.Context, req ClaimRequest) (*ClaimResponse
 		return nil, err
 	}
 
-	// A claim at the ceiling stops short and answers what it took (Q-4), so its
-	// budget never refuses and never counts a refusal.
+	// A claim at the ceiling stops short and answers what it took, so its budget
+	// never refuses and never counts a refusal.
 	ceiling, _ := s.popCeiling(ctx, req.ResultCeiling)
 	budget := s.newResultBudgetWithCeiling(queryMethodClaim, ceiling, false, resultTooLargeError{})
 	defer budget.report()
@@ -434,8 +432,8 @@ func (s *Server) claimFailureMessage(req ClaimRequest, engine leaseEngine, limit
 	return s.readFailureMessage(req.Database, req.Bucket, failure, err)
 }
 
-// noteDelivery counts what a delivery apply did besides its verb's own work
-// (claim-ack-spec 11.1), once, on the apply that answers the client.
+// noteDelivery counts what a delivery apply did besides its verb's own work,
+// once, on the apply that answers the client.
 func (s *Server) noteDelivery(ctx context.Context, database, bucket string, report store.DeliveryReport) {
 	if !answeringApply(ctx) {
 		return
@@ -477,8 +475,8 @@ func (s *Server) ExtendCtx(ctx context.Context, req LeaseRequest) (*LeaseRespons
 }
 
 // leaseVerbCtx is the shared body of ack, release and extend: every check the
-// door makes is repeated here (claim-ack-spec 9.3), the lease is looked up
-// once, and an unknown or expired lease is an in-band answer, never an error.
+// door makes is repeated here, the lease is looked up once, and an unknown or
+// expired lease is an in-band answer, never an error.
 func (s *Server) leaseVerbCtx(ctx context.Context, verb string, req LeaseRequest,
 	run func(engine leaseEngine, info store.ApplyInfo, args store.LeaseArgs, itemIDs [][]byte, leaseMs int64) (store.LeaseResult, error)) (*LeaseResponse, error) {
 	bucket, unlock, err := s.lockBucket(req.Database, req.Bucket)
@@ -535,7 +533,7 @@ func (s *Server) leaseVerbCtx(ctx context.Context, verb string, req LeaseRequest
 
 // leaseAnswer is the in-band answer to a lease verb. A lease that is unknown or
 // expired is Success false with its state and no write_outcome, because the
-// apply that answered it was a write (Q-7).
+// apply that answered it was a write.
 func leaseAnswer(req LeaseRequest, verb string, leaseMs int64, result store.LeaseResult) *LeaseResponse {
 	answer := &LeaseResponse{LeaseState: string(result.State)}
 	switch result.State {

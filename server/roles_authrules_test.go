@@ -21,11 +21,11 @@ var roleWordUsers = map[string]bool{"String": true, "roleSatisfies": true}
 var retiredRoleRules = []string{"roleIncludes", "isAdminRole", "validRole"}
 
 // TestServerKeepsNoRoleTableOfItsOwn checks, from the source, that package server keeps no role
-// table and no role rule (ring user store spec 4.2, F10 and B10): no role name written as a
-// literal, no list built from the role constants, no rule body (roleIncludes, the admin predicate)
-// and no role constant used outside the action table. The cluster's appliers and the server must
-// apply one set of rules, and two copies would drift. Break: paste a role list back into
-// server/roles.go, or restore isAdminRole's switch; red.
+// table and no role rule: no role name written as a literal, no list built from the role
+// constants, no rule body (roleIncludes, the admin predicate) and no role constant used outside
+// the action table. The cluster's appliers and the server must apply one set of rules, and two
+// copies would drift. Break: paste a role list back into server/roles.go, or restore isAdminRole's
+// switch; red.
 func TestServerKeepsNoRoleTableOfItsOwn(t *testing.T) {
 	if len(roleConstants) < 2*len(authrules.RoleNames()) {
 		t.Fatalf("read %d role constant names from the authrules source, want %d: the scan is broken", len(roleConstants), 2*len(authrules.RoleNames()))

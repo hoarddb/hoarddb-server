@@ -336,7 +336,7 @@ func doorWrite(t *testing.T, s *Server, op transport.Opcode, request any) *trans
 func TestUpdateSetNowStoresADate(t *testing.T) {
 	steppingNowClock(t)
 	s := newTestServer(t)
-	// Whole: the multi-update below goes through the door, which a spread bucket refuses (build step 12c).
+	// Whole: the multi-update below goes through the door, which a spread bucket refuses.
 	createTestBucketWithOptions(t, s, "app", "events", BucketTypeHash, map[string]interface{}{"placement": "whole"})
 
 	mustInsert(t, s, "app", "events", "u", map[string]interface{}{"n": 1})

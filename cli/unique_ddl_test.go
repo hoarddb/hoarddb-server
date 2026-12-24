@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// S-15 (index-parity-build.md): "<Field> <type> unique" in a create bucket
-// body is a unique index, the same descriptor the indices option produces.
+// "<Field> <type> unique" in a create bucket body is a unique index, the same
+// descriptor the indices option produces.
 
 func TestScalarNoteDropsUniqueFields(t *testing.T) {
 	declaration, err := parseDeclarationBody("{ Name string, Email string unique }")

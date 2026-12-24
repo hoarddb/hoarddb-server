@@ -3,8 +3,8 @@
 # e2e-preflight.sh — give an end-to-end run its own ports, scratch directory and
 # process name, and refuse to start on a port another process already holds.
 #
-# Why this exists: the defaults (:7433 driver, :4434 internode) are one pair per
-# host, so two agents running e2e at the same time — or one server left behind by
+# Why this exists: the defaults (:7433 driver, :4433 ring peer) are one pair per
+# host, so two people running e2e at the same time — or one server left behind by
 # an earlier session — collide. The symptom is not a clean failure: the freshly
 # built binary exits on "bind: address already in use" while the CLI connects to
 # the OLD process and dies authenticating against the new data dir's root user,
@@ -17,17 +17,15 @@
 #   scripts/e2e-preflight.sh --base 17433 --name alice   # ... and its own ports
 #   scripts/e2e-preflight.sh --name alice --stop  # stop this run's server
 #
-# --base N gives a coherent per-run triple: ring identity N, internode N+1 (the
-# server derives it from the ring address), driver N+100. Set the three
-# explicitly with --ring/--internode/--driver if you prefer, but a mismatched
-# triple is a collision waiting to happen.
+# --base N gives a coherent per-run pair: ring peer port N, driver N+100. Set the
+# two explicitly with --ring/--driver if you prefer, but a mismatched pair is a
+# collision waiting to happen.
 #
 # Exits 0 with an `export` block to use, 1 when a port is held, 2 on misuse.
 set -euo pipefail
 
 name=${HOARDDB_E2E_NAME:-e2e}
 driver=7433
-internode=4434
 ring=4433
 stop=0
 allow_own=0
@@ -40,7 +38,6 @@ while [ $# -gt 0 ]; do
     --name)      name=${2:-}; shift 2 ;;
     --base)      base=${2:-}; shift 2 ;;
     --driver)    driver=${2:-}; shift 2 ;;
-    --internode) internode=${2:-}; shift 2 ;;
     --ring)      ring=${2:-}; shift 2 ;;
     --allow-own) allow_own=1; shift ;;
     --stop)      stop=1; shift ;;
@@ -54,13 +51,12 @@ if [ -n "$base" ]; then
     ''|*[!0-9]*) echo "--base needs a port number, got \"$base\"" >&2; exit 2 ;;
   esac
   ring=$base
-  internode=$((base + 1))
   driver=$((base + 100))
 fi
 
-for value in "$name" "$driver" "$internode" "$ring"; do
+for value in "$name" "$driver" "$ring"; do
   if [ -z "$value" ]; then
-    echo "every option needs a value (--name, --base, --driver, --internode, --ring)" >&2
+    echo "every option needs a value (--name, --base, --driver, --ring)" >&2
     exit 2
   fi
 done
@@ -108,7 +104,7 @@ fi
 
 held=0
 own_ok=0
-for port in "$driver" "$internode"; do
+for port in "$driver" "$ring"; do
   while read -r pid comm; do
     [ -n "$pid" ] || continue
     if [ "$comm" = "$binary" ] && [ "$allow_own" = 1 ]; then
@@ -123,7 +119,7 @@ for port in "$driver" "$internode"; do
     else
       echo "port $port is held by pid $pid ($comm) — not this run's server (which would be $binary)." >&2
       echo "The fresh binary would exit on \"bind: address already in use\" while the CLI talked to" >&2
-      echo "THAT process. Either stop it, or give this run its own triple:" >&2
+      echo "THAT process. Either stop it, or give this run its own pair:" >&2
       echo "    scripts/e2e-preflight.sh --name <name> --base <port>" >&2
     fi
     held=1
@@ -135,10 +131,9 @@ if [ "$held" = 1 ]; then
 fi
 
 if [ "$own_ok" = 1 ]; then
-  echo "ports $driver (driver) and $internode (internode) are held by this run's own server;"
-  echo "$ring stays an identity only"
+  echo "ports $driver (driver) and $ring (ring peer) are held by this run's own server"
 else
-  echo "ports $driver (driver) and $internode (internode) are free; $ring stays an identity only"
+  echo "ports $driver (driver) and $ring (ring peer) are free"
 fi
 echo "scratch directory: $scratch"
 echo
@@ -147,7 +142,6 @@ echo "# pkill -x \"$binary\" works and cannot match another agent's server by ac
 echo "export HOARDDB_DATA_DIR=$scratch/data"
 echo "export HOARDDB_LISTEN=127.0.0.1:$ring"
 echo "export HOARDDB_TCP_LISTEN=127.0.0.1:$driver"
-echo "export HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:$internode"
 echo "export HOARDDB_E2E_SCRATCH=$scratch"
 echo "export HOARDDB_E2E_BINARY=$scratch/$binary"
 # The server keeps only the root password's hash, so the run supplies

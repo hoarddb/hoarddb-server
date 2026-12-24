@@ -40,10 +40,10 @@ const int64Bound = float64(1 << 63)
 
 // applyUpdateOperators applies all update operators to a document in memory. It
 // returns the first operator refused, and the caller then discards doc without
-// storing it, so an update is all or nothing. Each operator's keys are paths
-// (spec §4.9), visited in name order, so the refusal a developer reads is the
-// same on every node. A caller applying one update to many documents parses it
-// once with parseUpdate instead.
+// storing it, so an update is all or nothing. Each operator's keys are paths,
+// visited in name order, so the refusal a developer reads is the same on every
+// node. A caller applying one update to many documents parses it once with
+// parseUpdate instead.
 func applyUpdateOperators(doc map[string]interface{}, key string, req UpdateRequest) error {
 	parsed, err := parseUpdate(req)
 	if err != nil {
@@ -58,9 +58,8 @@ func applyUpdateOperators(doc map[string]interface{}, key string, req UpdateRequ
 // The result type follows the stored value, because the wire carries the delta
 // as an int64 and cannot say "2.5 + 0.5": an int32, an int64 and a whole double
 // within int64's range are read as integers and the result is an int64 (a whole
-// double has always been rewritten as an int64 here; typed-fields spec F-6
-// owns that), a fractional double, or a double beyond int64's range, stays a
-// double.
+// double has always been rewritten as an int64 here), a fractional double, or a
+// double beyond int64's range, stays a double.
 func incrementField(target pathSlot, site updateSite, field string, delta int64) error {
 	current, exists := target.get()
 	if !exists {

@@ -2,9 +2,11 @@ package wire
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -163,8 +165,13 @@ func TestSingleVoterSlotsAreReadyOnlyForOneMember(t *testing.T) {
 	}
 }
 
-// TestNodeReloadsPairRecordsWithoutTheLog: with the log deleted only the pair records can
-// supply the applied position and the ordinal, so this pins LoadLocalPairRecords.
+// TestNodeReloadsPairRecordsWithoutTheLog: with every log record removed only the pair records
+// can supply the applied position and the ordinal, so this pins LoadLocalPairRecords. The
+// records are removed only after a store sync has moved the sync marker's floor past all of
+// them, the state a log trimmed up to what the marker covers leaves: nothing the store still
+// owes is gone, so the node must open (a removal the marker does not cover is refused; see
+// TestNodeRefusesALogRemovedBelowTheSyncMarkerFloor). The reopened log must also start past
+// the removed sequences, so none is given to a new write.
 func TestNodeReloadsPairRecordsWithoutTheLog(t *testing.T) {
 	dir := t.TempDir()
 	node, err := OpenNode(context.Background(), NodeConfig{Dir: dir})
@@ -183,6 +190,13 @@ func TestNodeReloadsPairRecordsWithoutTheLog(t *testing.T) {
 	if want.AppliedPos.Zero() || want.Ordinal == 0 {
 		t.Fatalf("the pair holds %+v before the close, want applied work", want)
 	}
+	if err := node.kv.Sync(); err != nil {
+		t.Fatalf("syncing the store so its marker covers the log: %v", err)
+	}
+	last := node.wal.LastSequence()
+	if floor, vouched := node.kv.VouchedMarkerFloor(); !vouched || floor <= last {
+		t.Fatalf("sync marker floor %d (vouched %v) after the sync, want above the log's last sequence %d so removing the log loses nothing", floor, vouched, last)
+	}
 	if err := node.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +208,58 @@ func TestNodeReloadsPairRecordsWithoutTheLog(t *testing.T) {
 	if got.AppliedPos != want.AppliedPos || got.Ordinal != want.Ordinal {
 		t.Fatalf("pair after reopen without a log = applied %s ordinal %d, want applied %s ordinal %d from the pair record",
 			got.AppliedPos, got.Ordinal, want.AppliedPos, want.Ordinal)
+	}
+	if reopenedLast := reopened.wal.LastSequence(); reopenedLast < last {
+		t.Fatalf("the reopened log ends at sequence %d, below %d the removed log reached: its next write would reuse a sequence", reopenedLast, last)
+	}
+}
+
+// TestNodeRefusesALogRemovedBelowTheSyncMarkerFloor: [GUARD the open refuses a log whose earliest
+// retained entry is above the sync marker's floor; red if Node.open drops the floor-versus-first
+// check]. A clean close does not advance the marker, so after the boot sync its floor still says
+// the log is needed from sequence 1. Removing the log then removes records the marker does not
+// cover; the node cannot tell whether a commit in them is missing from the store, so it refuses,
+// names both sequences, and tells a single node to keep its directory.
+func TestNodeRefusesALogRemovedBelowTheSyncMarkerFloor(t *testing.T) {
+	dir := t.TempDir()
+	node, err := OpenNode(context.Background(), vouchedTestConfig(t, NodeConfig{Dir: dir}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u30iSchema(t, node)
+	for i := 0; i < 5; i++ {
+		if _, err := node.Insert(context.Background(), u30iDB, "User", u30iUser("r1x"+fmt.Sprint(i), "Ada", int32(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := node.wal.LastSequence()
+	floor, vouched := node.kv.VouchedMarkerFloor()
+	if !vouched || floor > last {
+		t.Fatalf("sync marker floor %d (vouched %v), want at or below the log's last sequence %d: the marker must not cover the records this test removes", floor, vouched, last)
+	}
+	if err := node.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "wal")); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenNode(context.Background(), vouchedTestConfig(t, NodeConfig{Dir: dir}))
+	if err == nil {
+		closeErr := reopened.Close()
+		t.Fatalf("OpenNode opened a node whose log was removed below the sync marker's floor %d (close: %v); want a refusal", floor, closeErr)
+	}
+	var refusal *RingStoreRefusal
+	if !errors.As(err, &refusal) || !errors.Is(err, storage.ErrBelowHorizon) {
+		t.Fatalf("OpenNode error = %v (%T), want a RingStoreRefusal wrapping storage.ErrBelowHorizon", err, err)
+	}
+	for _, part := range []string{
+		fmt.Sprintf("the store's sync marker says the log is needed from sequence %d", floor),
+		fmt.Sprintf("the log's earliest retained entry is %d", last+1),
+		"keep " + dir,
+	} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("refusal %q does not contain %q", err.Error(), part)
+		}
 	}
 }
 

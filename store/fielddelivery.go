@@ -17,7 +17,7 @@ import (
 // step, budget and clock rules, kept under the field's store prefix at inner
 // byte NSDelivery. Every verb reads one snapshot and adds its effect to the
 // caller's batch, committing nothing, so the record's apply carries it with
-// the dedupe entry and the pair record (write section 3.3).
+// the dedupe entry and the pair record.
 //
 // A field that is never claimed holds no delivery key. Nothing here is held
 // per bucket or per document.

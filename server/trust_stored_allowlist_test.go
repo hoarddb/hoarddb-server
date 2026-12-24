@@ -23,13 +23,12 @@ const trustStoredAllowlist = "trust_stored_allowlist.txt"
 
 // TestTrustStoredIsCalledOnlyFromStorageReads: TrustStored checks only a
 // document's framing, so it is for the bytes this node read back from its own
-// store, and nothing else (spec 5.2; build trap 4). Bytes from a client, a
-// peer, a restore file, a migration stream or a WAL record go through
-// Validate. Every use of TrustStored in non-test code of the module must sit
-// in a function the allowlist names, and every function the allowlist names
-// must still use it. A dot-import of the library is refused, since it would
-// hide a call from a reader. Adding a function to the allowlist is a reviewed
-// change.
+// store, and nothing else (build trap 4). Bytes from a client, a peer, a
+// restore file, a migration stream or a WAL record go through Validate. Every
+// use of TrustStored in non-test code of the module must sit in a function
+// the allowlist names, and every function the allowlist names must still use
+// it. A dot-import of the library is refused, since it would hide a call from
+// a reader. Adding a function to the allowlist is a deliberate change.
 func TestTrustStoredIsCalledOnlyFromStorageReads(t *testing.T) {
 	moduleRoot, err := filepath.Abs("..")
 	if err != nil {
@@ -152,8 +151,8 @@ func readTrustStoredAllowlist(t *testing.T) map[string]bool {
 }
 
 // TestTrustStoredAllowlistNamesTheStorageReads pins the allowlist's contents
-// to the storage reads step 7a moved onto TrustStored, so that adding or
-// dropping a line is a change to this list as well, and so a reviewer sees it.
+// to the storage reads that use TrustStored, so that adding or dropping a line
+// is a change to this list as well, and so it is seen.
 func TestTrustStoredAllowlistNamesTheStorageReads(t *testing.T) {
 	want := map[string]bool{
 		"server/scan.go:scanFilteredPage":                       true,

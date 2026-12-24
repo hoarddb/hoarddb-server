@@ -378,10 +378,10 @@ func TestALoggedWriteIsNotSyncedAgain(t *testing.T) {
 	}
 }
 
-// TestAWriteWaitingOnAGroupSyncIsNotAcknowledgedAfterAFailedSync (BUG-0809 round 2, S2): a write
-// committed unsynced before another commit's sync failed waits on ackSyncGroup.syncAfter; the
-// Sync it then runs must fail, because it cannot show the first write is on disk.
-// [BREAK: Sync of a poisoned store answers nil]
+// TestAWriteWaitingOnAGroupSyncIsNotAcknowledgedAfterAFailedSync (BUG-0809): a write committed
+// unsynced before another commit's sync failed waits on ackSyncGroup.syncAfter; the Sync it then
+// runs must fail, because it cannot show the first write is on disk. [BREAK: Sync of a poisoned
+// store answers nil]
 func TestAWriteWaitingOnAGroupSyncIsNotAcknowledgedAfterAFailedSync(t *testing.T) {
 	fault := kvfault.WrapSyncFault(kvfault.New())
 	waiting := fault.NewBatch()

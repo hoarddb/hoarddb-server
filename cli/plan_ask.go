@@ -152,9 +152,9 @@ type planAnswerLine struct {
 	Answer string `json:"answer"`
 }
 
-// LoadPlanAnswers reads the JSON Lines answers file of spec section 4.3. A line
-// that names a choice this run does not have is refused with the real choices,
-// and so is a choice named twice. A nil choices list skips the membership check.
+// LoadPlanAnswers reads the JSON Lines answers file. A line that names a choice
+// this run does not have is refused with the real choices, and so is a choice
+// named twice. A nil choices list skips the membership check.
 func LoadPlanAnswers(src io.Reader, choices []string) (planAnswers, error) {
 	answers := planAnswers{}
 	firstSeen := map[string]int{}

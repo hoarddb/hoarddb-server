@@ -150,6 +150,10 @@ others, exits 3, and prints a line such as `1 skipped and not saved. Add --rejec
 keep them.`, or `1 skipped; the ones that could be saved are in <file>` when `--rejects` is
 given.
 
+A load into a memory database works like any other database, but a growing write at
+`storage.memory_cap_mb` is refused with `UNAVAILABLE` naming the setting, and a restart
+empties it ([Durability](durability.md#memory-databases)).
+
 ### Skipping bad documents
 
 A document the run cannot load stops it by default: `--on-error stop` is the default, and
@@ -176,7 +180,7 @@ $ hoarddb ingest users.bson --into app.users --buffered --insecure
 ingest: users.bson → app.users — 3 read, 3 written in <time>
   created database app
   created bucket app.users with 1 field: name string
-durable: confirmed on 1 nodes (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')
+durable: confirmed on 1 node (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')
 ```
 
 Run the `alter database` statement from the last line when the last file is in; until then a
@@ -208,14 +212,14 @@ do to a bucket you already made.
 
 ## Machine-readable output
 
-`--json` prints one JSON object on standard output when the run ends. Everything else — the
+`--json` prints one JSON object on standard output when the run ends. Its first member is `format_version`, `1`, the shape of the object; a script can check it before it reads the rest. Everything else — the
 progress line and the text summary — goes to standard error.
 
 ```json
-{"ok": true, "partial": false, "dry_run": false, "input": "users.bson", "format": "bson",
+{"format_version": 1, "ok": true, "partial": false, "dry_run": false, "input": "users.bson", "format": "bson",
  "database": "app", "bucket": "users", "documents_read": 3, "documents_written": 3,
  "documents_skipped": 0, "empty_input": false, "created_database": true,
- "created_bucket": true, "declaration": [{"name": "name", "type": "string"}],
+ "created_bucket": true, "created_buffered": false, "declaration": [{"name": "name", "type": "string"}],
  "warnings": [], "errors": [], "elapsed_ms": 42}
 ```
 
@@ -250,13 +254,20 @@ The object has these members, always present unless marked optional:
 | 4 | Ctrl-C ended the run early |
 | 6 | no session could be opened: nothing was sent |
 | 7 | the server refused the login. Do not retry it unchanged |
-| 8 | a request was sent and its outcome is unknown, or the closing confirmation of a buffered load failed: run the same command again |
+| 8 | a request was sent and its outcome is unknown (a document the owner answered `unknown` stops the run at exit 8, naming the span; every document is an upsert, so the same command can run again), or the closing confirmation of a buffered load failed: run the same command again |
 
 ## Interrupted? Run it again
 
 Every document is an upsert by its `_id`, so running the same command again finishes the
 load and adds nothing twice. There is no resume file to find, and no run to restart; the
 one thing an interruption costs is the time the file takes to read again.
+
+On a ring, a load waits out a leader election for up to 30 seconds: a frame refused with
+`LEASE_LAPSED` or `NO_QUORUM` is sent again under the same request ID until the cluster has a
+leader. A frame the ring still refuses that way when the wait ends stops the load at exit 8,
+and a document the ring still refuses that way stops the run at exit 2 under the default
+`--on-error stop` (exit 3 with `--on-error skip`). Run the same command again: every document
+is an upsert.
 
 ## What a load leaves out
 
@@ -278,6 +289,7 @@ one thing an interruption costs is the time the file takes to read again.
 | `--on-error stop\|skip` | stop at the first document that cannot be loaded (default), or skip it |
 | `--rejects <file>` | with `--on-error skip`: write the skipped documents to this file |
 | `--batch <n>` | documents per request, 1 to 255, default 100 |
+| `--parallel <n>` | requests in flight at once, 1 to 16, default 4; `--parallel 1` sends one at a time. If one request fails the others in flight finish and are counted, then the run stops. A durable load is limited by waiting for the disk and the copies, so more requests in flight load faster |
 | `--buffered` | create a missing database buffered, or load into a buffered one; the run ends by confirming every write ([Load fast](#load-fast-with---buffered)) |
 | `--dry-run` | print what would be created and written, and write nothing |
 | `--json` | print one JSON result object on standard output |

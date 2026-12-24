@@ -59,7 +59,7 @@ func ringClientMiss(err error) bool {
 	return errors.Is(err, ring.ErrNotFound) && !errors.As(err, &refused)
 }
 
-// ringMissingDocument is conventions Errors' NOT_FOUND (document) text.
+// ringMissingDocument is the NOT_FOUND text for a document.
 func ringMissingDocument(database, bucket, id string) *RingError {
 	return &RingError{Code: "NOT_FOUND", Exit: ExitRefused, Message: fmt.Sprintf(
 		"document %q is not in %s.%s. Run 'db.%s.list({limit: 10})' to see what exists, or 'db.%s.insert({_id_: %q, <field>: <value>})' to create it",
@@ -68,7 +68,7 @@ func ringMissingDocument(database, bucket, id string) *RingError {
 
 // ringExpiredDocument is the ordinary miss followed by the trailing line a developer greps for: the
 // document is there on disk but past its 'expire at' time, which reads as absent until the node
-// removes it (expiry spec 3.2).
+// removes it.
 func ringExpiredDocument(database, bucket, id string) *RingError {
 	miss := ringMissingDocument(database, bucket, id)
 	miss.Message += "\nexpired: true"
@@ -128,6 +128,10 @@ func (s *RingSession) getDocument(ctx context.Context, bucket RingBucket, st Sta
 	} else {
 		raw, err = bucket.GetFields(ctx, id, fields)
 	}
+	if s.jsonMode && (ringClientMiss(err) || ring.IsExpired(err)) {
+		// A script asks "is it there?"; absence is an answer, not a failure.
+		return RingOutput{Result: missResult(database, name, id, ring.IsExpired(err))}, nil
+	}
 	if ringClientMiss(err) {
 		return RingOutput{}, ringMissingDocument(database, name, id)
 	}
@@ -141,7 +145,15 @@ func (s *RingSession) getDocument(ctx context.Context, bucket RingBucket, st Sta
 	if err != nil {
 		return RingOutput{}, err
 	}
-	return ringLines(line), nil
+	out := ringLines(line)
+	if s.jsonMode {
+		document, err := documentJSON(id, raw)
+		if err != nil {
+			return RingOutput{}, err
+		}
+		out.Result = map[string]any{"database": database, "bucket": name, "key": id, "found": true, "document": document}
+	}
+	return out, nil
 }
 
 // ringDocumentArg splits a document literal into its _id_ and the other fields.
@@ -223,7 +235,14 @@ func (s *RingSession) writeDocument(ctx context.Context, bucket RingBucket, st S
 	if !hasID {
 		note += " (no _id_ was given, so one was made)"
 	}
-	return ringLines("OK  id=" + id + note), nil
+	out := ringLines("OK  id=" + id + note)
+	if s.jsonMode {
+		out.Result = map[string]any{"key": id, "outcome": written.Outcome, "id_made": !hasID}
+		if written.Outcome == "applied_degraded" {
+			out.Result["copies"] = written.Copies
+		}
+	}
+	return out, nil
 }
 
 // ringUpdateOperators are the update operators of db.<bucket>.update, after MongoDB's.
@@ -297,7 +316,7 @@ func (s *RingSession) updateDocument(ctx context.Context, bucket RingBucket, st 
 		return RingOutput{}, ringRefusal("PARSE_ERROR", "update needs the document's _id_ and an operator such as $set (all: %s). Run '%s'", ringUpdateOperators, usage)
 	}
 	// One owner write: all the operators apply together or none does, and another writer
-	// between a read and a write cannot be overwritten (SPEC-GAP U52-3 is closed).
+	// between a read and a write cannot be overwritten.
 	options, _, guard, err := ringGuarded(st, name)
 	if err != nil {
 		return RingOutput{}, err
@@ -371,17 +390,23 @@ func (s *RingSession) ringWriteResult(written ring.WriteResult, database, name, 
 		return RingOutput{}, err
 	}
 	line := "OK  " + done + " id=" + id + note
+	var result map[string]any
+	if s.jsonMode {
+		if result, err = writeResult(id, written); err != nil {
+			return RingOutput{}, err
+		}
+	}
 	if written.DocumentTruncated {
-		return ringLines(line + fmt.Sprintf(" (already applied; the document is too large to repeat here, run db.%s[%q].get())", name, id)), nil
+		return RingOutput{Lines: []string{line + fmt.Sprintf(" (already applied; the document is too large to repeat here, run db.%s[%q].get())", name, id)}, Result: result}, nil
 	}
 	if len(written.Document) == 0 {
-		return ringLines(line), nil
+		return RingOutput{Lines: []string{line}, Result: result}, nil
 	}
 	document, err := s.ringDocument(id, written.Document)
 	if err != nil {
 		return RingOutput{}, err
 	}
-	return ringLines(line, document), nil
+	return RingOutput{Lines: []string{line, document}, Result: result}, nil
 }
 
 // ringGuardSeen renders the guarded field as the current document holds it, in the text
@@ -603,10 +628,17 @@ func (s *RingSession) listDocuments(ctx context.Context, bucket RingBucket, st S
 	if err != nil {
 		return RingOutput{}, err
 	}
-	if len(page.Entries) == 0 && !page.More {
-		return ringLines("(no documents)"), nil
+	var result map[string]any
+	if s.jsonMode {
+		var err error
+		if result, err = listResult(database, name, page); err != nil {
+			return RingOutput{}, err
+		}
 	}
-	var out RingOutput
+	if len(page.Entries) == 0 && !page.More {
+		return RingOutput{Lines: []string{"(no documents)"}, Result: result}, nil
+	}
+	out := RingOutput{Result: result}
 	for i, entry := range page.Entries {
 		line, err := s.ringDocument(entry.ID, entry.Body)
 		if err != nil {
@@ -665,7 +697,11 @@ func (s *RingSession) countDocuments(ctx context.Context, bucket RingBucket, st 
 	if err != nil {
 		return RingOutput{}, err
 	}
-	return ringLines(fmt.Sprint(count)), nil
+	out := ringLines(fmt.Sprint(count))
+	if s.jsonMode {
+		out.Result = map[string]any{"count": count}
+	}
+	return out, nil
 }
 
 // ringGetExpand reads the expand and local members of get.
@@ -701,6 +737,12 @@ func (s *RingSession) getExpanded(ctx context.Context, bucket RingBucket, id str
 		return RingOutput{}, ringRefusal("INVALID_ARGUMENT", "this connection cannot expand or read locally. Run 'db.%s[%q].get()' to read the document alone", name, id)
 	}
 	raw, expanded, err := reader.GetExpanded(ctx, id, fields, options.expand, options.local)
+	if s.jsonMode && (ringClientMiss(err) || ring.IsExpired(err)) {
+		return RingOutput{Result: missResult(database, name, id, ring.IsExpired(err))}, nil
+	}
+	if ring.IsExpired(err) {
+		return RingOutput{}, ringExpiredDocument(database, name, id)
+	}
 	if ringClientMiss(err) {
 		return RingOutput{}, ringMissingDocument(database, name, id)
 	}
@@ -712,12 +754,26 @@ func (s *RingSession) getExpanded(ctx context.Context, bucket RingBucket, id str
 		return RingOutput{}, err
 	}
 	out := RingOutput{Lines: []string{line}}
+	if s.jsonMode {
+		document, err := documentJSON(id, raw)
+		if err != nil {
+			return RingOutput{}, err
+		}
+		out.Result = map[string]any{"database": database, "bucket": name, "key": id, "found": true, "document": document}
+	}
 	if expanded != nil {
 		lines, err := s.ringExpansionLines(expanded)
 		if err != nil {
 			return RingOutput{}, err
 		}
 		out.Lines = append(out.Lines, lines...)
+		if s.jsonMode {
+			result, err := expansionJSON(expanded)
+			if err != nil {
+				return RingOutput{}, err
+			}
+			out.Result["expanded"] = result
+		}
 	}
 	return out, nil
 }

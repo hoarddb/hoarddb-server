@@ -8,9 +8,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The doors of the router (spread MVP note, section 2.1): where a client's
-// operation on a spread template is handed to the router instead of being
-// applied to, or answered from, the template's store.
+// The doors of the router: where a client's operation on a spread template is
+// handed to the router instead of being applied to, or answered from, the
+// template's store.
 
 // localSpreadDoor is the router's door on a node that does not route: one with
 // no cluster (zero config), or alone on its ring. Every part is on this node

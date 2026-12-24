@@ -8,13 +8,12 @@ import (
 	"github.com/hashicorp/go-hclog"
 )
 
-// TestAHeldNodeWarnsOnceAMinuteWithTheTextAndNoFinalizeAdvice (D10 of the ru2-note record, review
-// r2-m4): a node held below its Min logs one WARN line per interval, the interval being a minute in
-// production (here 600 ms, set before the open), that says what range the node runs, the version it
-// holds, and the two ways out, and never advises a finalize: on a cluster where every member skipped a
-// release that would commit the skip. The line stops when the cluster brings the node to its Min.
-// Against: no line at all, a line every second, a line that says "finalize", and a line that goes on
-// after the hold ended.
+// TestAHeldNodeWarnsOnceAMinuteWithTheTextAndNoFinalizeAdvice: a node held below its Min logs one WARN
+// line per interval, the interval being a minute in production (here 600 ms, set before the open),
+// that says what range the node runs, the version it holds, and the two ways out, and never advises a
+// finalize: on a cluster where every member skipped a release that would commit the skip. The line
+// stops when the cluster brings the node to its Min. Against: no line at all, a line every second, a
+// line that says "finalize", and a line that goes on after the hold ended.
 func TestAHeldNodeWarnsOnceAMinuteWithTheTextAndNoFinalizeAdvice(t *testing.T) {
 	previous := holdWarnEvery
 	holdWarnEvery = 600 * time.Millisecond

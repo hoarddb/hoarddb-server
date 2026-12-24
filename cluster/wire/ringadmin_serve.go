@@ -17,10 +17,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// This file serves RING_ADMIN (entry-ring-admin-wire.md): the commands that create, alter and
-// describe a database and a bucket. Each stands for a legacy opcode and is authorized as that
-// opcode is (server/ring_authz.go); the work is Node.CreateDatabase, Node.CreateBucket and a
-// list over the _buckets system bucket.
+// This file serves RING_ADMIN: the commands that create, alter and describe a database and a
+// bucket. Each stands for a legacy opcode and is authorized as that opcode is
+// (server/ring_authz.go); the work is Node.CreateDatabase, Node.CreateBucket and a list over
+// the _buckets system bucket.
 
 func (s *ringServer) admin(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	req, err := DecodeRingAdmin(frame.Payload)
@@ -170,6 +170,8 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		if err := s.admitAdmin(ctx, RingClassDescribeBucket, req.Database, req.Bucket); err != nil {
 			return RingAdminReply{}, err
 		}
+		// After the grant check, so a session that may not describe the bucket starts no round.
+		s.node.describeCatchUp(ctx, req.Database, req.Bucket)
 		return s.describe(ctx, req.Cmd, req.Database, req.Bucket)
 	case AdminShowDatabases:
 		return s.showDatabases(ctx, req)
@@ -185,10 +187,14 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		return s.serveSeeding(ctx, req)
 	case AdminUpgradeStatus, AdminFinalize:
 		return s.serveUpgrade(ctx, req)
+	case AdminAlterCluster:
+		return s.serveAlterCluster(ctx, req)
 	case AdminAlterDatabase:
 		return s.alterDatabase(ctx, req)
 	case AdminSyncDatabase:
 		return s.syncDatabase(ctx, req)
+	case AdminDumpOpen, AdminDumpKeepalive, AdminDumpClose:
+		return s.serveDumpAdmin(ctx, req)
 	case AdminDescribeDatabase:
 		if err := s.admitAdmin(ctx, RingClassDescribeDatabase, req.Database, ""); err != nil {
 			return RingAdminReply{}, err
@@ -199,6 +205,75 @@ func (s *ringServer) serveAdmin(ctx context.Context, req RingAdminRequest) (Ring
 		return RingAdminReply{}, err
 	}
 	return s.showBuckets(ctx, req)
+}
+
+// serveDumpAdmin answers the three dump snapshot commands: the version gate first, then the
+// RingClassDumpSnapshot authorization, each named database's read grant for dump_open, and the
+// entry fan-out of Node.DumpOpen, DumpKeepalive and DumpClose.
+func (s *ringServer) serveDumpAdmin(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
+	if err := cluster.RequireFeature(s.node.raft.ClusterVersion(), cluster.FeatureDumpSnapshot); err != nil {
+		return RingAdminReply{}, err
+	}
+	if err := s.authz.Authorize(ctx, RingAccess{Class: RingClassDumpSnapshot}); err != nil {
+		return RingAdminReply{}, dumpDenied()
+	}
+	user := ringDumpUser(ctx)
+	switch req.Cmd {
+	case AdminDumpOpen:
+		databases := req.Databases
+		view := s.node.topology.current()
+		for _, database := range databases {
+			// Authorize before looking the name up: a database name is tenant information, so
+			// a name the session may not use gets the same refusal whether or not it exists.
+			// A name the session may read that is absent gets the not-found fix below.
+			if err := s.authz.Authorize(ctx, RingAccess{Database: database, Class: RingClassDumpSnapshot}); err != nil {
+				return RingAdminReply{}, dumpDeniedOn()
+			}
+			if _, found := view.byName[database]; !found {
+				return RingAdminReply{}, dumpDatabaseNotFound(database)
+			}
+		}
+		if databases == nil {
+			// Absent names every database the session can read (the request table); under an
+			// allow-all authorizer that is every database at e0. A filter that does not
+			// record denials keeps a legitimate open from writing one denial record for
+			// every database the session cannot read.
+			names := make([]string, 0, len(view.databases))
+			for _, row := range view.databases {
+				names = append(names, row.Name)
+			}
+			if selector, ok := s.authz.(RingDatabaseSelector); ok {
+				databases = selector.ReadableDatabases(ctx, RingClassDumpSnapshot, names)
+			} else {
+				databases = make([]string, 0, len(names))
+				for _, name := range names {
+					if s.authz.Authorize(ctx, RingAccess{Database: name, Class: RingClassDumpSnapshot}) == nil {
+						databases = append(databases, name)
+					}
+				}
+			}
+			if len(databases) == 0 {
+				return RingAdminReply{}, &cluster.Error{Code: cluster.CodeNotFound, Message: "no database is visible to this user, so there is nothing to snapshot. Nothing was opened. Run 'show databases' to list what exists, or open the dump naming a database the user can read"}
+			}
+		}
+		result, err := s.node.DumpOpen(ctx, user, databases)
+		if err != nil {
+			return RingAdminReply{}, err
+		}
+		return RingAdminReply{Cmd: req.Cmd, Snapshot: result.Snapshot[:], SnapshotEpoch: int64(result.Epoch), Nodes: int32(result.Nodes), ExpiresMs: result.ExpiresMs, IdleMs: result.IdleMs}, nil
+	case AdminDumpKeepalive:
+		result, err := s.node.DumpKeepalive(ctx, user, dumpSnapshotID(req.Snapshot))
+		if err != nil {
+			return RingAdminReply{}, err
+		}
+		return RingAdminReply{Cmd: req.Cmd, Nodes: int32(result.Nodes), ExpiresMs: result.ExpiresMs}, nil
+	default:
+		result, err := s.node.DumpClose(ctx, user, dumpSnapshotID(req.Snapshot))
+		if err != nil {
+			return RingAdminReply{}, err
+		}
+		return RingAdminReply{Cmd: req.Cmd, Nodes: int32(result.Nodes)}, nil
+	}
 }
 
 // databasePageLimit resolves the limit of a show_databases page: absent or 0 is the default,
@@ -269,6 +344,10 @@ func (s *ringServer) describeDatabase(ctx context.Context, req RingAdminRequest)
 	}
 	reply.Name, reply.DatabaseID, reply.RF = req.Database, int64(id), int32(info.RF)
 	reply.Storage = storageWordOf(info.Memory)
+	if info.Memory {
+		// One store serves every memory database on this node, so these are the node's figures, not the database's.
+		reply.MemoryBytes, reply.MemoryCapBytes = s.node.mem.Fill()
+	}
 	if info.Buffered {
 		reply.Durability = cluster.DurabilityWordBuffered
 	}
@@ -373,7 +452,7 @@ func (s *ringServer) admitDurabilityAlter(ctx context.Context, database string) 
 
 // alterDurability is an alter_database that names durability: the one word accepted is durable. The alter of a
 // database that is already durable commits nothing and still confirms the log, so the repeat of one that was
-// refused UNAVAILABLE finishes it. A buffered word is the refusal R4b or R4, from the committed row.
+// refused UNAVAILABLE finishes it. A buffered word is refused, from the committed row.
 func (s *ringServer) alterDurability(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
 	if err := s.admitDurabilityAlter(ctx, req.Database); err != nil {
 		return RingAdminReply{}, err
@@ -418,16 +497,10 @@ func (s *ringServer) syncDatabase(ctx context.Context, req RingAdminRequest) (Ri
 }
 
 // createDatabase creates a database with the replication factor the request names, 1 when it
-// names none. The committed state machine holds the rule (queries section 5): it refuses a
-// factor the cluster's data members cannot hold with RF_UNSUPPORTED, and a refused command
-// commits nothing. Creates are serialized so two clients cannot both read the same next
-// database id.
+// names none. The committed state machine holds the rule: it refuses a factor the cluster's
+// data members cannot hold with RF_UNSUPPORTED, and a refused command commits nothing.
+// Creates are serialized so two clients cannot both read the same next database id.
 func (s *ringServer) createDatabase(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
-	if req.Storage == AdminStorageMemory {
-		// Authority for every client: there is no in-memory store, so the database would live on
-		// disk. Refused before the admin lock and before any state is read.
-		return RingAdminReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.MemoryStorageRefusal(req.Name)}
-	}
 	rf := int32(defaultReplicationFactor)
 	if req.RF != nil {
 		rf = *req.RF
@@ -498,7 +571,18 @@ const expiryDescribeLimit = 10_000
 // can fail on its own account, and Node.database tags that failure not_applied while the member has not
 // applied its own log (BUG-1112): true of the read, false of a command that already changed state. Every
 // failure here is therefore unknown.
+//
+// The read waits until the node has published the schema version it has committed, and takes no read
+// index (Node.awaitCommittedPublished, BUG-1186): without the wait the answer of an alter could show the
+// table from before it.
 func (s *ringServer) describeCommitted(ctx context.Context, cmd, database, bucket string) (RingAdminReply, error) {
+	statement := "create"
+	if cmd == AdminAlterBucket {
+		statement = "alter"
+	}
+	if err := s.node.awaitCommittedPublished(ctx, statement, database, bucket); err != nil {
+		return RingAdminReply{}, unknownOutcome(err)
+	}
 	reply, err := s.describe(ctx, cmd, database, bucket)
 	if err != nil {
 		return RingAdminReply{}, unknownOutcome(err)
@@ -573,9 +657,9 @@ func (s *ringServer) referenceText(ctx context.Context, ref bucketRef, fieldID u
 
 // showBuckets lists one page of the declared buckets by paging the _buckets system bucket
 // across every owner of its slots (list_fanout.go; BUG-0765: a declaration lives with the
-// owner of its slot, so one node's share is not the database's buckets) and skipping the reverse-index documents that share it (conventions 19). A page of
-// documents may hold few declarations, so it reads on until it has the limit or the bucket
-// ends, then resumes after the last declaration it returned.
+// owner of its slot, so one node's share is not the database's buckets) and skipping the reverse-index
+// documents that share it. A page of documents may hold few declarations, so it reads on until it has the limit
+// or the bucket ends, then resumes after the last declaration it returned.
 func (s *ringServer) showBuckets(ctx context.Context, req RingAdminRequest) (RingAdminReply, error) {
 	system, err := s.namedBucket(ctx, req.Database, systemBucketName)
 	if err != nil {

@@ -72,7 +72,7 @@ func u82ExampleTexts(form ringForm) []string {
 }
 
 // TestEveryHelpExampleRuns: every example help prints is a statement the server runs, so
-// help never advertises a refusal (the F3 finding: Friends.get("grace") was refused).
+// help never advertises a refusal (Friends.get("grace") was refused).
 func TestEveryHelpExampleRuns(t *testing.T) {
 	for _, form := range ringForms {
 		if form.Unavailable {
@@ -136,8 +136,8 @@ const (
 	u82Refused u82Cell = "refused" // the server refuses the pairing and names the verbs the store takes
 )
 
-// u82ConfirmedCells is the verb by store-type matrix as measured live on a single node
-// (SPEC-GAP U82-1). A verb absent from a store type's lists is refused.
+// u82ConfirmedCells is the verb by store-type matrix as measured live on a single
+// node. A verb absent from a store type's lists is refused.
 var u82ConfirmedCells = map[string]map[u82Cell][]string{
 	"push":     {u82Runs: {"fifoStore", "lifoStore"}, u82NotYet: {"heapStore"}},
 	"pop":      {u82Runs: {"fifoStore", "lifoStore", "heapStore"}},
@@ -165,7 +165,7 @@ var u82StoreFields = map[string]string{
 var u82LeasePattern = regexp.MustCompile(`^lease ([0-9a-f]{32})$`)
 
 // TestLiveStoreVerbMatrix runs every store verb on every store type against the real server and
-// compares what happened to u82ConfirmedCells: P1-1's check that help only names pairings that work.
+// compares what happened to u82ConfirmedCells, so help only names pairings that work.
 func TestLiveStoreVerbMatrix(t *testing.T) {
 	session, ctx := u52LiveSession(t)
 	if _, err := u82Statements(ctx, session, "create database app", "use app",
@@ -333,13 +333,13 @@ func TestHelpAllIsTheReference(t *testing.T) {
 	}
 }
 
-// TestHelpFitsItsSizes: a page is the size the owner asked for and fits an 80-column terminal.
+// TestHelpFitsItsSizes: a page is the intended size and fits an 80-column terminal.
 func TestHelpFitsItsSizes(t *testing.T) {
 	pages := []struct {
 		name     string
 		text     string
 		maxLines int
-	}{{"help", Help(), 23}, {"help all", HelpAll(), 66}} // help all held 50 lines before show banner (U84), 51 before alter bucket became a statement (U40), 52 before drop bucket did (U42) and 53 before the three seeding statements did (T6), 62 after the three seeding statements became runnable (S4), 64 after replace-node did, its description on a row of its own (BUG-0870), and 65 after status upgrade joined (RU-4; finalize has a page of its own), 66 with remove-node on next beside it
+	}{{"help", Help(), 23}, {"help all", HelpAll(), 67}} // help all held 50 lines before show banner, 51 before alter bucket became a statement, 52 before drop bucket did and 53 before the three seeding statements did, 62 after the three seeding statements became runnable, 64 after replace-node did, its description on a row of its own (BUG-0870), and 65 after status upgrade joined (finalize has a page of its own), 66 with remove-node beside it, and 67 with alter cluster
 	for _, topic := range u82Topics() {
 		if topic == "field" {
 			continue
@@ -354,18 +354,19 @@ func TestHelpFitsItsSizes(t *testing.T) {
 		case "types":
 			limit = 24
 		case "show":
-			// The page held 30 lines before 'show banner' joined the family (U84, 4 lines).
+			// The page held 30 lines before 'show banner' joined the family (4 lines).
 			limit = 34
 		case "create":
-			// The page held 30 lines before the aggregate example and the index entry joined it (2 lines).
-			limit = 32
+			// The page held 30 lines before the aggregate example and the index entry joined it (2 lines),
+			// then the memory database example of v1.4 joined create database (1 line).
+			limit = 33
 		case "alter":
 			// The page held 30 lines while alter database was not a statement; it is one now, and its
 			// block (a heading, its syntax, one example and the paragraph) is 9 lines.
 			limit = 32
 		case "status":
-			// The page held 30 lines before 'status upgrade' joined the family (RU-4); measured 37 now, so
-			// 38 leaves one line of margin and a later addition shows.
+			// The page held 30 lines before 'status upgrade' joined the family; measured 37 now, so 38
+			// leaves one line of margin and a later addition shows.
 			limit = 38
 		case "all":
 			continue
@@ -375,6 +376,11 @@ func TestHelpFitsItsSizes(t *testing.T) {
 			text     string
 			maxLines int
 		}{"help " + topic, page, limit})
+	}
+	// The help all budget grows only with the statement that needed the room, so the statement must be
+	// on the page: without it the raised cap would pass on a tree that lacks the row.
+	if !strings.Contains(HelpAll(), "alter cluster") {
+		t.Error("help all does not name alter cluster, the statement that raised its budget from 66 to 67 lines (reads-r1)")
 	}
 	for _, page := range pages {
 		rows := u82Rows(page.text)
@@ -515,8 +521,8 @@ func TestEveryTopicHasAPage(t *testing.T) {
 			t.Errorf("the completed topics lack %q: %v", want, topics)
 		}
 	}
-	// join and promote run in ring mode since b8e4c72d7, replace-node since BUG-0870, and are topics
-	// now; leave and remove-node are still refused.
+	// join and promote run in ring mode, replace-node since BUG-0870, and are topics now; leave and
+	// remove-node are still refused.
 	for _, unavailable := range []string{"leave", "remove-node"} {
 		if slices.Contains(ringTopics(""), unavailable) {
 			t.Errorf("the completed topics list the statement ring mode cannot run: %q", unavailable)
@@ -804,7 +810,7 @@ func TestDidYouMeanNeedsACloseWord(t *testing.T) {
 }
 
 // TestQuotedFixScanReadsTheClientTexts: the quoted-fix guard reads the client's own refusals in cli/ring*.go
-// as well as the server's in cluster/ (the F8 finding: a client text quoted a statement that does not run).
+// as well as the server's in cluster/ (a client text once quoted a statement that does not run).
 func TestQuotedFixScanReadsTheClientTexts(t *testing.T) {
 	quotes := u51QuotedFixes(t)
 	for _, want := range []string{"describe bucket %s in %s", "use <db>", "show buckets in app"} {
@@ -856,5 +862,18 @@ func TestNearestVerbRunsThroughTheSession(t *testing.T) {
 		if strings.HasSuffix(statement, "k: 3})") && (len(output.Lines) < 2 || !strings.HasPrefix(output.Lines[0], "1.000000  grace  ")) {
 			t.Errorf("nearest prints %v, want two scored lines starting with grace", output.Lines)
 		}
+	}
+}
+
+// TestHelpCreatePrintsTheMemoryDatabaseExample: 'help create' shows a person how to make an
+// in-memory database; the page used to show only a disk one.
+func TestHelpCreatePrintsTheMemoryDatabaseExample(t *testing.T) {
+	page, err := HelpFor("create")
+	if err != nil {
+		t.Fatalf("help create: %v", err)
+	}
+	const want = "create database cache { replication_factor: 1, storage: memory }"
+	if !strings.Contains(page, want) {
+		t.Fatalf("help create has no memory example %q:\n%s", want, page)
 	}
 }

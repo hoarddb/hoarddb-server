@@ -502,39 +502,3 @@ func TestC6StrayMembersOnTheWireAreNamed(t *testing.T) {
 		}
 	}
 }
-
-// c6PeerGate refuses a session on the internode listener, as the server's authorizer does.
-type c6PeerGate struct{}
-
-func (c6PeerGate) Authorize(ctx context.Context, _ RingAccess) error {
-	if sess, ok := transport.SessionFromContext(ctx); !ok || sess.Peer {
-		return errors.New("c6: internode session")
-	}
-	return nil
-}
-
-// TestC6APeerSessionNeverReachesTheOps: [GUARD a request on an internode session is denied
-// with the one text and the MembershipOps is not called].
-func TestC6APeerSessionNeverReachesTheOps(t *testing.T) {
-	node, _ := u63Fresh(t)
-	ops := &c6Ops{}
-	handler, err := NewRingHandler(node, u66AuthNext, c6PeerGate{}, WithMembership(ops))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := transport.WithSession(context.Background(), &transport.Session{Peer: true})
-	for _, req := range c6Requests() {
-		body, err := EncodeRingAdmin(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		frame, err := handler(ctx, transport.NewFrameWithID(transport.OpRingAdmin, u66ID(), body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		u66Refusal(t, frame, cluster.CodePermissionDenied)
-	}
-	if len(ops.calls) != 0 {
-		t.Fatalf("a peer session reached the ops: %q", ops.calls)
-	}
-}

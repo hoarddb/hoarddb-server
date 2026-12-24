@@ -6,9 +6,9 @@ import (
 )
 
 // TestUnsetMemtableIsZeroNotDefault: an unset memtable is 0, "not set", so the
-// server can tell it from an explicit size and use the store's own choice
-// (memtable-host-scaled-design.md R-4). A filled-in default would be
-// indistinguishable from an operator's explicit 128.
+// server can tell it from an explicit size and use the store's own choice. A
+// filled-in default would be indistinguishable from an operator's explicit
+// 128.
 func TestUnsetMemtableIsZeroNotDefault(t *testing.T) {
 	if got := DefaultConfig().Storage.MemtableMB; got != 0 {
 		t.Errorf("DefaultConfig().Storage.MemtableMB = %d, want 0 (not set)", got)
@@ -53,9 +53,8 @@ func TestHostMemtableSteps(t *testing.T) {
 	}
 }
 
-// TestPredictedPeakBytes is the measured slope (memtable-host-scaled-design.md
-// §1): about 200 MB plus 8.2 MB per MiB of memtable, from 463 MB at 32 MiB and
-// 1,251 MB at 128 MiB on a 3 GB VM.
+// TestPredictedPeakBytes is the measured slope: about 200 MB plus 8.2 MB per
+// MiB of memtable, from 463 MB at 32 MiB and 1,251 MB at 128 MiB on a 3 GB VM.
 func TestPredictedPeakBytes(t *testing.T) {
 	for _, tt := range []struct {
 		memtableMB int

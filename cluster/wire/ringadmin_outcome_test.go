@@ -15,9 +15,9 @@ import (
 var (
 	adminWriteVerbs = []string{AdminCreateDatabase, AdminCreateBucket, AdminAlterBucket, AdminDropBucket, AdminAlterDatabase,
 		AdminSeedingRetry, AdminSeedingForget, AdminFinalize, AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode,
-		AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminSyncDatabase}
+		AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminSyncDatabase, AdminAlterCluster}
 	adminReadVerbs = []string{AdminDescribeBucket, AdminShowBuckets, AdminShowDatabases, AdminDescribeDatabase, AdminDescribeNode,
-		AdminSeedingStatus, AdminUpgradeStatus, AdminShowUsers, AdminDescribeUser}
+		AdminSeedingStatus, AdminUpgradeStatus, AdminShowUsers, AdminDescribeUser, AdminDumpOpen, AdminDumpKeepalive, AdminDumpClose}
 )
 
 // TestAdminReadVerbsCarryNoOutcomeAndTheListsPartitionTheVerbs: [GUARD] the write and read lists cover

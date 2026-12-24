@@ -28,9 +28,9 @@ func ringAloneNote(epoch int64, leader string) string {
 }
 
 // clusterVersionText is status's cluster version fact: the number, and the release that first
-// carried it when this CLI's release table records one (cluster-version spec 7.3,
-// "Cluster version: <V> (<release>)"). A CLI is the node's release or newer, so its table knows
-// every release the node can be at; a level no release records prints the number alone.
+// carried it when this CLI's release table records one, as ("Cluster version: <V>
+// (<release>)"). A CLI is the node's release or newer, so its table knows every release the
+// node can be at; a level no release records prints the number alone.
 func clusterVersionText(version int32, releaseOf func(level uint8) string) string {
 	if version < 1 || version > 255 {
 		return fmt.Sprint(version)
@@ -43,9 +43,9 @@ func clusterVersionText(version int32, releaseOf func(level uint8) string) strin
 
 // nodes lists the members the node holds, one row each, then the voter count and the view's numbers.
 //
-// SPEC-GAP C3-1: the topology reply carries id, state and data address only, so ROLE cannot tell a data node
-// from a witness and the Voters line cannot name which members vote. ROLE is "member" for every row and the
-// Voters line is the count describe_node reports; both change when unit C5 puts a voter flag on the wire.
+// The topology reply carries id, state and data address only, so ROLE cannot tell a data node from a witness
+// and the Voters line cannot name which members vote. ROLE is "member" for every row and the Voters line is
+// the count describe_node reports, until the wire carries a voter flag.
 func (s *RingSession) nodes(ctx context.Context) (RingOutput, error) {
 	view, err := s.api.ClusterView(ctx)
 	if err != nil {
@@ -98,10 +98,9 @@ func nodeAddress(member ring.Member) string {
 
 // clusterStatus is the 'status' statement: the node's own view of the cluster, from describe_node.
 func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
-	node, err := s.api.DescribeNode(ctx)
+	node, catchUp, hasCatchUp, err := s.describeNodeForStatus(ctx)
 	if err != nil {
-		return RingOutput{}, &RingError{Message: "this server does not answer describe_node, so there is no status to show. " +
-			"Run 'nodes' to list the members", Exit: ExitRefused, Err: err}
+		return RingOutput{}, statusDescribeNodeRefusal(err)
 	}
 	name := terminalSafe(node.NodeID)
 	if node.MemberState != "" {
@@ -114,8 +113,8 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 	facts := []fact{{"Node", name}, {"Epoch", fmt.Sprint(node.Epoch)}, {"Leader", leader}, {"Serving", ringServing(node.Serving)}}
 	// A server older than the member sends no catch_up, and nil is "the server did not say", never
 	// "caught up": the line is left out rather than guessed.
-	if node.CatchUp != nil {
-		facts = append(facts, fact{"Catch-up", catchUpText(node.CatchUp)})
+	if hasCatchUp && catchUp != nil {
+		facts = append(facts, fact{"Catch-up", cluster.CatchUpStatus(*catchUp)})
 	}
 	facts = append(facts, fact{"Voters", fmt.Sprintf("%d of %d members", node.Voters, node.Members)})
 	if node.KeyID != "" {
@@ -143,20 +142,152 @@ func (s *RingSession) clusterStatus(ctx context.Context) (RingOutput, error) {
 	if node.Members <= 1 {
 		lines = append(lines, ringAloneNote(node.Epoch, node.Leader))
 	}
-	return RingOutput{Lines: lines}, nil
+	return RingOutput{Lines: lines, Result: statusResultWithCatchUp(node, catchUp, hasCatchUp)}, nil
+}
+
+// waitingMembersRefusal reports whether an error refusal names describe_node's waiting members,
+// not any error that happens to contain the word "waiting" (for example a node waiting for its
+// state to catch up with the log).
+func waitingMembersRefusal(err error) bool {
+	text := err.Error()
+	for _, phrase := range []string{"waiting_members", "waiting_for", "waiting_left_ms", "waiting members", "whose sum overflows"} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// statusDescribeNodeRefusal words why status has no node facts: an older server has no
+// describe_node, a generic decode refusal says the answer was unreadable, and only a refusal that
+// names the waiting members says the node waits for a down member.
+func statusDescribeNodeRefusal(err error) error {
+	text := err.Error()
+	message := "this server does not answer describe_node, so there is no status to show. Run 'nodes' to list the members"
+	switch {
+	case waitingMembersRefusal(err):
+		message = "this CLI cannot read this server's describe_node answer while the node waits for a down member, so there is no status to show. " +
+			"Run 'nodes' to list the members, or run the command with a build whose driver reads the waiting members"
+	case strings.Contains(text, "canonical layout"):
+		message = "this CLI cannot read this server's describe_node answer: the server may be a newer build than this CLI, so there is no status to show. " +
+			"Run 'nodes' to list the members"
+	}
+	return &RingError{Message: message, Exit: ExitRefused, Err: err}
+}
+
+// describeNodeForStatus reads the node and its catch_up in one describe_node request. The in-repo
+// reader carries the waiting members the pinned driver drops; when it is absent (it reports the
+// zero node) or fails, the driver's four members are used, where the server's held count already
+// includes the waiting pairs so the node is never called caught up while it waits.
+func (s *RingSession) describeNodeForStatus(ctx context.Context) (ring.NodeDescription, *cluster.CatchUp, bool, error) {
+	if waiting, ok := s.api.(RingWaitingAPI); ok {
+		node, state, present, waitErr := waiting.DescribeNodeWithWaiting(ctx)
+		if waitErr == nil && (present || node.NodeID != "") {
+			if !present {
+				return node, nil, false, nil
+			}
+			return node, &state, true, nil
+		}
+		driverNode, driverErr := s.api.DescribeNode(ctx)
+		if driverErr != nil {
+			if waitErr != nil && waitingMembersRefusal(waitErr) {
+				return ring.NodeDescription{}, nil, false, waitErr
+			}
+			return ring.NodeDescription{}, nil, false, driverErr
+		}
+		if driverNode.CatchUp == nil {
+			return driverNode, nil, false, nil
+		}
+		fallback := catchUpState(driverNode.CatchUp)
+		return driverNode, &fallback, true, nil
+	}
+	node, err := s.api.DescribeNode(ctx)
+	if err != nil {
+		return ring.NodeDescription{}, nil, false, err
+	}
+	if node.CatchUp == nil {
+		return node, nil, false, nil
+	}
+	state := catchUpState(node.CatchUp)
+	return node, &state, true, nil
+}
+
+// statusResult is the --json form of status: the facts the text prints, in snake_case. A fact the text
+// leaves out when the server sends none is left out here too; catch_up in particular is absent, never
+// false, when the server did not say. version is not part of it.
+func statusResult(node ring.NodeDescription) map[string]any {
+	state, hasCatchUp := legacyCatchUp(node.CatchUp)
+	return statusResultWithCatchUp(node, state, hasCatchUp)
+}
+
+// legacyCatchUp converts the pinned driver's catch_up for callers that do not use describeNodeForStatus.
+func legacyCatchUp(state *ring.CatchUp) (*cluster.CatchUp, bool) {
+	if state == nil {
+		return nil, false
+	}
+	converted := catchUpState(state)
+	return &converted, true
+}
+
+// statusResultWithCatchUp is status's --json result with the catch_up state status read.
+func statusResultWithCatchUp(node ring.NodeDescription, state *cluster.CatchUp, hasCatchUp bool) map[string]any {
+	refused := node.RefusedPeers
+	if refused == nil {
+		refused = []string{}
+	}
+	result := map[string]any{"node_id": node.NodeID, "member_state": node.MemberState, "epoch": node.Epoch,
+		"serving": node.Serving, "members": node.Members, "voters": node.Voters, "uptime_seconds": node.UptimeMS / 1000, "refused_peers": refused}
+	if node.Leader != "" {
+		result["leader"] = node.Leader
+	}
+	if hasCatchUp && state != nil {
+		catchUp := map[string]any{"pairs_behind": state.PairsBehind, "held": state.Held, "seeding": state.Seeding,
+			"checked": state.Checked, "caught_up": state.CaughtUp()}
+		if state.Waiting > 0 {
+			catchUp["waiting"] = state.Waiting
+			catchUp["waiting_for"] = state.WaitingFor
+			catchUp["waiting_left_ms"] = state.WaitingLeftMS
+			if len(state.WaitingMembers) > 1 {
+				waits := make([]map[string]any, len(state.WaitingMembers))
+				for i, wait := range state.WaitingMembers {
+					waits[i] = map[string]any{"member": wait.Member, "pairs": wait.Pairs, "left_ms": wait.LeftMS}
+				}
+				catchUp["waiting_members"] = waits
+			}
+		}
+		result["catch_up"] = catchUp
+	}
+	for key, value := range map[string]string{"key_id": node.KeyID, "cluster_identity": node.ClusterIdentity, "state_range": node.StateRange,
+		"password_key": node.PasswordKey} {
+		if value != "" {
+			result[key] = value
+		}
+	}
+	if node.ClusterVersion > 0 {
+		result["cluster_version"] = node.ClusterVersion
+	}
+	return result
 }
 
 // catchUpText words describe_node's catch_up for the Catch-up line of 'status'. It is the server's
 // own wording, so the line an operator reads here is the one the node logs and the admin answer
-// carries: what is still behind or held, that stopping another node now can lose writes
-// acknowledged with one copy, and the command that shows it done (BUG-1046).
+// carries: what is still behind or held or waiting for a down member, that stopping another node
+// now can lose writes acknowledged with one copy, and the command that shows it done (BUG-1046).
 func catchUpText(state *ring.CatchUp) string {
-	return cluster.CatchUpStatus(cluster.CatchUp{PairsBehind: state.PairsBehind, Held: state.Held,
-		Seeding: state.Seeding, Checked: state.Checked})
+	return cluster.CatchUpStatus(catchUpState(state))
 }
 
-// passwordKeyText words describe_node's password_key (ring user store spec 5.2); "held" stays the
-// bare word a script after 'join' waits for.
+// catchUpState reads the pinned driver's catch_up into the server's shape. Its held count already
+// includes the waiting pairs; the waiting members are read through RingWaitingAPI (describeNodeForStatus).
+func catchUpState(state *ring.CatchUp) cluster.CatchUp {
+	if state == nil {
+		return cluster.CatchUp{}
+	}
+	return cluster.CatchUp{PairsBehind: state.PairsBehind, Held: state.Held, Seeding: state.Seeding, Checked: state.Checked}
+}
+
+// passwordKeyText words describe_node's password_key; "held" stays the bare word a script after
+// 'join' waits for.
 func passwordKeyText(status string) string {
 	switch status {
 	case "fetching":

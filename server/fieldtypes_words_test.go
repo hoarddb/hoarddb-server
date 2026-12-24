@@ -7,10 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// TestReceivedWordsReplaceTypeLabel is spec §5.4's two-codes rule made one
-// vocabulary: the operand refusals on an undeclared field use the
-// <received> words of spec §6.2, the words a declared field's refusal will
-// use, and not the words typeLabel had ("a decimal128", "a bool", "an int32").
+// TestReceivedWordsReplaceTypeLabel is the two-codes rule made one vocabulary:
+// the operand refusals on an undeclared field use the <received> words, the
+// words a declared field's refusal will use, and not the words typeLabel had
+// ("a decimal128", "a bool", "an int32").
 func TestReceivedWordsReplaceTypeLabel(t *testing.T) {
 	rows := []struct {
 		name     string

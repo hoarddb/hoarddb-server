@@ -20,15 +20,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Build doc Step 17: the orphan pass, the reclaimer's second work source.
-// T-07's first clause, T-19 base, (a) and (b), and T-35. Every test runs on a
+// The orphan pass, the reclaimer's second work source. Every test runs on a
 // server with no reclaim goroutine and drives the pass tick by tick.
 
 const (
 	orphanTestDatabase = "app"
 	// liveFixtureBucket is the bucket of the live-file fixture. Its real slot
-	// is non-zero, which every test asserts rather than forces: T-19 restarts,
-	// and at restart the attach assertion refuses a forced slot (Part A).
+	// is non-zero, which every test asserts rather than forces: a test restarts,
+	// and at restart the attach assertion refuses a forced slot.
 	liveFixtureBucket = "keep"
 )
 
@@ -248,10 +247,10 @@ func restartKVFaultServer(t *testing.T, dataDir string, kv storage.KV) *Server {
 	return restarted
 }
 
-// TestOrphanPassIsBudgetedAndResumable is T-19 base and (a): a tick examines
-// orphanTickFiles names and no more, reads one leaf directory, and a restart
-// mid-leaf resumes after the recorded name — re-examining nothing at or before
-// it and skipping nothing after. A lap runs one tick in orphanLapRatio.
+// TestOrphanPassIsBudgetedAndResumable: a tick examines orphanTickFiles names
+// and no more, reads one leaf directory, and a restart mid-leaf resumes after
+// the recorded name — re-examining nothing at or before it and skipping
+// nothing after. A lap runs one tick in orphanLapRatio.
 func TestOrphanPassIsBudgetedAndResumable(t *testing.T) {
 	useReclaimClock(t, newFakeReclaimClock())
 	dataDir := t.TempDir()
@@ -357,10 +356,10 @@ func firstOf(names []string) string {
 	return names[0]
 }
 
-// TestOrphanPassSparesALivePut is T-19(b): a put whose metadata commit is
-// held back across a tick keeps its file — younger than the grace age — and
-// is served once the commit lands; an orphan past the grace age in the same
-// leaf is unlinked by that tick.
+// TestOrphanPassSparesALivePut: a put whose metadata commit is held back
+// across a tick keeps its file — younger than the grace age — and is served
+// once the commit lands; an orphan past the grace age in the same leaf is
+// unlinked by that tick.
 func TestOrphanPassSparesALivePut(t *testing.T) {
 	useReclaimClock(t, newFakeReclaimClock())
 	dataDir := t.TempDir()
@@ -424,12 +423,12 @@ func TestOrphanPassSparesALivePut(t *testing.T) {
 	fixture.check(t, s)
 }
 
-// TestCrashBeforeMetadataLeavesAnOrphan is T-07's first clause, with SA-25's
-// temporary: a put that stops between its rename and its metadata commit
-// leaves a file no metadata names; after a restart the key is not found, and
-// the pass removes the file once it is past the grace age and not before. A
-// temporary a crash before the rename left is collected past the grace age
-// too, with no metadata read, and spared while younger.
+// TestCrashBeforeMetadataLeavesAnOrphan, with its temporary file: a put that
+// stops between its rename and its metadata commit leaves a file no metadata
+// names; after a restart the key is not found, and the pass removes the file
+// once it is past the grace age and not before. A temporary a crash before
+// the rename left is collected past the grace age too, with no metadata read,
+// and spared while younger.
 func TestCrashBeforeMetadataLeavesAnOrphan(t *testing.T) {
 	useReclaimClock(t, newFakeReclaimClock())
 	dataDir := t.TempDir()
@@ -533,8 +532,8 @@ func TestOrphanWatchIgnoresAnotherServersPass(t *testing.T) {
 	otherFixture.check(t, other)
 }
 
-// TestLiveBlobInNonZeroSlotSurvivesOrphanPass is T-35: the orphan read builds
-// the metadata key from the slot parsed out of the file name. A live blob in a
+// TestLiveBlobInNonZeroSlotSurvivesOrphanPass: the orphan read builds the
+// metadata key from the slot parsed out of the file name. A live blob in a
 // bucket whose real slot is non-zero, its file past the grace age, survives a
 // tick and is served byte-identical; a file in the same leaf whose name does
 // not parse, also past the grace age, is left in place.

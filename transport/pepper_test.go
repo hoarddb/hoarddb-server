@@ -36,9 +36,9 @@ func roundTripControl(t *testing.T, msg ControlMessage) ControlMessage {
 	return back
 }
 
-// TestPepperMessagesRoundTripStrictly (spec 5.3): PEPPER_REQUEST is a 16-byte nonce; PEPPER_REPLY
-// echoes it with a status, and carries the kid and the 32 pepper bytes only on ok and a text only
-// on refused. Every other length, status or kid spelling is refused at decode and at encode.
+// TestPepperMessagesRoundTripStrictly: PEPPER_REQUEST is a 16-byte nonce; PEPPER_REPLY echoes it
+// with a status, and carries the kid and the 32 pepper bytes only on ok and a text only on
+// refused. Every other length, status or kid spelling is refused at decode and at encode.
 func TestPepperMessagesRoundTripStrictly(t *testing.T) {
 	nonce := pepperNonce()
 	if got := roundTripControl(t, PepperRequest{Nonce: nonce}); got != (PepperRequest{Nonce: nonce}) {
@@ -106,9 +106,9 @@ func TestPepperMessagesRoundTripStrictly(t *testing.T) {
 	}
 }
 
-// TestPepperKindsAreControlChannelOnly (spec 5.3): the two kinds are 0x29 and 0x2A on the control
-// channel, whose admission checks committed membership; the identity channel, which admits any
-// pinned key, refuses them. Break: register the kinds on the identity channel; red.
+// TestPepperKindsAreControlChannelOnly: the two kinds are 0x29 and 0x2A on the control channel,
+// whose admission checks committed membership; the identity channel, which admits any pinned key,
+// refuses them. Break: register the kinds on the identity channel; red.
 func TestPepperKindsAreControlChannelOnly(t *testing.T) {
 	if KindPepperRequest != 0x29 || KindPepperReply != 0x2A {
 		t.Fatalf("pepper kinds are 0x%02x and 0x%02x, want 0x29 and 0x2A", KindPepperRequest, KindPepperReply)
@@ -146,9 +146,9 @@ type replyHolder struct {
 	Exposed PepperReply
 }
 
-// TestAPepperReplyNeverPrintsItsKey (review F4): a reply printed alone, inside another value
-// (unexported or exported field, by value or pointer), or through slog's text and JSON handlers
-// shows the kid and never the key's bytes. Break: hold the key in the reply as [PepperLen]byte or
+// TestAPepperReplyNeverPrintsItsKey: a reply printed alone, inside another value (unexported or
+// exported field, by value or pointer), or through slog's text and JSON handlers shows the kid
+// and never the key's bytes. Break: hold the key in the reply as [PepperLen]byte or
 // *[PepperLen]byte; red (the pointer leaks under %q inside an unexported field).
 func TestAPepperReplyNeverPrintsItsKey(t *testing.T) {
 	raw := make([]byte, PepperLen)

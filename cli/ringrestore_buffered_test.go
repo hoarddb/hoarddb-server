@@ -51,11 +51,10 @@ func (b *bufferedCreates) AlterDatabaseDurable(_ context.Context, name string) (
 	return ring.DatabaseSync{SyncedNodes: 3}, b.confirmErr(name)
 }
 
-// TestRestoreBufferedCreatesBufferedAndEndsWithTheAlter is T10a for the create and the end: with
-// --buffered the target is created buffered with one copy, and the run ends by making it durable,
-// which is what confirms the writes it answered early. Without the flag a database created now is
-// durable and nothing is confirmed.
-// Against: a create that sends a durable database, an end that never confirms.
+// TestRestoreBufferedCreatesBufferedAndEndsWithTheAlter: with --buffered the target is created
+// buffered with one copy, and the run ends by making it durable, which is what confirms the
+// writes it answered early. Without the flag a database created now is durable and nothing is
+// confirmed. Against: a create that sends a durable database, an end that never confirms.
 func TestRestoreBufferedCreatesBufferedAndEndsWithTheAlter(t *testing.T) {
 	var stderr strings.Builder
 	creates := &bufferedCreates{}
@@ -128,11 +127,10 @@ func TestRestoreIntoABufferedTargetWithoutTheFlagSyncsAndStaysBuffered(t *testin
 	}
 }
 
-// TestRestoreBufferedRefusesBeforeAnyWrite is the pass-2 half of T10a: a database of the dump with
-// more than one copy (R12) and a target that exists and is durable (R13) are refused with the
-// command that works, before anything is created.
-// Against: a --buffered restore that makes a replicated database lose copies, or adopts a durable
-// database as if it were buffered.
+// TestRestoreBufferedRefusesBeforeAnyWrite: a database of the dump with more than one copy and a
+// target that exists and is durable are refused with the command that works, before anything is
+// created. Against: a --buffered restore that makes a replicated database lose copies, or adopts a
+// durable database as if it were buffered.
 func TestRestoreBufferedRefusesBeforeAnyWrite(t *testing.T) {
 	records := dumpVerifyTestRecords(t, "hashStore")
 	records[1] = &dumpDB{T: dumpKindDB, Name: "app", RF: 2, Storage: "disk"}
@@ -180,7 +178,7 @@ func TestRestoreBufferedOnALiveRing(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("restore --buffered: exit %d\n%s\n%s", code, stdout, stderr)
 	}
-	if want := "durable: confirmed on 1 nodes; database app_b is now durable"; !strings.Contains(stderr, want) {
+	if want := "durable: confirmed on 1 node; database app_b is now durable"; !strings.Contains(stderr, want) {
 		t.Errorf("stderr lacks %q:\n%s", want, stderr)
 	}
 	if described, err := client.DescribeDatabase(ctx, "app_b", ring.PageRequest{Limit: 1}); err != nil || described.Durability != "" {
@@ -193,7 +191,7 @@ func TestRestoreBufferedOnALiveRing(t *testing.T) {
 	if code, stdout, stderr = restoreOnHost(t, addr, path, "--db", "app", "--as", "app_c"); code != ExitOK {
 		t.Fatalf("restore into a buffered target: exit %d\n%s\n%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stderr, "durable: confirmed on 1 nodes") || !strings.Contains(stderr, "stays buffered") {
+	if !strings.Contains(stderr, "durable: confirmed on 1 node") || !strings.Contains(stderr, "stays buffered") {
 		t.Errorf("a restore into a buffered target without the flag must sync and say it stays buffered:\n%s", stderr)
 	}
 	if described, err := client.DescribeDatabase(ctx, "app_c", ring.PageRequest{Limit: 1}); err != nil || described.Durability != "buffered" {
@@ -246,9 +244,9 @@ func TestRestoreBufferedAttemptsEveryDatabaseAndNamesEachUnconfirmed(t *testing.
 	}
 }
 
-// TestRestoreBufferedFinishExitsEightAndSaysWhy is F5 for restore: a failed confirmation ends a
-// finished run with exit 8, the NOT confirmed line, and durable_error and unconfirmed in the JSON.
-// Against: an exit 0 for a load whose writes are not confirmed.
+// TestRestoreBufferedFinishExitsEightAndSaysWhy: a failed confirmation ends a finished run with
+// exit 8, the NOT confirmed line, and durable_error and unconfirmed in the JSON. Against: an exit
+// 0 for a load whose writes are not confirmed.
 func TestRestoreBufferedFinishExitsEightAndSaysWhy(t *testing.T) {
 	var stderr, stdout strings.Builder
 	refusal := &ring.Error{Code: ringwire.CodeUnavailable, Message: "node-b did not confirm"}
@@ -272,11 +270,11 @@ func TestRestoreBufferedFinishExitsEightAndSaysWhy(t *testing.T) {
 	}
 }
 
-// TestFailedBufferedRestoreSaysWhichDatabasesAreStillBuffered is F1: a restore --buffered that
-// stops after its first database was written leaves that database buffered, so the failure report
-// names it, says it is written and not confirmed on disk, gives the alter statement and keeps
-// --buffered in the retry command; the JSON carries the same names.
-// Against: a report that says "written in full" for a database whose writes are not on disk.
+// TestFailedBufferedRestoreSaysWhichDatabasesAreStillBuffered: a restore --buffered that stops
+// after its first database was written leaves that database buffered, so the failure report names
+// it, says it is written and not confirmed on disk, gives the alter statement and keeps
+// --buffered in the retry command; the JSON carries the same names. Against: a report that says
+// "written in full" for a database whose writes are not on disk.
 func TestFailedBufferedRestoreSaysWhichDatabasesAreStillBuffered(t *testing.T) {
 	sourceAddr, source := newRingDriverHost(t)
 	dumpTestDatabase(t, source, "a")

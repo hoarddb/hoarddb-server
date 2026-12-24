@@ -5,8 +5,8 @@ package machine
 
 import "github.com/hoarddb/hoarddb-server/cluster"
 
-// Concern is a write concern level (conventions §17). The zero value is not a
-// level: a write whose level was never set can never be called met.
+// Concern is a write concern level. The zero value is not a level: a write
+// whose level was never set can never be called met.
 type Concern uint8
 
 // The three write concern levels. Majority is the default when the database's
@@ -17,8 +17,8 @@ const (
 	ConcernAll      Concern = 3
 )
 
-// Outcome is the write_outcome of an acknowledged write (conventions §17). The
-// zero value means "no write_outcome": a refusal carries none.
+// Outcome is the write_outcome of an acknowledged write. The zero value means
+// "no write_outcome": a refusal carries none.
 type Outcome uint8
 
 // The three write_outcome values.
@@ -34,7 +34,7 @@ const (
 	OutcomeUnknown
 )
 
-// String returns the wire word of conventions §17, or "" for no outcome.
+// String returns the wire word, or "" for no outcome.
 func (o Outcome) String() string {
 	switch o {
 	case OutcomeApplied:
@@ -51,14 +51,14 @@ func (o Outcome) String() string {
 // WriteState is what a node knows about one write at the instant it answers.
 // The caller fills it in; Answer reads nothing else.
 type WriteState struct {
-	// Durable is true once the append returned (write path §3.2). False means
-	// the append refused and the write consumed no position.
+	// Durable is true once the append returned. False means the append refused
+	// and the write consumed no position.
 	Durable bool
 	// OwnerNow is true when this node is still rank 1 at the committed epoch.
 	OwnerNow bool
 	// DrainedOrAcked is true when the position is covered by the appliedPos of
 	// a HANDOFF_READY this node received, or by an ack from the copy that is
-	// the owner now (write path §9).
+	// the owner now.
 	DrainedOrAcked bool
 	// LevelMet is the concern waiter's verdict when the wait ended. Answer does
 	// not believe it alone: the count below has to back it.
@@ -68,7 +68,7 @@ type WriteState struct {
 	// nothing, so it overrides LevelMet.
 	WCTimeout bool
 	// LeaseValidAtAnswer is the lease read immediately before the answer is
-	// handed to the transport (conventions §15), not the one read at admission.
+	// handed to the transport, not the one read at admission.
 	LeaseValidAtAnswer bool
 	// StoppedWaiting is true when the wait ended short of the level because
 	// this node began to stop: it no longer hears its copies, so a missing
@@ -122,9 +122,8 @@ func levelReallyMet(state WriteState) bool {
 	return needed >= 1 && state.CopiesConfirmed >= needed
 }
 
-// Answer is the write-outcome answer table (write path §9, conventions §15 and
-// §17). It returns the outcome to send, or a non-zero Code for a refusal, in
-// which case there is no write_outcome.
+// Answer is the write-outcome answer table. It returns the outcome to send, or a
+// non-zero Code for a refusal, in which case there is no write_outcome.
 //
 //	A  durable, owner now, level met, lease valid          applied
 //	B  durable, owner now, level missed, lease valid       applied_degraded

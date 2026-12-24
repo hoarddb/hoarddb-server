@@ -6,10 +6,9 @@ import (
 	"testing"
 )
 
-// The RU-4 acceptance tests of the CLI (RU-4 acceptance tests). The
-// session-level test of the statements (a fake RingAPI that records UpgradeStatus and Finalize) is
-// written with the driver call it needs, in the CLI step: ring.Client has neither method in the
-// pinned hoarddb-go.
+// The acceptance tests of the CLI's upgrade statements. The session-level test of the statements
+// (a fake RingAPI that records UpgradeStatus and Finalize) is written with the driver call it
+// needs, in the CLI step: ring.Client has neither method in the pinned hoarddb-go.
 
 // ru4Release names the releases of the level numbers the tests use.
 func ru4Release(level uint8) string {
@@ -19,9 +18,9 @@ func ru4Release(level uint8) string {
 	return ""
 }
 
-// TestTheGrammarParsesStatusUpgradeAndFinalize: the three statements of ru4-note.md D1 parse to the
-// verbs the form table names, 'finalize to <n>' carries n as a number, and a target that is no
-// number, or none, is refused by the parser. Against: no form (every line below refuses today).
+// TestTheGrammarParsesStatusUpgradeAndFinalize: the three statements parse to the verbs the form
+// table names, 'finalize to <n>' carries n as a number, and a target that is no number, or none, is
+// refused by the parser. Against: no form (every line below refuses today).
 func TestTheGrammarParsesStatusUpgradeAndFinalize(t *testing.T) {
 	for _, tc := range []struct {
 		text, verb string
@@ -50,7 +49,7 @@ func TestTheGrammarParsesStatusUpgradeAndFinalize(t *testing.T) {
 	}
 }
 
-// TestTheFixesTheServerQuotesAreDeclared: the texts of F1 to F7 and of the feature refusal quote
+// TestTheFixesTheServerQuotesAreDeclared: the finalize refusals and the feature refusal quote
 // 'status upgrade' and 'finalize to <n>', and TestOneGrammarForEveryQuotedFix reads a quoted
 // statement only if a form declares it. Against: forms with no Fixes.
 func TestTheFixesTheServerQuotesAreDeclared(t *testing.T) {
@@ -70,11 +69,11 @@ func TestTheFixesTheServerQuotesAreDeclared(t *testing.T) {
 	}
 }
 
-// TestStatusUpgradePrintsTheReportOfTheNodes: the transcript of ru4-note.md section 5, for a cluster
-// with a member that cannot run the next version, one that did not answer and two that can: the
-// header names the cluster version with its release and the newest version a member can run, rows
-// are not-ready first as the server sent them, the footer counts the ready members and names the
-// line to run. Against: no formatter (nil).
+// TestStatusUpgradePrintsTheReportOfTheNodes: the transcript, for a cluster with a member that
+// cannot run the next version, one that did not answer and two that can: the header names the
+// cluster version with its release and the newest version a member can run, rows are not-ready first
+// as the server sent them, the footer counts the ready members and names the line to run. Against:
+// no formatter (nil).
 func TestStatusUpgradePrintsTheReportOfTheNodes(t *testing.T) {
 	view := UpgradeView{ClusterVersion: 7, Next: 8, Ready: 2, Total: 4, Rows: []UpgradeViewRow{
 		{ID: "n3", Build: "1.3.4", Min: 7, Max: 7, Reason: "runs versions up to 7"},

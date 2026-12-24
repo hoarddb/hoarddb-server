@@ -10,13 +10,13 @@ import (
 	raftboltdb "github.com/hashicorp/raft-boltdb/v2"
 )
 
-// TestAnUncommittedTrailingCommandReplacedByANoopStillLoadsTheState (test 13, boot shape, review
-// B1): a healthy follower restarts with one uncommitted trailing command from an older term in
-// its log (the pi S-1 boot shape) and the leader then commits a non-command entry at that index,
-// so the FSM never reaches openedLastCommand and LogApplied stays false for good on a quiet
-// cluster. StateLoaded, which the server's replay gate waits on, must open anyway: the library
-// handed the whole log to the FSM and the state_seq is stable. Break: make StateLoaded return
-// LogApplied() alone (the gate then never opens).
+// TestAnUncommittedTrailingCommandReplacedByANoopStillLoadsTheState (the boot shape): a healthy
+// follower restarts with one uncommitted trailing command from an older term in its log and the
+// leader then commits a non-command entry at that index, so the FSM never reaches
+// openedLastCommand and LogApplied stays false for good on a quiet cluster. StateLoaded, which
+// the server's replay gate waits on, must open anyway: the library handed the whole log to the
+// FSM and the state_seq is stable. Break: make StateLoaded return LogApplied() alone (the gate
+// then never opens).
 func TestAnUncommittedTrailingCommandReplacedByANoopStillLoadsTheState(t *testing.T) {
 	cfg0 := quickRaft(t, t.TempDir(), "n1")
 	cfg0.DataAddr = cfg0.Listener.Addr().String()

@@ -15,7 +15,7 @@ import (
 // TestAlterPasswordEndsOpenLogins is the password-change half of step 7: the
 // online change goes through the same derivation and clamp as creation, and
 // the login generation it moves is what ends a session logged in under the old
-// password (spec 6.1, 8.8).
+// password.
 func TestAlterPasswordEndsOpenLogins(t *testing.T) {
 	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
@@ -55,8 +55,8 @@ func TestAlterPasswordRejectsOutOfClamp(t *testing.T) {
 	}
 }
 
-// TestDisableClosesSessionsAndRoleChangeDoesNot is the §8.8 call-site rule:
-// disable closes the user's sessions, a role change does not.
+// TestDisableClosesSessionsAndRoleChangeDoesNot: disable closes the user's
+// sessions, a role change does not.
 func TestDisableClosesSessionsAndRoleChangeDoesNot(t *testing.T) {
 	s := userTestServer(t)
 	if err := s.auth.CreateUser("alice", testMaterial("salt", "alice", defaultArgon2Params()), []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
@@ -94,7 +94,7 @@ func TestDisableClosesSessionsAndRoleChangeDoesNot(t *testing.T) {
 	}
 }
 
-// TestDropClosesSessions is the other §8.8 call site.
+// TestDropClosesSessions: a dropped user's sessions end too.
 func TestDropClosesSessions(t *testing.T) {
 	s := userTestServer(t)
 	if err := s.auth.CreateUser("alice", testMaterial("salt", "alice", defaultArgon2Params()), []Grant{{Role: "reader", DB: "app"}}, true); err != nil {
@@ -115,7 +115,7 @@ func TestDropClosesSessions(t *testing.T) {
 	}
 }
 
-// TestRefusalNamesScopedRoles checks the refusal line spec 4 rule 5 promises.
+// TestRefusalNamesScopedRoles checks the refusal line.
 func TestRefusalNamesScopedRoles(t *testing.T) {
 	s := userTestServer(t)
 	sess := &transport.Session{}
@@ -140,9 +140,8 @@ func TestRefusalNamesScopedRoles(t *testing.T) {
 	}
 }
 
-// TestAlterCredentialsOnlyKeepsRoles is the §12.4 defect in one test: an
-// absent roles field means unchanged, so a password change must not strip the
-// user's grants.
+// TestAlterCredentialsOnlyKeepsRoles: an absent roles field means unchanged,
+// so a password change must not strip the user's grants.
 func TestAlterCredentialsOnlyKeepsRoles(t *testing.T) {
 	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "alice")
@@ -191,8 +190,8 @@ func TestAlterEmptyRolesClears(t *testing.T) {
 	}
 }
 
-// TestAlterRoleChangeLeavesLoginsOpen is §12.4 item 4: a routine role change
-// reaches a live session; it must not end the login and force a password re-entry.
+// TestAlterRoleChangeLeavesLoginsOpen: a routine role change reaches a live
+// session; it must not end the login and force a password re-entry.
 func TestAlterRoleChangeLeavesLoginsOpen(t *testing.T) {
 	am := newKeyedAuthManager(t, nil)
 	seedUser(t, am, "admin")
@@ -260,9 +259,9 @@ func TestAlterEmptyRolesRefusesLastAdmin(t *testing.T) {
 	}
 }
 
-// TestAlterAuditAndEchoNameChangedFields covers spec 12.4 item 2 and 6.1 item
-// 3: the audit line names the changed fields, the response echoes them, and a
-// password-only alter names credentials and not roles.
+// TestAlterAuditAndEchoNameChangedFields: the audit line names the changed
+// fields, the response echoes them, and a password-only alter names
+// credentials and not roles.
 func TestAlterAuditAndEchoNameChangedFields(t *testing.T) {
 	s := userTestServer(t)
 	if err := s.auth.CreateUser("alice", testMaterial("salt", "alice", defaultArgon2Params()), []Grant{{Role: "reader", DB: "app"}}, true); err != nil {

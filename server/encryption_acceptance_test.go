@@ -30,11 +30,11 @@ func sealedTestStore(t *testing.T) string {
 	return dataDir
 }
 
-// TestBadgerAssertionReadsLogFileKeyIDs holds rev 4 §7.2 rule 2's third half:
-// every .vlog and .mem file opens with the id of the datakey that seals it, and
-// a log written without the store key records 0 there. Zeroing one value
-// log's key id must fail the assertion, naming the file; the MANIFEST and the
-// key registry cannot see it.
+// TestBadgerAssertionReadsLogFileKeyIDs holds rev 4 the third half: every .vlog
+// and .mem file opens with the id of the datakey that seals it, and a log
+// written without the store key records 0 there. Zeroing one value log's key id
+// must fail the assertion, naming the file; the MANIFEST and the key registry
+// cannot see it.
 func TestBadgerAssertionReadsLogFileKeyIDs(t *testing.T) {
 	dataDir := sealedTestStore(t)
 	valueLogs, err := filepath.Glob(filepath.Join(dataDir, nodeStoreDirName, "*.vlog"))
@@ -76,8 +76,8 @@ func sealedServiceConfig(dataDir, keyPath, mode string) *config.Config {
 }
 
 // sealedClusterConfig is sealedServiceConfig for a cluster member: the node a
-// ported test builds now that the cluster-off default is going (cluster-always-on
-// spec 7.3). The listen address comes from ringClusterPeerPort, never a fixed port.
+// ported test builds now that the cluster-off default is going. The listen address
+// comes from ringClusterPeerPort, never a fixed port.
 func sealedClusterConfig(t *testing.T, dataDir, keyPath, mode string) *config.Config {
 	t.Helper()
 	cfg := sealedServiceConfig(dataDir, keyPath, mode)
@@ -214,15 +214,4 @@ func copyDataDir(t *testing.T, from, to string) {
 	if err != nil {
 		t.Fatalf("copying %s to %s: %v", from, to, err)
 	}
-}
-
-// TestAcceptanceBadgerStructure is scripts/encryption-acceptance.sh's rule-2
-// hook: the script stops a live sealed node and points this at its data
-// directory. Without the variable there is nothing to check.
-func TestAcceptanceBadgerStructure(t *testing.T) {
-	dataDir := os.Getenv("HOARDDB_ENCRYPTION_ACCEPTANCE_DIR")
-	if dataDir == "" {
-		t.Skip("HOARDDB_ENCRYPTION_ACCEPTANCE_DIR is unset; scripts/encryption-acceptance.sh sets it")
-	}
-	AssertBadgerStructureEncrypted(t, dataDir)
 }

@@ -8,8 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests for step 2 of the spread MVP on a cluster: the router at the doors
-// of a node that routes (spread MVP note, section 2.1, B1, R2, R3).
+// Tests on a cluster: the router at the doors of a node that routes.
 
 // errorCodeOf is an error frame's code.
 func errorCodeOf(t testing.TB, frame *transport.Frame) transport.ErrorCode {

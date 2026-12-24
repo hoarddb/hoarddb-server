@@ -14,13 +14,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// A compiled filter matches a stored document on its bytes (bson-codec-spec
-// 7.2). Each field clause resolves its path with the library's resolver and
-// compares the value it finds, in place, against operands read once per
-// query. The result is the one the map path gave, a decode of the whole
-// document into map[string]interface{} followed by the map matcher, for
-// every document the server stores: the comparison follows valuesEqual's and
-// compareValues' branches on the value's type, and where those fall back to
+// A compiled filter matches a stored document on its bytes. Each field clause
+// resolves its path with the library's resolver and compares the value it
+// finds, in place, against operands read once per query. The result is the
+// one the map path gave, a decode of the whole document into
+// map[string]interface{} followed by the map matcher, for every document the
+// server stores: the comparison follows valuesEqual's and compareValues'
+// branches on the value's type, and where those fall back to
 // reflect.DeepEqual (a document, an array, or a type with no order) the one
 // value is decoded as the whole-document decode would have decoded it.
 //

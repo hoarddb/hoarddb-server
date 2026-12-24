@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The fields argument of get and list (U87): db.User.list({fields: ["Name"]}) and
+// The fields argument of get and list: db.User.list({fields: ["Name"]}) and
 // db.User["ada"].get({fields: ["Name"]}).
 
 // TestFieldsArgumentIsPassedAndRepeatedInTheMoreHint: [GUARD list sends fields to the

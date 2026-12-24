@@ -15,11 +15,11 @@ func admissionHello(channel byte, id string) transport.Handshake {
 	return BuildStateRange().Stamp(transport.Handshake{Channel: channel, NodeID: id, Incarnation: 1})
 }
 
-// TestARaftOpenedToJoinWithNoStateRefusesEveryChannelUntilAdmitted: [GUARD BUG-0870 guard: a node
-// that opened with no Raft state in join mode takes no peer connection, the Raft channel included,
-// until Admit; then it takes them. A bootstrapped node and a node restarted on its own Raft state are
-// never held]. Red while AdmitPeer admits a node with no state on the Raft channel at once, which is
-// how a member whose ring directory was moved aside was caught up as the voter it had been.
+// TestARaftOpenedToJoinWithNoStateRefusesEveryChannelUntilAdmitted: [GUARD BUG-0870: a node that
+// opened with no Raft state in join mode takes no peer connection, the Raft channel included, until
+// Admit; then it takes them. A bootstrapped node and a node restarted on its own Raft state are never
+// held]. Red while AdmitPeer admits a node with no state on the Raft channel at once, which is how a
+// member whose ring directory was moved aside was caught up as the voter it had been.
 func TestARaftOpenedToJoinWithNoStateRefusesEveryChannelUntilAdmitted(t *testing.T) {
 	channels := []byte{transport.HandshakeChannelRaft, transport.HandshakeChannelData, transport.HandshakeChannelControl, transport.HandshakeChannelSeed}
 	dir := t.TempDir()
@@ -31,7 +31,7 @@ func TestARaftOpenedToJoinWithNoStateRefusesEveryChannelUntilAdmitted(t *testing
 		if err == nil {
 			t.Fatalf("the %s channel admitted n1 before any member admitted this node", transport.Channel(channel))
 		}
-		for _, want := range []string{"refused n1", "holds no cluster state", "'join n3@n3:1'", "keep the ring directory you moved aside", "'replace-node n3 --with n3@n3:1'"} {
+		for _, want := range []string{"refused n1", "holds no cluster state", "'join n3@n3:1 --key-id <key id>'", "keep the ring directory you moved aside", "'replace-node n3 --with n3@n3:1 --key-id <key id>'"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the %s refusal lacks %q: %v", transport.Channel(channel), want, err)
 			}
@@ -69,12 +69,12 @@ func TestARaftOpenedToJoinWithNoStateRefusesEveryChannelUntilAdmitted(t *testing
 	}
 }
 
-// TestAConnectionAcceptedBeforeTheOpenReadsItsStateIsRefused: [GUARD BUG-0870 guard, review F1: the
-// listener is bound before OpenRaft runs and the leader redials a restarted voter all the time, so a
-// connection can sit in the accept backlog and be admitted the moment the stream layer starts, before
-// the open has read the Raft directory. That connection is long-lived: if it passes, the leader catches
-// the wiped voter up. It must be refused]. Red while the latch is decided only after the stream starts
-// (its zero value admits). The seam holds the open until the backlogged connection has its answer.
+// TestAConnectionAcceptedBeforeTheOpenReadsItsStateIsRefused: [GUARD BUG-0870: the listener is bound
+// before OpenRaft runs and the leader redials a restarted voter all the time, so a connection can sit
+// in the accept backlog and be admitted the moment the stream layer starts, before the open has read
+// the Raft directory. That connection is long-lived: if it passes, the leader catches the wiped voter
+// up. It must be refused]. Red while the latch is decided only after the stream starts (its zero value
+// admits). The seam holds the open until the backlogged connection has its answer.
 func TestAConnectionAcceptedBeforeTheOpenReadsItsStateIsRefused(t *testing.T) {
 	cfg := quickRaft(t, t.TempDir(), "n3")
 	cfg.Bootstrap = false

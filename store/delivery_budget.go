@@ -9,18 +9,18 @@ import (
 
 // ErrStopShort ends a take walk early without failing it: a visitor or a
 // per-entry check returns it (wrapped or not) to say "stop before this entry
-// and keep what was taken" (claim-ack-spec §4.9, OQ-S9). It is one sentinel for
-// every stop a claim makes: the delivery budget, an entry over the hard cap
-// that is not the first, and the result ceiling. A walk that does not allow a
-// stop, which is pop, treats it as the ordinary abort every other visitor
-// error is, so pop keeps its rule that it never takes fewer than it was asked.
+// and keep what was taken". It is one sentinel for every stop a claim makes:
+// the delivery budget, an entry over the hard cap that is not the first, and
+// the result ceiling. A walk that does not allow a stop, which is pop, treats
+// it as the ordinary abort every other visitor error is, so pop keeps its rule
+// that it never takes fewer than it was asked.
 var ErrStopShort = errors.New("the walk stops short and keeps what it took")
 
-// The delivery budget (claim-ack-spec §4.4). They are server/cluster_memtable.go's
-// largeCommitBytes and largeCommitEntries, computed the same way from the
-// smallest memtable any member may run, so every copy stops at the same entry
-// and every batch fits every member's own bound. The halving is the headroom
-// the state document, the mark and the exempt unit are written into.
+// The delivery budget. They are server/cluster_memtable.go's largeCommitBytes and
+// largeCommitEntries, computed the same way from the smallest memtable any member
+// may run, so every copy stops at the same entry and every batch fits every
+// member's own bound. The halving is the headroom the state document, the mark and
+// the exempt unit are written into.
 var (
 	deliveryBudgetBytes = config.MemtableBatchBytes(config.MinMemtableMB) / 2
 	deliveryBudgetKeys  = storage.BatchEntryBound(config.MemtableBatchBytes(config.MinMemtableMB)) / 4
@@ -64,9 +64,9 @@ const (
 	// wrapper and Badger's per-key overhead. The build measures the real
 	// figure with an 8 KiB heap id and stops if it exceeds 32 KiB.
 	claimEntryHeadroom = 64 << 10
-	// maxClaimIDBytes is the longest heap id a claim takes (OQ-S10). It keeps
-	// the deletes of pop and ack, whose 'c' and 'e' keys carry the id, inside
-	// the headroom; it implies the key-limit condition.
+	// maxClaimIDBytes is the longest heap id a claim takes. It keeps the deletes
+	// of pop and ack, whose 'c' and 'e' keys carry the id, inside the headroom;
+	// it implies the key-limit condition.
 	maxClaimIDBytes = 8 << 10
 	// MaxClaimIDBytes is maxClaimIDBytes for the server, which refuses an ack's
 	// item id longer than a heap origin suffix can be (8 bytes of priority and
@@ -124,9 +124,9 @@ func claimFootprint(layout claimLayout, valueLen, suffixLen int) int64 {
 	return int64(valueLen) + repeats*int64(suffixLen) + claimFixedBytes
 }
 
-// claimable reports whether an entry may be claimed, and the first condition of
-// claim-ack-spec §4.4 Edge 2 it fails. Every copy decides alike: the thresholds
-// are constants and the sizes are in the snapshot.
+// claimable reports whether an entry may be claimed, and the first condition
+// Edge 2 it fails. Every copy decides alike: the thresholds are constants and
+// the sizes are in the snapshot.
 func claimable(layout claimLayout, valueLen, suffixLen int) claimRefusal {
 	if claimFootprint(layout, valueLen, suffixLen) > maxClaimEntryBytes {
 		return claimFootprintTooLarge

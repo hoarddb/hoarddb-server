@@ -144,13 +144,13 @@ func (r *Raft) reached() bool {
 }
 
 // AcceptPushedLedger is what a node does with the admission ledger a leader pushed it in an
-// identity request (replication admission spec 4.5). The ledger must replay from a genesis record
-// signed by the anchor this node expects (expectedIdentity), or by any anchor when it expects none;
-// it must extend the ledger this node's own log holds and the ledger it accepted from an earlier
-// push, so the holder of a key the cluster has since removed cannot push an older genuine ledger
-// and be believed again; and it must name asker with the key the asker's connection
-// authenticated with. Then its keys are what this node believes of its peers
-// until the cluster reaches it, and a node that expected no identity is bound to this one.
+// identity request. The ledger must replay from a genesis record signed by the anchor this node
+// expects (expectedIdentity), or by any anchor when it expects none; it must extend the ledger this
+// node's own log holds and the ledger it accepted from an earlier push, so the holder of a key the
+// cluster has since removed cannot push an older genuine ledger and be believed again; and it must
+// name asker with the key the asker's connection authenticated with. Then its keys are what this
+// node believes of its peers until the cluster reaches it, and a node that expected no identity is
+// bound to this one.
 func (r *Raft) AcceptPushedLedger(asker, askerKey string, l Ledger) error {
 	if !r.Receptive() {
 		return &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("node %s already follows its cluster, so it takes no pushed ledger", r.cfg.NodeID)}

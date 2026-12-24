@@ -12,15 +12,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestANodeStillOpeningJudgesAPeerAtTheVersionOnItsDisk (note D6 rev 4, r2-m3): a node restarted on
-// its own state takes connections before its snapshot is restored, while its state carries no version
-// yet. A held node (it ran version 1 and now runs 2 to 3) that judged the leader's dial in that window
-// at version 0 refused it with "this cluster's version 0" and "finalize the cluster": a false operator
-// message about a cluster that runs 1, logged at WARN and kept in the refused ledger. The seam holds
-// the open, before the snapshot is restored, until a backlogged dial from the leader has its answer,
-// so the window is reached on every run. The refusal itself is right (the leader writes 1, below this
-// node's Min); its text must name version 1, the version the node's disk records, and advise no
-// finalize. Against: judging and wording at the state's version 0 while the node is still opening.
+// TestANodeStillOpeningJudgesAPeerAtTheVersionOnItsDisk: a node restarted on its own state takes
+// connections before its snapshot is restored, while its state carries no version yet. A held node (it
+// ran version 1 and now runs 2 to 3) that judged the leader's dial in that window at version 0 refused
+// it with "this cluster's version 0" and "finalize the cluster": a false operator message about a
+// cluster that runs 1, logged at WARN and kept in the refused ledger. The seam holds the open, before
+// the snapshot is restored, until a backlogged dial from the leader has its answer, so the window is
+// reached on every run. The refusal itself is right (the leader writes 1, below this node's Min); its
+// text must name version 1, the version the node's disk records, and advise no finalize. Against:
+// judging and wording at the state's version 0 while the node is still opening.
 func TestANodeStillOpeningJudgesAPeerAtTheVersionOnItsDisk(t *testing.T) {
 	leader := cvReopened(t, t.TempDir(), 3, func(cfg *RaftConfig) { cfg.StateRange = &StateRange{Min: 1, Max: 3, Writes: 1} })
 	dir, addr := ru2Joined(t, leader, *cvRange(1, 2), true)

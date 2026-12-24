@@ -33,10 +33,10 @@ func rowOf(t *testing.T, r *Raft, id string) Member {
 	return st.Members[i]
 }
 
-// TestRegisterMemberSameIncarnationChangesOnlyTheAddress (A1b-2, passes before the change: it pins
-// the reuse the update relies on): an active member registered again at its incarnation and key
-// with a new address changes its three fields and appends one ledger entry, and nothing else in the
-// state moves, so the epoch, the slot ranking and the level are untouched.
+// TestRegisterMemberSameIncarnationChangesOnlyTheAddress (it pins the reuse the update relies on):
+// an active member registered again at its incarnation and key with a new address changes its three
+// fields and appends one ledger entry, and nothing else in the state moves, so the epoch, the slot
+// ranking and the level are untouched.
 func TestRegisterMemberSameIncarnationChangesOnlyTheAddress(t *testing.T) {
 	r := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	before := r.State()
@@ -64,8 +64,8 @@ func TestRegisterMemberSameIncarnationChangesOnlyTheAddress(t *testing.T) {
 	}
 }
 
-// TestASoleMemberUpdatesItsRowAndSeat is the unit form of A1b-1: the committed row and the
-// library's seat both name the new address after the update, with one ledger entry.
+// TestASoleMemberUpdatesItsRowAndSeat: the committed row and the library's seat both name
+// the new address after the update, with one ledger entry.
 func TestASoleMemberUpdatesItsRowAndSeat(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))
@@ -93,7 +93,7 @@ func TestASoleMemberUpdatesItsRowAndSeat(t *testing.T) {
 	}
 }
 
-// TestACrashBetweenTheSeatAndTheRowIsFinishedByTheNextStart (A1b-3, crash half): the seat moved
+// TestACrashBetweenTheSeatAndTheRowIsFinishedByTheNextStart (the crash half): the seat moved
 // and the node stopped before the row was proposed; the next start compares both again and
 // finishes the job.
 func TestACrashBetweenTheSeatAndTheRowIsFinishedByTheNextStart(t *testing.T) {
@@ -125,10 +125,10 @@ func TestACrashBetweenTheSeatAndTheRowIsFinishedByTheNextStart(t *testing.T) {
 	}
 }
 
-// TestARefusedUpdateNeverRemovesTheSoleMemberFromItsConfiguration (A1b-3 refused half and A1b-7): a
-// client address that is on another host than the new data address is refused before the library
-// is touched: the seat and the row stay as they were, the configuration still names this node, and
-// the one line names both values and the fix. RegisterJoiner would have removed the node's own id.
+// TestARefusedUpdateNeverRemovesTheSoleMemberFromItsConfiguration (the refused half): a client
+// address that is on another host than the new data address is refused before the library is
+// touched: the seat and the row stay as they were, the configuration still names this node, and the
+// one line names both values and the fix. RegisterJoiner would have removed the node's own id.
 func TestARefusedUpdateNeverRemovesTheSoleMemberFromItsConfiguration(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))
@@ -148,9 +148,9 @@ func TestARefusedUpdateNeverRemovesTheSoleMemberFromItsConfiguration(t *testing.
 	}
 }
 
-// TestAJoinCommittedBetweenTheCheckAndTheProposalMakesTheUpdateWarnNotRewrite (A1b-8): a second row
-// that commits after the sole test aborts the update with W1, leaves the row as it was and puts the
-// seat back where the committed row says it is.
+// TestAJoinCommittedBetweenTheCheckAndTheProposalMakesTheUpdateWarnNotRewrite: a second row that
+// commits after the sole test aborts the update with a warning, leaves the row as it was and puts
+// the seat back where the committed row says it is.
 func TestAJoinCommittedBetweenTheCheckAndTheProposalMakesTheUpdateWarnNotRewrite(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))
@@ -180,7 +180,7 @@ func TestAJoinCommittedBetweenTheCheckAndTheProposalMakesTheUpdateWarnNotRewrite
 	}
 }
 
-// TestAMemberWithPeersNeverRewritesItsOwnAddress (A1b-4, the sole test): another member that is not
+// TestAMemberWithPeersNeverRewritesItsOwnAddress (the sole test): another member that is not
 // removed makes the node not sole, in either book; a removed row does not.
 func TestAMemberWithPeersNeverRewritesItsOwnAddress(t *testing.T) {
 	dir := t.TempDir()
@@ -249,9 +249,9 @@ func TestAJoinerCanReplayTheLedgerOfASoleMemberThatChangedItsAddress(t *testing.
 	}
 }
 
-// TestALoneNodeStartedWithASeedListSaysItKeepsItsAddress (review F3): a node that was shrunk to one
-// member and still opens in join mode (it has a seed list) does not wait on its own log, so it does
-// not move its address; it says so, with both addresses and the fix, and changes nothing.
+// TestALoneNodeStartedWithASeedListSaysItKeepsItsAddress: a node that was shrunk to one member and
+// still opens in join mode (it has a seed list) does not wait on its own log, so it does not move
+// its address; it says so, with both addresses and the fix, and changes nothing.
 func TestALoneNodeStartedWithASeedListSaysItKeepsItsAddress(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))

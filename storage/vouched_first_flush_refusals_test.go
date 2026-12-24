@@ -10,8 +10,8 @@ import (
 
 // The vouched open relaxes the first-flush check from "the leftover table's highest version equals
 // the oldest log's" to "is at or above it" (BUG-0859). That is safe only for a store whose first
-// log is still on disk because no table ever reached a level (C1), so every state below, which has
-// a table the MANIFEST names no longer or an older table, must stay refused, naming the damage and
+// log is still on disk because no table ever reached a level, so every state below, which has a
+// table the MANIFEST names no longer or an older table, must stay refused, naming the damage and
 // no advice: the ring node adds the advice, which depends on whether it is a cluster member.
 
 // refusedByTheVouchedOpen opens dir through the cut and returns the refusal, failing when the

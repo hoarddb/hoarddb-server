@@ -15,7 +15,7 @@ type sqlStatementTokens struct {
 }
 
 // lexSQLStatements lexes text into its statements. A literal keeps its
-// length and never its bytes (spec section 8), so no later step can leak one.
+// length and never its bytes, so no later step can leak one.
 func lexSQLStatements(text string, dialect sqlDialect) []sqlStatementTokens {
 	lexer := newSQLLexer(strings.NewReader(text), dialect)
 	// Logs come from servers that have standard_conforming_strings on, which
@@ -217,7 +217,7 @@ func sqlRank(level, position int) int { return level*1000 + position }
 
 // resolve finds the table a column belongs to and the rank of that table's
 // entry. An unqualified name is searched through the schema, innermost scope
-// first; an ambiguous one goes to the first table, as the spec says.
+// first; an ambiguous one goes to the first table.
 func (index *sqlSchemaIndex) resolve(scope *sqlScope, qualifier, column string) (sqlColumnRef, int, bool) {
 	column = strings.ToLower(column)
 	qualifier = strings.ToLower(qualifier)

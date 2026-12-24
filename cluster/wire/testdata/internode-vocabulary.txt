@@ -1,0 +1,188 @@
+level 8
+message_kind transport.kinds KindDumpPin 0x37
+message_kind transport.kinds KindDumpPinReply 0x38
+message_kind transport.kinds KindForwardRead 0x17
+message_kind transport.kinds KindForwardReadReply 0x18
+message_kind transport.kinds KindForwardRewrite 0x35
+message_kind transport.kinds KindForwardRewriteReply 0x36
+message_kind transport.kinds KindForwardWrite 0x15
+message_kind transport.kinds KindForwardWriteReply 0x16
+message_kind transport.kinds KindHandoffStopped 0x14
+message_kind transport.kinds KindIdentityReply 0x1c
+message_kind transport.kinds KindIdentityRequest 0x1b
+message_kind transport.kinds KindMembershipRelay 0x1d
+message_kind transport.kinds KindMembershipRelayReply 0x1e
+message_kind transport.kinds KindPositionBatchQuery 0x2f
+message_kind transport.kinds KindPositionBatchReply 0x30
+message_kind transport.kinds KindSeedDedupe 0x28
+message_kind transport.kinds KindWriteAckBatch 0x2b
+message_kind transport.kinds KindWriteBatch 0x2c
+message_kind transport.relay KindRelayProposal 0x19
+message_kind transport.relay KindRelayProposalReply 0x1a
+message_kind transport.seedcodec KindSeedAccept 0x21
+message_kind transport.seedcodec KindSeedAck 0x26
+message_kind transport.seedcodec KindSeedBusy 0x24
+message_kind transport.seedcodec KindSeedChunk 0x25
+message_kind transport.seedcodec KindSeedRedirect 0x22
+message_kind transport.seedcodec KindSeedRefused 0x23
+message_kind transport.seedcodec KindSeedRegister 0x20
+message_kind transport.seedcodec KindSeedRestart 0x27
+message_kind transport.control KindClusterNotice 0x0d
+message_kind transport.control KindFailureReport 0x0c
+message_kind transport.control KindLeaseGrant 0x0b
+message_kind transport.control KindLeaseReq 0x08
+message_kind transport.control KindProbe 0x09
+message_kind transport.control KindProbeReply 0x0a
+message_kind wire.slotscancodec KindSlotCount 0x10
+message_kind wire.slotscancodec KindSlotCountReply 0x11
+message_kind wire.slotscancodec KindSlotList 0x0e
+message_kind wire.slotscancodec KindSlotListReply 0x0f
+message_kind wire.handoff kindHandoffReady 0x06
+message_kind wire.handoff kindHandoffReq 0x05
+message_kind wire.handoff kindHandoffStopped 0x14
+message_kind wire.handoff kindPositionBatchQuery 0x2f
+message_kind wire.handoff kindPositionBatchReply 0x30
+message_kind wire.handoff kindPositionQuery 0x12
+message_kind wire.handoff kindPositionReply 0x13
+kind_channel 0x01 data
+kind_channel 0x02 data
+kind_channel 0x03 data
+kind_channel 0x04 data
+kind_channel 0x05 data
+kind_channel 0x06 data
+kind_channel 0x07 data
+kind_channel 0x08 control
+control_kind 0x08
+kind_channel 0x09 control
+control_kind 0x09
+kind_channel 0x0a control
+control_kind 0x0a
+kind_channel 0x0b control
+control_kind 0x0b
+kind_channel 0x0c control
+control_kind 0x0c
+kind_channel 0x0d control
+control_kind 0x0d
+kind_channel 0x0e data
+kind_channel 0x0f data
+kind_channel 0x10 data
+kind_channel 0x11 data
+kind_channel 0x12 data
+kind_channel 0x13 data
+kind_channel 0x14 data
+kind_channel 0x15 data
+kind_channel 0x16 data
+kind_channel 0x17 data
+kind_channel 0x18 data
+kind_channel 0x19 control
+control_kind 0x19
+kind_channel 0x1a control
+control_kind 0x1a
+kind_channel 0x1b identity
+kind_channel 0x1c identity
+kind_channel 0x1d control
+control_kind 0x1d
+kind_channel 0x1e control
+control_kind 0x1e
+kind_channel 0x20 seed
+kind_channel 0x21 seed
+kind_channel 0x22 seed
+kind_channel 0x23 seed
+kind_channel 0x24 seed
+kind_channel 0x25 seed
+kind_channel 0x26 seed
+kind_channel 0x27 seed
+kind_channel 0x29 control
+control_kind 0x29
+kind_channel 0x2a control
+control_kind 0x2a
+kind_channel 0x2b data
+kind_channel 0x2c data
+kind_channel 0x2d control
+control_kind 0x2d
+kind_channel 0x2e control
+control_kind 0x2e
+kind_channel 0x2f data
+kind_channel 0x30 data
+kind_channel 0x31 control
+control_kind 0x31
+kind_channel 0x32 control
+control_kind 0x32
+kind_channel 0x33 data
+kind_channel 0x34 data
+kind_channel 0x35 data
+kind_channel 0x36 data
+kind_channel 0x37 data
+kind_channel 0x38 data
+envelope_version 0x02
+record_class OpAck 0x07
+record_class OpClaim 0x06
+record_class OpDelete 0x04
+record_class OpExtend 0x09
+record_class OpInsert 0x01
+record_class OpRelease 0x08
+record_class OpStoreVerb 0x05
+record_class OpUpdate 0x02
+record_class OpUpsert 0x03
+op_flags_known_const opFlagsKnown 0x1d
+op_flags_known 0x1d
+field_op FieldOpAggregate 0x07
+field_op FieldOpCount 0x02
+field_op FieldOpGet 0x03
+field_op FieldOpLease 0x05
+field_op FieldOpList 0x01
+field_op FieldOpNearest 0x06
+field_op FieldOpPeek 0x04
+forward_read_sub forwardReadDocument 0
+forward_read_sub forwardReadField 3
+forward_read_sub forwardReadFields 2
+forward_read_sub forwardReadSnapshot 0x80
+forward_read_sub forwardReadStored 1
+forward_read_sub forwardReadVouched 4
+dedupe_format dedupeEntryFormat 0x03
+seed_record seedRecordFlagRetiredIntact 0x01
+seed_record seedRecordVersion 0x01
+cursor_version cursorVersion 1
+ring_class ringadmin_member.go RingClassJoin 0xf0
+ring_class ringadmin_member.go RingClassLeave 0xf2
+ring_class ringadmin_member.go RingClassPromote 0xf1
+ring_class ringadmin_member.go RingClassRemoveNode 0xf3
+ring_class ringadmin_member.go RingClassReplaceNode 0xf4
+ring_class ringadmin_upgrade.go RingClassFinalize 0xfd
+ring_class ringadmin_upgrade.go RingClassUpgradeStatus 0xfc
+ring_class ringauth.go RingClassAlterBucket 0x9a
+ring_class ringauth.go RingClassAlterDatabase 0x9f
+ring_class ringauth.go RingClassCount 0x86
+ring_class ringauth.go RingClassCreateBucket 0x92
+ring_class ringauth.go RingClassCreateDatabase 0x91
+ring_class ringauth.go RingClassDescribeBucket 0x93
+ring_class ringauth.go RingClassDescribeDatabase 0x96
+ring_class ringauth.go RingClassDescribeNode 0x99
+ring_class ringauth.go RingClassDropBucket 0x9b
+ring_class ringauth.go RingClassDumpSnapshot 0xa0
+ring_class ringauth.go RingClassList 0x85
+ring_class ringauth.go RingClassSeedingForget 0x9e
+ring_class ringauth.go RingClassSeedingRetry 0x9d
+ring_class ringauth.go RingClassSeedingStatus 0x9c
+ring_class ringauth.go RingClassShowBuckets 0x94
+ring_class ringauth.go RingClassShowDatabases 0x95
+ring_class ringauth.go RingClassTopology 0x98
+ring_class ringkeyed.go RingClassAggregate 0x8b
+ring_class ringkeyed.go RingClassGet 0x81
+ring_class ringkeyed.go RingClassGetFields 0x89
+ring_class ringkeyed.go RingClassLeaseGet 0x87
+ring_class ringkeyed.go RingClassNearest 0x8a
+ring_class ringkeyed.go RingClassPeek 0x82
+ring_class ringkeyed.go RingClassStoreCount 0x84
+ring_class ringkeyed.go RingClassStoreGet 0x88
+ring_class ringkeyed.go RingClassStoreList 0x83
+ring_class ringusers.go RingClassAlterUser 0xf6
+ring_class ringusers.go RingClassCreateUser 0xf5
+ring_class ringusers.go RingClassDescribeUser 0xfb
+ring_class ringusers.go RingClassDropUser 0xf7
+ring_class ringusers.go RingClassGrantRole 0xf8
+ring_class ringusers.go RingClassRevokeRole 0xf9
+ring_class ringusers.go RingClassShowUsers 0xfa
+ring_classes 0x01 0x02 0x03 0x04 0x05 0x06 0x07 0x08 0x09 0x81 0x82 0x83 0x84 0x85 0x86 0x87 0x88 0x89 0x8a 0x8b 0x91 0x92 0x93 0x94 0x95 0x96 0x98 0x99 0x9a 0x9b 0x9c 0x9d 0x9e 0x9f 0xa0 0xf0 0xf1 0xf2 0xf3 0xf4 0xf5 0xf6 0xf7 0xf8 0xf9 0xfa 0xfb 0xfc 0xfd 0xfe
+raft_module_version v1.8.0
+raft_protocol_version 3

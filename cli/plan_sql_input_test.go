@@ -45,7 +45,7 @@ func planSQLRun(t *testing.T, args ...string) (int, string, string) {
 }
 
 // TestSQLInputRefusals checks each refusal of the schema input for its exact
-// text: R1 to R4, R10 and R14, and the refusals for flags that cannot apply.
+// text, and the refusals for flags that cannot apply.
 func TestSQLInputRefusals(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
@@ -129,9 +129,10 @@ func TestPlanSQLWithoutLogDecidesNoVerdict(t *testing.T) {
 	}
 }
 
-// TestPlanSQLWritesNoLiteral is the D1 part of the canary test: a dump with
-// data, comments and defaults is planned, and no planted string appears on
-// stdout, in the plan file, the JSON, a saved model, saved answers or stderr.
+// TestPlanSQLWritesNoLiteral is the schema part of the canary test: a dump
+// with data, comments and defaults is planned, and no planted string appears
+// on stdout, in the plan file, the JSON, a saved model, saved answers or
+// stderr.
 func TestPlanSQLWritesNoLiteral(t *testing.T) {
 	for _, name := range []string{"blog.mysql.sql", "blog.postgres.sql"} {
 		t.Run(name, func(t *testing.T) {

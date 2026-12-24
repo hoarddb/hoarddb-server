@@ -9,7 +9,7 @@ import (
 
 // TestU49MintIDIsUniqueAndMonotonic mints many ids in one process: each is a
 // canonical 36-character UUIDv7, none repeats, and they sort in mint order, which is
-// what keeps a list by encoded id roughly in insertion order (decisions §1).
+// what keeps a list by encoded id roughly in insertion order.
 func TestU49MintIDIsUniqueAndMonotonic(t *testing.T) {
 	const count = 20000
 	minted := make([]string, 0, count)

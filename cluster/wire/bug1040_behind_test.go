@@ -73,10 +73,10 @@ func bug1040KeyedGet(t *testing.T, bucketID uint64) RingKeyedRequest {
 	return RingKeyedRequest{Read: &RingRead{Class: RingClassGet, BucketID: bucketID, EncID: u66EncID(t, "b1")}}
 }
 
-// TestABucketBehindAnUnappliedDatabaseRowAnswersUnavailableNotDenied is acceptance criterion 1:
-// one member's apply of a new database row is held while that database's bucket is committed, so
-// a keyed request for the bucket must be refused with the transient code the driver retries, and
-// must succeed once the row applies.
+// TestABucketBehindAnUnappliedDatabaseRowAnswersUnavailableNotDenied: one member's apply of a
+// new database row is held while that database's bucket is committed, so a keyed request for the
+// bucket must be refused with the transient code the driver retries, and must succeed once the
+// row applies.
 func TestABucketBehindAnUnappliedDatabaseRowAnswersUnavailableNotDenied(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -136,9 +136,9 @@ func TestABucketBehindAnUnappliedDatabaseRowAnswersUnavailableNotDenied(t *testi
 	}
 }
 
-// TestACurrentMemberStillRefusesAnUnknownBucketID is acceptance criterion 2: the transient answer
-// is only for a member that may be behind. A member that has applied every committed command and
-// holds no database with the id still refuses it as PERMISSION_DENIED, at once.
+// TestACurrentMemberStillRefusesAnUnknownBucketID: the transient answer is only for a member that
+// may be behind. A member that has applied every committed command and holds no database with the
+// id still refuses it as PERMISSION_DENIED, at once.
 func TestACurrentMemberStillRefusesAnUnknownBucketID(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	deadline := time.Now().Add(30 * time.Second)

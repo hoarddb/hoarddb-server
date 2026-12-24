@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	// ringLeaseLen is the lease id of a claim. The note's section 2 says 24 bytes,
-	// conventions section 9.1 and cluster.Op say 16 ([deadline:8][nonce:8]); the
-	// conventions are the authority (build SPEC-GAP U65-6).
+	// ringLeaseLen is the lease id of a claim. It is 16 bytes,
+	// [deadline:8][nonce:8], as in cluster.Op.
 	ringLeaseLen = 16
 	// ringMaxNodeText bounds served_by and the node and address strings of an
 	// error detail.
@@ -23,7 +22,7 @@ const (
 	ringReplyDepth = 4
 )
 
-// The write outcomes of conventions section 17.
+// The write outcomes.
 const (
 	outcomeApplied         = "applied"
 	outcomeAppliedDegraded = "applied_degraded"
@@ -37,10 +36,10 @@ const (
 // did not hold.
 const reasonGuard = "guard"
 
-// RingReply is the RING_REPLY document, the success reply to every ring request
-// (entry-ring-client-wire.md section 2). An absent member is omitted from the
-// document: nil for a pointer, empty for a string, slice or RawValue, false for
-// Deduped. A present zero (CopiesConfirmed 0, Found false) is written.
+// RingReply is the RING_REPLY document, the success reply to every ring
+// request. An absent member is omitted from the document: nil for a pointer,
+// empty for a string, slice or RawValue, false for Deduped. A present zero
+// (CopiesConfirmed 0, Found false) is written.
 type RingReply struct {
 	// WriteOutcome is applied, applied_degraded or unknown; empty on a read.
 	WriteOutcome string
@@ -57,7 +56,7 @@ type RingReply struct {
 	// Elements are the popped, taken, peeked or claimed elements.
 	Elements [][]byte
 	// Keys are the element keys (hash, btree) or entry ids (heap) of Elements, in the same
-	// order; absent for a fifo, lifo or blob store (build SPEC-GAP U85-2).
+	// order; absent for a fifo, lifo or blob store.
 	Keys []string
 	// Priorities are the priorities of Elements, heap only, in the same order as Keys.
 	Priorities []int64
@@ -126,7 +125,7 @@ type RingAnswer struct {
 
 const (
 	// ringBatchOK and ringBatchPartial are the batch outcomes. The words are the legacy BATCH's
-	// (batch-request-spec.md section 4.1) so one client reads both.
+	// so one client reads both.
 	ringBatchOK      = "ok"
 	ringBatchPartial = "partial"
 )
@@ -506,7 +505,7 @@ func checkRingReplyGuard(reply RingReply) error {
 }
 
 // checkReplyKeys holds the keys and priorities members to their one form: parallel to
-// elements, keys of 1 to 1024 bytes, priorities only with keys (build SPEC-GAP U85-2).
+// elements, keys of 1 to 1024 bytes, priorities only with keys.
 func checkReplyKeys(reply RingReply) error {
 	if len(reply.Keys) > 0 && len(reply.Keys) != len(reply.Elements) {
 		return ringRefusal("keys has %d entries and elements has %d; keys is parallel to elements, one key per element", len(reply.Keys), len(reply.Elements))

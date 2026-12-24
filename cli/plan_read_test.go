@@ -36,7 +36,7 @@ func planFieldNamed(kind ModelKind, name string) *ModelField {
 }
 
 // TestPlanCollectBlogDump guards the counts and the reference resolution the
-// blog example depends on. The spec also names comments.ts as the OrderField;
+// blog example depends on. comments.ts is not asserted as the OrderField:
 // OrderField is a fact of an array (ModelArray), and the blog's comments carry
 // no array, so this asserts the datetime the model can hold.
 func TestPlanCollectBlogDump(t *testing.T) {
@@ -160,11 +160,11 @@ func TestPlanCollectRefusesAsIngestDoes(t *testing.T) {
 	}
 }
 
-// TestPlanNeverConnectsWithoutFrom guards spec T12: a run over files opens no
-// socket. Go has no hook that sees every dial, so it checks two things: no plan
-// file imports a package that opens sockets, and no descriptor opened during the
-// run is still open afterwards. A socket that is kept fails the second check; a
-// dial that is closed at once is caught by the first.
+// TestPlanNeverConnectsWithoutFrom: a run over files opens no socket. Go has no
+// hook that sees every dial, so it checks two things: no plan file imports a
+// package that opens sockets, and no descriptor opened during the run is still
+// open afterwards. A socket that is kept fails the second check; a dial that is
+// closed at once is caught by the first.
 func TestPlanNeverConnectsWithoutFrom(t *testing.T) {
 	files, err := filepath.Glob("plan_*.go")
 	if err != nil {
@@ -238,9 +238,9 @@ func writeSameShapedFiles(t *testing.T, dir string, files int) {
 	}
 }
 
-// TestPlanDirectoryOfSameShapedFilesIsOneKind guards spec T5: a directory of
-// many files of one shape is one kind, and the plan says the field that tells
-// the files apart.
+// TestPlanDirectoryOfSameShapedFilesIsOneKind: a directory of many files of
+// one shape is one kind, and the plan says the field that tells the files
+// apart.
 func TestPlanDirectoryOfSameShapedFilesIsOneKind(t *testing.T) {
 	dir := t.TempDir()
 	writeSameShapedFiles(t, dir, 300)

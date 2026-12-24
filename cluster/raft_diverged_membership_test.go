@@ -6,11 +6,11 @@ import (
 	"time"
 )
 
-// TestAFlaggedLeaderChangesNoRaftConfiguration (review m2): AddJoiner, Join, Promote, RemoveServer
-// and the voter reconcile each look at the divergence flag before the library's configuration
-// change, so a flagged leader (which is about to exit 70) neither adds, promotes nor removes a
-// server and then fails its SET_VOTERS or REGISTER_MEMBER half way. Break: drop the check from one
-// path (that path's subtest changes the configuration and fails).
+// TestAFlaggedLeaderChangesNoRaftConfiguration: AddJoiner, Join, Promote, RemoveServer and the
+// voter reconcile each look at the divergence flag before the library's configuration change, so a
+// flagged leader (which is about to exit 70) neither adds, promotes nor removes a server and then
+// fails its SET_VOTERS or REGISTER_MEMBER half way. Break: drop the check from one path (that
+// path's subtest changes the configuration and fails).
 func TestAFlaggedLeaderChangesNoRaftConfiguration(t *testing.T) {
 	leaderCfg := quickRaft(t, t.TempDir(), "n1")
 	leaderCfg.DataAddr = leaderCfg.Listener.Addr().String()

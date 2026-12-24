@@ -7,7 +7,7 @@ import (
 
 // A pop {n} records all its elements in one dedupe result: for each element, its length as
 // a uvarint and then its bytes. A pop with no arg records the element as it is, so a
-// retry's reader tells the two apart by the request it re-sends (build SPEC-GAP U85-3).
+// retry's reader tells the two apart by the request it re-sends.
 
 // packedLen is the bytes one element takes in a pop {n} result.
 func packedLen(element int) int {

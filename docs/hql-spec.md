@@ -10,7 +10,8 @@ CLI parses is the list that runs on this build:
 `help all` lists every statement, `help <word>` shows every form of one (`help create`,
 `help push`), and `help types` lists the six stores and the verbs each runs.
 [Getting started](getting-started.md) walks through the statements below with
-their output.
+their output. To run statements without a prompt, use `hoarddb -c`, `hoarddb -f` or
+`--json` ([Scripting](scripting.md)).
 
 ## The statement families
 
@@ -21,18 +22,22 @@ in the order shown; `create user` asks for the password twice.
 
 ```text
 [h]oardDB> create database app
+[h]oardDB> create database cache { replication_factor: 1, storage: memory }
 ```
 
 **Buckets.** A bucket declares fields; a field is a scalar or a store, and a store
 belongs to each document. There are no indexes: an `index` clause in
 `create bucket` or `alter bucket` is refused, and a filtered `list` reads every
-document of the bucket ([Indexes](indexes.md) shows the lookup that does not).
+document the node you are connected to holds ([Indexes](indexes.md) shows the lookup that does not).
 
 ```text
 [h]oardDB> use app
 [h]oardDB [app]> create bucket User { Name string, Age int, Photos lifoStore, Friends hashStore }
 [h]oardDB [app]> alter bucket User { add Email string }
 ```
+
+`drop bucket User` drops a bucket and its documents: the bucket's name typed as the
+confirmation is checked by the server, and there is no `drop database` statement yet.
 
 **Documents**
 
@@ -43,7 +48,9 @@ document of the bucket ([Indexes](indexes.md) shows the lookup that does not).
 [h]oardDB [app]> db.User.update({_id_: "ada", $set: {Age: 37}})
 ```
 
-`upsert`, `delete` and `count` follow the same shape. `filter` matches equality
+A bucket `list` answers only for the documents held in slots owned by the node you are
+connected to; `count` asks every node and is exact, and a keyed read goes to the owner
+([Limitations](limitations.md)). `upsert`, `delete` and `count` follow the same shape; `get` and `list` take `fields` to return only named scalar fields and `expand` to read referenced documents in the same call, and `update` and `delete` take `if` to guard on scalar values and `return` to get the document back. `filter` matches equality
 on declared scalar fields: there is no sort and no range test, and a page that is
 not the last prints the statement that fetches the next one.
 
@@ -58,7 +65,7 @@ read through the field.
 
 From the prompt, `push` is for a FIFO or LIFO field and `put` for a hash or btree
 field; a queue field also leases elements with `claim`, `ack`, `release` and
-`extend`. A `heapStore` is pushed from a client (`ringclient`'s `PushHeap`), and
+`extend`. A `heapStore` is pushed from the Go driver (`Bucket.PushHeap`), and
 a `blobStore` answers `count`. `help types` says which verb runs on which store.
 
 **Users**
@@ -80,9 +87,13 @@ a `blobStore` answers `count`. `help types` says which verb runs on which store.
 ```text
 [h]oardDB> nodes
 [h]oardDB> status
+[h]oardDB> status upgrade
+[h]oardDB> finalize to 8
 [h]oardDB> alter database app { replication_factor: 2 }
 ```
 
+After every member runs the new build, `status upgrade` shows what each member can
+run and `finalize to <n>` turns the version on ([Upgrade a cluster](cluster-upgrade.md)).
 `join node-d@<address> --key-id <key id>` adds a node. `alter database` raises a
 database's copies; they are made in the background, and `describe database app`
 shows how many are ready. Raising needs at least 3 voters and one data node per

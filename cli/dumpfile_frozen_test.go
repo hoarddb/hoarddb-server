@@ -24,8 +24,8 @@ type frozenMember struct {
 
 // frozenV1Members is the member set of the seven kinds of format version 1 and of the two
 // nested types they carry, as v1.1.0 released them. It is a literal on purpose: a member
-// added to a released kind, even with omitempty, changes what a 1.1 reader accepts (spec
-// 3.1, F-1), and the fix is a new kind, never an edit here.
+// added to a released kind, even with omitempty, changes what a 1.1 reader accepts, and
+// the fix is a new kind, never an edit here.
 var frozenV1Members = map[string][]frozenMember{
 	"dumpHeader": {
 		{0, "t", false, "string"}, {1, "v", false, "int32"}, {2, "created", false, "time.Time"},
@@ -95,11 +95,11 @@ func recordMembers(t *testing.T, recordType reflect.Type) []frozenMember {
 	return members
 }
 
-// TestV1RecordKindsAreFrozen is T3 of the ring dump-complete spec: the seven kinds
-// of format version 1 and the nested dumpField and dumpAggregate keep the members v1.1.0
-// released, by name, omitempty flag, position and Go type, and a golden of each kind written
-// by the format 1 writer decodes and re-encodes to the same bytes. Goldens alone cannot see a
-// member added with omitempty, because an absent member re-encodes equal; the reflection can.
+// TestV1RecordKindsAreFrozen: the seven kinds of format version 1 and the nested dumpField
+// and dumpAggregate keep the members v1.1.0 released, by name, omitempty flag, position and
+// Go type, and a golden of each kind written by the format 1 writer decodes and re-encodes to
+// the same bytes. Goldens alone cannot see a member added with omitempty, because an absent
+// member re-encodes equal; the reflection can.
 func TestV1RecordKindsAreFrozen(t *testing.T) {
 	types := map[string]reflect.Type{
 		"dumpHeader":        reflect.TypeFor[dumpHeader](),
@@ -115,7 +115,7 @@ func TestV1RecordKindsAreFrozen(t *testing.T) {
 	for name, want := range frozenV1Members {
 		got := recordMembers(t, types[name])
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s's members changed from the ones v1.1.0 released: a released kind never changes; put new information in a new kind (the ring dump-complete spec section 3.1, F-1 and F-2)\n got: %+v\nwant: %+v", name, got, want)
+			t.Errorf("%s's members changed from the ones v1.1.0 released: a released kind never changes; put new information in a new kind\n got: %+v\nwant: %+v", name, got, want)
 		}
 	}
 
@@ -142,11 +142,11 @@ func TestV1RecordKindsAreFrozen(t *testing.T) {
 	}
 }
 
-// TestANewerFileGetsTheVersionSentence is T4: a file of a version above this build's,
-// holding a db record with a member this build does not know and a kind it does not know,
-// gets the version sentence and never the damaged one (spec 3.1, F-3). Both oddities are in
-// the file, or the test would pass for the wrong reason: the 1.1.0 reader calls such a file
-// damaged because it decides the version after the strict decode.
+// TestANewerFileGetsTheVersionSentence: a file of a version above this build's, holding a
+// db record with a member this build does not know and a kind it does not know, gets the
+// version sentence and never the damaged one. Both oddities are in the file, or the test
+// would pass for the wrong reason: the 1.1.0 reader calls such a file damaged because it
+// decides the version after the strict decode.
 func TestANewerFileGetsTheVersionSentence(t *testing.T) {
 	header := dumpTestHeader()
 	header.V = dumpReadableFormatVersion + 1

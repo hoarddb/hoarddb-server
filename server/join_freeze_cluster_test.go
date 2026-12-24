@@ -8,13 +8,13 @@ import (
 )
 
 // Join-freeze build step 8: the refusal at the door, at the fence, at the
-// owner's binding check and across a forward (join-freeze spec §5, §7.1).
+// owner's binding check and across a forward.
 
 // keptInPlace reports whether a join leaves bucket name's replica set as it
 // was, in the same order. A set the joiner is not in can still be reordered by
 // the join, which moves the owner: an entry the previous owner logged before
-// the join is then stranded there by design (I-10), and a replica it had not
-// reached lacks it until it is re-seeded.
+// the join is then stranded there by design, and a replica it had not reached
+// lacks it until it is re-seeded.
 func keptInPlace(before, after *ring.Ring, name string) bool {
 	oldSet, err := before.Replicas(placementOf(testDatabase, name).encoded, 3)
 	if err != nil {

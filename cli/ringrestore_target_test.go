@@ -173,7 +173,7 @@ func TestRestoreLimitsTheListedBucketNamesToTen(t *testing.T) {
 // TestRestoreRefusesADanglingLinkBeforeCreatingAnything: a link no dump of this release writes
 // (a #<id> target) is a link to a bucket neither in the file, nor reported dead, nor on the target,
 // so it is refused before anything is created with the same text as any such link. The #<id>
-// branch with its advice to run a command that cannot remove an of is gone (spec 4.3 item 4).
+// branch with its advice to run a command that cannot remove an of is gone.
 func TestRestoreRefusesADanglingLinkBeforeCreatingAnything(t *testing.T) {
 	records := dumpVerifyTestRecords(t, "hashStore")
 	bucket := records[2].(*dumpBucket)

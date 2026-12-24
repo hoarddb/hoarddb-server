@@ -14,12 +14,12 @@ import (
 const expiryRebuildBatch = 512
 
 // RebuildExpiry derives the expiry entries of every document and queue element a pair holds from
-// the stored data and each bucket's declaration (expiry spec 3.4). A seed copies a pair's raw keys
-// and the node-local expiry queue is not among them, so without this a copy seeded after expiring
-// data was stored would never remove it once it became the owner. It is idempotent: an entry that
-// the drain already wrote is written again with the same key and an empty value, and an entry for
-// something a concurrent write has since changed is verified and dropped by the sweep, which
-// re-reads the item before it removes anything.
+// the stored data and each bucket's declaration. A seed copies a pair's raw keys and the
+// node-local expiry queue is not among them, so without this a copy seeded after expiring data was
+// stored would never remove it once it became the owner. It is idempotent: an entry that the drain
+// already wrote is written again with the same key and an empty value, and an entry for something
+// a concurrent write has since changed is verified and dropped by the sweep, which re-reads the
+// item before it removes anything.
 //
 // Cost: one pass over the documents and field stores of the buckets that declare expiry, which is
 // the order of the seed that just copied them; nothing resident is kept per bucket, and a bucket

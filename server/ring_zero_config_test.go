@@ -48,16 +48,13 @@ func requireLoopback(t *testing.T, what, addr string) {
 	}
 }
 
-// TestZeroConfigClusterStartBindsLoopbackOnly (A1a-1): the start reads its settings through
+// TestZeroConfigClusterStartBindsLoopbackOnly: the start reads its settings through
 // config.Load, with the cluster on and no node id, and every socket it opens is loopback.
 func TestZeroConfigClusterStartBindsLoopbackOnly(t *testing.T) {
 	defaults := loadZeroConfigCluster(t, "")
 	requireLoopback(t, "server.listen (the peer listener)", defaults.Server.Listen)
 	requireLoopback(t, "tcp.listen (the driver listener)", defaults.TCP.Listen)
 	requireLoopback(t, "metrics.listen", defaults.Metrics.Listen)
-	if defaults.TCP.InternodeListen != "" {
-		requireLoopback(t, "tcp.internode_listen", defaults.TCP.InternodeListen)
-	}
 	if !defaults.Server.NodeIDDefaulted {
 		t.Errorf("the node id was not defaulted: the zero-config start takes the hostname")
 	}
@@ -78,7 +75,6 @@ func TestZeroConfigClusterStartBindsLoopbackOnly(t *testing.T) {
 	}
 	ringClusterStart(t, qs)
 	requireLoopback(t, "the driver listener", qs.tcpListener.Addr().String())
-	requireLoopback(t, "the internode listener", qs.internodeTCPLn.Addr().String())
 	requireLoopback(t, "the peer listener's address", qs.ringNode.Identity().DataAddr)
 	members := qs.ringNode.State().Members
 	if len(members) != 1 || members[0].ID != cfg.Server.NodeID {
@@ -86,8 +82,8 @@ func TestZeroConfigClusterStartBindsLoopbackOnly(t *testing.T) {
 	}
 }
 
-// TestPortInUseNamesTheKeyAndTheFix (A1a-6): a taken port is named with its key and the variable
-// that moves it, in either order of the two listeners, and a failed start leaves nothing bound.
+// TestPortInUseNamesTheKeyAndTheFix: a taken port is named with its key and the variable that
+// moves it, in either order of the two listeners, and a failed start leaves nothing bound.
 func TestPortInUseNamesTheKeyAndTheFix(t *testing.T) {
 	held := func(t *testing.T) string {
 		t.Helper()
@@ -216,39 +212,4 @@ func TestALoneNodeKeepsItsIDWhenTheHostNameChanges(t *testing.T) {
 	if _, err := again.ringNode.Get(ctx, "app", "users", "ada"); err != nil {
 		t.Errorf("the write is gone after the rename: %v", err)
 	}
-}
-
-// TestADriverListenerIsClosedWhenTheInternodeListenerCannotBind: the driver listener is up by
-// the time the internode bind fails, so the start must close it again.
-func TestADriverListenerIsClosedWhenTheInternodeListenerCannotBind(t *testing.T) {
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = taken.Close() })
-	peer := ringClusterPeerPort(t)
-	driver, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	driverAddr := driver.Addr().String()
-	if err := driver.Close(); err != nil {
-		t.Fatal(err)
-	}
-	qs := newCapacityService(t, func(cfg *config.Config) {
-		cfg.Server.NodeID = "node-a"
-		cfg.Cluster.Enabled = true
-		cfg.Server.Listen, cfg.TCP.Listen, cfg.TCP.InternodeListen = peer.addr, driverAddr, taken.Addr().String()
-	}, discardLogger())
-	qs.peerListener = peer.listener
-	startErr := qs.Start()
-	t.Cleanup(func() { _ = qs.Stop() })
-	if startErr == nil || !strings.Contains(startErr.Error(), "tcp.internode_listen") {
-		t.Fatalf("Start = %v, want a refusal naming tcp.internode_listen", startErr)
-	}
-	probe, err := net.Listen("tcp", driverAddr)
-	if err != nil {
-		t.Fatalf("the driver listener %s is still bound after the failed start: %v", driverAddr, err)
-	}
-	_ = probe.Close()
 }

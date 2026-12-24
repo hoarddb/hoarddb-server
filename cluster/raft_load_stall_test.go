@@ -6,12 +6,12 @@ import (
 	"time"
 )
 
-// TestStateLoadedStaysShutWhileTheFSMStallsMidReplay (review N1): a node restarts with six
-// commands to replay and the FSM stalls on the third create-database (a schema publish that
-// waits on a pair lock, a starved FSM goroutine). The library's AppliedIndex has moved on by
-// then, so a rule built on it and a quiet state_seq opens the replay gate on a half-replayed
-// state; StateLoaded must stay false until the FSM applied all six. Break: put back the
-// "handed and state_seq stable for two steps" fallback.
+// TestStateLoadedStaysShutWhileTheFSMStallsMidReplay: a node restarts with six commands to
+// replay and the FSM stalls on the third create-database (a schema publish that waits on a
+// pair lock, a starved FSM goroutine). The library's AppliedIndex has moved on by then, so a
+// rule built on it and a quiet state_seq opens the replay gate on a half-replayed state;
+// StateLoaded must stay false until the FSM applied all six. Break: put back the "handed and
+// state_seq stable for two steps" fallback.
 func TestStateLoadedStaysShutWhileTheFSMStallsMidReplay(t *testing.T) {
 	for _, stall := range []time.Duration{250 * time.Millisecond, 600 * time.Millisecond} {
 		t.Run(stall.String(), func(t *testing.T) {

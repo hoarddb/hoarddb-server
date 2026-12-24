@@ -64,9 +64,9 @@ func TestVersionFlagSpellingsAndNoSideEffects(t *testing.T) {
 
 // TestIngestVerbIsDispatchedBeforeTheREPL runs the real CLI binary: `ingest`
 // must be answered by the verb, not fall through into the REPL, which reads
-// standard input to EOF and would hang a pipeline instead of failing
-// (dump-restore-build.md trap #9, ingest-build.md §3). With no file the verb
-// exits 1 with its usage; the REPL would print its banner and exit 0.
+// standard input to EOF and would hang a pipeline instead of failing. With no
+// file the verb exits 1 with its usage; the REPL would print its banner and
+// exit 0.
 func TestIngestVerbIsDispatchedBeforeTheREPL(t *testing.T) {
 	dir := t.TempDir()
 	out, err := exec.Command("go", "build", "-C", "../..", "-o", dir+"/hcli", "./cmd/cli").CombinedOutput()

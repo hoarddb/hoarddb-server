@@ -8,8 +8,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The nine operation classes of conv §9.1. One byte, one meaning, no value
-// reused; the ordering node decides the class before it assigns a position.
+// The nine operation classes. One byte, one meaning, no value reused; the
+// ordering node decides the class before it assigns a position.
 const (
 	// OpInsert stores a new document and refuses an existing one.
 	OpInsert byte = 0x01
@@ -31,7 +31,7 @@ const (
 	OpExtend byte = 0x09
 )
 
-// Store verbs of an OpStoreVerb (conv §9.1).
+// Store verbs of an OpStoreVerb.
 const (
 	// VerbPush appends to a store field.
 	VerbPush byte = 1
@@ -41,7 +41,7 @@ const (
 	VerbTake byte = 3
 	// VerbPut writes a keyed element of a store field.
 	VerbPut byte = 4
-	// VerbInc adds to the numbers of a keyed element of a hashStore or btreeStore (F5).
+	// VerbInc adds to the numbers of a keyed element of a hashStore or btreeStore.
 	VerbInc byte = 5
 	// VerbPushMany appends a list of elements to a fifoStore or lifoStore, or adds a list of entries
 	// to a heapStore, all or none, in one operation.
@@ -51,7 +51,7 @@ const (
 	VerbPutMany byte = 7
 )
 
-// Update operation codes of an OpUpdate FieldOp (conv §9.1).
+// Update operation codes of an OpUpdate FieldOp.
 const (
 	// UpdateSet sets a field.
 	UpdateSet byte = 0x01
@@ -76,28 +76,27 @@ const (
 const (
 	opcodecHeaderLen = 40 // bucket id, declaration version, schema_version_seen, prevEnd
 	opcodecLeaseLen  = 16
-	opcodecMaxEncID  = 1024 // conv §2: encID is 1…1024 bytes
+	opcodecMaxEncID  = 1024 // encID is 1…1024 bytes
 	// opcodecMaxStampList bounds each list of the stamp: its count is one byte.
 	opcodecMaxStampList = 255
 	// opcodecMaxExpireList bounds the expire list: its count is one byte.
 	opcodecMaxExpireList = 255
 )
 
-// The flags byte of a record body (storage-format spec §1.2, one table for the index spec,
-// the expiry items and the system write too): bit 0 says a stamp follows the 40-byte header,
-// bit 2 says the owner issued the write to itself, bit 3 says an expire list follows the
-// stamp; bit 1 is reserved for a packed multi-operation body and bits 4 to 7 are unassigned.
-// A set bit this build does not know is refused, never ignored, so a body of a newer build is
-// not applied as one operation.
+// The flags byte of a record body (one table for the index spec, the expiry items and the
+// system write too): bit 0 says a stamp follows the 40-byte header, bit 2 says the owner
+// issued the write to itself, bit 3 says an expire list follows the stamp; bit 1 is reserved
+// for a packed multi-operation body and bits 4 to 7 are unassigned. A set bit this build does
+// not know is refused, never ignored, so a body of a newer build is not applied as one
+// operation.
 const (
 	opFlagStamp byte = 0x01
-	// opFlagSystem marks a write the owner issued to itself: no client, no dedupe entry (expiry spec section 6).
+	// opFlagSystem marks a write the owner issued to itself: no client, no dedupe entry.
 	opFlagSystem byte = 0x04
 	// opFlagExpire says an expire list follows the stamp.
 	opFlagExpire byte = 0x08
-	// opFlagAggregates says an aggregate stamp follows the expire list (aggregate spec 3.4).
-	// Sections follow the flags in ascending bit order: the expiry build's 0x04 and 0x08
-	// come before this one.
+	// opFlagAggregates says an aggregate stamp follows the expire list. Sections follow the
+	// flags in ascending bit order: the expiry build's 0x04 and 0x08 come before this one.
 	opFlagAggregates byte = 0x10
 	opFlagsKnown     byte = opFlagStamp | opFlagSystem | opFlagExpire | opFlagAggregates
 )
@@ -107,10 +106,9 @@ const (
 func KnownOpFlags() byte { return opFlagsKnown }
 
 // Op is one write operation, the payload of a WRITE frame and the body of a
-// retained-log record (conv §9.1, Formats 1). The body is the class byte then
-// the payload; the payload is a 40-byte header then the class form. Fields are
-// named by id, never by name, so the apply reads no declaration (placement §4
-// step 8).
+// retained-log record (Formats 1). The body is the class byte then the
+// payload; the payload is a 40-byte header then the class form. Fields are
+// named by id, never by name, so the apply reads no declaration.
 //
 // Each class uses exactly the members listed for it. EncodeOp refuses an Op
 // that sets a member its class does not use, so one Op has one encoding, and
@@ -155,14 +153,15 @@ type Op struct {
 	// LeaseID names the lease (Ack, Release, Extend).
 	LeaseID [16]byte
 	// Stamp is the index stamp the ordering owner writes after the header of the record
-	// body (storage-format spec §1.2); empty on every client body and on a write that
-	// touches no indexed field, and then absent from the bytes (flags bit 0 clear).
+	// body; empty on every client body and on a write that touches no indexed field,
+	// and then absent from the bytes (flags bit 0 clear).
 	Stamp IndexStamp
-	// Expire tells the applier which fields of the write are expiry fields (expiry spec 3.1). Empty on every client body and on a write touching no expiry field; then absent from the bytes (flags bit 3 clear).
+	// Expire tells the applier which fields of the write are expiry fields. Empty on every client body and on a
+	// write touching no expiry field; then absent from the bytes (flags bit 3 clear).
 	Expire []ExpireItem
 	// ExpireNow is the owner's wall clock in milliseconds, stamped with the expire items and
 	// written after them, so every copy and every replay decides "expired" against the same
-	// instant (expiry spec 3.2). Zero when Expire is empty.
+	// instant. Zero when Expire is empty.
 	ExpireNow int64
 	// AdmittedExpire is the expiry declaration the owner admitted this write under, for the owner's
 	// precondition only: it is never encoded, so a record and a client body do not carry it. Nil
@@ -176,9 +175,9 @@ type Op struct {
 	// Release and Extend only; empty on every client body and then absent from the bytes
 	// (flags bit 0x10 clear).
 	Aggregates []AggregateStamp
-	// Guard is the equalities the stored document must satisfy before the write applies
-	// (guarded-update spec section 2): field id and typed value, ascending ids, no repeats.
-	// Update and Delete only. It rides the client body and is never in a record body.
+	// Guard is the equalities the stored document must satisfy before the write applies:
+	// field id and typed value, ascending ids, no repeats. Update and Delete only. It rides
+	// the client body and is never in a record body.
 	Guard []GuardTerm
 	// Return is ReturnNone, ReturnAfter or ReturnBefore. Update and Delete only. It rides
 	// both bodies, because a copy builds the same dedupe result the owner did.
@@ -193,8 +192,8 @@ type AdmittedExpire struct {
 }
 
 // ExpireItem tells the applier which field of the write is an expiry and where its datetime
-// lies (expiry spec 3.1). Path is empty for the bucket form, where the datetime is the field's
-// own scalar, and is the BSON key path inside the element for a queue element store.
+// lies. Path is empty for the bucket form, where the datetime is the field's own scalar, and
+// is the BSON key path inside the element for a queue element store.
 type ExpireItem struct {
 	FieldID uint16
 	Path    []byte
@@ -207,8 +206,8 @@ type ExpireItem struct {
 func (op Op) WrittenFields() []FieldOp { return op.Fields }
 
 // IndexStamp is what the ordering owner stamps a record with when the write touches indexed
-// fields (indexes §2.3): the ids of the fields whose index entries the applier writes, and
-// the unique claims it holds. Index unit X3 fills the lists; this build carries the place.
+// fields: the ids of the fields whose index entries the applier writes, and the unique
+// claims it holds. No index fills the lists yet; the format carries the place.
 type IndexStamp struct {
 	// Fields are the indexed field ids the write touched, in the owner's order.
 	Fields []uint16
@@ -238,7 +237,7 @@ func (s IndexStamp) Empty() bool { return len(s.Fields) == 0 && len(s.Claims) ==
 // FlagsError is DecodeOp's refusal of a record body whose flags byte carries a bit this
 // build does not know (bit 1 is reserved for a packed multi-operation body; bits 4 to 7 are
 // unassigned).
-// The replayer wraps it with the record's sequence and position (R2).
+// The replayer wraps it with the record's sequence and position.
 type FlagsError struct {
 	// Flags is the byte as read.
 	Flags byte
@@ -412,11 +411,10 @@ func opcodecValidateField(class byte, field FieldOp) error {
 }
 
 // EncodeOp returns the record body for op: [class][flags][header:40][stamp?][expire?][form],
-// the bytes the ordering owner appends to the retained log and every copy appends as received
-// (storage-format spec §1.2). The flags byte is 0x00 and the stamp and expire list absent
-// when the write has neither, so a write that touches no indexed or expiry field costs one
-// byte over the client body. It refuses an Op that DecodeOp would not accept, with
-// INVALID_ARGUMENT.
+// the bytes the ordering owner appends to the retained log and every copy appends as
+// received. The flags byte is 0x00 and the stamp and expire list absent when the write has
+// neither, so a write that touches no indexed or expiry field costs one byte over the client
+// body. It refuses an Op that DecodeOp would not accept, with INVALID_ARGUMENT.
 func EncodeOp(op Op) ([]byte, error) {
 	return opcodecEncode(op, true)
 }

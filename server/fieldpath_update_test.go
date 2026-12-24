@@ -13,9 +13,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The update half of spec §4.9 (Part 10): every operator takes a path, on an
-// undeclared bucket. Each test stores one document under key "a" in
-// app/people and updates it.
+// The update half (Part 10): every operator takes a path, on an undeclared
+// bucket. Each test stores one document under key "a" in app/people and
+// updates it.
 
 // pathUpdateServer stores document under key "a" in app/people.
 func pathUpdateServer(t *testing.T, document map[string]interface{}) *Server {
@@ -255,8 +255,9 @@ func TestRenameIntoItselfIsRefused(t *testing.T) {
 	requireStored(t, s, "after refusing renames into themselves", stored)
 }
 
-// overlapIterations is T-10's loop count: an operator's keys are a Go map, so
-// a check that depended on their order would pass some runs and fail others.
+// overlapIterations is the loop count of the overlap tests: an operator's
+// keys are a Go map, so a check that depended on their order would pass some
+// runs and fail others.
 const overlapIterations = 200
 
 func TestOverlappingPathsAreRefused(t *testing.T) {
@@ -330,7 +331,7 @@ func TestEqualKeysAcrossOperatorsKeepTheirFixedOrder(t *testing.T) {
 				iteration, doc, err, want)
 		}
 	}
-	// P-2's tree: $set then $rename on one key.
+	// One tree: $set then $rename on one key.
 	doc := map[string]interface{}{"a": int32(1)}
 	if err := applyUpdateOperators(doc, "k", UpdateRequest{Set: map[string]interface{}{"a": int32(5)}, Rename: map[string]string{"a": "b"}}); err != nil ||
 		!reflect.DeepEqual(doc, map[string]interface{}{"b": int32(5)}) {
@@ -367,7 +368,7 @@ func TestMultiUpdateWithAPathChangesEveryMatch(t *testing.T) {
 	}
 }
 
-// TestNestedRefusalTextsAreExact pins E-14, E-15 and E-16 against spec §6.2.
+// TestNestedRefusalTextsAreExact pins E-14, E-15 and E-16 word for word.
 func TestNestedRefusalTextsAreExact(t *testing.T) {
 	stored := map[string]interface{}{
 		"Address": "a string", "Lines": primitive.A{int32(0), int32(1), int32(2), int32(3), int32(4)}, "Text": "t",

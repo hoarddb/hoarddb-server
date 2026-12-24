@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 )
 
-// TestExpireItemsOfPicksTheTouchedFields (expiry build E2a): the owner stamps an expire item
-// only for the field the op touches, never for the declaration's order.
+// TestExpireItemsOfPicksTheTouchedFields: the owner stamps an expire item only for the field
+// the op touches, never for the declaration's order.
 func TestExpireItemsOfPicksTheTouchedFields(t *testing.T) {
 	table := machine.ExpireTable{
 		BucketField: 4,

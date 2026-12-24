@@ -9,8 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 )
 
-// TestADeadMemberRestartedOnItsOwnDirectorySaysSoInItsOwnLog: [BUG-1115, admission spec S1: a member
-// committed dead stays dead until replace-node re-admits it, and the refusal (cluster.Raft.admit,
+// TestADeadMemberRestartedOnItsOwnDirectorySaysSoInItsOwnLog: [BUG-1115: a member committed dead
+// stays dead until replace-node re-admits it, and the refusal (cluster.Raft.admit,
 // deadMemberRefusal) names the statement. That refusal is logged only on the healthy members
 // (Raft.logDeadRefusal, a WARN once a minute), and a refused connection is closed at the handshake,
 // so the refused node never receives the sentence. The restarted dead member itself never gets a

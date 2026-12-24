@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// specCode is one row of conventions "Errors", copied here by hand so the
-// tests do not read the table they check.
+// specCode is one row of the refusal table, copied here by hand so the tests
+// do not read the table they check.
 type specCode struct {
 	code  Code
 	name  string
@@ -51,10 +51,10 @@ var specCodes = []specCode{
 	{CodeSeedHeld, "SEED_HELD", 0x2A, 8},
 	{CodeUserExists, "USER_EXISTS", 0x2B, 2},
 	{CodeStopping, "STOPPING", 0x2C, 8},
+	{CodeSnapshotEnded, "SNAPSHOT_ENDED", 0x2D, 2},
 }
 
-// specCondition is one text of conventions "Errors" (and the six queries
-// texts), with the kind of fix it names.
+// specCondition is one refusal text, with the kind of fix it names.
 type specCondition struct {
 	code Code
 	cond Condition
@@ -87,6 +87,9 @@ var specConditions = []specCondition{
 	{CodeUnavailable, CondDeclarationWriteFailed, KindCLI},
 	{CodeResultTooLarge, CondResultTooLarge, KindAPI},
 	{CodeFieldType, CondFieldNotDeclared, KindCLI},
+	{CodeFieldType, CondFieldNotDeclaredUnnamed, KindNone},
+	{CodeFieldType, CondFieldNotDeclaredUnnamedRead, KindNone},
+	{CodeFieldType, CondFieldIsStore, KindCLI},
 	{CodeDocumentExists, CondDocumentExists, KindAPI},
 	{CodeNotOwner, CondNotOwner, KindNone},
 	{CodeNotOwner, CondNotOwnerRead, KindNone},
@@ -96,9 +99,11 @@ var specConditions = []specCondition{
 	{CodeRFUnsupported, CondRFUnsupported, KindCLI},
 	{CodeLeaseLapsed, CondLeaseLapsed, KindCLI},
 	{CodeLeaseLapsed, CondLeaseLapsedRead, KindCLI},
+	{CodeLeaseLapsed, CondLeaseNeverHeld, KindCLI},
+	{CodeLeaseLapsed, CondLeaseNeverHeldRead, KindCLI},
 	{CodeEpochFenced, CondEpochFenced, KindInternal},
 	{CodeSeqGap, CondSeqGap, KindInternal},
-	{CodeLogBelowHorizon, CondLogBelowHorizon, KindNone},
+	{CodeLogBelowHorizon, CondLogBelowHorizon, KindCLI},
 	{CodeStateMoved, CondStateMoved, KindCLI},
 	{CodeConflict, CondConflict, KindCLI},
 	{CodeClusterMismatch, CondClusterMismatch, KindCLI},
@@ -111,6 +116,7 @@ var specConditions = []specCondition{
 	{CodeBucketDropping, CondBucketDropping, KindCLI},
 	{CodeDeclUnavailable, CondDeclUnavailable, KindCLI},
 	{CodeDeclUnavailable, CondDeclHolderSilent, KindCLI},
+	{CodeDeclUnavailable, CondDeclOwnerBehind, KindCLI},
 	{CodeBucketExists, CondBucketExists, KindCLI},
 	{CodeReservedName, CondReservedName, KindCLI},
 	{CodeBucketIDCollision, CondBucketIDCollision, KindCLI},
@@ -123,6 +129,7 @@ var specConditions = []specCondition{
 	{CodeSeedHeld, CondSeedHeldOnlyCopy, KindCLI},
 	{CodeUserExists, CondUserExists, KindCLI},
 	{CodeStopping, CondNodeStopping, KindCLI},
+	{CodeSnapshotEnded, CondSnapshotEnded, KindNone},
 	{CodeUnavailable, CondForwardWriteUnreachable, KindCLI},
 	{CodeUnavailable, CondForwardReadUnreachable, KindCLI},
 	{CodeUnavailable, CondForwardWriteTimedOut, KindCLI},
@@ -140,10 +147,14 @@ var specConditions = []specCondition{
 	{CodeUnavailable, CondBucketIndexLost, KindCLI},
 	{CodeNotFound, CondBucketIndexLostRead, KindCLI},
 	{CodeConflict, CondStaleSeedReport, KindCLI},
+	{CodeUnavailable, CondEntryBehindWrite, KindCLI},
+	{CodeUnavailable, CondEntryBehindRead, KindCLI},
+	{CodeSchemaNotCurrent, CondClientDeclarationAhead, KindCLI},
+	{CodeUnavailable, CondCommittedNotShown, KindCLI},
 }
 
 // TestErrorCodesAreUnique is the guard for "no code appears twice": the
-// registry holds each spec code exactly once, with the spec's value and name.
+// registry holds each code exactly once, with its fixed value and name.
 func TestErrorCodesAreUnique(t *testing.T) {
 	seenValue := map[uint16]string{}
 	seenName := map[string]bool{}
@@ -162,7 +173,7 @@ func TestErrorCodesAreUnique(t *testing.T) {
 	}
 	registered := Codes()
 	if len(registered) != len(specCodes) {
-		t.Fatalf("Codes() holds %d codes, the spec has %d", len(registered), len(specCodes))
+		t.Fatalf("Codes() holds %d codes, want %d", len(registered), len(specCodes))
 	}
 	seenRegistered := map[Code]bool{}
 	for _, code := range registered {
@@ -171,14 +182,14 @@ func TestErrorCodesAreUnique(t *testing.T) {
 		}
 		seenRegistered[code] = true
 		if !seenName[code.String()] {
-			t.Errorf("Codes() lists %s, which is not a spec code", code)
+			t.Errorf("Codes() lists %s, which is not a registered code", code)
 		}
 	}
 }
 
-// TestEveryCodeHasOneExitStatus pins each code's exit status to the spec's
-// column. The guard breaks a real row: CodeNotOwner is 8 and a build that
-// sets it to 2 must fail here.
+// TestEveryCodeHasOneExitStatus pins each code's exit status to its fixed
+// value. The guard breaks a real row: CodeNotOwner is 8 and a build that sets
+// it to 2 must fail here.
 func TestEveryCodeHasOneExitStatus(t *testing.T) {
 	for _, row := range specCodes {
 		if got := row.code.Exit(); got != row.exit {
@@ -196,7 +207,7 @@ func TestEveryCodeHasOneExitStatus(t *testing.T) {
 }
 
 // TestInternalCodesHaveTheirExactText pins the two node-to-node codes: they
-// exit 0 and render the exact text of conventions Errors (G14, amended).
+// exit 0 and render their exact text.
 func TestInternalCodesHaveTheirExactText(t *testing.T) {
 	fenced := CodeEpochFenced.Text(CondEpochFenced, map[string]string{
 		"kind": "WRITE", "node": "node-b", "e": "42", "e_seen": "43",
@@ -250,7 +261,7 @@ func TestTextReplacesEveryPlaceholder(t *testing.T) {
 // written, so the gap is visible in the output, and nothing panics.
 func TestTextMissingArgIsVisible(t *testing.T) {
 	got := CodeNotFound.Text(CondBucketNotFound, map[string]string{"bucket": "users"})
-	if !strings.Contains(got, `bucket "users" not found`) {
+	if !strings.Contains(got, `no bucket named "users" in database "<db>"`) {
 		t.Errorf("bucket was not substituted: %q", got)
 	}
 	if !strings.Contains(got, "<db>") {
@@ -283,15 +294,15 @@ func TestTextRejectsOtherCodesCondition(t *testing.T) {
 	}
 }
 
-// TestEveryTextHasAKind pins G18: each text declares what its fix is, and the
-// registry holds exactly the spec's conditions.
+// TestEveryTextHasAKind: each text declares what its fix is, and the
+// registry holds exactly the conditions listed here.
 func TestEveryTextHasAKind(t *testing.T) {
 	total := 0
 	for _, code := range Codes() {
 		total += len(Conditions(code))
 	}
 	if total != len(specConditions) {
-		t.Errorf("registry holds %d texts, the spec table has %d", total, len(specConditions))
+		t.Errorf("registry holds %d texts, want %d", total, len(specConditions))
 	}
 	for _, row := range specConditions {
 		kind, ok := KindOf(row.code, row.cond)
@@ -305,9 +316,9 @@ func TestEveryTextHasAKind(t *testing.T) {
 	}
 }
 
-// grammarForms are the statement forms of conventions section 17, with the
-// optional parts expanded. A "<...>" is one word, except <body> and <args>,
-// which match anything (a brace body, a call's arguments).
+// grammarForms are the statement forms, with the optional parts expanded. A
+// "<...>" is one word, except <body> and <args>, which match anything (a
+// brace body, a call's arguments).
 var grammarForms = []string{
 	"create database <name>",
 	"create database <name> <body>",
@@ -320,7 +331,7 @@ var grammarForms = []string{
 	"drop bucket <name>",
 	"drop bucket <name> in <db>",
 	"join <node-id>@<host:port>",
-	// A join without the key id the node printed is refused, so a text that says how to join quotes this form; conventions 17 predates --key-id.
+	// A join without the key id the node printed is refused, so a text that says how to join quotes this form.
 	"join <node-id>@<host:port> --key-id <key id>",
 	"promote <node-id>",
 	"leave <node-id>",
@@ -415,9 +426,9 @@ func quotedCommands(text string) []string {
 }
 
 // TestEveryTextQuotesAGrammarCommand checks each CLI text: it quotes at
-// least one command and every quoted command is a statement of section 17.
-// Config, api and internal texts are exempt from the grammar; a text marked
-// none must quote nothing.
+// least one command and every quoted command is a statement of the ring
+// grammar. Config, api and internal texts are exempt from the grammar; a text
+// marked none must quote nothing.
 func TestEveryTextQuotesAGrammarCommand(t *testing.T) {
 	for _, bogus := range []string{"frobnicate <db>", "show buckets", "nodes now", "db.x"} {
 		if matchesGrammar(bogus) {
@@ -516,8 +527,8 @@ func TestErrorCarriesItsCode(t *testing.T) {
 
 // TestTheCorruptKeyTextGivesNoDirectoryAdvice: [GUARD CORRUPT_KEY's text names the damage and gives
 // no advice on the store's directory; red when it tells the node to move its store aside and be
-// seeded]. A cluster member that does that loses committed cluster state (store-vouched-cut review
-// R-1); the ring node adds the advice for its kind (cluster/wire: corruptKey).
+// seeded]. A cluster member that does that loses committed cluster state; the ring node adds the
+// advice for its kind (cluster/wire: corruptKey).
 func TestTheCorruptKeyTextGivesNoDirectoryAdvice(t *testing.T) {
 	text := CodeCorruptKey.Text(CondCorruptKey, map[string]string{"bucket_id": "7", "tag": "ff", "offset": "12"})
 	want := "the store holds a key in bucket id 7 whose id component does not decode: unknown tag 0xff at offset 12, " +

@@ -11,7 +11,7 @@ import (
 // than one position. MySQL refuses a multi-row INSERT with a duplicate key as
 // a whole statement and MongoDB's insertMany reports the failing position;
 // neither drops a duplicate silently, and neither does this. results carries
-// the per-position answer the ERROR frame sends (build doc BD-5, BD-6).
+// the per-position answer the ERROR frame sends.
 type repeatedIDError struct {
 	database, bucket string
 	// repeats are the repeated ids with every 1-based position, in order of
@@ -54,8 +54,8 @@ func joinPositions(positions []int) string {
 // insertRefusesRepeatedIDs reports whether a BATCH_PUT into a bucket of this
 // type is an insert keyed by _id_. A hash or btree bucket stores one document
 // per _id_, so a repeat inside the batch is a mistake to refuse. A queue or a
-// heap takes each document as its own element (spec section 6.6 verb table:
-// "per-item push, as today"), so a repeated _id_ there is two elements.
+// heap takes each document as its own element (a per-item push), so a
+// repeated _id_ there is two elements.
 func insertRefusesRepeatedIDs(kind BucketType) bool {
 	return kind == BucketTypeHash || kind == BucketTypeBTree
 }

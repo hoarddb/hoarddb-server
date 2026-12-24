@@ -14,7 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The source side of the seed channel (seeding sections 4 and 5, conventions 6.1 and 12).
+// The source side of the seed channel.
 //
 // # Connection lifecycle
 //
@@ -85,8 +85,7 @@ type SeedOptions struct {
 	// BusyRetryAfter is how often a pull asks a busy source again. SEED_BUSY's retryAfterMs
 	// carries the longest wait (the time until the place idle the longest passes the grace
 	// and may be given away), not the next chance: a place may free sooner. The source falls
-	// back on it only when no place has time left to report. The spec gives no number
-	// (SPEC-GAP T2-4).
+	// back on it only when no place has time left to report. The spec gives no number.
 	BusyRetryAfter time.Duration
 	// MaxConns is the connection cap of the seed channel's server; 0 takes the transport's.
 	MaxConns int
@@ -103,10 +102,10 @@ type SeedOptions struct {
 	// bytes of chunks.
 	SyncBytes int64
 	// BufferBytes is replication.seed_buffer_bytes: the bound of the live-write buffer of a
-	// seeding pair (built by T4; the seed machine already reads it).
+	// seeding pair.
 	BufferBytes int64
 	// RetryBackoff is how long a pull waits before it asks again after a failed call, a BUSY
-	// without a hint, a disk refusal or a restart. The spec gives no number (SPEC-GAP T3-5).
+	// without a hint, a disk refusal or a restart. The spec gives no number.
 	RetryBackoff time.Duration
 	// BytesPerSecond is replication.seed_bytes_per_second: the node-wide byte rate of every pull
 	// this node runs as a receiver. Zero is unlimited, and withDefaults leaves it alone: the
@@ -193,11 +192,11 @@ func (o SeedOptions) withDefaults() SeedOptions {
 }
 
 // seedMaskResume is bit 0 of SEED_REGISTER.mask: the requester's range is non-empty and its
-// cut is on disk, so this is a resume (owner decision 2026-11-01, Q9). Every other bit is
-// reserved and refused with reason 5.
+// cut is on disk, so this is a resume. Every other bit is reserved and refused with reason
+// 5.
 const seedMaskResume byte = 1
 
-// SEED_REFUSED reasons (conventions 6.1).
+// SEED_REFUSED reasons.
 const (
 	seedRefusedDisk       byte = 1
 	seedRefusedDropped    byte = 2
@@ -206,7 +205,7 @@ const (
 	seedRefusedMask       byte = 5
 )
 
-// SEED_RESTART reasons (conventions 6.1).
+// SEED_RESTART reasons.
 const (
 	seedRestartPinGone      byte = 1
 	seedRestartEpochChanged byte = 3
@@ -237,12 +236,17 @@ type SeedSourceConfig struct {
 	Deferred func(slot uint16, db uint64) bool
 	// LogBarrier, when set, makes the node's log durable through every write acknowledged so far; the cut
 	// calls it after it is taken and before the pin answers, so a seed never carries a write whose log
-	// entry is not on disk (buffered durability, spec 3.4). Nil is a node with no buffered window.
+	// entry is not on disk (buffered durability). Nil is a node with no buffered window.
 	LogBarrier func() error
 	// RetiredIntact reports that this node's own record of the pair is retired and its range
-	// is whole: it left the copy set from ready in this process and its range delete has not
-	// started (machine.SlotRecord.RetiredIntact). It reads false after a restart.
+	// is whole: it left the copy set from ready and its range delete has not started
+	// (machine.SlotRecord.RetiredIntact). After a restart it is read from the record, which
+	// carries it from cluster version 8; a record retired below that version reads false.
 	RetiredIntact func(slot uint16, db uint64) bool
+	// Seeded reports whether node has the committed SEEDED bit for the pair: its copy is ready
+	// and reported, so its pin here has no closing round left to serve (BUG-1072). Nil means
+	// never.
+	Seeded func(slot uint16, db uint64, node string) bool
 }
 
 // SeedSource answers SEED_REGISTER and SEED_ACK for the pairs this node holds.
@@ -281,6 +285,10 @@ type seedPin struct {
 	// draining its buffer and has its closing round still to ask for. It mirrors finalSent for
 	// the table's readers and is read and written under SeedSource.mu.
 	draining bool
+	// seededAtReg is the receiver's committed SEEDED bit for the pair when the pin was made. A
+	// bit already set then is left from an earlier ready of the pair and says nothing about
+	// this attempt, so only a bit that turned on since lets the grace judge a draining pin.
+	seededAtReg bool
 }
 
 // NewSeedSource returns a source over cfg.
@@ -329,7 +337,7 @@ func (s *SeedSource) Pins() int {
 
 // Holds reports whether a pin that is not closed exists for (slot, db) whose registered
 // receiver is requester: the one node besides the copy set that may ask this source for
-// CATCHUP_REQ, because the closing round of its seed does (seeding completion 2.3).
+// CATCHUP_REQ, because the closing round of its seed does.
 //
 // The slot, database and receiver of a pin are fixed before it is published, so they are
 // matched under s.mu; the closed flag is read under the pin's own mu after s.mu is released.
@@ -409,12 +417,17 @@ func (s *SeedSource) evictGrace() time.Duration {
 // (Node.mayCatchUp), so giving the place away there costs a re-copy of a pair that was one
 // catch-up from ready. Such a pin is due with the hold, as before BUG-0942. The other choice,
 // a call from the receiver at the end of its drain, cannot bound the drain itself.
+// A draining pin whose receiver gained its committed SEEDED bit for the pair since the pin was
+// made is judged by the grace again: the receiver is ready, so its closing round is over, and a pin it still
+// holds is one whose closing SEED_ACK was lost (a timed-out call, or a kill after the ready
+// record). Left to the hold, a few such pins kept a joiner SEED_BUSY for minutes (BUG-1072).
 // The pin is nil when every pin is draining. s.mu must be held.
-// Cost: one pass over at most incoming_seeds_max pins; nothing is per bucket.
+// Cost: one pass over at most incoming_seeds_max pins, and one SEEDED lookup per draining pin;
+// nothing is per bucket.
 func (s *SeedSource) longestIdleLocked() (idlest *seedPin, due time.Time) {
 	for _, pin := range s.pins {
 		pinDue := pin.touched.Add(s.opt.ResumeHold)
-		if !pin.draining {
+		if !pin.draining || s.seeded(pin) {
 			pinDue = pin.touched.Add(s.evictGrace())
 			if idlest == nil || pin.touched.Before(idlest.touched) {
 				idlest = pin
@@ -425,6 +438,12 @@ func (s *SeedSource) longestIdleLocked() (idlest *seedPin, due time.Time) {
 		}
 	}
 	return idlest, due
+}
+
+// seeded reports whether pin's receiver gained the committed SEEDED bit for the pin's pair
+// since the pin was made.
+func (s *SeedSource) seeded(pin *seedPin) bool {
+	return !pin.seededAtReg && s.cfg.Seeded != nil && s.cfg.Seeded(pin.slot, pin.db, pin.requester)
 }
 
 // busyRetryMs is a wait as the wire's uint32 milliseconds: at least 1 (0 would tell the pull
@@ -459,7 +478,7 @@ func (s *SeedSource) sweep() {
 }
 
 // Serve answers one inbound seed-channel request. Only SEED_REGISTER and SEED_ACK are
-// requests; the other kinds are replies the receiver reads (conventions 6.1).
+// requests; the other kinds are replies the receiver reads.
 func (s *SeedSource) Serve(from string, req transport.Message) (*transport.Message, error) {
 	switch req.Env.Kind {
 	case transport.KindSeedRegister:
@@ -547,8 +566,8 @@ func (s *SeedSource) register(from string, req transport.Message) (*transport.Me
 			"the cursor of SEED_REGISTER is not a key of slot %d of database %d. Re-register with the last key this node applied from this seed, or start a new attempt", slot, db))
 	}
 	if env.Epoch > s.cfg.Committed() {
-		// Conventions 12 contract 3: only a later epoch is a mismatch. This node's view is
-		// behind the requester's, so it cannot say who owns the pair.
+		// Only a later epoch is a mismatch. This node's view is behind the requester's, so
+		// it cannot say who owns the pair.
 		return s.restart(env, reg.SeedID, seedRestartEpochChanged)
 	}
 	if !s.cfg.Database(db) {
@@ -598,6 +617,10 @@ func (s *SeedSource) register(from string, req transport.Message) (*transport.Me
 func (s *SeedSource) sourceRefusal(slot uint16, db uint64, requester string) (reason byte, detail string, retired bool) {
 	state := s.cfg.SlotState(slot, db)
 	retired = state == machine.SlotRetired && s.cfg.RetiredIntact(slot, db)
+	// A retired record outside the copy set that is not known whole is refused as a node that holds
+	// nothing (reason 3), but its text must not say so: it may still hold every key, and only cannot
+	// vouch for them (a restart before cluster version 8 recorded the fact, or a delete started).
+	unvouched := state == machine.SlotRetired && !retired
 	if !retired && !s.cfg.Holds(slot, db, s.cfg.Self) {
 		state = machine.SlotAbsent
 	}
@@ -605,11 +628,15 @@ func (s *SeedSource) sourceRefusal(slot uint16, db uint64, requester string) (re
 	act := record.Apply(machine.SeedSourceAsked{Requester: requester})
 	switch act.SeedRefused {
 	case 3:
+		if unvouched {
+			return seedRefusedNotHolder, fmt.Sprintf(
+				"%s retired slot %d of database %d and cannot vouch that its copy is whole (it restarted before cluster version 8 recorded that, or it has started deleting the slot), so it is not a source at epoch %d. The slot's owner seeds from a ready copy or another retired holder; 'nodes' lists the members", s.cfg.Self, slot, db, s.cfg.Committed()), false
+		}
 		return seedRefusedNotHolder, fmt.Sprintf(
 			"%s holds no copy of slot %d of database %d at epoch %d. Ask the owner of that slot; 'nodes' lists the members", s.cfg.Self, slot, db, s.cfg.Committed()), false
 	case 4:
 		return seedRefusedNotCurrent, fmt.Sprintf(
-			"%s is not a ready copy of slot %d of database %d (its record is %s). A node that is still seeding, or that retired and has started deleting the slot or restarted since, is never a source. Ask the owner, or wait until %s is ready", s.cfg.Self, slot, db, slotStateName(state), s.cfg.Self), false
+			"%s is not a ready copy of slot %d of database %d (its record is %s). A node that is still seeding, or that retired and has started deleting the slot, is never a source. Ask the owner, or wait until %s is ready", s.cfg.Self, slot, db, slotStateName(state), s.cfg.Self), false
 	}
 	return 0, "", retired
 }
@@ -635,10 +662,10 @@ func slotStateName(state machine.SlotState) string {
 }
 
 // pinFor answers a registration that this node may serve: a known seed_id within the hold
-// gets its pinned cut back with resume=1 (owner decision Q4), anything else gets a new pin
-// and a new cut.
+// gets its pinned cut back with resume=1, anything else gets a new pin and a new cut.
 func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.SeedRegister, role pinRole) (*transport.Message, error) {
 	slot, db := env.Slot, env.DBID
+	seededAtReg := s.cfg.Seeded != nil && s.cfg.Seeded(slot, db, from)
 	s.sweep()
 	s.mu.Lock()
 	if s.closed {
@@ -664,8 +691,8 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 	}
 	// One pull per (slot, database) from a requester: a registration with a new seed_id for a
 	// pair the requester already has a pin for means it abandoned that attempt (it restarted
-	// on a fresh cut, SPEC-GAP T3-8). Holding the old snapshot for the whole resume hold would
-	// fill incoming_seeds_max with seeds nobody will ask for again.
+	// on a fresh cut). Holding the old snapshot for the whole resume hold would fill
+	// incoming_seeds_max with seeds nobody will ask for again.
 	var superseded []*seedPin
 	for id, held := range s.pins {
 		if held.requester == from && held.slot == slot && held.db == db {
@@ -725,7 +752,7 @@ func (s *SeedSource) pinFor(from string, env transport.Envelope, reg transport.S
 		delete(s.pins, evicted.id)
 		s.credit.Forget(evicted.id)
 	}
-	pin := &seedPin{id: reg.SeedID, slot: slot, db: db, requester: from, ownerAtReg: role.ownerSelf, retired: role.retired, touched: s.opt.Now()}
+	pin := &seedPin{id: reg.SeedID, slot: slot, db: db, requester: from, ownerAtReg: role.ownerSelf, retired: role.retired, touched: s.opt.Now(), seededAtReg: seededAtReg}
 	// The pin is in the map, and its slot counted, before the cut is taken; its own lock
 	// keeps a call for the same seed_id waiting until the cut exists.
 	// Lock order: SeedSource.mu, then a pin's mu, only here, where the pin is new and nobody
@@ -929,7 +956,7 @@ func (s *SeedSource) ack(from string, req transport.Message) (*transport.Message
 	if errors.As(err, &tooLarge) {
 		// No window the receiver can open fits this entry, so no later ack would either. The
 		// codec has no reason for it and SEED_RESTART carries no text; reason 5 is the nearest
-		// refusal and its detail names the fix (SPEC-GAP T2-5).
+		// refusal and its detail names the fix.
 		s.retire(pin)
 		return s.refuse(env, ack.SeedID, seedRefusedMask, fmt.Sprintf(
 			"an entry of slot %d of database %d is %d bytes, larger than seed_window_bytes %d, so it can never be sent in one window. Raise replication.seed_window_bytes on the receiver and the source above %d, then retry", pin.slot, pin.db, tooLarge.size, s.opt.WindowBytes, tooLarge.size))
@@ -999,8 +1026,8 @@ func uvarintWidth(number uint64) int {
 
 // chunk reads the next chunk from the pinned snapshot, after the pin's cursor. It stops at
 // the first of seed_chunk_entries, seed_chunk_bytes and the receiver's credit, never splits
-// an entry, and sends nothing when even the first entry does not fit the credit
-// (SPEC-GAP T2-5). The pair lock is not held: the snapshot is fixed.
+// an entry, and sends nothing when even the first entry does not fit the credit. The pair
+// lock is not held: the snapshot is fixed.
 func (s *SeedSource) chunk(env transport.Envelope, pin *seedPin, credit int) (*transport.Message, error) {
 	limit := min(s.opt.ChunkBytes, credit)
 	prefix := storage.PairPrefix(pin.slot, pin.db)

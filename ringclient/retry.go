@@ -11,13 +11,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The retry of NO_QUORUM, LEASE_LAPSED and STOPPING (an owner decision of 2026-11-16: callers should ride out a brief election). Both refusals are brief
-// and node-wide: a lease round that ran late, an election (BUG-0808, BUG-0899). The rule is the
-// public Go driver's (ring_retry.go: ringRetryRule, resendsSpent, backoffDelay): a read, and a
-// write that repeats to the same effect, is sent again under the same request id until the
-// caller's deadline; a write that would apply again if the owner's dedupe window lost the
-// first send is sent again once; the wait between sends is a random duration below a limit
-// that starts at 100 ms and doubles to 5 s. Every other refusal is returned at once.
+// The retry of NO_QUORUM, LEASE_LAPSED and STOPPING (callers should ride out a brief election). Both refusals
+// are brief and node-wide: a lease round that ran late, an election (BUG-0808, BUG-0899). The rule is the
+// public Go driver's (ring_retry.go: ringRetryRule, resendsSpent, backoffDelay): a read, and a write that
+// repeats to the same effect, is sent again under the same request id until the caller's deadline; a write that
+// would apply again if the owner's dedupe window lost the first send is sent again once; the wait between sends
+// is a random duration below a limit that starts at 100 ms and doubles to 5 s. Every other refusal is returned
+// at once.
 
 // repeatKind is how a request may be sent again after NO_QUORUM or LEASE_LAPSED.
 type repeatKind uint8

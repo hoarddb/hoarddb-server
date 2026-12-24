@@ -123,8 +123,8 @@ type voteMustReturn struct{ cause error }
 func (v *voteMustReturn) Error() string { return v.cause.Error() }
 func (v *voteMustReturn) Unwrap() error { return v.cause }
 
-// removeOneChangeAtATime is D6: another member joining or leaving, or a copy of a database being
-// made from a source that stays, means data is moving and one membership change runs at a time.
+// removeOneChangeAtATime: another member joining or leaving, or a copy of a database being made
+// from a source that stays, means data is moving and one membership change runs at a time.
 func removeOneChangeAtATime(state cluster.ClusterState, id string) error {
 	for _, other := range state.Members {
 		if other.ID == id || (other.State != cluster.MemberJoining && other.State != cluster.MemberLeaving) {
@@ -179,9 +179,9 @@ func copyBeingMade(state cluster.ClusterState, table *cluster.SlotTable, rows se
 	return false
 }
 
-// removeVoterMargin is D7: with fewer than 3 voters left, a database at 2 or more copies cannot
-// elect or commit with the margin its factor needs. The member is subtracted only when the state
-// still lists it as a voter, so the count is right on the state before and after its vote is taken.
+// removeVoterMargin: with fewer than 3 voters left, a database at 2 or more copies cannot elect or
+// commit with the margin its factor needs. The member is subtracted only when the state still lists
+// it as a voter, so the count is right on the state before and after its vote is taken.
 func removeVoterMargin(state cluster.ClusterState, row cluster.Member) error {
 	left := len(state.Voters)
 	if slices.Contains(state.Voters, row.ID) {
@@ -202,7 +202,7 @@ func removeVoterMargin(state cluster.ClusterState, row cluster.Member) error {
 	return nil
 }
 
-// removeNotDown is D4's refusal of a member that is not down or dead.
+// removeNotDown is the refusal of a member that is not down or dead.
 func removeNotDown(id string, row cluster.Member) error {
 	text := "cannot remove <node>: it is <state>, and remove-node takes out a member that is down or dead. Nothing was changed. " +
 		"Stop <node>, wait until 'nodes' shows it down, then run 'remove-node <node>'"
@@ -212,7 +212,7 @@ func removeNotDown(id string, row cluster.Member) error {
 	return filled(cluster.CodeConflict, text, "<node>", id, "<state>", row.State.String(), "<addr>", row.DataAddr)
 }
 
-// removeWouldLoseCopies is D8: the member alone holds, or alone may hold, the pairs counted.
+// removeWouldLoseCopies: the member alone holds, or alone may hold, the pairs counted.
 func removeWouldLoseCopies(id string, sole soleCopies) error {
 	where := fmt.Sprintf(`database "%s" (replication factor %d)`, sole.database, sole.rf)
 	if sole.databases > 1 {
@@ -437,3 +437,6 @@ func (n *Node) ControlClientHeld(peer string) bool { return n.cl.ctrl.Held(peer)
 
 // PooledConnectionsTo counts the connection sets this node's network holds to peer, for the harness.
 func (n *Node) PooledConnectionsTo(peer string) int { return n.cl.net.PooledTo(peer) }
+
+// RaftInboundFrom counts the Raft connections the member peer holds open to this node, for the harness.
+func (n *Node) RaftInboundFrom(peer string) int { return n.raft.InboundFrom(peer) }

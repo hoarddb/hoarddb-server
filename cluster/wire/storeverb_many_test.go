@@ -141,7 +141,7 @@ func TestManyArgsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestManyArgSizeMatchesTheFormula holds the §2.1 size formulas to the encoders' bytes over random
+// TestManyArgSizeMatchesTheFormula holds the size formulas to the encoders' bytes over random
 // lists, so a loader can cut a list without encoding it.
 func TestManyArgSizeMatchesTheFormula(t *testing.T) {
 	rng := rand.New(rand.NewSource(47))
@@ -321,7 +321,7 @@ func TestManyArgWalkerMatchesTheRoundTripOnMutations(t *testing.T) {
 }
 
 // TestManyArgRefusesCountAndBytes: 0 and 1,001 elements and an arg of 1 MiB + 1 byte are refused
-// with R1a and R1's words, by the encoder, by the owner's decoder and at the edge.
+// with the list's own words, by the encoder, by the owner's decoder and at the edge.
 func TestManyArgRefusesCountAndBytes(t *testing.T) {
 	const r1 = "push many takes 1 to 1000 elements and an arg of at most 1048576 bytes in one call, and this one has %d elements in %d bytes. Nothing was written. Split the elements into calls of at most 1000 elements and 1 MiB each; the elements of one call are written together or not at all."
 	const r1a = "push many takes 1 to 1000 elements and this one has none. Nothing was written. Send at least one element, or leave the call out."
@@ -375,8 +375,8 @@ func TestManyArgRefusesCountAndBytes(t *testing.T) {
 	}
 }
 
-// TestManyArgItemRefusalNamesTheIndex: R2 at the edge and in the owner's decoder names the element
-// by its index and gives the single verb's reason.
+// TestManyArgItemRefusalNamesTheIndex: the refusal at the edge and in the owner's decoder names
+// the element by its index and gives the single verb's reason.
 func TestManyArgItemRefusalNamesTheIndex(t *testing.T) {
 	keyed := manyKeyed(t, 10)
 	keyed[7].Key = strings.Repeat("k", 1025)

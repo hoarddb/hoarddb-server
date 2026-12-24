@@ -185,7 +185,7 @@ func TestChannelLimitDefaults(t *testing.T) {
 	}
 }
 
-// TestAPriorityKindIsNeverRefusedForWantOfASharedSlot (pi liveness): slow requests from
+// TestAPriorityKindIsNeverRefusedForWantOfASharedSlot (liveness): slow requests from
 // members fill the shared pool and one member's share of it, and a lease request still gets
 // through on its own pool. [GUARD: send the priority kind through the shared pool; drop the
 // per-peer share]

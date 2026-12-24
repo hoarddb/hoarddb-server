@@ -13,8 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Seeding slice S1, steps 1 and 2: the trigger, the Seeder, what a reset clears and the hook
-// that runs before it (the entry ring seeding completion spec §1.1 and §1.2).
+// The trigger, the Seeder, what a reset clears and the hook that runs before it.
 
 // s1Events records what the reseed did and in which order.
 type s1Events struct {
@@ -91,9 +90,9 @@ func TestADivergentTailResetsThePairThroughTheSameSeeder(t *testing.T) {
 	}
 }
 
-// TestAReseedOnAnActiveNodeFires is S0's precondition end to end through the Seeder: an
-// active node's ready pair goes to seeding when the Seeder is called, because the first pass
-// made its world known. [BREAK: restore the joining guard in Node.driveSeeding]
+// TestAReseedOnAnActiveNodeFires, end to end through the Seeder: an active node's ready pair
+// goes to seeding when the Seeder is called, because the first pass made its world known.
+// [BREAK: restore the joining guard in Node.driveSeeding]
 func TestAReseedOnAnActiveNodeFires(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	dbID := s0Schema(t, node)
@@ -400,11 +399,11 @@ func TestTheSweepsRerunOnceAfterReady(t *testing.T) {
 
 // TestACatchUpAnsweredBelowTheHorizonOverThePeerChannelResetsThePair: across the peer channel the
 // source's refusal arrives as a wire error that carries the text and not the cluster code, so the
-// copy recognises the answer by the text the source composes. The F7 harness test found it.
-// [BREAK: recognise only the coded error]
+// copy recognises the answer by the text the source composes. [BREAK: recognise only the coded
+// error]
 func TestACatchUpAnsweredBelowTheHorizonOverThePeerChannelResetsThePair(t *testing.T) {
 	source := newU32Node(t, "source", nil)
-	horizon := source.rep.belowHorizon(CatchUpRequest{Slot: u32Slot, DB: u32DB, Node: "copy", From: u32Pos(u32Epoch, 3)}, u32Pos(u32Epoch, 90))
+	horizon := source.rep.belowHorizon(CatchUpRequest{Slot: u32Slot, DB: u32DB, Node: "copy", From: u32Pos(u32Epoch, 3)}, u32Pos(u32Epoch, 90), true)
 	var coded *cluster.Error
 	if !errors.As(horizon, &coded) {
 		t.Fatalf("the source's horizon answer is %T, want a coded error", horizon)
@@ -420,13 +419,16 @@ func TestACatchUpAnsweredBelowTheHorizonOverThePeerChannelResetsThePair(t *testi
 	}
 }
 
-// TestNoCatchUpSourceMarksCurrentUntilTheNextFrame pins a residual the plan records (§1.6): a copy
-// above every reachable holder finds no catch-up source, so its catch-up marks the pair current
-// and asks for no reset. The reset comes only when the owner's next pushed frame meets the
-// divergent tail in applyLocked. It names today's behaviour and has no break.
+// TestNoCatchUpSourceMarksCurrentUntilTheNextFrame pins a residual the plan records: a copy above
+// every reachable holder finds no catch-up source, and its owner answered ready at the same
+// position, so its catch-up marks the pair current and asks for no reset. The reset comes only
+// when the owner's next pushed frame meets the divergent tail in applyLocked. It names today's
+// behaviour and has no break.
 func TestNoCatchUpSourceMarksCurrentUntilTheNextFrame(t *testing.T) {
 	copyNode := newU32Node(t, "copy", func(cfg *ReplicatorConfig) {
-		cfg.CatchUpSource = func(uint16, uint64, PairPositions) (string, error) { return "", ErrNoCatchUpSource }
+		cfg.CatchUpSource = func(uint16, uint64, PairPositions) (string, error) {
+			return "", &noCatchUpSourceError{ownerReady: true}
+		}
 	})
 	copyNode.committed.Store(8)
 	for seq := uint64(1); seq <= 4; seq++ {

@@ -17,7 +17,7 @@ import (
 // storm and randomized runs check invariants and run at P1, ten times faster.
 type Profile map[string]int64
 
-// P0 is the spec's default timings: detection in 2,500 ms, a stop bound of 2,100 ms.
+// P0 is the default timings: detection in 2,500 ms, a stop bound of 2,100 ms.
 var P0 = Profile{
 	"heartbeat_ms":      100,
 	"step_down_ms":      2000,
@@ -68,9 +68,9 @@ func (p Profile) StopBound() time.Duration {
 }
 
 // MustValidateTimings fails the test with the validator's own text when the profile
-// breaks an E11 inequality of config.CommittedTimings. SET_SETTING accepts any value of at least
-// one, so without this a compressed profile could quietly break the E11 inequalities the
-// failure tables rely on. dead_ms is not checked by the validator, so it is not checked here.
+// breaks an inequality of config.CommittedTimings. SET_SETTING accepts any value of at least
+// one, so without this a compressed profile could quietly break the inequalities the failure
+// tables rely on. dead_ms is not checked by the validator, so it is not checked here.
 func MustValidateTimings(tb testing.TB, p Profile) {
 	tb.Helper()
 	timings := config.CommittedTimings{

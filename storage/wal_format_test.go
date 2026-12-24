@@ -30,18 +30,18 @@ var walKeyModes = []struct {
 var v1SealedSignature = []byte{0x00, 0x48, 0x44, 0x42, 0x02, 0x04}
 
 // hasSegmentHeader reports whether raw starts with the 24-byte header of a
-// sealed v1 or any v2 segment, rather than with a v1 plain entry.
+// sealed v1 or any later segment, rather than with a v1 plain entry.
 func hasSegmentHeader(raw []byte) bool {
 	return len(raw) >= walFileHeaderLen && bytes.Equal(raw[:6], v1SealedSignature)
 }
 
 // framesSealed reports whether the entries of the segment raw are sealed: a v1
-// header is always sealed, a v2 one says so in flag 0x02.
+// header is always sealed, a later one says so in flag 0x02.
 func framesSealed(raw []byte) bool {
 	if !hasSegmentHeader(raw) {
 		return false
 	}
-	return raw[6]&0x01 == 0 || raw[6]&0x02 != 0
+	return raw[6]&0x05 == 0 || raw[6]&0x02 != 0
 }
 
 // entryOffsetsOf walks a segment's framing and returns the offset of each entry
@@ -50,7 +50,7 @@ func entryOffsetsOf(t *testing.T, raw []byte) ([]int, int) {
 	t.Helper()
 	pos := 0
 	if hasSegmentHeader(raw) {
-		pos = walFileHeaderLen
+		pos = segmentEntryStartOf(raw)
 	}
 	framing := 8
 	if framesSealed(raw) {
@@ -73,7 +73,19 @@ func entryOffsetsOf(t *testing.T, raw []byte) ([]int, int) {
 // offsets), closes it, and returns segment 1's bytes.
 func writeLog(t *testing.T, dir string, keys WALKeySource, n int) []byte {
 	t.Helper()
-	w, err := OpenWAL(dir, keys)
+	return writeLogWithOptions(t, dir, keys, WALOptions{}, n)
+}
+
+// writeFormat2Log is writeLog for a log still held in format 2, as release 1.3
+// and an unfinalized cluster write it.
+func writeFormat2Log(t *testing.T, dir string, keys WALKeySource, n int) []byte {
+	t.Helper()
+	return writeLogWithOptions(t, dir, keys, WALOptions{HoldFormat2: true}, n)
+}
+
+func writeLogWithOptions(t *testing.T, dir string, keys WALKeySource, opts WALOptions, n int) []byte {
+	t.Helper()
+	w, err := OpenWALWithOptions(dir, keys, opts)
 	if err != nil {
 		t.Fatalf("OpenWAL: %v", err)
 	}
@@ -108,18 +120,29 @@ func reopenAndRead(t *testing.T, dir string, keys WALKeySource) (*WAL, []WALEntr
 }
 
 // TestWALv2HeaderMakesAnOldBuildRefuse pins the bytes that make a build from
-// before format 2 refuse a v2 log instead of truncating it (spec §5): bytes 0 to
-// 5 are the v1 sealed signature, so the old build parses the header, and byte 6
-// is 0x01 (plain) or 0x03 (sealed), which the unchanged sealed.ParseFileHeader
-// refuses. Every segment the log creates has this header, the first and every
-// one after a rotation, in both key modes. Break by: a new version or purpose
-// byte, or flags 0x00. Fails on the parent: a plain segment has no header and a
-// sealed one has flags 0x00.
+// before format 2 refuse a v2 log instead of truncating it: bytes 0 to 5 are the
+// v1 sealed signature, so the old build parses the header, and byte 6 is 0x04
+// (plain) or 0x06 (sealed), and 0x01 or 0x03 in a log held in format 2, all of
+// which the unchanged sealed.ParseFileHeader refuses. Every segment the log
+// creates has this header, the first and every one after a rotation, in both key
+// modes. Break by: a new version or purpose byte, or flags 0x00. Fails on the
+// parent: a plain segment has no header and a sealed one has flags 0x00.
 func TestWALv2HeaderMakesAnOldBuildRefuse(t *testing.T) {
-	for _, mode := range walKeyModes {
+	for _, mode := range []struct {
+		name  string
+		keys  func(*testing.T) WALKeySource
+		hold  bool
+		flags byte
+	}{
+		{"plain", walKeyModes[0].keys, false, 0x04},
+		{"sealed", walKeyModes[1].keys, false, 0x06},
+		{"plain, held in format 2", walKeyModes[0].keys, true, 0x01},
+		{"sealed, held in format 2", walKeyModes[1].keys, true, 0x03},
+	} {
 		t.Run(mode.name, func(t *testing.T) {
 			dir := t.TempDir()
-			w, err := OpenWALWithOptions(dir, mode.keys(t), WALOptions{SegmentBytes: 1 << 10})
+			keys := mode.keys(t)
+			w, err := OpenWALWithOptions(dir, keys, WALOptions{SegmentBytes: 1 << 10, HoldFormat2: mode.hold})
 			if err != nil {
 				t.Fatalf("OpenWALWithOptions: %v", err)
 			}
@@ -135,25 +158,21 @@ func TestWALv2HeaderMakesAnOldBuildRefuse(t *testing.T) {
 			if len(segments) < 2 {
 				t.Fatalf("20 appends into 1 KiB segments left %d segments, want a rotation", len(segments))
 			}
-			wantFlags := byte(0x01)
-			if mode.name == "sealed" {
-				wantFlags = 0x03
-			}
 			for _, segment := range segments {
 				raw, err := os.ReadFile(segmentFilePath(dir, segment.index))
 				if err != nil {
 					t.Fatalf("reading %s: %v", segment.name, err)
 				}
-				if len(raw) < walFileHeaderLen || !bytes.Equal(raw[:6], v1SealedSignature) {
+				if len(raw) < WALSegmentHeaderLen || !bytes.Equal(raw[:6], v1SealedSignature) {
 					t.Fatalf("%s starts % x, want the v1 sealed signature % x", segment.name, raw[:min(6, len(raw))], v1SealedSignature)
 				}
-				if raw[6] != wantFlags || raw[7] != 0 {
-					t.Fatalf("%s has flags %#02x and reserved %#02x, want %#02x and 0", segment.name, raw[6], raw[7], wantFlags)
+				if raw[6] != mode.flags || raw[7] != 0 {
+					t.Fatalf("%s has flags %#02x and reserved %#02x, want %#02x and 0", segment.name, raw[6], raw[7], mode.flags)
 				}
 				if binary.BigEndian.Uint64(raw[16:24]) == 0 {
 					t.Fatalf("%s has a zero generation", segment.name)
 				}
-				if mode.name == "plain" && binary.BigEndian.Uint64(raw[8:16]) != 0 {
+				if keys == nil && binary.BigEndian.Uint64(raw[8:16]) != 0 {
 					t.Fatalf("plain %s names epoch %d, want 0", segment.name, binary.BigEndian.Uint64(raw[8:16]))
 				}
 				_, err = sealed.ParseFileHeader(raw[:walFileHeaderLen])
@@ -197,8 +216,8 @@ func TestWALv2StaleGenerationEndsTheLog(t *testing.T) {
 // not rise is the end of the log in the tail and damage in an earlier segment;
 // and a segment whose first sequence is not above the last of the previous
 // non-empty segment, with an empty segment between them, is damage to a reader.
-// Break by: dropping the rising-sequence rule of spec §3.3, or comparing against the empty
-// segment. Fails on the parent: a repeated entry is read as the log.
+// Break by: dropping the rising-sequence rule, or comparing against the empty segment.
+// Fails on the parent: a repeated entry is read as the log.
 func TestWALv2SequenceMustRise(t *testing.T) {
 	for _, mode := range walKeyModes {
 		t.Run(mode.name+"/a repeated entry in the tail is the end", func(t *testing.T) {
@@ -252,7 +271,7 @@ func TestWALv2SequenceMustRise(t *testing.T) {
 			// again at segment 1's first sequence: a stale segment.
 			emptyLen := 0
 			if hasSegmentHeader(segments[1]) {
-				emptyLen = walFileHeaderLen
+				emptyLen = WALSegmentHeaderLen
 			}
 			if err := os.WriteFile(segmentFilePath(dir, 2), segments[1][:emptyLen], 0o600); err != nil {
 				t.Fatalf("emptying segment 2: %v", err)
@@ -276,7 +295,18 @@ func TestWALv2SequenceMustRise(t *testing.T) {
 // small segments, closes it, and returns each segment's bytes.
 func writeSegmentedLog(t *testing.T, dir string, keys WALKeySource, want int) [][]byte {
 	t.Helper()
-	w, err := OpenWALWithOptions(dir, keys, WALOptions{SegmentBytes: 600})
+	return writeSegmentedLogWithOptions(t, dir, keys, WALOptions{SegmentBytes: 600}, want)
+}
+
+// writeSegmentedFormat2Log is writeSegmentedLog for a log held in format 2.
+func writeSegmentedFormat2Log(t *testing.T, dir string, keys WALKeySource, want int) [][]byte {
+	t.Helper()
+	return writeSegmentedLogWithOptions(t, dir, keys, WALOptions{SegmentBytes: 600, HoldFormat2: true}, want)
+}
+
+func writeSegmentedLogWithOptions(t *testing.T, dir string, keys WALKeySource, opts WALOptions, want int) [][]byte {
+	t.Helper()
+	w, err := OpenWALWithOptions(dir, keys, opts)
 	if err != nil {
 		t.Fatalf("OpenWALWithOptions: %v", err)
 	}
@@ -352,15 +382,14 @@ func TestWALv2ZeroRegionNeverAuthenticates(t *testing.T) {
 	})
 }
 
-// TestWALv2TornTailAtEveryByte, at the scan (spec §7.1; the open's repair of it
-// is S5): for every k, the last entry cut to its first k bytes, and either
+// TestWALv2TornTailAtEveryByte, at the scan (the open's repair of it is tested
+// apart): for every k, the last entry cut to its first k bytes, and either
 // followed by zeros (a preallocated segment's tail) or not (the file ends
 // there). The scan ends exactly where that entry starts, with the entries
 // before it, and the reopened log gives the next append the next sequence with
-// no entry read twice. Break by: the CRC rule of spec §3.3 (either variant);
-// the length rule only the unpadded variant can catch,
-// because the zeros make every claimed length fit (mutation M27 of the S3
-// verifier).
+// no entry read twice. Break by: the CRC rule (either variant); the length
+// rule only the unpadded variant can catch, because the zeros make every
+// claimed length fit.
 func TestWALv2TornTailAtEveryByte(t *testing.T) {
 	for _, padded := range []bool{true, false} {
 		for _, mode := range walKeyModes {

@@ -14,12 +14,12 @@ import (
 
 // bannedDiskPhrases are claims the disk texts must never make: the node votes
 // against a join, it does not refuse one, and nothing here is "the last
-// point" (spec §7.2, review R-5).
+// point".
 var bannedDiskPhrases = []string{"add a node", "refuses new members", "refuse new members", "will fail", "last point"}
 
-// TestCapacityWarningAdviceDiffersByResource (spec T-7) drives each resource
-// red by injection and reads the WARN: each names its own action, and the
-// disk text never says to add a node or that a join is refused.
+// TestCapacityWarningAdviceDiffersByResource drives each resource red by
+// injection and reads the WARN: each names its own action, and the disk text
+// never says to add a node or that a join is refused.
 func TestCapacityWarningAdviceDiffersByResource(t *testing.T) {
 	s := newTestServer(t)
 	for _, tt := range []struct {
@@ -86,9 +86,9 @@ func TestCapacityWarningAdviceDiffersByResource(t *testing.T) {
 	})
 }
 
-// TestMemoryHighWarningSaysThrottledNotFull (build doc BT-9) pins OQ-12's
-// wording: against memory.high the node is throttled, not full and not about
-// to be killed; against memory.max it is near being killed, or over the limit.
+// TestMemoryHighWarningSaysThrottledNotFull: against memory.high the node is
+// throttled, not full and not about to be killed; against memory.max it is
+// near being killed, or over the limit.
 func TestMemoryHighWarningSaysThrottledNotFull(t *testing.T) {
 	high := memoryLimit{bytes: 1 << 30, source: limitCgroupHigh, cgroup: "/system.slice/hoarddb.service", hardBytes: 2 << 30, hardCgroup: "/system.slice"}
 	hard := memoryLimit{bytes: 1 << 30, source: limitCgroupMax, cgroup: "/system.slice/hoarddb.service", hardBytes: 1 << 30, hardCgroup: "/system.slice/hoarddb.service"}
@@ -118,9 +118,9 @@ func TestMemoryHighWarningSaysThrottledNotFull(t *testing.T) {
 	}
 }
 
-// TestCapacityWarningIsRateLimitedWithHysteresis (spec T-8) proves a red
-// resource warns once per crossing and then hourly, recovers only below
-// threshold − 0.05, and warns again when it crosses back.
+// TestCapacityWarningIsRateLimitedWithHysteresis proves a red resource warns
+// once per crossing and then hourly, recovers only below threshold − 0.05,
+// and warns again when it crosses back.
 func TestCapacityWarningIsRateLimitedWithHysteresis(t *testing.T) {
 	s := newTestServer(t)
 	clock := newFakeClock()
@@ -166,10 +166,10 @@ func TestCapacityWarningIsRateLimitedWithHysteresis(t *testing.T) {
 	}
 }
 
-// TestCapacityProbeFailureIsAnnounced (spec T-9, part 5 and the rest) proves a
-// failure is written to the log with metrics disabled, once per episode and
-// then hourly; that red → unavailable writes no recovery INFO; and that
-// reading again writes one "can be read again" INFO.
+// TestCapacityProbeFailureIsAnnounced proves a failure is written to the log
+// with metrics disabled, once per episode and then hourly; that red →
+// unavailable writes no recovery INFO; and that reading again writes one "can
+// be read again" INFO.
 func TestCapacityProbeFailureIsAnnounced(t *testing.T) {
 	s := newTestServer(t)
 	if s.config.Metrics.Enabled {
@@ -239,10 +239,9 @@ func TestCapacityProbeFailureIsAnnounced(t *testing.T) {
 	}
 }
 
-// TestCapacitySamplerRunsWithMetricsDisabled (spec T-11) proves the sampler
-// and its WARN do not depend on /metrics: with metrics off a red reading
-// WARNs, one INFO says the gauges are not exported, and nothing binds the
-// metrics address.
+// TestCapacitySamplerRunsWithMetricsDisabled proves the sampler and its WARN
+// do not depend on /metrics: with metrics off a red reading WARNs, one INFO
+// says the gauges are not exported, and nothing binds the metrics address.
 func TestCapacitySamplerRunsWithMetricsDisabled(t *testing.T) {
 	metricsAddr := listenLoopback(t, "metrics")
 	metricsListen := metricsAddr.Addr().String()
@@ -255,7 +254,7 @@ func TestCapacitySamplerRunsWithMetricsDisabled(t *testing.T) {
 		cfg.Metrics.Listen = metricsListen
 	}, logger)
 	ports := reserveNodePorts(t)
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -285,8 +284,8 @@ func TestCapacitySamplerRunsWithMetricsDisabled(t *testing.T) {
 	}
 }
 
-// TestHealthCheckCarriesCapacityRows (spec T-13) proves status carries the
-// four rows of the last sample, and none is stale on a fresh node.
+// TestHealthCheckCarriesCapacityRows proves status carries the four rows of
+// the last sample, and none is stale on a fresh node.
 func TestHealthCheckCarriesCapacityRows(t *testing.T) {
 	s := newTestServer(t)
 	waitFirstSample(t, s.capacity)
@@ -307,9 +306,9 @@ func TestHealthCheckCarriesCapacityRows(t *testing.T) {
 	}
 }
 
-// TestDiskGuardOffWarnsWithoutTheVote (spec T-19, WARN half) proves a guard
-// of 0 still warns at 90%, without the sentences about votes and joins, and
-// that 50% and 78% write nothing.
+// TestDiskGuardOffWarnsWithoutTheVote (WARN half) proves a guard of 0 still
+// warns at 90%, without the sentences about votes and joins, and that 50% and
+// 78% write nothing.
 func TestDiskGuardOffWarnsWithoutTheVote(t *testing.T) {
 	qs := newCapacityService(t, func(cfg *config.Config) { cfg.Server.DiskHighWaterPct = 0 }, nil)
 	t.Cleanup(func() { _ = qs.Stop() })
@@ -367,9 +366,9 @@ func (b *blockingDisk) statfs(string) (diskStat, error) {
 
 func (b *blockingDisk) arm() { b.armOnce.Do(func() { close(b.armed) }) }
 
-// TestStatusShowsStaleWhenTheSamplerStops (spec T-20) proves a sampler stuck
-// in a probe is visible: after 45s every status row reads stale, whatever the
-// last sample said, and a sample that completes brings the rows back.
+// TestStatusShowsStaleWhenTheSamplerStops proves a sampler stuck in a probe
+// is visible: after 45s every status row reads stale, whatever the last
+// sample said, and a sample that completes brings the rows back.
 func TestStatusShowsStaleWhenTheSamplerStops(t *testing.T) {
 	s := newTestServer(t)
 	waitFirstSample(t, s.capacity)
@@ -412,8 +411,8 @@ func TestStatusShowsStaleWhenTheSamplerStops(t *testing.T) {
 	assertRowStates(t, s, "after the probe is released", func(state string) bool { return state != stateStale })
 }
 
-// TestHealthCheckDoesNotWaitForTheSampler (build doc BT-10) proves status
-// answers while a probe is stuck: healthCapacity takes lastMu, never sampleMu.
+// TestHealthCheckDoesNotWaitForTheSampler proves status answers while a probe
+// is stuck: healthCapacity takes lastMu, never sampleMu.
 func TestHealthCheckDoesNotWaitForTheSampler(t *testing.T) {
 	s := newTestServer(t)
 	waitFirstSample(t, s.capacity)
@@ -449,8 +448,8 @@ func TestHealthCheckDoesNotWaitForTheSampler(t *testing.T) {
 	}
 }
 
-// TestUnavailableRowCarriesNoRatio (build doc BT-11) proves an unavailable row
-// carries no ratio at all, rather than a healthy-looking 0.
+// TestUnavailableRowCarriesNoRatio proves an unavailable row carries no ratio
+// at all, rather than a healthy-looking 0.
 func TestUnavailableRowCarriesNoRatio(t *testing.T) {
 	s := newTestServer(t)
 	waitFirstSample(t, s.capacity)

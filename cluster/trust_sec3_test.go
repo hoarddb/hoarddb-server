@@ -12,8 +12,8 @@ import (
 	hraft "github.com/hashicorp/raft"
 )
 
-// The third security pass's proofs of concept of 2026-11-24, kept under their names with the
-// fixed behaviour as the assertions.
+// More proofs of concept of attacks on the ledger, kept under their names with the fixed
+// behaviour as the assertions.
 
 // TestSec3RemovedMemberPrefixPushOpensTheRaftChannel: [fail closed: a
 // member the cluster removed still holds a genuine ledger prefix that names it, and pushes it first
@@ -57,7 +57,7 @@ func TestSec3RemovedMemberPrefixPushOpensTheRaftChannel(t *testing.T) {
 	}
 }
 
-// TestSec3CapturedJoinerRefusesTheGenuineLeaderWithoutConflict: [S2-1, the runtime half: a joiner
+// TestSec3CapturedJoinerRefusesTheGenuineLeaderWithoutConflict: [the runtime half: a joiner
 // started with --cluster-identity must never apply a genesis record another anchor signed, whoever
 // replicates it. The state machine refuses it and stops the node (a divergence that names both
 // identities), so the joiner never runs the other cluster and is still receptive when the genuine
@@ -98,9 +98,9 @@ func TestSec3CapturedJoinerRefusesTheGenuineLeaderWithoutConflict(t *testing.T) 
 	}
 }
 
-// TestSec3VoteSignNeedsNoLeadership: [S3-2: a voter signs the entry that records a node's own vote
-// only for the leader it follows, since only a leader records its own vote (recordOwnVote). A node
-// the signer's uncommitted Raft configuration counts as a voter, and that is not the leader, gets
+// TestSec3VoteSignNeedsNoLeadership: [a voter signs the entry that records a node's own vote only
+// for the leader it follows, since only a leader records its own vote (recordOwnVote). A node the
+// signer's uncommitted Raft configuration counts as a voter, and that is not the leader, gets
 // nothing]. Red while SignVoteFor never asks who leads.
 func TestSec3VoteSignNeedsNoLeadership(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
@@ -121,9 +121,9 @@ func TestSec3VoteSignNeedsNoLeadership(t *testing.T) {
 	}
 }
 
-// TestSec3OwnVoteAsksTheNextVoterAfterABadSignature: [S4-3: a leader recording its own vote checks
-// the signature a voter returned before proposing it, and asks the next voter when it does not
-// verify, so one voter answering garbage cannot keep the leader's vote unrecorded]. Red while
+// TestSec3OwnVoteAsksTheNextVoterAfterABadSignature: [a leader recording its own vote checks the
+// signature a voter returned before proposing it, and asks the next voter when it does not verify,
+// so one voter answering garbage cannot keep the leader's vote unrecorded]. Red while
 // recordOwnVote proposes the first signature it gets and leaves the loop on the refusal.
 func TestSec3OwnVoteAsksTheNextVoterAfterABadSignature(t *testing.T) {
 	leader := clusterOf(t, "n1")

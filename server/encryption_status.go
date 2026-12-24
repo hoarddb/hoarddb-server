@@ -14,7 +14,7 @@ import (
 // EncryptionStatus is what an operator is told about a node's encryption at
 // rest when it starts: the mode, the keystore, the key ids, and where the
 // sealed store and its wrapped keys live. It never carries key bytes, so it is
-// safe to print and to log (spec §2.6, §3 step 10).
+// safe to print and to log.
 type EncryptionStatus struct {
 	// Mode is encryption.mode: off, on or require.
 	Mode string
@@ -43,7 +43,7 @@ type EncryptionStatus struct {
 
 // Sealed reports whether the node's store is sealed, by the structural check
 // of its files and not by the mode: a store that merely claims to be sealed in
-// the config is not reported as sealed (spec §5.3).
+// the config is not reported as sealed.
 func (st EncryptionStatus) Sealed() bool {
 	return st.StoreSealed
 }
@@ -113,9 +113,9 @@ func refuseUnsealedRequireStore(cfg *config.Config) error {
 	return nil
 }
 
-// notSealedByDesign is what a node writes in the clear whatever the mode
-// (ring encryption at rest spec §3.2), as the encryption verb lists it. Each
-// entry names a thing and why, never a value.
+// notSealedByDesign is what a node writes in the clear whatever the mode, as
+// the encryption verb lists it. Each entry names a thing and why, never a
+// value.
 var notSealedByDesign = []string{
 	"other nodes of the cluster: each node seals only what it stores, and only with its own encryption on; the cluster does not check that every node uses the same setting",
 	"ring/raft: cluster metadata (database names, member ids and addresses, the cluster id, settings, seed bitmaps and bucket ids)",
@@ -134,8 +134,7 @@ var notSealedByDesign = []string{
 // healthEncryption is the node's encryption as the encryption verb reports it.
 // Once the ring node has opened it reports the ring store's structural check,
 // with the earlier store's finding appended after "node store: " while that
-// store shares the data directory (ring encryption at rest spec §8); before,
-// the earlier store's check alone.
+// store shares the data directory; before, the earlier store's check alone.
 func (s *Server) healthEncryption() *HealthEncryption {
 	seal := s.storeSeal
 	if ringSeal := s.ringSeal.Load(); ringSeal != nil {

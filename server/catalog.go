@@ -19,14 +19,14 @@ const legacyCatalogFileName = "catalog.json"
 
 // catalogFormatVersion is the storage layout this server writes: the catalog
 // is keys in the node store. It is used only in the legacy layout's refusal —
-// the old file is the upgrade trigger (spec §5.1), so the store carries no
-// version key of its own.
+// the old file is the upgrade trigger, so the store carries no version key of
+// its own.
 const catalogFormatVersion = 2
 
 // catalogEntry is a bucket's catalog record, the value at
 // [0xFFFF][0][0x01][database "/" bucket]. The slot is recorded once, at
-// create, and never recomputed for storage (spec §3.1.1). There is no state
-// field: an entry exists or it does not (build doc SA-19).
+// create, and never recomputed for storage. There is no state field: an entry
+// exists or it does not.
 type catalogEntry struct {
 	database string
 	bucket   string
@@ -62,22 +62,21 @@ type catalogEntry struct {
 	DatabaseGeneration int64 `bson:"db_gen,omitempty"`
 	// Fields are the bucket's declared typed fields, in declaration order,
 	// absent for a bucket that declares none — every bucket created before
-	// them, so no upgrade rewrites an entry (typed-fields spec §8.1, §8.2).
-	// Every writer that builds an entry from a literal must copy both:
-	// a dropped declaration is an undeclared bucket, which fails nothing.
+	// them, so no upgrade rewrites an entry. Every writer that builds an entry
+	// from a literal must copy both: a dropped declaration is an undeclared
+	// bucket, which fails nothing.
 	Fields []catalogField `bson:"fields,omitempty"`
 	// FieldTypes is the check mode: "warn" or "off"; absent is strict.
 	FieldTypes string `bson:"field_types,omitempty"`
 	// Placement is "spread" or "whole" for a hash bucket and absent for every
-	// other type, which is always whole and records nothing (document
-	// placement spec §3.1, §10.1). A hash entry written by this build always
-	// carries it; an entry without it, or one that is spread with no Parts, is
-	// from before spread collections and stops the load (isPreSpreadEntry), so
-	// nothing is retrofitted. At 21 to 22 bytes of BSON it is the entry's
-	// whole cost: the running record keeps the answer in one flag bit
-	// (recSpread). Every writer that builds an entry from a literal must copy
-	// it (TestEveryCatalogEntryWriterCopiesPlacement): a dropped value fails
-	// the next start with the pre-spread refusal.
+	// other type, which is always whole and records nothing. A hash entry written
+	// by this build always carries it; an entry without it, or one that is spread
+	// with no Parts, is from before spread collections and stops the load
+	// (isPreSpreadEntry), so nothing is retrofitted. At 21 to 22 bytes of BSON it
+	// is the entry's whole cost: the running record keeps the answer in one flag
+	// bit (recSpread). Every writer that builds an entry from a literal must copy
+	// it (TestEveryCatalogEntryWriterCopiesPlacement): a dropped value fails the
+	// next start with the pre-spread refusal.
 	Placement string `bson:"placement,omitempty"`
 	// Parts is K, the number of parts of a spread template: 256 for every
 	// template this build makes, written at create and never changed, and not
@@ -88,8 +87,8 @@ type catalogEntry struct {
 	// Part and PartOf are on a part's entry only: the part number (0 is
 	// absent, and PartOf says which part 0 is) and the template's incarnation
 	// the part belongs to. A part with a different PartOf is an orphan of a
-	// dropped collection and is never adopted (spread MVP note, section 2.2).
-	// 27 bytes of BSON together (part 10, part_of 17), nothing resident.
+	// dropped collection and is never adopted. 27 bytes of BSON together (part
+	// 10, part_of 17), nothing resident.
 	Part   int32  `bson:"part,omitempty"`
 	PartOf uint64 `bson:"part_of,omitempty"`
 }
@@ -101,12 +100,11 @@ const (
 )
 
 // maxSpreadNameBytes is the longest name of a bucket recorded spread: the
-// part names a later phase builds from it must stay within maxNameBytes
-// (document placement spec §3.1).
+// part names a later phase builds from it must stay within maxNameBytes.
 const maxSpreadNameBytes = 250
 
-// catalogField is one declared typed field or object member (spec §8.1): a
-// name, its type, and whether it is required.
+// catalogField is one declared typed field or object member: a name, its
+// type, and whether it is required.
 type catalogField struct {
 	Name string
 	catalogType
@@ -115,14 +113,13 @@ type catalogField struct {
 	// recorded holds the element's bytes when this binary cannot read it — a
 	// type word it does not know, or a key, anywhere in its tree. Such an
 	// element is held, never dropped, and written back byte for byte, as
-	// catalogIndex.recorded is (spec §8.4).
+	// catalogIndex.recorded is.
 	recorded []byte
 }
 
-// catalogType is one node of a declared type (spec §4.5): a word, an
-// object's declared members, or an array's element type. Members is set only
-// for object { … }, Elem only for array<…>; both are absent for every other
-// word.
+// catalogType is one node of a declared type: a word, an object's declared
+// members, or an array's element type. Members is set only for object { … },
+// Elem only for array<…>; both are absent for every other word.
 type catalogType struct {
 	Type    string         `bson:"type"`
 	Members []catalogField `bson:"members,omitempty"`
@@ -133,7 +130,7 @@ type catalogType struct {
 // catalogType, and the BSON codec skips an embedded unexported struct, inline
 // tag or not (bsoncodec.StructCodec, AllowUnexportedFields off): encoded
 // directly, a field would lose its type. So the codec goes through this flat
-// form, whose keys are spec §8.1's, in its order.
+// form, whose keys are the catalog entry's, in order.
 type catalogFieldRecord struct {
 	Name     string         `bson:"name"`
 	Type     string         `bson:"type"`
@@ -151,7 +148,7 @@ var (
 
 // UnmarshalBSON reads one declared field, holding the bytes of one this
 // binary cannot read whole. It never fails on such a field: the bucket must
-// still open (spec §8.4).
+// still open.
 func (cf *catalogField) UnmarshalBSON(data []byte) error {
 	var decoded catalogFieldRecord
 	readable := bson.Unmarshal(data, &decoded) == nil
@@ -279,9 +276,9 @@ type catalogIndex struct {
 
 	// recorded holds the element's bytes when this binary cannot read it — a
 	// version above its own, a key it does not know, a state it does not
-	// have (spec §3.7). Such an element is held, never dropped, and every
-	// encoder writes it back byte for byte (MarshalBSON), so a rollback after
-	// an upgrade does not lose an index the newer binary declared (§4 F-11).
+	// have. Such an element is held, never dropped, and every encoder writes it
+	// back byte for byte (MarshalBSON), so a rollback after an upgrade does not
+	// lose an index the newer binary declared.
 	recorded []byte
 }
 
@@ -413,7 +410,7 @@ func encodeCatalogEntry(entry catalogEntry) ([]byte, error) {
 }
 
 // indexSpecOf reads one recorded index. position is its place in the list,
-// which is the id a pre-build index's entries carry (build doc RD-4).
+// which is the id a pre-build index's entries carry.
 func indexSpecOf(position int, recorded catalogIndex) store.IndexSpec {
 	if recorded.recorded != nil {
 		fields := make([]store.IndexKeyPart, 0, len(recorded.Fields))
@@ -469,7 +466,7 @@ func indexOptions(indices []catalogIndex) map[string]interface{} {
 // slotMismatchError refuses a catalog entry whose recorded slot is not the one
 // its name hashes to. Start is refused rather than the one bucket skipped: a
 // node that served its other buckets would hide a corrupt catalog behind a
-// working one (build doc SA-23; spec §3.1.1).
+// working one.
 type slotMismatchError struct {
 	database string
 	bucket   string
@@ -512,9 +509,9 @@ func (qs *Service) CatalogLoaded() bool {
 
 // LoadCatalog restores the database and bucket registry with one prefix scan
 // of the catalog keys — after reading the pending database drops, whose
-// unexpanded entries it skips (spec §5.2.2, N-04). Without that, a crash half
-// way through an expansion would serve the dropped database's remaining
-// buckets again, take writes to them, and then reclaim those writes.
+// unexpanded entries it skips. Without that, a crash half way through an
+// expansion would serve the dropped database's remaining buckets again, take
+// writes to them, and then reclaim those writes.
 func (s *Server) LoadCatalog() error {
 	drops, err := s.readDatabaseDrops()
 	if err != nil {
@@ -526,7 +523,7 @@ func (s *Server) LoadCatalog() error {
 	}
 	// One comparison per entry, in the pass that already reads every one:
 	// nothing is attached from a data directory made before spread
-	// collections (spread MVP note, B6).
+	// collections.
 	for _, entry := range entries {
 		if isPreSpreadEntry(entry) {
 			s.logger.Error("the catalog holds a bucket from before spread collections",
@@ -683,7 +680,7 @@ func (s *Server) readCatalogEntry(database, bucket string) (catalogEntry, bool, 
 
 // reportPathIndexes logs one Warn line per index of an attached bucket that
 // names a path, recorded before such an index was refused: it is
-// kept in the catalog and ignored (spec §4.9.7).
+// kept in the catalog and ignored.
 func (s *Server) reportPathIndexes(bucket *inMemoryBucket, entry catalogEntry) {
 	for _, spec := range bucket.declaredIndexes() {
 		if !indexesAPath(spec) {

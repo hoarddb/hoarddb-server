@@ -464,9 +464,9 @@ func TestU66AnUnauthenticatedConnectionReachesNothing(t *testing.T) {
 	if _, err := env.node.Get(context.Background(), u30iDB, "Box", "sneak"); err == nil {
 		t.Fatal("the unauthenticated insert was applied")
 	}
-	// PING is still served before AUTH.
-	if pong := c.send(transport.OpPing, u66ID(), nil); pong.Opcode != transport.OpPong {
-		t.Fatalf("PING answered %s", pong.Opcode)
+	// PING is refused before AUTH too: only the login frames are served.
+	if ping := c.send(transport.OpPing, u66ID(), nil); ping.Opcode != transport.OpError {
+		t.Fatalf("PING before AUTH answered %s, want ERROR", ping.Opcode)
 	}
 }
 
@@ -590,8 +590,8 @@ func TestU66DocumentCheckSurvivesMutation(t *testing.T) {
 	}
 }
 
-// U79: the duplicate-insert refusal arrives with the document id and the bucket and
-// database names filled in, so the text equals the conventions Errors row.
+// The duplicate-insert refusal arrives with the document id and the bucket and
+// database names filled in, so the text equals the Errors row.
 func TestU79DocumentExistsNamesTheDocumentBucketAndDatabase(t *testing.T) {
 	env := u66Start(t)
 	c := env.login(t)

@@ -20,9 +20,9 @@ type batchEdgeInputs struct {
 	applied  wire.RingReply
 }
 
-// batchEdgeVectors are the RING_BATCH cases of spec section 7 that the first vectors leave out: a
-// batch of one equal to the lone request, the 255 cap, a reply the budget trimmed, and a tail the
-// deadline left not attempted. in.applied is the stamped reply of the lone insert.
+// batchEdgeVectors are the RING_BATCH cases that the first vectors leave out: a batch of one
+// equal to the lone request, the 255 cap, a reply the budget trimmed, and a tail the deadline
+// left not attempted. in.applied is the stamped reply of the lone insert.
 func (b *ringBuilder) batchEdgeVectors(in batchEdgeInputs) {
 	b.exchange("ring batch: a batch of one answers as the lone request would", "A batch of one is operation 0 under the request id, so its inner reply is byte-equal to the reply of the lone RING_KEYED insert vector, and its dedupe entry is that request's.",
 		transport.OpRingBatch, nil, b.must(wire.EncodeRingBatch(wire.RingBatchRequest{Prologue: in.prologue, Ops: []hc.Op{in.insert.Op}})), ringReplyFields,

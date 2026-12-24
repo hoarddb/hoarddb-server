@@ -28,16 +28,14 @@ cd hoarddb-server
 
 ## Build it
 
-In the directory that holds `go.mod`:
+In the directory that holds `go.mod`. `make build` writes `hoarddb-server` and `hoarddb` there and stamps the version into them (a plain `go build` works too, but the programs then report `devel`):
 
 ```bash
-go build -o hoarddb-server ./cmd/server
-go build -o hoarddb ./cmd/cli
+make build
 ```
 
 Two programs: `hoarddb-server` runs the database, `hoarddb` is the client
-(an interactive session, or a script on standard input). `make build` does the
-same and stamps the version in.
+(an interactive session, or a script on standard input).
 
 ## Start the server
 
@@ -74,15 +72,14 @@ The server's log has the line that says it is ready:
 
 ```text
 {"level":"INFO","msg":"TCP driver listener listening","address":"127.0.0.1:7433","fingerprint":"SHA256:d8aa96c0…","alpn":"hoarddb/1"}
-{"level":"INFO","msg":"internode TCP listener listening","address":"127.0.0.1:4434","alpn":"hoarddb/1"}
-{"level":"INFO","msg":"metrics server disabled"}
+{"level":"INFO","msg":"metrics HTTP server listening","address":"127.0.0.1:9433"}
 ```
 
 Clients connect to port `7433`. The server listens on `127.0.0.1`, so only this
 machine can reach it; the start-up log says so and names the setting that opens
 it up (`HOARDDB_TCP_LISTEN=0.0.0.0:7433`, see [Security](security.md#default-network-exposure)).
-Ports `4433` (the cluster listener) and `4434` (node to node) are also bound on
-`127.0.0.1` and are irrelevant until you run a second node
+Port `4433` (the cluster listener) is also bound on
+`127.0.0.1` and is irrelevant until you run a second node
 ([Configuration](configuration.md#cluster-mode)). To choose the root credential without the
 prompt, set `HOARDDB_ROOT_USER` and `HOARDDB_ROOT_PASSWORD` before the first
 start.
@@ -198,7 +195,7 @@ OK  id=bob
 ```
 
 `insert` returns the document's id. A document is read by id with
-`db.User["ada"].get()`, and `list` pages through the bucket (`list({filter: …,
+`db.User["ada"].get()`, and `list` pages through the bucket held by the node you are connected to (`list({filter: …,
 limit: 10})`; a page that is not the last prints a `more:` line to continue
 from). `upsert` adds a document or replaces the one with the same `_id_`, and
 `delete` removes a document and its stores. On a cluster, `count` answers the
@@ -353,11 +350,11 @@ written with update's `$set`). `help update` has the forms.
 A session or a token should leave when it runs out. Declare the field that holds the expiry instant and name it:
 
 ```
-create bucket Session { UserId objectid, ExpiresAt datetime, expire at ExpiresAt }
-db.Session.insert({_id_: "s1", UserId: ObjectId(), ExpiresAt: <now plus 30 minutes>})
+create bucket Session { UserId string, ExpiresAt datetime, expire at ExpiresAt }
+db.Session.insert({_id_: "s1", UserId: "ada", ExpiresAt: {$date: "2030-01-01T00:00:00Z"}})
 ```
 
-Once `ExpiresAt` passes, `db.Session["s1"].get()` answers `NOT_FOUND` at once and the node removes the document soon after. The field holds the expiry instant, not the creation time; see [Documents and queue elements that expire](store-types.md#documents-and-queue-elements-that-expire).
+Your program works out the instant, such as now plus 30 minutes, and writes it as `{$date: ...}`. Once `ExpiresAt` passes, `db.Session["s1"].get()` answers `NOT_FOUND` at once and the node removes the document soon after. The field holds the expiry instant, not the creation time; see [Documents and queue elements that expire](store-types.md#documents-and-queue-elements-that-expire).
 
 ## Inspect what you made
 
@@ -365,13 +362,15 @@ Once `ExpiresAt` passes, `db.Session["s1"].get()` answers `NOT_FOUND` at once an
 [h]oardDB [app]> show buckets
 BUCKETS in app
 ---
-NAME  ID                STATE
-Job   310241c42cf2eade  active
-User  6374c74b680168bc  active
+NAME      ID                STATE
+Session   009ed2b649046834  active
+Shipment  79096cb5aa171bc1  active
+Job       cf55339f6899bb13  active
+User      c1b6eaf6b0379066  active
 [h]oardDB [app]> describe bucket User
 BUCKET app.User
 ---
-Id:                  6374c74b680168bc
+Id:                  c1b6eaf6b0379066
 State:               active
 Declaration version: 1
 Fields:              (in declaration order)
@@ -411,10 +410,12 @@ root password again.
 
 Every node is a cluster of one, so a second node can join it.
 [Configuration](configuration.md#cluster-mode) has the steps: pin each node's
-key, then run `join`. A cluster of 3 or more nodes whose databases were created with
+key, then run `join`. A cluster of 3 or more nodes whose databases have
 `replication_factor: 2` or more can take a node while it holds data (the new node copies
-its pairs first); a cluster of 1 or 2 nodes that holds data cannot, so for a cluster you
-mean to grow, start with 3 nodes. [Add a node](cluster-add-a-node.md) has the details.
+its pairs first); a one-copy database can be raised first with
+`alter database app { replication_factor: 2 }`, which needs 3 voters and a second data
+node. A cluster of 1 or 2 nodes that holds data cannot, so for a cluster you mean to grow,
+start with 3 nodes. [Add a node](cluster-add-a-node.md) has the details.
 
 ## Where to go next
 

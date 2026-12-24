@@ -17,8 +17,8 @@ import (
 )
 
 // The fixture every record test shares. The goldens below were derived by hand
-// from claim-ack-spec §3.2 (and the lease tag from an independent XXH64), not
-// by running the code, so a layout change moves a literal on purpose.
+// (and the lease tag from an independent XXH64), not by running the code, so a
+// layout change moves a literal on purpose.
 const (
 	recordSlot         uint16 = 0x0123
 	recordBucket       uint64 = 0x0456
@@ -52,9 +52,8 @@ func hexOf(t *testing.T, raw []byte) string {
 	return hex.EncodeToString(raw)
 }
 
-// TestDeliveryRecordLayoutIsFrozen is the on-disk format pin of claim-ack-spec
-// §3.2 and §3.4: one key and one value of every kind, for a queue and for a
-// heap where the suffix differs.
+// TestDeliveryRecordLayoutIsFrozen is the on-disk format pin: one key and one
+// value of every kind, for a queue and for a heap where the suffix differs.
 func TestDeliveryRecordLayoutIsFrozen(t *testing.T) {
 	lease := recordLease()
 	heapSuffix := recordHeapSuffix()
@@ -163,9 +162,9 @@ func TestDeliveryKeysSortByDeadlineThenLease(t *testing.T) {
 	}
 }
 
-// TestLeaseIDIsComposedFromStampedInputs is the pure half of CA-13: the lease id
-// is a function of its four inputs and reads no clock and no entropy, so every
-// copy of an apply composes the same 20 bytes.
+// TestLeaseIDIsComposedFromStampedInputs: the lease id is a function of its four
+// inputs and reads no clock and no entropy, so every copy of an apply composes
+// the same 20 bytes.
 func TestLeaseIDIsComposedFromStampedInputs(t *testing.T) {
 	first, second := recordLease(), recordLease()
 	if first != second {
@@ -226,8 +225,8 @@ func TestBucketNameHashSeparatesDatabaseAndBucket(t *testing.T) {
 	}
 }
 
-// TestLeaseClockIsMonotonicWithinTheTolerance is claim-ack-spec §4.8: a stamp
-// below the bucket's lease clock by no more than five seconds is absorbed.
+// TestLeaseClockIsMonotonicWithinTheTolerance: a stamp below the bucket's
+// lease clock by no more than five seconds is absorbed.
 func TestLeaseClockIsMonotonicWithinTheTolerance(t *testing.T) {
 	const clock = int64(1_000_000)
 	for _, tc := range []struct {
@@ -290,7 +289,7 @@ func TestLeaseClockRecoversFromAForwardJump(t *testing.T) {
 
 // TestDeadSuffixIsUniquePerHeapSequence: a stable _id_ pushed again after it
 // died, or a collided element and its live twin both dying, would land on one
-// 'x' key without the sequence (claim-ack-spec §4.7).
+// 'x' key without the sequence.
 func TestDeadSuffixIsUniquePerHeapSequence(t *testing.T) {
 	origin := recordHeapSuffix()
 	first, second := deadSuffix(claimLayoutHeap, origin, 0), deadSuffix(claimLayoutHeap, origin, 1)
@@ -338,7 +337,7 @@ func TestDeadRecordWrapperFitsTheFootprintConstant(t *testing.T) {
 }
 
 // TestDeliveryConstantsAreFrozen pins the shared constants the server and the
-// generator read one definition of (claim-ack-spec §9.3).
+// generator read one definition of.
 func TestDeliveryConstantsAreFrozen(t *testing.T) {
 	for name, pair := range map[string][2]int64{
 		"MaxClaimLimit":    {MaxClaimLimit, 100},

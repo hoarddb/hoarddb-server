@@ -7,11 +7,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// This file serves RING_TOPOLOGY (entry-ring-client-wire.md section 4). Any authenticated
-// session may ask: the members and the table name no database, bucket or document. Only
-// the database rows are tenant information, so each is shown to the sessions the
-// authorizer says may see its name. The work is O(8192 slots + members + databases) and
-// does not depend on the number of buckets.
+// This file serves RING_TOPOLOGY. Any authenticated session may ask: the members and the
+// table name no database, bucket or document. Only the database rows are tenant
+// information, so each is shown to the sessions the authorizer says may see its name. The
+// work is O(8192 slots + members + databases) and does not depend on the number of
+// buckets.
 
 // ringTopologyDenied is the answer to a session the authorizer refuses outright (no
 // identity, or an internode session): one text, no table.

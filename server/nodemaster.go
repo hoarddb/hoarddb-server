@@ -85,9 +85,9 @@ func loadNodeMaster(dataDir string, ks *Keystore) (*NodeMaster, error) {
 	}, nil
 }
 
-// wrongKeyError is R-1 of the ring encryption at rest spec (§5.4): the configured key is not
-// the one the node master was sealed under. It names both key ids, the setting to point at the
-// first key, and that the refusal changed nothing in the ring directory.
+// wrongKeyError: the configured key is not the one the node master was sealed under. It names
+// both key ids, the setting to point at the first key, and that the refusal changed nothing
+// in the ring directory.
 func wrongKeyError(ks *Keystore, keyPath, kidOnDisk string, cause error) error {
 	return fmt.Errorf("opening the node master: the configured key (kid %s, keystore %s) does not open %s, "+
 		"which was sealed under a key with kid %s. Point the keystore at the key this node was first started with "+

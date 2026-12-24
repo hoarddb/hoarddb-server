@@ -146,8 +146,8 @@ func TestACopyApplyOfAPushNeverTakesATransientNotFoundForADrop(t *testing.T) {
 }
 
 // TestACopyAppliesARecordOfAProvenDroppedBucketAsAnEmptyWriteAndKeepsGoing: a record naming a
-// bucket whose drop this node holds the 'b' record for is an empty write (U42): the copy moves
-// past it and the next record, of a live bucket, applies. A bucket with no proof is not.
+// bucket whose drop this node holds the 'b' record for is an empty write: the copy moves past
+// it and the next record, of a live bucket, applies. A bucket with no proof is not.
 func TestACopyAppliesARecordOfAProvenDroppedBucketAsAnEmptyWriteAndKeepsGoing(t *testing.T) {
 	box := bug0771Open(t)
 	copyNode := bug0771Copy(t, box)

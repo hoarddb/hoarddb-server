@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// defaultMaxBuckets is the ceiling --max-buckets starts at (ingest-spec.md
-// §11): each file of a directory can become a bucket, and more than this is a
-// lot to create in one run. It bounds the run, not what a node holds.
+// defaultMaxBuckets is the ceiling --max-buckets starts at: each file of a
+// directory can become a bucket, and more than this is a lot to create in one
+// run. It bounds the run, not what a node holds.
 const defaultMaxBuckets = 1000
 
 // directoryFile is one .bson file of a directory ingest and the bucket it
@@ -60,8 +60,8 @@ const maxListedNames = 5
 // resolveDirectory lists the directory ingest would read and refuses what it
 // cannot: a subdirectory (one level only), no .bson file at all, a name that
 // cannot be a bucket, more files than --max-buckets, and a dotted bucket name
-// without --allow-dots. It makes no connection (spec §4.1, §5.1, §11), so every
-// refusal comes before anything is created.
+// without --allow-dots. It makes no connection, so every refusal comes before
+// anything is created.
 func resolveDirectory(req directoryRequest) (*directoryPlan, error) {
 	entries, err := os.ReadDir(req.Input)
 	if err != nil {
@@ -112,8 +112,7 @@ func resolveDirectory(req directoryRequest) (*directoryPlan, error) {
 
 // attachMetadata reads each file's metadata, or refuses the run when one cannot
 // be read, because index definitions that are silently skipped are worse than
-// no directory ingest at all (spec §14). A metadata file with no .bson beside
-// it is noted.
+// no directory ingest at all. A metadata file with no .bson beside it is noted.
 func attachMetadata(req directoryRequest, plan *directoryPlan, metadataFiles []string) error {
 	matched := make(map[string]bool, len(plan.Files))
 	for position := range plan.Files {
@@ -222,9 +221,9 @@ func checkDirectoryNames(req directoryRequest, plan *directoryPlan) error {
 	return nil
 }
 
-// tooManyBucketsText is ingest-spec.md §11's refusal. It gives the run's own
-// bound as the reason: the server enforces no bucket count, so the text names
-// none (owner, 2026-11-21).
+// tooManyBucketsText is the refusal of a load that would make too many
+// buckets. It gives the run's own bound as the reason: the server enforces no
+// bucket count, so the text names none.
 func tooManyBucketsText(req directoryRequest, files int) string {
 	return fmt.Sprintf("%s holds %s .bson files, and a plan reads at most %d from one directory: each file can become a bucket, and that many is a lot to create in one run. "+
 		"Plan fewer files at a time, or load the collections you need one at a time: hoarddb ingest %s/<file>.bson --into %s.<bucket>.",
@@ -243,5 +242,5 @@ func dottedNamesText(req directoryRequest, dotted []directoryFile) string {
 }
 
 // directoryRecordName is the resume record a directory ingest keeps inside the
-// directory it reads (ingest-spec.md §8.2).
+// directory it reads.
 const directoryRecordName = ".hoardingest"

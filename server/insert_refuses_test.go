@@ -10,11 +10,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Document-placement build doc step 5: insert refuses an _id_ the bucket
-// already holds (spec §6.3). MySQL's INSERT refuses a duplicate primary key
-// with error 1062 and MongoDB's insertOne refuses a duplicate _id with E11000;
-// neither replaces the stored row or document, and neither does hoardDB now.
-// upsert is the replace verb.
+// Insert refuses an _id_ the bucket already holds. MySQL's INSERT refuses a
+// duplicate primary key with error 1062 and MongoDB's insertOne refuses a
+// duplicate _id with E11000; neither replaces the stored row or document, and
+// neither does hoardDB now. upsert is the replace verb.
 
 // insertExistsServer is a standalone node with database "app" and bucket
 // "User" of the given type, answering through NewHandler.
@@ -47,7 +46,7 @@ func requireDocumentExists(t *testing.T, frame *transport.Frame, what string) Er
 	return refusal
 }
 
-// documentExistsText is spec §6.3's refusal for an id in a bucket.
+// documentExistsText is the refusal for an id in a bucket.
 func documentExistsText(database, bucket, id string) string {
 	return fmt.Sprintf("Document %q already exists in bucket %q (database %q). To replace it, run db.%s.upsert({_id_: %q, ...}); "+
 		"to change some fields, run db.%s.update(%q, {$set: {...}}). "+
@@ -55,9 +54,9 @@ func documentExistsText(database, bucket, id string) string {
 		id, bucket, database, bucket, id, bucket, id)
 }
 
-// TestInsertRefusesExistingID is T-01 (and T-64's step-5 assertion: a PUT
-// with no intent field refuses): the second PUT of {_id_: "jane"} is refused
-// DOCUMENT_EXISTS, not_applied, and the stored document is the first.
+// TestInsertRefusesExistingID (a PUT with no intent field refuses): the
+// second PUT of {_id_: "jane"} is refused DOCUMENT_EXISTS, not_applied, and
+// the stored document is the first.
 func TestInsertRefusesExistingID(t *testing.T) {
 	s, handler := insertExistsServer(t, BucketTypeHash)
 	first := sendFrame(t, handler, transport.OpPut, InsertRequest{Database: "app", Bucket: "User",
@@ -73,10 +72,10 @@ func TestInsertRefusesExistingID(t *testing.T) {
 	}
 }
 
-// TestInsertExistsMessageNamesTheFix is T-02: the refusal is spec §6.3's three
-// sentences, built from the bucket, the database and the id only. It names
-// the verbs that do the job (upsert, update) and the retry rule, and never
-// echoes a field value of the document it refused.
+// TestInsertExistsMessageNamesTheFix: the refusal is the three sentences,
+// built from the bucket, the database and the id only. It names the verbs that
+// do the job (upsert, update) and the retry rule, and never echoes a field
+// value of the document it refused.
 func TestInsertExistsMessageNamesTheFix(t *testing.T) {
 	const secret = "Zanzibar-7731-private"
 	_, handler := insertExistsServer(t, BucketTypeHash)
@@ -92,8 +91,8 @@ func TestInsertExistsMessageNamesTheFix(t *testing.T) {
 	}
 }
 
-// TestBTreeInsertRefusesExistingKey is T-07: on a btree bucket BTREE_INSERT
-// is insert, as PUT is, so each refuses a key the bucket holds.
+// TestBTreeInsertRefusesExistingKey: on a btree bucket BTREE_INSERT is
+// insert, as PUT is, so each refuses a key the bucket holds.
 func TestBTreeInsertRefusesExistingKey(t *testing.T) {
 	s, handler := insertExistsServer(t, BucketTypeBTree)
 	handlerSend(t, handler, transport.OpBTreeInsert, InsertRequest{Database: "app", Bucket: "User", Key: "k1",

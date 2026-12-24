@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"sync/atomic"
 
 	"github.com/hoarddb/hoarddb-server/storage"
@@ -14,13 +13,13 @@ import (
 // production.
 var betweenUnlinkAndCloseHook atomic.Pointer[func()]
 
-// Handles and the drop's phases (catalog-gc spec §5.3). A bucket is its
-// record in the database's table; an operation that needs an engine builds a
-// handle on it, and nothing keeps the handle after the operation. The record
-// owns the bucket's one mutex and is never moved, but its slot is reused
-// once its bucket is dropped, so every path that locks a record it found
-// earlier checks the epoch it found it under (heldRecord.current) before it
-// trusts anything in it.
+// Handles and the drop's phases. A bucket is its record in the database's
+// table; an operation that needs an engine builds a handle on it, and nothing
+// keeps the handle after the operation. The record owns the bucket's one
+// mutex and is never moved, but its slot is reused once its bucket is
+// dropped, so every path that locks a record it found earlier checks the
+// epoch it found it under (heldRecord.current) before it trusts anything in
+// it.
 
 // handleLocked builds a handle on held's record. The caller holds the
 // record's mutex, for reading or for writing, and has checked held.current().
@@ -57,30 +56,6 @@ func (s *Server) resolveRecord(database, bucket string) (heldRecord, error) {
 	return held, nil
 }
 
-// resolveCommittedBucket is a handle on database/bucket with engines on the
-// node's store, for a caller that reads the live bucket without writing it
-// (restore's checks; spec §5.4 class H). It is built under the record's read
-// lock, which waits out a create or a write in flight, and answers not found
-// for a name whose create failed after the registry claimed it, as lockBucket
-// does. The caller does not hold the lock afterwards: the handle's facts are
-// copies, and its engines read the store.
-func (s *Server) resolveCommittedBucket(database, bucket string) (*inMemoryBucket, error) {
-	held, err := s.resolveRecord(database, bucket)
-	if err != nil {
-		return nil, err
-	}
-	held.rec.mu.RLock()
-	defer held.rec.mu.RUnlock()
-	if !held.current() || held.rec.id.Load() == 0 {
-		return nil, bucketNotFoundErr(database, bucket)
-	}
-	handle := s.handleLocked(database, held)
-	if err := s.buildEngines(handle, s.kv, handle.slot, handle.id.Load()); err != nil {
-		return nil, fmt.Errorf("opening bucket %q in database %q: %w", bucket, database, err)
-	}
-	return handle, nil
-}
-
 // closeRecordLocked is phase two of a drop, for a record the caller unlinked
 // and holds locked: the bucket is closed, so a holder that locks the record
 // after finds it gone, and its declarations leave their tables. It reports
@@ -94,11 +69,11 @@ func (s *Server) closeRecordLocked(rec *bucketRec) bool {
 }
 
 // retireRecords runs phases two and three of a drop for records unlink took
-// out of db's table (spec §5.3): each is closed under its own mutex with no
-// db.mu held, and only then are the slots freed, under db.mu, at most one
-// record chunk's worth per hold. Closing before freeing is what keeps a create
-// that arrives between the phases from being given the slot the drop is
-// still closing. It returns how many of the buckets were attached.
+// out of db's table: each is closed under its own mutex with no db.mu held,
+// and only then are the slots freed, under db.mu, at most one record chunk's
+// worth per hold. Closing before freeing is what keeps a create that arrives
+// between the phases from being given the slot the drop is still closing. It
+// returns how many of the buckets were attached.
 func (s *Server) retireRecords(db *inMemoryDB, unlinked []*bucketRec) int64 {
 	if hook := betweenUnlinkAndCloseHook.Load(); hook != nil {
 		(*hook)()

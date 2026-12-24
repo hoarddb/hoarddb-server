@@ -41,9 +41,8 @@ func seedSortedBucket(t *testing.T, s *Server, database, bucket string, n int) {
 }
 
 // TestSortedPagingIsNotStableAcrossAConcurrentWrite is a characterisation
-// test for DOC-26: it pins what sorted paging does today so that a change to
-// it fails here and forces the "limitations" user-docs page and the "hql-spec" user-docs page
-// to change with it.
+// test: it pins what sorted paging does today so that a change to it fails here and forces
+// the "limitations" user-docs page and the "hql-spec" user-docs page to change with it.
 //
 // `sort` makes skip/limit paging look reliable, which is strictly worse than
 // the unsorted case: an ordering the caller can see is an ordering the caller

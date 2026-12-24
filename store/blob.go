@@ -23,10 +23,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// BlobStore is a blob bucket on the node's shared store (shared-storage spec
-// §3.5). Two maps live in the bucket's range: [s][id][0x01][user key] → blob
-// id, and [s][id][0x06][blob id] → the blob's metadata, with content below
-// InlineThreshold inline in it. Larger content is a file in one node-wide tree,
+// BlobStore is a blob bucket on the node's shared store. Two maps live in the
+// bucket's range: [s][id][0x01][user key] → blob id, and [s][id][0x06][blob id]
+// → the blob's metadata, with content below InlineThreshold inline in it.
+// Larger content is a file in one node-wide tree,
 // <root>/<h[0:2]>/<h[2:4]>/<slot>-<bucket id>-<blob id>, so a blob bucket costs
 // no directory, no descriptor and no goroutine.
 //
@@ -34,9 +34,9 @@ import (
 // and the order around the file is the correctness: a put makes its file whole
 // and durable under its final name before the metadata commits, and a delete
 // commits and syncs the metadata delete before it unlinks. A crash therefore
-// leaves an orphan file — the orphan pass's (Step 17) — and never metadata
-// naming a missing or torn one. owed is the bucket's failed-apply carry,
-// which the caller owns: it outlives the engine (Carry).
+// leaves an orphan file — the orphan pass's — and never metadata naming a
+// missing or torn one. owed is the bucket's failed-apply carry, which the
+// caller owns: it outlives the engine (Carry).
 type BlobStore struct {
 	owed       *OwedApplies
 	kv         storage.KV
@@ -50,11 +50,11 @@ type BlobStore struct {
 }
 
 // InlineThreshold is the size from which content is a file rather than part
-// of its metadata value (spec §11 Q5, decided: 64 KiB).
+// of its metadata value (decided: 64 KiB).
 const InlineThreshold = 64 << 10
 
 // temporarySuffix marks a payload being written: the final name plus this, so
-// the orphan pass can recognise a temporary of a name it can parse (SA-25).
+// the orphan pass can recognise a temporary of a name it can parse.
 const temporarySuffix = ".tmp"
 
 // ErrPayloadLeft reports a blob whose metadata is gone but whose payload file
@@ -65,11 +65,10 @@ var ErrPayloadLeft = errors.New("a blob payload file was left behind for the orp
 // ErrBlobChecksumMismatch reports a blob whose content was read whole but does
 // not hash to the SHA-256 its put recorded: the metadata and the payload
 // disagree (the payload may belong to another put). It is the third of the
-// three read failures of at-rest encryption spec §4.2.1 h, and the only one the
-// store decides: a missing key epoch is sealed.ErrBlobKeyMissing and a payload
-// that fails authentication is sealed.ErrBlobCorrupt. Its text never carries
-// either hash: a hash of the content in an error is a hash of the content in a
-// log.
+// three read failures, and the only one the store decides: a missing key epoch
+// is sealed.ErrBlobKeyMissing and a payload that fails authentication is
+// sealed.ErrBlobCorrupt. Its text never carries either hash: a hash of the
+// content in an error is a hash of the content in a log.
 var ErrBlobChecksumMismatch = errors.New("the blob's content does not match the checksum its put recorded")
 
 // blobBeforeRenameHook, when set, runs after a payload's temporary is written
@@ -160,18 +159,18 @@ type PayloadName struct {
 }
 
 // PayloadFileName is the name of a blob's payload file,
-// <slot:3 or 4 hex>-<bucket id:16 hex>-<blob id> (spec §3.5, §11 Q20). The slot
-// leads because the orphan pass builds the blob's metadata key from the name
-// alone; it is the bucket's recorded slot, never a recomputed one.
+// <slot:3 or 4 hex>-<bucket id:16 hex>-<blob id>. The slot leads because the
+// orphan pass builds the blob's metadata key from the name alone; it is the
+// bucket's recorded slot, never a recomputed one.
 func PayloadFileName(slot uint16, bucketID uint64, blobID string) string {
 	return fmt.Sprintf("%03x-%016x-%s", slot, bucketID, blobID)
 }
 
 // ParsePayloadFileName is PayloadFileName's inverse, and reports a temporary
-// (the final name plus .tmp, SA-25) as such. Anything else — a foreign file, a
-// name in another case, an id that is not a canonical UUID — does not parse:
-// the orphan pass skips such a name and never unlinks it. The slot is 3 or 4
-// hex digits: 4 once the slot passes 4095.
+// (the final name plus .tmp) as such. Anything else — a foreign file, a name
+// in another case, an id that is not a canonical UUID — does not parse: the
+// orphan pass skips such a name and never unlinks it. The slot is 3 or 4 hex
+// digits: 4 once the slot passes 4095.
 func ParsePayloadFileName(name string) (PayloadName, bool) {
 	var parsed PayloadName
 	if trimmed, ok := strings.CutSuffix(name, temporarySuffix); ok {
@@ -205,8 +204,8 @@ func ParsePayloadFileName(name string) (PayloadName, bool) {
 
 // PayloadPathOf returns the payload file a blob's metadata value names,
 // relative to the blob root, or "" when the content is inline. It is how the
-// reclaimer finds a dropped blob bucket's files (spec §5.2.3 step 4) without
-// opening the bucket's store.
+// reclaimer finds a dropped blob bucket's files without opening the bucket's
+// store.
 func PayloadPathOf(metadataValue []byte) (string, error) {
 	var meta blobMeta
 	if err := bson.Unmarshal(metadataValue, &meta); err != nil {
@@ -217,7 +216,7 @@ func PayloadPathOf(metadataValue []byte) (string, error) {
 
 // PayloadSizeOf returns the size a blob's metadata value records, which fixes
 // the length of its sealed payload file. A migration target checks each
-// payload it receives against it before sealing (spec §4.2.1 c).
+// payload it receives against it before sealing.
 func PayloadSizeOf(metadataValue []byte) (int64, error) {
 	var meta blobMeta
 	if err := bson.Unmarshal(metadataValue, &meta); err != nil {
@@ -229,7 +228,7 @@ func PayloadSizeOf(metadataValue []byte) (int64, error) {
 // RepointPayload returns a blob's metadata value with its payload path set to
 // relPath. A migration target rewrites each file-backed blob's metadata this
 // way, because the source's path names the source's slot and id and the
-// target writes the file under its own (spec §5.3).
+// target writes the file under its own.
 func RepointPayload(metadataValue []byte, relPath string) ([]byte, error) {
 	var meta blobMeta
 	if err := bson.Unmarshal(metadataValue, &meta); err != nil {
@@ -258,8 +257,7 @@ func parseLowerHex(digits string, bits int) (uint64, bool) {
 // PayloadRelPath is where a payload lives under the blob root, named with the
 // bucket's recorded slot and id. The two levels are the xxHash64 of the blob
 // id, never the id's own prefix: a UUIDv7's first hex digits change once every
-// ~49.7 days, which would put every blob of seven weeks in one leaf (spec
-// §3.5, N-14).
+// ~49.7 days, which would put every blob of seven weeks in one leaf.
 func PayloadRelPath(slot uint16, bucketID uint64, blobID string) string {
 	fanOut := fmt.Sprintf("%016x", xxhash.Sum64String(blobID))
 	return filepath.Join(fanOut[0:2], fanOut[2:4], PayloadFileName(slot, bucketID, blobID))
@@ -329,9 +327,9 @@ func (bs *BlobStore) Put(info ApplyInfo, userKey string, content []byte, metadat
 		return nil
 	})
 	if err != nil {
-		// A store failure may have committed after all (spec §4.4), and
-		// then the file is named: leave it for the orphan pass. Anything else
-		// committed nothing, so no metadata names it.
+		// A store failure may have committed after all, and then the file is named:
+		// leave it for the orphan pass. Anything else committed nothing, so no
+		// metadata names it.
 		if !errors.Is(err, ErrApplyFailed) && meta.Path != "" {
 			err = errors.Join(err, bs.removePayload(meta.Path))
 		}
@@ -349,11 +347,11 @@ func (bs *BlobStore) Put(info ApplyInfo, userKey string, content []byte, metadat
 // prepareBlob mints a blob's id and builds its metadata: content below
 // InlineThreshold inline, anything larger written — durable, under its final
 // name in the bucket (slot, bucketID) — before any batch can name it. A blob
-// bucket's put and a blobStore field's put share it, so both keep spec §3.5's
-// order. Both call it inside their apply's operation, and a failure to mint
-// the id or to write the payload is marked a store failure: it says nothing
-// about the write, so the apply carries it and replay retries it, where a
-// refusal would be the entry's answer for good.
+// bucket's put and a blobStore field's put share it, so both keep the order.
+// Both call it inside their apply's operation, and a failure to mint the id
+// or to write the payload is marked a store failure: it says nothing about
+// the write, so the apply carries it and replay retries it, where a refusal
+// would be the entry's answer for good.
 func prepareBlob(site payloadSite, content []byte, metadata map[string]interface{}) (string, blobMeta, []byte, error) {
 	blobID, err := ids.NewDocumentID()
 	if err != nil {
@@ -398,10 +396,10 @@ type PayloadWrite struct {
 }
 
 // WritePayload makes a payload durable and returns its path under the blob
-// root, spec §3.5's order: a temporary in the leaf, synced, renamed into
-// place, and the leaf directory synced, so the rename is on disk before any
-// metadata that names it can be. A put and a migration target (which writes
-// every payload before the batch holding its metadata) both write through it.
+// root, the order: a temporary in the leaf, synced, renamed into place, and
+// the leaf directory synced, so the rename is on disk before any metadata
+// that names it can be. A put and a migration target (which writes every
+// payload before the batch holding its metadata) both write through it.
 func WritePayload(req PayloadWrite) (string, error) {
 	relPath := PayloadRelPath(req.Slot, req.BucketID, req.BlobID)
 	finalPath := filepath.Join(req.Root, relPath)
@@ -448,8 +446,8 @@ func payloadFiller(req PayloadWrite) func(io.Writer) error {
 type PayloadRead struct {
 	Root string
 	// Path is the metadata's path under Root. It locates the file and is never
-	// a key derivation input (spec §4.2.1 f): the name is recomputed from Slot,
-	// BucketID and BlobID.
+	// a key derivation input: the name is recomputed from Slot, BucketID and
+	// BlobID.
 	Path     string
 	Slot     uint16
 	BucketID uint64
@@ -458,7 +456,7 @@ type PayloadRead struct {
 	// count.
 	Size int64
 	// Keys opens the file; nil reads it as it is, a plaintext node's. A sealed
-	// node never falls back to reading a file as plaintext (spec §4.2.1 e).
+	// node never falls back to reading a file as plaintext.
 	Keys sealed.BlobKeySource
 }
 

@@ -229,9 +229,9 @@ func credentialWindowLine() string {
 		authrules.MinArgon2Threads, authrules.MaxArgon2Threads, authrules.MinSaltLen, authrules.MaxSaltLen, authrules.Argon2HashLen)
 }
 
-// TestTheCredentialWindowIsInTheStateVocabularyGolden (B11): the window apply checks is recorded in
-// the vocabulary golden by its literal bounds, so moving a bound changes the golden and therefore
-// needs a state level bump. Break: change one bound in authrules without regenerating; red.
+// TestTheCredentialWindowIsInTheStateVocabularyGolden: the window apply checks is recorded in the
+// vocabulary golden by its literal bounds, so moving a bound changes the golden and therefore needs
+// a state level bump. Break: change one bound in authrules without regenerating; red.
 func TestTheCredentialWindowIsInTheStateVocabularyGolden(t *testing.T) {
 	raw, err := os.ReadFile(vocabularyGolden)
 	if err != nil {
@@ -561,5 +561,39 @@ func TestThisBuildRunsTheLevelOfRelease13(t *testing.T) {
 	}
 	if got := MinStateLevel(); got != 7 {
 		t.Fatalf("MinStateLevel = %d, want 7", got)
+	}
+}
+
+// TestLevel8IsNamedRelease14 (rel15): release 1.4 ships at level 8, so the table records it, the next
+// release reads level 8 as its Min and can roll from 1.4, and every refusal that sends an operator to
+// a build that runs version 8 names 1.4 instead of asking them to look for one.
+// BREAK: drop FirstRelease "1.4" from level 8.
+func TestLevel8IsNamedRelease14(t *testing.T) {
+	if got := ReleaseOf(8); got != "1.4" {
+		t.Errorf("ReleaseOf(8) = %q, want \"1.4\"", got)
+	}
+	if got := ReleaseOf(7); got != "1.3" {
+		t.Errorf("ReleaseOf(7) = %q, want \"1.3\": a released row is never edited", got)
+	}
+	if got := minStateLevelFor(stateVersions, 9); got != 8 {
+		t.Errorf("a build at level 9 starts its range at %d, want 8: it could not roll from 1.4", got)
+	}
+	raw, err := os.ReadFile(filepath.Clean(releasesGolden))
+	if err != nil {
+		t.Fatalf("%s: %v", releasesGolden, err)
+	}
+	if !bytes.Contains(raw, []byte("\n8 1.4\n")) {
+		t.Errorf("%s does not record \"8 1.4\":\n%s", releasesGolden, raw)
+	}
+	at8, at7 := StateRange{Min: 7, Max: 8, Writes: 8}, StateRange{Min: 7, Max: 7, Writes: 7}
+	for name, refusal := range map[string]struct{ text, want string }{
+		"a peer of 1.3 after the finalize": {StateRangeRefusal("data", "n2", at8, at7), "(first released in 1.4), which it cannot act at. Upgrade n2 to 1.4 or later;"},
+		"a peer that sends no version":     {StateRangeRefusal("data", "n2", at8, StateRange{}), "upgrade it to 1.4 or later. This cluster runs version 8."},
+		"a join a finalize overtook":       {joinVersionRefused("n2", "n2:7000", 8, 7, 7).Error(), "Upgrade n2 to 1.4 or later, then run 'join n2@n2:7000' again."},
+		"a directory not finalized at 1.4": {(&ClusterVersionError{Version: 7, Range: StateRange{Min: 8, Max: 9, Writes: 8}}).Error(), "Start this node again on 1.4, whose range includes 7, run 'finalize to 8' while every member runs it"},
+	} {
+		if !strings.Contains(refusal.text, refusal.want) {
+			t.Errorf("%s: the refusal lacks %q:\n%s", name, refusal.want, refusal.text)
+		}
 	}
 }

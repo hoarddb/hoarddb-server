@@ -23,8 +23,8 @@ func splitRestoreVerifyLines(stdout string) []string {
 	return strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
 }
 
-// TestRestoreVerifyPrintsTheSummary pins the summary line of section 3.4: the file, the
-// four counts with separators, exit 0, and nothing on stderr.
+// TestRestoreVerifyPrintsTheSummary pins the summary line: the file, the four counts
+// with separators, exit 0, and nothing on stderr.
 func TestRestoreVerifyPrintsTheSummary(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "hashStore"), dumpVerifyTestCounts)
 	code, stdout, stderr := runRestoreVerifyForTest(t, "-verify", path)
@@ -41,9 +41,9 @@ func TestRestoreVerifyPrintsTheSummary(t *testing.T) {
 	}
 }
 
-// TestRestoreVerifyOnACutOffFileExits1AndNamesTheFix pins case 1 of section 3.1 through
-// the command: a file cut before its footer exits 1, prints the incomplete text with its
-// fix to stderr, and prints nothing to stdout.
+// TestRestoreVerifyOnACutOffFileExits1AndNamesTheFix pins case 1 through the command: a
+// file cut before its footer exits 1, prints the incomplete text with its fix to stderr,
+// and prints nothing to stdout.
 func TestRestoreVerifyOnACutOffFileExits1AndNamesTheFix(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "hashStore"), dumpVerifyTestCounts)
 	fileBytes := readVerifyTestFile(t, path)
@@ -66,9 +66,9 @@ func TestRestoreVerifyOnACutOffFileExits1AndNamesTheFix(t *testing.T) {
 	}
 }
 
-// TestRestoreVerifyPrintsTheConsistencyStatementFirst pins the first line of section 3.1
-// "What the tool prints": restore --verify states what the dump promises before anything
-// else, so an operator sees it even when the rest of the output is scrolled away.
+// TestRestoreVerifyPrintsTheConsistencyStatementFirst pins the first line: restore
+// --verify states what the dump promises before anything else, so an operator sees it
+// even when the rest of the output is scrolled away.
 func TestRestoreVerifyPrintsTheConsistencyStatementFirst(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "hashStore"), dumpVerifyTestCounts)
 	code, stdout, stderr := runRestoreVerifyForTest(t, "-verify", path)
@@ -81,9 +81,9 @@ func TestRestoreVerifyPrintsTheConsistencyStatementFirst(t *testing.T) {
 	}
 }
 
-// TestRestoreVerifySaysQueueMessagesAreNotInTheFile pins the queue-messages line of
-// section 3.1 "What the tool prints": a file that declares a fifoStore or lifoStore field
-// prints the line as the second line, before the summary; a file without one does not.
+// TestRestoreVerifySaysQueueMessagesAreNotInTheFile pins the queue-messages line: a file
+// that declares a fifoStore or lifoStore field prints the line as the second line, before
+// the summary; a file without one does not.
 func TestRestoreVerifySaysQueueMessagesAreNotInTheFile(t *testing.T) {
 	queue := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "fifoStore"), dumpVerifyTestCounts)
 	code, stdout, stderr := runRestoreVerifyForTest(t, "-verify", queue)
@@ -103,8 +103,8 @@ func TestRestoreVerifySaysQueueMessagesAreNotInTheFile(t *testing.T) {
 }
 
 // TestRestoreVerifyJSONIsOneObject pins the --json form: stdout holds exactly one JSON
-// object (json.Unmarshal refuses trailing data), its members are the ones of section 3.4,
-// and the queue text appears only when messages are left out.
+// object (json.Unmarshal refuses trailing data), its members are the ones, and the queue
+// text appears only when messages are left out.
 func TestRestoreVerifyJSONIsOneObject(t *testing.T) {
 	for _, test := range []struct {
 		storeWord string

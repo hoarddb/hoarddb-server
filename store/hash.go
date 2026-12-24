@@ -14,9 +14,8 @@ import (
 
 // HashStore is a hash bucket on the node's shared store: its documents are
 // the keys [s][id][0x01][user key], their read-repair versions [s][id][0x02]
-// [user key], and its count lives in the bucket's state document
-// (shared-storage spec §3.2). It opens nothing, so a hash bucket costs no
-// descriptor, mapping or goroutine.
+// [user key], and its count lives in the bucket's state document. It opens
+// nothing, so a hash bucket costs no descriptor, mapping or goroutine.
 //
 // Every mutation goes through Apply, under the bucket mutex the caller holds:
 // the document, its version, the count and the bucket's applied_seq commit in
@@ -72,8 +71,8 @@ func (h *HashStore) apply(info ApplyInfo, op func(storage.KVSnapshot, *BucketSta
 // putDocument adds one document write and its index entries to b and updates
 // st: a new key grows entries, an overwrite does not and replaces the old
 // version's index entries, and the logical size follows the key and value
-// lengths (spec §11 Q22). The fields every index the bucket declares reads
-// are read once, from the bytes being stored.
+// lengths. The fields every index the bucket declares reads are read once,
+// from the bytes being stored.
 func (h *HashStore) putDocument(snap storage.KVSnapshot, claims *UniqueClaims, st *BucketState, b storage.KVBatch, doc hashDocument) error {
 	key, encoded, version := doc.key, doc.encoded, doc.version
 	if doc.check.refusedUnread() {
@@ -117,12 +116,11 @@ func (h *HashStore) putDocument(snap storage.KVSnapshot, claims *UniqueClaims, s
 // Every unique index is checked first, against snap, so a refusal returns
 // before anything is added to the batch.
 //
-// Only the fields the indexes name are read, never the whole document
-// (bson-codec-spec 7.2). The new document is the bytes this write is about to
-// store, encoded here, so it is checked whole, at the library's ceiling, which
-// accepts what a decode accepts; the previous version is read back from this
-// store, so only its framing is checked, and the field read walks its top
-// level.
+// Only the fields the indexes name are read, never the whole document. The new
+// document is the bytes this write is about to store, encoded here, so it is
+// checked whole, at the library's ceiling, which accepts what a decode
+// accepts; the previous version is read back from this store, so only its
+// framing is checked, and the field read walks its top level.
 func (h *HashStore) indexDocument(snap storage.KVSnapshot, claims *UniqueClaims, b storage.KVBatch, key string, previous []byte, stored bool, encoded []byte) error {
 	written, err := bson.Validate(encoded, bson.Limits{Depth: bson.MaxNestingCeiling})
 	if err != nil {
@@ -215,9 +213,9 @@ func (h *HashStore) PutBelow(info ApplyInfo, req PutRequest) (spared bool, err e
 // one id collapse into the last, as an upsert does. The batch is all or
 // nothing: a refusal of any document — a unique index's among them, checked
 // in frame order against the batch's own earlier documents as well as the
-// store — writes none of them (spec §4.2.1). With req.RefuseExisting, every
-// document is checked before the refusal returns, so *DocumentExistsError
-// names every position whose key is held.
+// store — writes none of them. With req.RefuseExisting, every document is
+// checked before the refusal returns, so *DocumentExistsError names every
+// position whose key is held.
 func (h *HashStore) PutBatch(info ApplyInfo, req PutBatchRequest) ([]string, error) {
 	ids := make([]string, 0, len(req.Items))
 	encodedByID := make(map[string][]byte, len(req.Items))
@@ -393,7 +391,7 @@ func (h *HashStore) deleteCascading(info ApplyInfo, key string, layout FieldLayo
 		}
 		// The document's field stores go in the same batch, and whether or
 		// not it existed: elements that outlive their document are adopted
-		// by the next document with the same key (nested buckets §4.6).
+		// by the next document with the same key.
 		owner, err := FieldOwnerPrefix(h.slot, h.databaseID, h.id, key)
 		if err != nil {
 			return err
@@ -489,8 +487,8 @@ func (h *HashStore) Len() (int64, error) {
 }
 
 // Recount counts the documents by walking the bucket's range. It is the
-// audit and repair path, never the open path (spec §3.2), and it changes
-// nothing: the count Len reports is the state document's.
+// audit and repair path, never the open path, and it changes nothing: the
+// count Len reports is the state document's.
 func (h *HashStore) Recount() (int64, error) {
 	if hook := HashRecountHook.Load(); hook != nil {
 		(*hook)()
@@ -548,8 +546,8 @@ func (h *HashStore) Keys() ([]string, error) {
 }
 
 // DeleteAtPosition removes the pos-th document in key order (0-indexed) by
-// walking pos documents — O(pos) (spec §3.3). It carries no WAL sequence: no
-// server path calls it.
+// walking pos documents — O(pos). It carries no WAL sequence: no server path
+// calls it.
 func (h *HashStore) DeleteAtPosition(pos int) error {
 	callReclaimVerbHook("hash DeleteAtPosition")
 	errFound := errors.New("found")

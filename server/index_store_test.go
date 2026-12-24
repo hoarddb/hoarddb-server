@@ -13,8 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// Step 9 of the shared-storage build: indexes live in the node's store, in the
-// document's batch (spec §3.6; T-11, T-24).
+// Indexes live in the node's store, in the document's batch.
 
 // batchRecordingKV is a node store that records the keys of every batch it
 // is asked to commit, and can fail the next commit as the store failing.
@@ -99,9 +98,9 @@ func createIndexedHashBucket(t *testing.T, s *Server, database, bucket, field st
 	}
 }
 
-// TestIndexedInsertIsOneTransaction is T-11: a document, its read-repair
-// version and its index entries are one batch. A commit that fails leaves none
-// of the three readable; one that succeeds leaves all three.
+// TestIndexedInsertIsOneTransaction: a document, its read-repair version and
+// its index entries are one batch. A commit that fails leaves none of the
+// three readable; one that succeeds leaves all three.
 func TestIndexedInsertIsOneTransaction(t *testing.T) {
 	const database, bucket = "app", "users"
 	kv := &batchRecordingKV{KV: kvfault.New()}
@@ -153,11 +152,11 @@ func assertIndexedReads(t *testing.T, s *Server, database, bucket string, want b
 	}
 }
 
-// TestSameFieldIndexesDoNotCollide is T-24: two buckets indexing the same
-// field name share one store, and a search in one never returns the other's
-// documents — before and after a restart. Both buckets hold a document under
-// the same key, so an index entry that crossed buckets would resolve to a real
-// document of the searched bucket rather than to nothing.
+// TestSameFieldIndexesDoNotCollide: two buckets indexing the same field name
+// share one store, and a search in one never returns the other's documents —
+// before and after a restart. Both buckets hold a document under the same key,
+// so an index entry that crossed buckets would resolve to a real document of
+// the searched bucket rather than to nothing.
 func TestSameFieldIndexesDoNotCollide(t *testing.T) {
 	const database = "app"
 	dataDir := t.TempDir()

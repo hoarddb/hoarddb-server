@@ -2,7 +2,7 @@
 
 What this is: every value of the v1.0 server's own codec that frames as one BSON document and was
 written to Badger while the named tests and two dataset generators ran, deduplicated by SHA-256
-and capped (bson-codec-spec.md 9.1.6, bson-codec-build.md step 1d). Generated documents only; no
+and capped. Generated documents only; no
 secrets and no real data. The property-shaped dataset is synthetic (`bench/propertyshape`).
 
 main merge-base: fb8649179789b14db8116d089e2c9ab52766839e
@@ -20,7 +20,7 @@ The tree is still on v1.0's own codec (vendor `go.mongodb.org/mongo-driver` v1.1
 ## Commands
 
 The capture is **private-only**: `bench/social` and `bench/propertyshape` below are the benchmark
-harness of the private repository, which is not in the published tree, so `capture.sh` cannot be re-run
+harness of the development repository, which is not in the published tree, so `capture.sh` cannot be re-run
 from it. The corpus and this record are published for the oracle tests that read them.
 
 All from `hoardDB/`, `GOWORK=off`, by `bash internal/bsonoracle/testdata/v1corpus/capture.sh`

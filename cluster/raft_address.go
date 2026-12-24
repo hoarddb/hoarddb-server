@@ -16,7 +16,7 @@ type OwnAddressOutcome struct {
 	// OldAddr and NewAddr are the committed data address before and after an update.
 	OldAddr, NewAddr string
 	// Warning is a line for the operator when the node is configured at an address it could not
-	// move to (W1), or the move was refused and nothing changed. Empty when there is none.
+	// move to, or the move was refused and nothing changed. Empty when there is none.
 	Warning string
 	// Provisional says Warning was judged before this node's log tail replayed, from the committed
 	// row as the node had applied it (or the Raft seat when it had applied none), so it may name an
@@ -202,7 +202,7 @@ func (r *Raft) UpdateOwnAddress() (OwnAddressOutcome, error) {
 	return OwnAddressOutcome{Updated: true, OldAddr: row.DataAddr, NewAddr: want}, nil
 }
 
-// addressKeptLine is W1: a member keeps its committed address in this release.
+// addressKeptLine: a member keeps its committed address in this release.
 func (r *Raft) addressKeptLine(committed, configured string) string {
 	return fmt.Sprintf("this node is committed at %s and is configured at %s; a member keeps its address in this release. "+
 		"Set cluster.advertise back to %s, or run 'replace-node %s --with %s@<host:port>' from another member, with %s as <host:port>",

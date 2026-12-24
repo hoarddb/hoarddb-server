@@ -15,9 +15,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// TestGateSkipsReplayAtOrBelowAppliedSeq is the skip rule of spec §4.4 on the
-// replay path: an entry at or below the bucket's applied_seq is skipped, and
-// skipping is not an error.
+// TestGateSkipsReplayAtOrBelowAppliedSeq is the skip rule on the replay path:
+// an entry at or below the bucket's applied_seq is skipped, and skipping is
+// not an error.
 func TestGateSkipsReplayAtOrBelowAppliedSeq(t *testing.T) {
 	st := BucketState{AppliedSeq: 10}
 	for _, tc := range []struct {
@@ -100,9 +100,9 @@ func TestBucketStateRoundTrips(t *testing.T) {
 	}
 }
 
-// TestGateAdmitsAFailedSequenceOnlyOnReplay is the exception to the skip rule
-// of spec §4.4: on replay a sequence at or below the mark applies only if it
-// is a recorded failure; on the live path it is an ordering fault either way.
+// TestGateAdmitsAFailedSequenceOnlyOnReplay is the exception to the skip
+// rule: on replay a sequence at or below the mark applies only if it is a
+// recorded failure; on the live path it is an ordering fault either way.
 func TestGateAdmitsAFailedSequenceOnlyOnReplay(t *testing.T) {
 	st := BucketState{AppliedSeq: 10, FailedSeqs: []uint64{4}}
 	if apply, err := Gate(st, 4, true); err != nil || !apply {
@@ -118,7 +118,7 @@ func TestGateAdmitsAFailedSequenceOnlyOnReplay(t *testing.T) {
 
 // TestOweRecordsOnlyAboveTheMark: a carried sequence at or below the mark is
 // an ambiguous commit that took effect, and recording it would make replay
-// apply it twice (§1 trap 4 (c)).
+// apply it twice.
 func TestOweRecordsOnlyAboveTheMark(t *testing.T) {
 	st := BucketState{AppliedSeq: 4}
 	st.Owe([]uint64{3, 5})
@@ -132,7 +132,7 @@ func TestOweRecordsOnlyAboveTheMark(t *testing.T) {
 }
 
 // TestAdvanceNeverLowersTheMarkAndSettles: Advance is a max, never an
-// assignment (§1 trap 4 (a)), and it removes the sequence from the set.
+// assignment, and it removes the sequence from the set.
 func TestAdvanceNeverLowersTheMarkAndSettles(t *testing.T) {
 	st := BucketState{AppliedSeq: 10, FailedSeqs: []uint64{3}}
 	st.Advance(3)
@@ -149,7 +149,7 @@ func TestAdvanceNeverLowersTheMarkAndSettles(t *testing.T) {
 }
 
 // TestFailedSeqsIsAbsentWhenEmpty: a bucket with no failure pays nothing at
-// rest for the field (spec §3.4, §6).
+// rest for the field.
 func TestFailedSeqsIsAbsentWhenEmpty(t *testing.T) {
 	encoded, err := bson.Marshal(BucketState{AppliedSeq: 7})
 	if err != nil {
@@ -167,11 +167,11 @@ func TestFailedSeqsIsAbsentWhenEmpty(t *testing.T) {
 	}
 }
 
-// TestIdleBucketStateIsByteIdentical is CA-34's pin: a bucket that has never
-// claimed encodes exactly as it did before the ten delivery fields existed, so
-// a million idle buckets pay nothing for them. The goldens
-// are the bson of the struct as it stood on the base, captured before the
-// fields were added; a field that loses its omitempty moves every one of them.
+// TestIdleBucketStateIsByteIdentical: a bucket that has never claimed encodes
+// exactly as it did before the ten delivery fields existed, so a million idle
+// buckets pay nothing for them. The goldens are the bson of the struct as it
+// stood on the base, captured before the fields were added; a field that loses
+// its omitempty moves every one of them.
 func TestIdleBucketStateIsByteIdentical(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -204,9 +204,8 @@ func TestIdleBucketStateIsByteIdentical(t *testing.T) {
 }
 
 // TestDeliveryFieldsAreEncodedWhenSet is the pin's positive control: each of
-// the ten fields travels under the name claim-ack-spec §3.3 gives it, so the
-// byte-identical rows above are absent fields and not fields that never
-// encode.
+// the ten fields travels under its own name, so the byte-identical rows above
+// are absent fields and not fields that never encode.
 func TestDeliveryFieldsAreEncodedWhenSet(t *testing.T) {
 	encoded, err := bson.Marshal(BucketState{
 		Leases: 1, Pending: 2, PendingBytes: 3, Returned: 4, Dead: 5,

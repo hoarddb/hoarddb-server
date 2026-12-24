@@ -8,9 +8,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/ring"
 )
 
-// The membership change wired across real nodes: T1 to T4 of the
-// one-set-per-epoch spec, the opposite case of T1, and the proposer's and
-// acceptor's rules against real acceptors.
+// The membership change wired across real nodes: one member set per epoch,
+// and the proposer's and acceptor's rules against real acceptors.
 
 // ringOfAddrs builds the placement ring of a member set given by address.
 func ringOfAddrs(t *testing.T, rf int, addrs []string) *ring.Ring {

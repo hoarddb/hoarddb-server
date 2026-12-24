@@ -54,9 +54,9 @@ func (s *Server) recordReadApplyFailure(ctx context.Context, write appliedWrite,
 //
 // byFilter is a multi-document update: it matched on its replicas, and the
 // writes after it may be why it matches nothing here, so beneath the mark it is
-// refused as a non-commuting replay is (SA-27) and the loud path reports that
-// this copy differs. An update of one document that is gone stays quiet: an
-// update never changes whether a document exists, so owner and replica agree.
+// refused as a non-commuting replay is and the loud path reports that this copy
+// differs. An update of one document that is gone stays quiet: an update never
+// changes whether a document exists, so owner and replica agree.
 func (s *Server) settleReplayedNoEffect(ctx context.Context, write appliedWrite, byFilter bool) error {
 	if !isReplay(ctx) {
 		return nil

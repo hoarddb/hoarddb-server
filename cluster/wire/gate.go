@@ -56,7 +56,7 @@ type gateDeps struct {
 	Diverged func() bool
 }
 
-// gateDriver decides when a retired copy's range may be deleted (seeding §8).
+// gateDriver decides when a retired copy's range may be deleted.
 type gateDriver struct {
 	deps gateDeps
 	wake chan struct{} // one pending wake; Kick never blocks

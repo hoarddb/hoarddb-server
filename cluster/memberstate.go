@@ -3,8 +3,8 @@ package cluster
 import "fmt"
 
 // MemberState is a member's state as one byte on the wire. The values are
-// defined here and nowhere else (conventions section 14): `members`,
-// PROBE_REPLY and every driver's table carry them.
+// defined here and nowhere else: `members`, PROBE_REPLY and every driver's
+// table carry them.
 type MemberState uint8
 
 // The six member states and their frozen wire bytes. The first five are the first release's;
@@ -17,7 +17,7 @@ const (
 	MemberDead    MemberState = 5
 	// MemberRemoved is a member taken out by a removal: it holds nothing, is not ranked and votes
 	// for nothing, and its connections are refused. It is not MemberLeaving, which still owns and
-	// serves (replication admission spec 3.1).
+	// serves.
 	MemberRemoved MemberState = 6
 )
 
@@ -63,7 +63,7 @@ func DecodeMemberState(b byte) (MemberState, error) {
 
 // memberStateNeedsVersion is the refusal of a member state the cluster's version does not carry
 // yet, or nil. It is the writer's check: readers accept every state their build knows. The words
-// are the feature refusal's (cluster-version spec 7.5), which owns the sentence.
+// are the feature refusal's, which owns the sentence.
 func memberStateNeedsVersion(state MemberState, clusterVersion uint8) error {
 	if state != MemberRemoved {
 		return nil

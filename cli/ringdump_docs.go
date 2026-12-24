@@ -18,15 +18,14 @@ import (
 const ringDumpListPageSize = 100
 
 // dumpDocuments writes one bucket's doc records: every document once, one List page at a
-// time, in the order the pages return them (section 3.2 item 4). It is handed the
-// declaration the bucket record was written from and keeps nothing about the bucket
-// afterwards, so a run holds one page, one declaration and one document at a time
-// whatever the ring contains; with --parallel N it holds the N entity buffers of one page
-// as well (section 3.3).
+// time, in the order the pages return them. It is handed the declaration the bucket
+// record was written from and keeps nothing about the bucket afterwards, so a run holds
+// one page, one declaration and one document at a time whatever the ring contains; with
+// --parallel N it holds the N entity buffers of one page as well.
 func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ring.BucketInfo) error {
 	// What the bucket's stores cannot carry is a fact about the bucket, not about one
-	// entity, so it is said once here, as the entity pass starts after the bucket record
-	// (section 3.1).
+	// entity, so it is said once here, as the entity pass starts after the bucket
+	// record.
 	r.noteBucketStores(database, bucket, declaration)
 	// The two name lists are derived once per bucket, not once per entity: the entity
 	// pass of a bucket of 100,000 documents must not allocate them 100,000 times.
@@ -37,7 +36,7 @@ func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ring.Bu
 		var page ring.EntryPage
 		// The closure captures the request, so a retried page is asked for with the same
 		// cursor: a refusal read nothing, and the cursor is (slot, encoded id) order, which
-		// does not depend on the owner (section 3.5).
+		// does not depend on the owner.
 		call := func() error {
 			answered, err := r.source.ListDocuments(r.ctx, database, bucket, ring.PageRequest{
 				Limit:  ringDumpListPageSize,
@@ -62,6 +61,9 @@ func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ring.Bu
 			cursor = next
 			continue
 		}
+		if r.bucketOutsideSnapshot(err) {
+			return fmt.Errorf("listing the documents of %s.%s: %w", database, bucket, errBucketNotInSnapshot)
+		}
 		if err != nil {
 			if bucketLeftDuringTheDump(err, true) {
 				// A document page that finds no bucket is the bucket leaving, not a failed page.
@@ -83,9 +85,9 @@ func (r *ringDumpRun) dumpDocuments(database, bucket string, declaration ring.Bu
 // dumpEntityRecord is one entity being written: what it is, the declaration its stores
 // follow, the sink its records go to and the counters its records add to. The serial path
 // points the sink at the dump writer itself; the parallel path points it at the entity's
-// own buffer, which is copied into the file when the entity's turn comes (section 3.3).
-// That sink and those counters are the only difference between reading an entity serially
-// and reading it in a worker, so both paths write the same records in the same order.
+// own buffer, which is copied into the file when the entity's turn comes. That sink and
+// those counters are the only difference between reading an entity serially and reading
+// it in a worker, so both paths write the same records in the same order.
 type dumpEntityRecord struct {
 	// ctx is the run's context serially and the page's derived one in a worker, so a
 	// cancelled run stops a worker in the middle of a store chain.
@@ -105,7 +107,7 @@ type dumpEntityRecord struct {
 
 // readEntity writes one entity's records into entity.sink: its doc record, then its elems
 // records, counting into entity.counters. It is the one place an entity is read, so the
-// serial and the parallel path cannot read one differently (section 3.2 item 7: once).
+// serial and the parallel path cannot read one differently (once).
 func (r *ringDumpRun) readEntity(entity dumpEntityRecord) error {
 	body, err := ringDumpDocumentBody(entity.body, entity.storeFields)
 	if err != nil {
@@ -117,7 +119,7 @@ func (r *ringDumpRun) readEntity(entity dumpEntityRecord) error {
 	}
 	entity.counters.Entities++
 	// The entity's stores follow its doc, so an entity is a run of records and is never
-	// interleaved with another entity's (section 3.1).
+	// interleaved with another entity's.
 	return r.dumpStoreFields(entity)
 }
 
@@ -126,15 +128,14 @@ func (r *ringDumpRun) readEntity(entity dumpEntityRecord) error {
 // declared order. projected is never nil: a bucket with no scalar field asks for an empty
 // list, so a reader of the stub call can tell "none declared" from "not projected".
 //
-// Plan item 7.4 item 15 asked whether an empty non-nil Fields means "none" or "all". It
-// means neither on this base: cluster/wire.EncodeRingList refuses it before anything is
-// sent ("fields is empty. Send at least one field name such as ["Name"], or leave fields
-// out to get every field", cluster/wire/projection.go:checkFieldNames). So a bucket with
-// no scalar field is asked for with the member left out
-// (cli/ringdump_source.go:ringClientSource.ListDocuments), the node then answers every
-// field with each store field as its marker text (cluster/wire/slotscan.go:scanPlan.body
-// calls appendStoreSummaries only when the projection is nil), and the dump removes every
-// declared store field's member by name: the fallback section 3.2 item 4 names.
+// An empty non-nil Fields could mean "none" or "all". It means neither on this base:
+// cluster/wire.EncodeRingList refuses it before anything is sent ("fields is empty. Send
+// at least one field name such as ["Name"], or leave fields out to get every field",
+// cluster/wire/projection.go:checkFieldNames). So a bucket with no scalar field is asked
+// for with the member left out (cli/ringdump_source.go:ringClientSource.ListDocuments),
+// the node then answers every field with each store field as its marker text
+// (cluster/wire/slotscan.go:scanPlan.body calls appendStoreSummaries only when the
+// projection is nil), and the dump removes every declared store field's member by name.
 // TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings pins the live host's answer.
 func ringDumpDeclarationFields(declaration ring.BucketInfo) (projected, storeFields []string) {
 	projected = make([]string, 0, len(declaration.Fields))
@@ -183,13 +184,13 @@ func isResultTooLarge(err error) bool {
 	return isRefusal && code == ringwire.CodeResultTooLarge
 }
 
-// dumpPageByKey is a document page whose list was refused as too large (spec 4.2): the same
-// page is listed again, same cursor and limit, with only the id, and each document is read
-// by key and written in the page's order. Documents are written in batches of about a page,
-// so a page of very large documents is never held whole. It returns whether more follows and
-// the cursor of the projected page, so the caller continues with full pages. The re-list goes
-// through the same source as the first, so on a cluster it keeps the member index of the
-// fan-out cursor and reads the same member's share.
+// dumpPageByKey is a document page whose list was refused as too large: the same page is
+// listed again, same cursor and limit, with only the id, and each document is read by key and
+// written in the page's order. Documents are written in batches of about a page, so a page of
+// very large documents is never held whole. It returns whether more follows and the cursor of
+// the projected page, so the caller continues with full pages. The re-list goes through the
+// same source as the first, so on a cluster it keeps the member index of the fan-out cursor
+// and reads the same member's share.
 func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ring.BucketInfo, storeFields []string, cursor []byte) (more bool, next []byte, err error) {
 	var ids ring.EntryPage
 	call := func() error {
@@ -205,6 +206,9 @@ func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ring.Bu
 		return nil
 	}
 	if err := r.retryMovedPage(fmt.Sprintf("the document ids of %s.%s", database, bucket), call); err != nil {
+		if r.bucketOutsideSnapshot(err) {
+			return false, nil, fmt.Errorf("listing the document ids of %s.%s: %w", database, bucket, errBucketNotInSnapshot)
+		}
 		if bucketLeftDuringTheDump(err, true) {
 			return false, nil, fmt.Errorf("listing the document ids of %s.%s: %w", database, bucket, errBucketLeftDuringTheDump)
 		}
@@ -231,6 +235,9 @@ func (r *ringDumpRun) dumpPageByKey(database, bucket string, declaration ring.Bu
 			return nil
 		}
 		err := r.retryMovedPage(fmt.Sprintf("document %q of %s.%s", terminalSafeText(entry.ID), database, bucket), get)
+		if r.bucketOutsideSnapshot(err) {
+			return false, nil, fmt.Errorf("reading document %q of %s.%s: %w", terminalSafeText(entry.ID), database, bucket, errBucketNotInSnapshot)
+		}
 		if documentIsGone(err) {
 			continue
 		}

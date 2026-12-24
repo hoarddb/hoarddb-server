@@ -249,7 +249,7 @@ func TestGetManyAcrossDatabasesWithDifferentRF(t *testing.T) {
 
 // TestGetManyReadsYourAckedWrite: on an RF 1 database (the pipelined write path), a write answered
 // applied is visible to the next get-many through every node, and so is the update that follows.
-// The loop is the "20 runs" of the spec: each round is a fresh write and a fresh read.
+// The loop runs 20 times: each round is a fresh write and a fresh read.
 func TestGetManyReadsYourAckedWrite(t *testing.T) {
 	c := proofSetup(t, harness.Options{RaftTimeout: 400 * time.Millisecond})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))

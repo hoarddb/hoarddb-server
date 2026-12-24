@@ -70,7 +70,8 @@ type ClusterTopology struct {
 	source StateSource
 	view   atomic.Pointer[topologyView]
 	seq    atomic.Int64
-	// refreshMu keeps two readers that both saw a stale view from rebuilding it at once.
+	// refreshMu makes a refresh one step, from reading the state to storing its view and seq: two that
+	// overlap could leave an older view under the newest seq, which no reader would rebuild (BUG-1295).
 	refreshMu sync.Mutex
 	// bumps holds the published schema_version of each database. Nil takes the committed
 	// version, which is right for a topology that has no bump to publish.
@@ -87,6 +88,8 @@ func NewClusterTopology(self string, source StateSource) *ClusterTopology {
 // Refresh rebuilds the view from the committed state when its state_seq moved and returns
 // the state it read. It is called after every command this node proposes.
 func (t *ClusterTopology) Refresh() cluster.ClusterState {
+	t.refreshMu.Lock()
+	defer t.refreshMu.Unlock()
 	state := t.source.State()
 	if t.view.Load() != nil && t.seq.Load() == state.StateSeq {
 		return state
@@ -136,9 +139,7 @@ type seqSource interface{ StateSeq() int64 }
 // last Refresh built.
 func (t *ClusterTopology) current() *topologyView {
 	if cheap, ok := t.source.(seqSource); ok && cheap.StateSeq() != t.seq.Load() {
-		t.refreshMu.Lock()
 		t.Refresh()
-		t.refreshMu.Unlock()
 	}
 	return t.view.Load()
 }
@@ -168,6 +169,14 @@ func (t *ClusterTopology) Table() *cluster.SlotTable { return t.current().table 
 func (t *ClusterTopology) Database(db uint64) (DatabaseInfo, bool) {
 	row, ok := t.current().byID[db]
 	return row.info, ok
+}
+
+// copySets is Database and Table read from one view, so a database's replication factor and the
+// ranking its copy sets are cut from belong to the same committed state.
+func (t *ClusterTopology) copySets(db uint64) (DatabaseInfo, *cluster.SlotTable, bool) {
+	view := t.current()
+	row, ok := view.byID[db]
+	return row.info, view.table, ok
 }
 
 // MemoryDatabase reports whether db is a memory database; an unknown db is false.
@@ -204,8 +213,7 @@ func (t *ClusterTopology) DatabaseID(name string) (uint64, bool) {
 }
 
 // Published is the database's schema_version, the one this node publishes. It trails the
-// committed version for the length of a bump's pair-lock pass (conv 20 step 6) and equals it
-// otherwise.
+// committed version for the length of a bump's pair-lock pass and equals it otherwise.
 func (t *ClusterTopology) Published(db uint64) int64 {
 	if t.bumps != nil {
 		if version, ok := t.bumps.Published(db); ok {
@@ -222,13 +230,30 @@ func (t *ClusterTopology) CommittedSchema(db uint64) int64 {
 }
 
 // LocalDeclarationReader reads declaration and reverse-index documents from this node's own
-// Badger (conv 20): the keyed read at the owner, assigning no position. A slot another
-// node owns needs the transport, which a one-voter cluster never uses.
+// Badger: the keyed read at the owner, assigning no position. A slot another node owns
+// needs the transport, which a one-voter cluster never uses.
 type LocalDeclarationReader struct {
 	kv     storage.KV
 	self   string
 	advice string // added to a CORRUPT_KEY refusal (corruptKey)
+	// pairs and published are set by WithVouch; a reader without them cannot vouch (ReadVouched).
+	pairs     heldPairs
+	published func(db uint64) int64
+	// unproven refuses a vouched read while the pair is not proven current (Node.vouchRefusal, BUG-1177);
+	// nil vouches for any pair.
+	unproven func(slot uint16, db uint64) *cluster.Error
 }
+
+// heldPairs is the part of cluster.PairSet a vouched read needs: the lock of a pair this node holds,
+// and whether the map has an entry for it.
+type heldPairs interface {
+	WithHeld(slot uint16, db uint64, fn func(*cluster.Pair)) bool
+	Holds(slot uint16, db uint64) bool
+}
+
+// vouchedHoldRetries bounds how often a vouched read looks for a pair that was dropped and made again
+// between its map read and its lock; the pair that is dropped for good ends the loop sooner.
+const vouchedHoldRetries = 8
 
 // NewLocalDeclarationReader returns a reader over kv for node self; advice is added to a
 // CORRUPT_KEY refusal (the node's ringDirAdvice).
@@ -236,12 +261,27 @@ func NewLocalDeclarationReader(kv storage.KV, self, advice string) *LocalDeclara
 	return &LocalDeclarationReader{kv: kv, self: self, advice: advice}
 }
 
+// WithVouch returns a copy of r that can answer a vouched read: pairs are the node's pair locks,
+// published its published schema version of a database, and unproven the refusal of a pair that is
+// not proven current (nil: every pair is).
+func (r *LocalDeclarationReader) WithVouch(pairs heldPairs, published func(db uint64) int64, unproven func(slot uint16, db uint64) *cluster.Error) *LocalDeclarationReader {
+	vouching := *r
+	vouching.pairs, vouching.published, vouching.unproven = pairs, published, unproven
+	return &vouching
+}
+
 var _ DeclarationReader = (*LocalDeclarationReader)(nil)
+var _ VouchedDeclarationReader = (*LocalDeclarationReader)(nil)
 
 func (r *LocalDeclarationReader) document(owner cluster.Member, read DeclarationRead) (map[uint16][]byte, bool, error) {
 	if owner.ID != r.self {
 		return nil, false, fmt.Errorf("slot %d belongs to %s and this node has no connection to it: %w", read.Slot, owner.ID, ErrNoPeers)
 	}
+	return r.snapshotDocument(read)
+}
+
+// snapshotDocument reads the stored document of read from a fresh snapshot of this node's Badger.
+func (r *LocalDeclarationReader) snapshotDocument(read DeclarationRead) (map[uint16][]byte, bool, error) {
 	snapshot := r.kv.NewSnapshot()
 	defer snapshot.Discard()
 	doc, found, err := readStoredDocument(snapshot, ReadRequest{Slot: read.Slot, DBID: read.DBID, BucketID: store.BucketsBucketID, EncID: read.EncodedID}, r.advice)
@@ -253,6 +293,56 @@ func (r *LocalDeclarationReader) document(owner cluster.Member, read Declaration
 		stored[field.id] = field.stored
 	}
 	return stored, true, nil
+}
+
+// ReadVouched implements VouchedDeclarationReader. The published version v is read before anything is
+// locked, and that read is the vouch: words only grow, so a snapshot taken at or after it holds every
+// table in force at v. Below asked the answer is at once, with no lock and no snapshot, so a polling
+// asker never drains a pair. A reader that cannot vouch (no WithVouch) reads as sub-kind 1 and says
+// so with machine.NoVouch.
+func (r *LocalDeclarationReader) ReadVouched(_ context.Context, owner cluster.Member, read DeclarationRead, asked int64) (VouchedRead, error) {
+	if r.pairs == nil {
+		stored, found, err := r.document(owner, read)
+		return VouchedRead{Stored: stored, Found: found, Vouched: machine.NoVouch}, err
+	}
+	if owner.ID != r.self {
+		return VouchedRead{}, fmt.Errorf("slot %d belongs to %s and this node has no connection to it: %w", read.Slot, owner.ID, ErrNoPeers)
+	}
+	vouched := r.published(read.DBID)
+	if vouched < asked {
+		return VouchedRead{Vouched: vouched}, nil
+	}
+	// Published v says what is in force, not what the store holds: a pair that is not proven current may
+	// lack a table of its log (BUG-1177). Asked before the snapshot, so a pair that catches up in between
+	// cannot pass the check with a snapshot taken behind; a pair that was current here stops being so only
+	// by a restart, a handoff away or a failed apply of a write not yet acknowledged, none of which takes
+	// a table in force at v out of the store.
+	if r.unproven != nil {
+		if refusal := r.unproven(read.Slot, read.DBID); refusal != nil {
+			return VouchedRead{}, refusal
+		}
+	}
+	for range vouchedHoldRetries {
+		var answer VouchedRead
+		var readErr error
+		held := r.pairs.WithHeld(read.Slot, read.DBID, func(*cluster.Pair) {
+			answer.Stored, answer.Found, readErr = r.snapshotDocument(read)
+		})
+		if held {
+			answer.Vouched = vouched
+			return answer, readErr
+		}
+		vouched = r.published(read.DBID)
+		if !r.pairs.Holds(read.Slot, read.DBID) {
+			// An entry exists before its section reads the word and Drop deletes it under its own lock,
+			// so a pair absent from the map has no section that this snapshot could miss.
+			answer.Stored, answer.Found, readErr = r.snapshotDocument(read)
+			answer.Vouched = vouched
+			return answer, readErr
+		}
+	}
+	return VouchedRead{}, &cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+		"the declaration pair of slot %d in database %d was dropped and made again %d times while this node tried to read it. Nothing was read or changed. Send the request again", read.Slot, read.DBID, vouchedHoldRetries)}
 }
 
 // ReadDeclaration implements DeclarationReader.
@@ -307,9 +397,9 @@ func firstByte(raw []byte) byte {
 	return raw[0]
 }
 
-// ServedLease is the node's lease (conv §15) behind a lock: machine.LeaseState is not safe
-// for concurrent use. A one-voter cluster never asks for a grant, so every check answers
-// from the empty state, and the owner path does not need the lease when it is alone.
+// ServedLease is the node's lease behind a lock: machine.LeaseState is not safe for
+// concurrent use. A one-voter cluster never asks for a grant, so every check answers from
+// the empty state, and the owner path does not need the lease when it is alone.
 type ServedLease struct {
 	mu    sync.Mutex
 	state machine.LeaseState

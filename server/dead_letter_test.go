@@ -194,10 +194,10 @@ func TestDeadListChargesTheResultBudget(t *testing.T) {
 	}
 }
 
-// TestDeadListFirstRefusalIsNotACompleteAnswer (coordinator decision
-// 2026-10-18): a list the visitor stopped before its first record has listed
-// nothing, so it is answered with the ceiling's refusal and never as an empty
-// page that reads as the end of the list.
+// TestDeadListFirstRefusalIsNotACompleteAnswer: a list the visitor stopped
+// before its first record has listed nothing, so it is answered with the
+// ceiling's refusal and never as an empty page that reads as the end of the
+// list.
 func TestDeadListFirstRefusalIsNotACompleteAnswer(t *testing.T) {
 	refusal := resultTooLargeError{query: "dead({limit: 10}) on app.Jobs", shape: resultShapeDead, ceiling: 16 << 20, limit: 10}
 	answer, err := deadListAnswer(nil, nil, true, refusal, "")
@@ -286,7 +286,7 @@ func TestRequeueAndDiscardAnswerInBand(t *testing.T) {
 // key a live element holds is refused by name on every requeue, so left never
 // reaches 0. A caller that repeats "requeue all" while done is above 0 (the
 // loop the answer's message prescribes) stops at the second request (done 0); one
-// that looped on left would never stop (D3 verification, required note 1).
+// that looped on left would never stop.
 func TestAPermanentlyRefusedHeapEntryDoesNotSpinTheLoop(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "ranked", BucketTypeHeap)
@@ -397,7 +397,7 @@ func TestDeadMoveAfterIsRefusedWithoutAllAndWhenNotADeadID(t *testing.T) {
 	}
 }
 
-// TestDeadMessagesNameTheFix pins the banner of claim-ack-spec 9.5.
+// TestDeadMessagesNameTheFix pins the banner.
 func TestDeadMessagesNameTheFix(t *testing.T) {
 	want := "db.Jobs has 2 dead entries (claimed 5 times without an acknowledgement).\n" +
 		"  Read them:     db.Jobs.dead()\n  Retry them:    db.Jobs.requeue({all: true})\n  Drop them:     db.Jobs.discard({all: true})"

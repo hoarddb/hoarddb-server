@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -56,10 +60,10 @@ func TestExitTableHasOneRowPerNumber(t *testing.T) {
 	}
 }
 
-// verbReturnSets is the subset of the exit table each entry point returns
-// (build doc Part 2 step 4). Parts 8b and 10 add the check that a run of the
-// entry point really returns only numbers from its subset; this test pins the
-// subsets themselves, and that they come from the one table.
+// verbReturnSets is the subset of the exit table each entry point returns.
+// Parts 8b and 10 add the check that a run of the entry point really returns
+// only numbers from its subset; this test pins the subsets themselves, and
+// that they come from the one table.
 var verbReturnSets = map[string][]int{
 	"dump":     {ExitOK, ExitUsage, ExitRefused, ExitPartial, ExitInterrupted, ExitConnect, ExitAuth, ExitUnavailable},
 	"restore":  {ExitOK, ExitUsage, ExitRefused, ExitPartial, ExitInterrupted, ExitAccountsAwaiting, ExitConnect, ExitAuth, ExitUnavailable},
@@ -67,9 +71,9 @@ var verbReturnSets = map[string][]int{
 	"one-shot": {ExitOK, ExitUsage, ExitRefused, ExitInterrupted, ExitConnect, ExitAuth, ExitUnavailable},
 }
 
-// TestOneShotAndVerbsShareOneExitTable (T26, part 1) checks that every entry
-// point's return set is drawn from the one table, and that no file in this
-// package still declares a private exit constant beside it.
+// TestOneShotAndVerbsShareOneExitTable checks that every entry point's return
+// set is drawn from the one table, and that no file in this package still
+// declares a private exit constant beside it.
 func TestOneShotAndVerbsShareOneExitTable(t *testing.T) {
 	for entryPoint, codes := range verbReturnSets {
 		seen := map[int]bool{}
@@ -85,7 +89,7 @@ func TestOneShotAndVerbsShareOneExitTable(t *testing.T) {
 		if entryPoint == "one-shot" {
 			for _, never := range []int{ExitPartial, ExitAccountsAwaiting} {
 				if seen[never] {
-					t.Errorf("a one-shot run returns %d, which spec §6.2 reserves for the verbs", never)
+					t.Errorf("a one-shot run returns %d, which is reserved for the verbs", never)
 				}
 			}
 		}
@@ -149,4 +153,72 @@ func hasIntegerLiteral(values []ast.Expr) bool {
 		}
 	}
 	return false
+}
+
+// deadListenerAddress is a loopback address nothing listens on: it binds a port
+// and releases it, so a dial to it is refused at once.
+func deadListenerAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("binding a loopback port: %v", err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatalf("releasing %s: %v", address, err)
+	}
+	return address
+}
+
+// TestVerbReturnSetsAreInsideTheTable runs dump, restore and ingest through
+// RunMain with an Invocation of buffers, and checks that each run returns the
+// number the case expects and that the number is in the verb's subset of the
+// exit table. No os.Stdout or os.Stderr is used. Exit 4 is not driven here: it
+// needs a server to be interrupted mid-run, and
+// TestDumpInterruptRemovesThePartialFile and TestVerbStopContextFollowsSignals
+// cover it.
+func TestVerbReturnSetsAreInsideTheTable(t *testing.T) {
+	deadAddress := deadListenerAddress(t)
+	workDir := t.TempDir()
+	emptyBSON := filepath.Join(workDir, "users.bson")
+	if err := os.WriteFile(emptyBSON, nil, 0o600); err != nil {
+		t.Fatalf("writing %s: %v", emptyBSON, err)
+	}
+
+	cases := []struct {
+		name string
+		verb string
+		args []string
+		want int
+	}{
+		{"dump help", "dump", []string{"-h"}, ExitOK},
+		{"restore help", "restore", []string{"-h"}, ExitOK},
+		{"ingest help", "ingest", []string{"-h"}, ExitOK},
+		{"dump bad flag", "dump", []string{"--no-such-flag"}, ExitUsage},
+		{"restore bad flag", "restore", []string{"--no-such-flag"}, ExitUsage},
+		{"ingest bad flag", "ingest", []string{"--no-such-flag"}, ExitUsage},
+		{"dump dead listener", "dump", []string{"--address", deadAddress, "--insecure", "--user", "root", "--password", "secret", "--out", filepath.Join(workDir, "a.hoarddump")}, ExitConnect},
+		{"ingest dead listener", "ingest", []string{emptyBSON, "--into", "app.users", "--address", deadAddress, "--insecure", "--user", "root", "--password", "secret"}, ExitConnect},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := RunMain(Invocation{
+				Args:   append([]string{testCase.verb}, testCase.args...),
+				Stdin:  strings.NewReader(""),
+				Stdout: &stdout,
+				Stderr: &stderr,
+				Getenv: func(string) string { return "" },
+			})
+			if code != testCase.want {
+				t.Errorf("%s: exit %d, want %d\nstdout: %s\nstderr: %s", testCase.name, code, testCase.want, stdout.String(), stderr.String())
+			}
+			if !slices.Contains(verbReturnSets[testCase.verb], code) {
+				t.Errorf("%s returned %d, which is outside its subset %v of the exit table", testCase.verb, code, verbReturnSets[testCase.verb])
+			}
+			if testCase.want == ExitOK && stdout.Len()+stderr.Len() == 0 {
+				t.Errorf("%s printed nothing to the Invocation's streams: it wrote to the process's own", testCase.name)
+			}
+		})
+	}
 }

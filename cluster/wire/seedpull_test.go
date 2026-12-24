@@ -249,9 +249,9 @@ type t3Options struct {
 }
 
 // newT3Rig boots a Reconciler for n2, joining (the member whose absent pairs the pass seeds;
-// an active member gets the interim, seeding S0), over kv (a new store when nil), finds a
-// slot where n2 is a non-owner copy and builds the Puller. The queued actions go nowhere:
-// the test queues the one pair it wants.
+// an active member gets the interim), over kv (a new store when nil), finds a slot where n2
+// is a non-owner copy and builds the Puller. The queued actions go nowhere: the test queues
+// the one pair it wants.
 func newT3Rig(t *testing.T, opt t3Options) *t3Rig {
 	t.Helper()
 	state := joiningNodes(t)
@@ -407,8 +407,8 @@ func (r *t3Rig) requests(kind byte) []transport.Message {
 	return out
 }
 
-// pullBudget is how long a pull test waits for its pair, sized on the dev host, where a pull of a
-// few chunks is under a second.
+// pullBudget is how long a pull test waits for its pair, sized on a development machine, where a
+// pull of a few chunks is under a second.
 const pullBudget = 20 * time.Second
 
 // pullUntil queues the pair and runs the puller until done reports true, within pullBudget.
@@ -831,7 +831,7 @@ func TestAtMostSlotsInFlightPullsRunAndTheyAllEndWithTheContext(t *testing.T) {
 // TestANewSeedIDForTheSamePairSupersedesTheAbandonedPin: a receiver pulls one pair at a time,
 // so a registration with a new seed_id for the pair it already has a pin for means it gave
 // the first attempt up. The source releases that snapshot at once instead of holding one of
-// its incoming_seeds_max slots for the resume hold (SPEC-GAP T3-8).
+// its incoming_seeds_max slots for the resume hold.
 func TestANewSeedIDForTheSamePairSupersedesTheAbandonedPin(t *testing.T) {
 	rig := newT2Rig(t, SeedOptions{IncomingMax: 2})
 	rig.writes(3)
@@ -980,7 +980,7 @@ func TestSlotStatesComeFromTheSeedRecords(t *testing.T) {
 		t.Errorf("a pair with a seeding record is %v, want seeding", got)
 	}
 	if got := slots.State(rig.slot+1, reconDB+9); got != machine.SlotAbsent || !slots.Admits(rig.slot+1, reconDB+9) {
-		t.Errorf("a pair with no record on a node that is not joining is %v (admits %v), want absent and admitted (seeding S0)", got, slots.Admits(rig.slot+1, reconDB+9))
+		t.Errorf("a pair with no record on a node that is not joining is %v (admits %v), want absent and admitted", got, slots.Admits(rig.slot+1, reconDB+9))
 	}
 	parts.joining.Store(true)
 	if got := slots.State(rig.slot+1, reconDB+9); got != machine.SlotAbsent || slots.Admits(rig.slot+1, reconDB+9) {
@@ -1046,11 +1046,22 @@ type t3RecordKV struct {
 	// lastCursor is the cursor of the last record committed: only a cursor that moved must
 	// travel with its key.
 	lastCursor string
+	// installedAtSync, when set, is asked at every Sync whether the pair is already installed as
+	// ready in memory; the answers are kept in readyAtSync (BUG-1167: install must follow the sync).
+	installedAtSync func() bool
+	readyAtSync     []bool
 }
 
 func (k *t3RecordKV) Sync() error {
+	var installed bool
+	if k.installedAtSync != nil {
+		installed = k.installedAtSync()
+	}
 	k.mu.Lock()
 	k.events = append(k.events, "sync")
+	if k.installedAtSync != nil {
+		k.readyAtSync = append(k.readyAtSync, installed)
+	}
 	k.mu.Unlock()
 	return k.KV.Sync()
 }
@@ -1108,8 +1119,9 @@ func (b *t3RecordBatch) Commit(sync bool) error {
 		if record.State == machine.SeedReady && b.kv.ready == nil {
 			copied := record
 			b.kv.ready = &copied
-			// The ready record's own commit is the attempt's last sync (seeding-speed-note.md):
-			// it is recorded as such, so an unsynced ready record reads differently.
+			// Since BUG-1011 the ready record commits unsynced and a group sync follows it, before
+			// the pair is installed as ready (Puller.flushGroup). A synced commit is still
+			// recorded as "synced-ready", so a regression that syncs the record alone reads differently.
 			if sync {
 				b.kv.events = append(b.kv.events, "synced-ready")
 			} else {
@@ -1121,8 +1133,8 @@ func (b *t3RecordBatch) Commit(sync bool) error {
 }
 
 // TestTheReadyRecordCarriesTheOrdinalInTheSameBatch: the pair must never serve with an
-// ordinal of 0 while its range holds dedupe entries numbered up to 42 (review F1): the batch
-// that writes the ready record is the batch that carries the ordinal.
+// ordinal of 0 while its range holds dedupe entries numbered up to 42: the batch that writes
+// the ready record is the batch that carries the ordinal.
 func TestTheReadyRecordCarriesTheOrdinalInTheSameBatch(t *testing.T) {
 	badger := t3OpenKV(t, t.TempDir())
 	t.Cleanup(func() { _ = badger.Close() })
@@ -1139,9 +1151,15 @@ func TestTheReadyRecordCarriesTheOrdinalInTheSameBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	stray.Discard()
+	watching.installedAtSync = rig.isReady
 	rig.pullUntil("the pair to be ready", rig.isReady)
 	watching.mu.Lock()
 	defer watching.mu.Unlock()
+	for i, installed := range watching.readyAtSync {
+		if installed {
+			t.Errorf("sync %d ran with the pair already installed as ready: the install must follow the sync that covers the chunks (I-4)", i)
+		}
+	}
 	if watching.ready == nil {
 		t.Fatal("no batch wrote a ready record")
 	}
@@ -1149,12 +1167,12 @@ func TestTheReadyRecordCarriesTheOrdinalInTheSameBatch(t *testing.T) {
 		t.Errorf("the batch that made the pair ready carried ordinal %d, want 42", watching.ready.Ordinal)
 	}
 	// The order of the whole pull: the reset is committed, then synced; the chunks follow; the
-	// ready record is written by a commit that syncs the store, which makes the chunks durable
-	// with it before the record is installed.
+	// ready record is committed in the batch that carries the ordinal, and one group sync makes
+	// the chunks and the record durable before the pair is installed as ready (BUG-1011).
 	got := strings.Join(watching.events, " ")
 	compact := t3Compact(watching.events)
-	if compact != "reset sync chunk synced-ready" {
-		t.Errorf("the pull ran %q (compacted %q), want the reset, a sync, the chunks and then the ready record in a synced commit", got, compact)
+	if compact != "reset sync chunk ready sync" {
+		t.Errorf("the pull ran %q (compacted %q), want the reset, a sync, the chunks, the ready record and a group sync", got, compact)
 	}
 }
 
@@ -1167,9 +1185,9 @@ func TestAJoinerThatHasNotObservedItsStateYetHoldsNothing(t *testing.T) {
 	}
 }
 
-// TestACopyThatIsSeedingAdvertisingTheHighestCutIsNotACatchUpSource (review F4b): a seeding
-// copy reports the cut as its position though it holds no log for it; choosing it wedges a
-// failover, so only a ready reply is an offer.
+// TestACopyThatIsSeedingAdvertisingTheHighestCutIsNotACatchUpSource: a seeding copy reports
+// the cut as its position though it holds no log for it; choosing it wedges a failover, so
+// only a ready reply is an offer.
 func TestACopyThatIsSeedingAdvertisingTheHighestCutIsNotACatchUpSource(t *testing.T) {
 	own := cluster.Position{Epoch: 1, Seq: 3}
 	offers := []catchUpOffer{
@@ -1184,9 +1202,9 @@ func TestACopyThatIsSeedingAdvertisingTheHighestCutIsNotACatchUpSource(t *testin
 	}
 }
 
-// TestTheWriteOfASeededPairKeepsItsSeedRecord (review F4): LocalAdvancer wrote 32 bytes over
-// the seed record under the same key; the node's advancer moves a pair that has a record
-// through the Reconciler, so the record stays a seed record that says where the pair is.
+// TestTheWriteOfASeededPairKeepsItsSeedRecord: LocalAdvancer wrote 32 bytes over the seed
+// record under the same key; the node's advancer moves a pair that has a record through the
+// Reconciler, so the record stays a seed record that says where the pair is.
 func TestTheWriteOfASeededPairKeepsItsSeedRecord(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -1213,7 +1231,7 @@ func TestTheWriteOfASeededPairKeepsItsSeedRecord(t *testing.T) {
 		t.Errorf("the record on disk after a write is %+v (found %v), want a ready seed record at %v ordinal 23", record, found, to)
 	}
 	// A pair with no seed record outside the target set takes no write and no 32-byte record
-	// (seeding S0: one record shape; the write side of the caller-dependent refusal).
+	// (one record shape; the write side of the caller-dependent refusal).
 	err = advancer.Advance(slots.outside, reconDB, AdvanceStep{
 		Stage:  func(_ storage.KVBatch, _ *cluster.Pair) (AdvanceTo, error) { return AdvanceTo{Applied: to}, nil },
 		Commit: func(batch storage.KVBatch, _ bool) error { return batch.Commit(false) },
@@ -1247,7 +1265,7 @@ func TestAChunkOverTheCreditTheReceiverGrantedIsRefused(t *testing.T) {
 }
 
 // TestTheCursorNeverLeadsItsDataOnTheSuccessPath: every committed batch that moves the cursor
-// carries the key the cursor names (review: the success direction of the atomicity argument).
+// carries the key the cursor names (the success direction of the atomicity argument).
 func TestTheCursorNeverLeadsItsDataOnTheSuccessPath(t *testing.T) {
 	badger := t3OpenKV(t, t.TempDir())
 	t.Cleanup(func() { _ = badger.Close() })
@@ -1276,9 +1294,9 @@ func TestResumeJoiningRefusesANodeThatIsNotJoining(t *testing.T) {
 	}
 }
 
-// TestTheReceiverBoundsTheWindowByItsOwnSetting (re-review 2): a source may advertise any
-// window, up to 0xFFFFFFFF; the credit the receiver acks and the chunk size it accepts are
-// bounded by the receiver's own seed_window_bytes.
+// TestTheReceiverBoundsTheWindowByItsOwnSetting: a source may advertise any window, up to
+// 0xFFFFFFFF; the credit the receiver acks and the chunk size it accepts are bounded by
+// the receiver's own seed_window_bytes.
 func TestTheReceiverBoundsTheWindowByItsOwnSetting(t *testing.T) {
 	rig := newT3Rig(t, t3Options{seed: SeedOptions{WindowBytes: 4096}})
 	owner := t3NewSource(t, "x", "x", uint64(rig.state.Epoch), SeedOptions{WindowBytes: 1<<32 - 1, ChunkBytes: 1 << 20, ChunkEntries: 1000})
@@ -1307,7 +1325,7 @@ func TestTheReceiverBoundsTheWindowByItsOwnSetting(t *testing.T) {
 	t3SameEntries(t, t3Dump(t, rig.kv, rig.slot, reconDB), owner.dump(t, rig.slot, reconDB))
 }
 
-// TestAnOrdinalIsWrittenOnlyWithTheReadyRecord (re-review 3).
+// TestAnOrdinalIsWrittenOnlyWithTheReadyRecord.
 func TestAnOrdinalIsWrittenOnlyWithTheReadyRecord(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -1338,11 +1356,11 @@ func t3Compact(events []string) string {
 	return strings.Join(out, " ")
 }
 
-// TestABootingNodeThatCannotSeeItsStateAnswersLikeASeedingOne (re-review): through the same
-// constructor the node uses, a node that has not seen the cluster state, and a joining one,
-// say seeding on POSITION_QUERY, are not ready for a pushed write, and fail the activation
-// gate's reading of them; an active node with no record admits a write and a pushed record
-// (seeding S0) while its state answer stays absent.
+// TestABootingNodeThatCannotSeeItsStateAnswersLikeASeedingOne: through the same constructor
+// the node uses, a node that has not seen the cluster state, and a joining one, say seeding
+// on POSITION_QUERY, are not ready for a pushed write, and fail the activation gate's
+// reading of them; an active node with no record admits a write and a pushed record while
+// its state answer stays absent.
 func TestABootingNodeThatCannotSeeItsStateAnswersLikeASeedingOne(t *testing.T) {
 	rig := newT3Rig(t, t3Options{})
 	joining := threeNodes(t)
@@ -1359,8 +1377,8 @@ func TestABootingNodeThatCannotSeeItsStateAnswersLikeASeedingOne(t *testing.T) {
 	} {
 		parts := newSeedPartsFor(rig.rec, tc.state, testSelf)
 		slots := recordSlots{parts: parts}
-		// Seeding S0: the state answer is honest on every node (absent, so POSITION_REPLY never
-		// says ready for a pair the node has no record of); only the admission varies.
+		// The state answer is honest on every node (absent, so POSITION_REPLY never says ready
+		// for a pair the node has no record of); only the admission varies.
 		state := slots.State(rig.slot+1, reconDB+9)
 		if state != machine.SlotAbsent || positionState(state) == PositionStateReady {
 			t.Errorf("%s: a pair with no record is %v, want absent and not ready to POSITION_QUERY", tc.name, state)
@@ -1378,10 +1396,10 @@ func TestABootingNodeThatCannotSeeItsStateAnswersLikeASeedingOne(t *testing.T) {
 	}
 }
 
-// TestASeededPairsOrdinalComesFromFormatThree is storage-format slice A's F2 test of the
-// seed's ordinal path: the highest ordinal of a pair range of format-3 entries is what the
-// pull adopts (an ordinal of 0 would let the first sweep reap the seeded window), and one
-// damaged entry in the range is an error naming it.
+// TestASeededPairsOrdinalComesFromFormatThree, the seed's ordinal path: the highest
+// ordinal of a pair range of format-3 entries is what the pull adopts (an ordinal of 0
+// would let the first sweep reap the seeded window), and one damaged entry in the range is
+// an error naming it.
 func TestASeededPairsOrdinalComesFromFormatThree(t *testing.T) {
 	badger, err := storage.OpenBadgerKV(t.TempDir(), storage.BadgerTuning{MemTableMB: 32}, nil)
 	if err != nil {
@@ -1409,5 +1427,22 @@ func TestASeededPairsOrdinalComesFromFormatThree(t *testing.T) {
 	}
 	if _, err := puller.highestOrdinal(context.Background(), reconcileKey{slot: slot, db: db}); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%x", damagedKey)) {
 		t.Fatalf("highestOrdinal over a damaged entry = %v, want an error naming %x", err, damagedKey)
+	}
+}
+
+// TestASeedingRetryWithOneSourceCountsNoSourceMove (BUG-0794): a seeding retry on a pair with
+// one candidate source must not count a source move in the retries counter.
+func TestASeedingRetryWithOneSourceCountsNoSourceMove(t *testing.T) {
+	rig := newT3Rig(t, t3Options{})
+	owner := t3NewSource(t, "x", "x", uint64(rig.state.Epoch), SeedOptions{})
+	rig.owner, rig.sources = "x", map[string]*t3Source{"x": owner}
+	owner.fill(t, rig.slot, reconDB, 3, t3Cut(t, rig), 0)
+	rig.puller.Queue(rig.slot, reconDB)
+	if _, before := rig.puller.Counters(); before != 0 {
+		t.Fatalf("the retries counter is %d after Queue with one source, want 0", before)
+	}
+	rig.puller.rotate(reconcileKey{rig.slot, reconDB})
+	if _, retries := rig.puller.Counters(); retries != 0 {
+		t.Errorf("the retries counter is %d after a Requeue with one source, want 0: no source moved", retries)
 	}
 }

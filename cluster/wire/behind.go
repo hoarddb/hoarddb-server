@@ -18,8 +18,8 @@ const (
 )
 
 // behindMark is a node's record that it saw proof the cluster moved past its committed
-// epoch: a data frame, a client prologue or a lease grant naming a higher one (conventions
-// section 7). While it holds, the node serves nothing.
+// epoch: a data frame, a client prologue or a lease grant naming a higher one. While it
+// holds, the node serves nothing.
 //
 // A member's mark ends when the node's own committed epoch reaches it, or when a lease
 // grantor that was asked after the mark was set answers with an epoch below it (Confirm):

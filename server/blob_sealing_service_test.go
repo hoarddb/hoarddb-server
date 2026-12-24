@@ -11,12 +11,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// TestSealedNodeWritesNoPlaintextBlobPayload is D2b's acceptance claim on a node
-// started the way an operator starts one: at mode=require, a blob above the
+// TestSealedNodeWritesNoPlaintextBlobPayload is the claim of blob sealing on a
+// node started the way an operator starts one: at mode=require, a blob above the
 // inline threshold leaves nothing readable under the data directory or the blob
-// root, every payload file begins with a purpose-0x06 header, the registry
-// that seals it is on disk beside the other keys, and a restart reads the blob
-// back.
+// root, every payload file begins with a purpose-0x06 header, the registry that
+// seals it is on disk beside the other keys, and a restart reads the blob back.
 func TestSealedNodeWritesNoPlaintextBlobPayload(t *testing.T) {
 	dataDir := t.TempDir()
 	keyPath := makeKeyFile(t, t.TempDir(), 0x40)

@@ -13,15 +13,15 @@ import (
 // sampler is running, and make one node of several red.
 //
 // Every member returns a raw reading, a raw limit and an error, and never a
-// fallback value with a nil error (node-capacity-spec.md §6.3). Value checks
-// on what a member returns (a limit of zero or less, a zero-block filesystem)
-// are made downstream, in the sampler, so an injected fixture reaches them.
+// fallback value with a nil error. Value checks on what a member returns (a
+// limit of zero or less, a zero-block filesystem) are made downstream, in the
+// sampler, so an injected fixture reaches them.
 //
 // Read with Server.probes.Load(). Never mutate a loaded value; replace it with
 // a new one.
 type capacityProbes struct {
 	// diskStatfs is the one statfs the guard's percentage, the refusal text
-	// and the disk gauges all come from (node-capacity-spec.md §3.3).
+	// and the disk gauges all come from.
 	diskStatfs func(dir string) (diskStat, error)
 	// openFDs is the open descriptor count and the RLIMIT_NOFILE soft limit.
 	openFDs func() (open, limit int64, err error)
@@ -100,8 +100,8 @@ func defaultCapacityProbes(s *Server) *capacityProbes {
 // diskStat is one raw statfs reading of the filesystem holding the data
 // directory. The join guard's percentage and the capacity sampler's byte
 // gauges and ratio are all computed from one of these, so they describe the
-// same instant (node-capacity-spec.md §3.3). Blocks and Bavail are counted in
-// Frsize units (POSIX), which is why Frsize, not Bsize, is the multiplier.
+// same instant. Blocks and Bavail are counted in Frsize units (POSIX), which
+// is why Frsize, not Bsize, is the multiplier.
 type diskStat struct {
 	Blocks, Bavail, Frsize uint64
 }
@@ -115,7 +115,7 @@ func (st diskStat) sizeBytes() uint64 { return st.Blocks * st.Frsize }
 
 // usedPercent is the guard's expression, unchanged from the one it replaced,
 // character for character: switching to integer arithmetic would move the
-// guard's decision at boundary values (node-capacity-build.md §4 D2).
+// guard's decision at boundary values.
 func (st diskStat) usedPercent() float64 {
 	return float64(st.Blocks-st.Bavail) / float64(st.Blocks) * 100
 }

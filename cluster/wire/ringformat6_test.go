@@ -9,18 +9,17 @@ import (
 	"time"
 )
 
-// TestFormat5DirectoryIsRefused is the prefix bloom spec's T13, as later bumps moved it. Format 6
-// tables carry the prefix hashes and the rule bits in every table; a format 5 directory's tables
-// carry neither. Format 7 is the vouched cut: its directory holds the VOUCHED marker, and a build
-// of `next` (format 6) never advances it. Format 8 is the ring user store (spec 8): a state level
-// bump brings a format bump, so a directory whose ring/raft holds no user table is refused before
-// the raft state is read. Format 9 is the first release (1.1): nothing on disk changed from 8, the
-// number moved so that a directory of a development build is refused by the marker. A directory of
-// an earlier format, the format 6 of a `next` build and the format 7 of the cut included, is refused
-// at open, with nothing in it read past the marker,
-// changed or deleted, in the text that names the directory and the fix. A fresh directory is
-// marked with this build's format (ringFormat) before the store opens.
-// Against: leaving ringFormat at the previous format.
+// TestFormat5DirectoryIsRefused: a directory of an earlier format is refused, whatever later bumps
+// moved. Format 6 tables carry the prefix hashes and the rule bits in every table; a format 5
+// directory's tables carry neither. Format 7 is the vouched cut: its directory holds the VOUCHED
+// marker, and a build of `next` (format 6) never advances it. Format 8 is the ring user store: a
+// state level bump brings a format bump, so a directory whose ring/raft holds no user table is
+// refused before the raft state is read. Format 9 is the first release (1.1): nothing on disk
+// changed from 8, the number moved so that a directory of a development build is refused by the
+// marker. A directory of an earlier format, the format 6 of a `next` build and the format 7 of the
+// cut included, is refused at open, with nothing in it read past the marker, changed or deleted, in
+// the text that names the directory and the fix. A fresh directory is marked with this build's
+// format (ringFormat) before the store opens. Against: leaving ringFormat at the previous format.
 func TestFormat5DirectoryIsRefused(t *testing.T) {
 	marked := filepath.Join(t.TempDir(), "ring")
 	mustMkdir(t, filepath.Join(marked, "badger"))

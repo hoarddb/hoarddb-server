@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,15 +17,17 @@ import (
 // supervisor is a networked node's housekeeping goroutine: each heartbeat, or at once when the
 // committed state moved, it hands the new state to the handoff, ticks the handoff retry and runs
 // the failure detector. The lease renewer runs beside it on a goroutine of its own (renewer.go),
-// which the supervisor starts and joins, so no work of a step delays a renewal
-// (lease-renewer-cadence-spec.md R3). The probes it starts are bounded to one in flight per member
-// and end with the node.
+// which the supervisor starts and joins, so no work of a step delays a renewal. The probes it
+// starts are bounded to one in flight per member and end with the node.
 //
 // Cost: one goroutine, the renewer's, the freeze watchdog's, plus at most one probe goroutine per
 // other member; no state per database, slot or bucket.
 type supervisor struct {
-	n     *Node
-	clock bootclock.Clock
+	n *Node
+	// leaderChanges counts leaders seen change (a metric); here, not on Node, so a supervisor built without a node
+	// still works.
+	leaderChanges atomic.Uint64
+	clock         bootclock.Clock
 	// retrying is set while a promotion retry runs (spawnPromotionRetry).
 	retrying atomic.Bool
 	// repairing is set while the reverse-index repair runs (requestReverseRepair); repairAgain asks it
@@ -44,13 +47,15 @@ type supervisor struct {
 	// by step alone.
 	loadedMarked bool
 
-	mu      sync.Mutex
-	det     machine.DetectorState
-	cfg     machine.DetectorConfig
-	leader  string
-	seenSeq int64
-	state   cluster.ClusterState
-	probing map[string]bool
+	mu     sync.Mutex
+	det    machine.DetectorState
+	cfg    machine.DetectorConfig
+	leader string
+	// seenLeader is the last non-empty leader, so a gap with no leader is not a change.
+	seenLeader string
+	seenSeq    int64
+	state      cluster.ClusterState
+	probing    map[string]bool
 	// reachable is the last probe's verdict per member; absent means not probed yet.
 	reachable map[string]bool
 	downSeen  map[string]bool
@@ -78,12 +83,41 @@ type supervisor struct {
 	// selfDead paces the ERROR line about this node's own dead committed row (BUG-1115);
 	// guarded by mu.
 	selfDead selfDeadLine
-	wg       sync.WaitGroup
+	// holdFactsErr is a boot load failure of the node's hold facts record, reported once from
+	// the next step.
+	holdFactsErr error
+	wg           sync.WaitGroup
 }
 
 func newSupervisor(n *Node) *supervisor {
 	return &supervisor{n: n, ensureJobs: make(chan ensureJob, ensureQueueDepth), clock: bootclock.New(), probing: map[string]bool{}, reachable: map[string]bool{}, downSeen: map[string]bool{}, unsent: map[string]bool{}, reporting: map[string]bool{}, seenSeq: -1,
 		ledger: newFailureLedger(), proposed: map[string]bool{}}
+}
+
+// attachHoldFacts gives the node's Handoff the hold facts record on disk. Node.wire calls it once the
+// Handoff exists, which is after newSupervisor, and before the first state is fed.
+func (s *supervisor) attachHoldFacts() {
+	s.holdFactsErr = s.n.handoff.attachHoldFactsStore(NewHoldFactsStore(s.n.kv, s.n.raft.ClusterVersion))
+}
+
+// coveredReading reads the node-wide part of the covered epoch's exact reading: the catch-up
+// queue length, the seeding driver's first pass and the pending pulls.
+func (s *supervisor) coveredReading() coveredReading {
+	n := s.n
+	reading := coveredReading{}
+	if n == nil || n.cl == nil {
+		return reading
+	}
+	if n.cl.catchUps != nil {
+		reading.Behind = n.cl.catchUps.Behind()
+	}
+	if parts := n.cl.seeding.Load(); parts != nil {
+		reading.FirstPassDone = parts.firstPassDone()
+		if parts.puller != nil {
+			reading.Seeding = parts.puller.Pending()
+		}
+	}
+	return reading
 }
 
 // peerReachable reports the last probe verdict, true when the member was never probed.
@@ -146,7 +180,9 @@ func (s *supervisor) step(ctx context.Context) {
 		// Read after the latch, so the state holds everything a former process applied. A database
 		// created between the latch and this read is counted as older: it keeps the restart hold,
 		// the safe side.
-		n.handoff.MarkLoaded(n.raft.State().NextDatabaseID)
+		loaded := n.raft.State()
+		n.handoff.MarkLoaded(loaded.NextDatabaseID)
+		n.handoff.MarkWaitsLoaded(loaded.StateSeq)
 		s.loadedMarked = true
 	}
 	if seq := n.raft.StateSeq(); seq != s.seenSeqLocked() {
@@ -158,6 +194,9 @@ func (s *supervisor) step(ctx context.Context) {
 		n.handoff.OnEpoch(state)
 		s.onState(state)
 	}
+	// Anchor (b), every step while leading: after the state is fed, so a lowering fed in this step is
+	// anchored by this step's read of the applied seq.
+	noteLeaderAnchor(n.raft, n.handoff, s.clock)
 	if hook := n.cl.opts.BeforeSupervisorWork; hook != nil {
 		hook(ctx)
 	}
@@ -186,6 +225,20 @@ func (s *supervisor) step(ctx context.Context) {
 	if err := n.handoff.Tick(ctx); err != nil && ctx.Err() == nil {
 		n.cl.report(err)
 	}
+	if s.holdFactsErr != nil {
+		if ctx.Err() == nil {
+			n.cl.report(s.holdFactsErr)
+		}
+		s.holdFactsErr = nil
+	}
+	if n.restarted && s.loadedMarked && n.handoff.SawState(n.raft.StateSeq()) {
+		// The conditions of Node.holdRestarted: a hold opened earlier would keep the stop bound of a
+		// state the replay or this step had not passed yet (BUG-0813).
+		n.handoff.openUnreadReturnHolds()
+	}
+	if _, err := n.handoff.raiseCovered(s.coveredReading()); err != nil && ctx.Err() == nil {
+		n.cl.report(err)
+	}
 }
 
 func (s *supervisor) seenSeqLocked() int64 {
@@ -202,6 +255,9 @@ func (s *supervisor) seenSeqLocked() int64 {
 func (s *supervisor) onState(state cluster.ClusterState) {
 	for _, id := range s.noteState(state) {
 		s.n.cl.net.ForgetInbound(id)
+		if s.n.raft != nil {
+			s.n.raft.ForgetInbound(id)
+		}
 		if err := s.n.cl.ctrl.Forget(id); err != nil {
 			s.n.cl.report(fmt.Errorf("closing the control connection to removed member %s: %w", id, err))
 		}
@@ -215,25 +271,34 @@ func (s *supervisor) onState(state cluster.ClusterState) {
 	s.saySelfDead(state)
 }
 
-// noteState is onState under the supervisor's lock; it returns the members whose row reads removed
-// in state and did not in the state before.
-func (s *supervisor) noteState(state cluster.ClusterState) (newlyRemoved []string) {
-	n := s.n
-	cfg := machine.LeaseConfig{
+// leaseConfigOf is the lease settings committed state gives node self.
+func leaseConfigOf(state cluster.ClusterState, self string) machine.LeaseConfig {
+	return machine.LeaseConfig{
 		Heartbeat: time.Duration(state.Settings.HeartbeatMs) * time.Millisecond,
 		StepDown:  time.Duration(state.Settings.StepDownMs) * time.Millisecond,
 		Members:   leaseMemberCount(state), WallClock: true,
+		StateSeq: state.StateSeq, Serving: rowServing(state, self),
 	}
+}
+
+// noteState is onState under the supervisor's lock; it returns the members whose row reads removed
+// in state and did not in the state before, and the members whose committed key changed (a
+// replace-node): a connection is admitted once, so the old key holder's open ones must be closed.
+func (s *supervisor) noteState(state cluster.ClusterState) (forget []string) {
+	n := s.n
+	cfg := leaseConfigOf(state, n.cfg.NodeID)
 	n.cl.leaseCfg.Store(&cfg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before := s.state
 	for _, member := range state.Members {
-		if member.State != cluster.MemberRemoved {
+		was, known := reconcileMember(before, member.ID)
+		rekeyed := known && !bytes.Equal(was.PublicKey, member.PublicKey)
+		if member.State != cluster.MemberRemoved && !rekeyed {
 			continue
 		}
-		if was, ok := reconcileMember(before, member.ID); !ok || was.State != cluster.MemberRemoved {
-			newlyRemoved = append(newlyRemoved, member.ID)
+		if rekeyed || !known || was.State != cluster.MemberRemoved {
+			forget = append(forget, member.ID)
 		}
 	}
 	s.state, s.seenSeq = state, state.StateSeq
@@ -300,7 +365,18 @@ func (s *supervisor) noteState(state cluster.ClusterState) (newlyRemoved []strin
 		// waiting for it would otherwise sleep to wc_timeout.
 		n.cl.repl.copySetChanged()
 	}
-	return newlyRemoved
+	return forget
+}
+
+// rowServing reports whether member id's row in state is active or leaving: the rows that own or
+// still serve slots.
+func rowServing(state cluster.ClusterState, id string) bool {
+	for _, member := range state.Members {
+		if member.ID == id {
+			return member.State == cluster.MemberActive || member.State == cluster.MemberLeaving
+		}
+	}
+	return false
 }
 
 // wentActive reports whether a member that was down in the previous state is active in state.
@@ -406,6 +482,10 @@ func (s *supervisor) onLeaderLocked(leader string) {
 	s.cfg.Leader = leader
 	if s.cfg.Leader != s.leader {
 		s.leader = s.cfg.Leader
+		if s.leader != "" && s.leader != s.seenLeader {
+			s.seenLeader = s.leader
+			s.leaderChanges.Add(1)
+		}
 		s.det.Apply(machine.LeaderChanged{LeaderID: s.leader, At: s.clock.BootNow()}, s.cfg)
 		// The detector clears the second-observer window and returns each decision once, so
 		// whatever this node reported to the old leader is lost with it: say it again to
@@ -568,7 +648,7 @@ func (s *supervisor) proposeState(ctx context.Context, subject, state string) {
 	if err != nil && ctx.Err() == nil {
 		if state == "dead" {
 			// The detector proposes dead once and forgets the timer: put it back, or the
-			// member is never declared dead (membership section 5, U27).
+			// member is never declared dead.
 			s.mu.Lock()
 			s.refeedDownLocked()
 			s.mu.Unlock()

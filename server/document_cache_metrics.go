@@ -79,10 +79,10 @@ const (
 )
 
 // documentCacheNotice is the start-up warning for a document cache budget that, counted at twice
-// its size (the collector's headroom, spec §5) beside the two Badger caches, passes half of the
-// memory limit. It is empty when the cache is off, when the limit cannot be read, and when the
-// sum fits. blockMB and indexMB are the Badger cache sizes the node opens with; a 0 is the
-// store's default.
+// its size (the collector's headroom) beside the two Badger caches, passes half of the memory
+// limit. It is empty when the cache is off, when the limit cannot be read, and when the sum
+// fits. blockMB and indexMB are the Badger cache sizes the node opens with; a 0 is the store's
+// default.
 func documentCacheNotice(budgetMB, blockMB, indexMB int, limit func() (memoryLimit, error)) string {
 	if budgetMB <= 0 {
 		return ""

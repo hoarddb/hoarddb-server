@@ -24,11 +24,10 @@ type dumpCounters struct {
 	Elements  int64
 }
 
-// dumpWriter writes one dump file of format version 1
-// (the ring cli parity build spec section 3.1). It streams: at most one encoded
-// record is held (maxDumpRecordBytes, the 32 MiB frame plus 1 MiB), plus the sha256 state of about
-// 100 bytes and the two paths. It keeps no list of records, entities or buckets, so
-// its memory does not grow with the dump.
+// dumpWriter writes one dump file of format version 1. It streams: at most one encoded record is
+// held (maxDumpRecordBytes, the 32 MiB frame plus 1 MiB), plus the sha256 state of about 100 bytes
+// and the two paths. It keeps no list of records, entities or buckets, so its memory does not grow
+// with the dump.
 //
 // The file never has its final name until it is complete: the writer creates
 // <final>.partial, and Close writes the summary and the footer, syncs, and only then
@@ -46,13 +45,13 @@ type dumpWriter struct {
 }
 
 // openDumpWriter creates <dir>/<name>.partial, writes the magic and returns a writer
-// for it. An existing <dir>/<name> is refused and left untouched (rule 10: a dump
-// never overwrites a file). A symbolic link at the partial path is refused by
+// for it. An existing <dir>/<name> is refused and left untouched (a dump never
+// overwrites a file). A symbolic link at the partial path is refused by
 // createPrivateFile, and the mode is 0600 whatever the umask says.
 func openDumpWriter(dir, name string) (*dumpWriter, error) {
 	finalPath := filepath.Join(dir, name)
 	if _, err := os.Lstat(finalPath); err == nil {
-		return nil, fmt.Errorf("File %s already exists. Pick another --out, or remove it", name) //nolint:staticcheck // ST1005: the refusal text is fixed by section 3.1 of the build spec
+		return nil, fmt.Errorf("File %s already exists. Pick another --out, or remove it", name) //nolint:staticcheck // ST1005: the refusal text is fixed
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("checking whether %s exists: %w", finalPath, err)
 	}

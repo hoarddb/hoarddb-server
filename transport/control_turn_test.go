@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// TestTheTurnHolderIsRecorded is spec lease-renewer-cadence O5: a lease call that waits for the
-// control connection's turn behind a probe reports how long it waited and that a probe held it.
+// TestTheTurnHolderIsRecorded: a lease call that waits for the control connection's turn behind
+// a probe reports how long it waited and that a probe held it.
 func TestTheTurnHolderIsRecorded(t *testing.T) {
 	release := make(chan struct{})
 	probing := make(chan struct{}, 1)

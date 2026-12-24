@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
-// The offline password reset of a one-voter cluster (cluster-always-on spec, step A2b): the
-// command asks for the password only after the stopped-node checks and the Raft-only open have
-// passed. The full reset runs in the server package's tests; here the command's wiring is checked.
+// The offline password reset of a one-voter cluster: the command asks for the password only after
+// the stopped-node checks and the Raft-only open have passed. The full reset runs in the server
+// package's tests; here the command's wiring is checked.
 
 // startedOnce starts srv and stops it, so its data directory is a real node's.
 func startedOnce(t *testing.T, srv *server.Service) {

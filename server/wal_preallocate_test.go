@@ -13,8 +13,8 @@ import (
 
 // TestWALPreallocateAutoByFilesystem pins what storage.wal_preallocate=auto
 // resolves to for each filesystem type statfs can report, and the startup line
-// each answer logs, verbatim. XFS stays off until it is measured (spec §11
-// item 5): this test is the place that changes when it is.
+// each answer logs, verbatim. XFS stays off until it is measured: this test is
+// the place that changes when it is.
 func TestWALPreallocateAutoByFilesystem(t *testing.T) {
 	const prefixOn = "write-ahead log segments are preallocated "
 	const prefixOff = "write-ahead log segments are not preallocated "

@@ -10,10 +10,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The tests in this file are the independent security verifier's proofs of concept of 2026-11-24,
-// kept under their names and made to fail on the holes they found (S2-a, S2-b, S3-c, S3-d).
+// The tests in this file are proofs of concept for holes in the pushed-ledger check, kept as
+// regression tests: each fails while its hole is open.
 
-// TestVerifierPoCTruncatedPushAfterTheLeadersRestoresARevokedKey: [S2-a: a joiner that accepted its
+// TestVerifierPoCTruncatedPushAfterTheLeadersRestoresARevokedKey: [a joiner that accepted its
 // leader's current ledger must not take a later, shorter push of the same cluster's genuine prefix
 // from a removed member: a pushed ledger extends the one accepted before it, or it is refused].
 func TestVerifierPoCTruncatedPushAfterTheLeadersRestoresARevokedKey(t *testing.T) {
@@ -39,7 +39,7 @@ func TestVerifierPoCTruncatedPushAfterTheLeadersRestoresARevokedKey(t *testing.T
 	}
 }
 
-// TestVerifierPoCRestartedMemberCureUndoneByRevokedPush: [S2-a: a restarted member that was down
+// TestVerifierPoCRestartedMemberCureUndoneByRevokedPush: [a restarted member that was down
 // across a removal takes the leader's push (the cure) and must refuse the removed member's later
 // push of its own older ledger].
 func TestVerifierPoCRestartedMemberCureUndoneByRevokedPush(t *testing.T) {
@@ -105,9 +105,9 @@ func TestVerifierPoCNonVoterForgesLeaderKey(t *testing.T) {
 	}
 }
 
-// TestVerifierPoCAStrangersSelfMintedLedgerBindsAFreshNode: [S3-c, the design as ruled, pinned: a
-// fresh node started with no --cluster-identity is bound by the first self-consistent ledger that
-// reaches its internode port, a stranger's included. That is why the documentation says to pass
+// TestVerifierPoCAStrangersSelfMintedLedgerBindsAFreshNode: [the design, pinned: a fresh node
+// started with no --cluster-identity is bound by the first self-consistent ledger that reaches its
+// internode port, a stranger's included. That is why the documentation says to pass
 // --cluster-identity on any network you do not control; this test fails if that changes silently].
 func TestVerifierPoCAStrangersSelfMintedLedgerBindsAFreshNode(t *testing.T) {
 	stranger := clusterOf(t, "evil")

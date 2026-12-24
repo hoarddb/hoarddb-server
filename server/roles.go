@@ -8,8 +8,8 @@ import (
 )
 
 // The built-in roles, named by authrules, which the cluster's appliers share: the server keeps
-// no role table of its own (ring user store spec 4.2, F10). Their names are the privilege names
-// Action.String reports, so an error that says what is missing is also what to grant.
+// no role table of its own. Their names are the privilege names Action.String reports, so an
+// error that says what is missing is also what to grant.
 const (
 	roleRoot            = authrules.RoleRoot
 	roleReader          = authrules.RoleReader

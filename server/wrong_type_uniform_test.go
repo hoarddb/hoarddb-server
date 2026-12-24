@@ -50,11 +50,11 @@ func verbsTheMatrixGives(typeIndex int) []string {
 
 // TestEveryVerbOnTheWrongStoreTypeIsRefusedTheSameWay is BUG-0469 item 1:
 // every verb of operations.md section 1 sent to every store type that does not
-// answer it takes ONE path out: an ERROR frame, INVALID_ARGUMENT (rule 7:
-// predictable APIs; BUG-0515 did it for the verbs that were already errors),
-// whose message names the bucket's type and every verb that type takes, and
-// nothing is applied. Before the fix POP, PEEK, FIFO_PUSH, CONSISTENT_GET and
-// SCAN answered in band (found:false or success:false).
+// answer it takes ONE path out: an ERROR frame, INVALID_ARGUMENT (BUG-0515 did
+// it for the verbs that were already errors), whose message names the bucket's
+// type and every verb that type takes, and nothing is applied. Before the fix
+// POP, PEEK, FIFO_PUSH, CONSISTENT_GET and SCAN answered in band (found:false
+// or success:false).
 func TestEveryVerbOnTheWrongStoreTypeIsRefusedTheSameWay(t *testing.T) {
 	s := newTestServer(t)
 	labelWords := strings.NewReplacer(" ", "_", ",", "", "(", "", ")", "")

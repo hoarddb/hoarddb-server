@@ -13,21 +13,20 @@ import (
 
 // dumpFIFOStoreWord and dumpLIFOStoreWord are the two store words whose claimed and
 // dead-lettered messages are in no list reply, so a dump that declares one of them
-// leaves those messages out (section 3.1, "A complete file is not a complete copy of
-// every queue").
+// leaves those messages out.
 const (
 	dumpFIFOStoreWord = "fifoStore"
 	dumpLIFOStoreWord = "lifoStore"
 )
 
 // dumpNoReadableFooter fills the want place of the damaged text when the read stopped
-// before a footer could be decoded. Section 3.1 fixes the text for a footer that was
-// reached; a bad record length or a record with no t member stops the read with no
-// readable footer, and this is the word this build uses there.
+// before a footer could be decoded. The text for a footer that was reached is fixed;
+// a bad record length or a record with no t member stops the read with no readable
+// footer, and this is the word this build uses there.
 const dumpNoReadableFooter = "(no readable footer)"
 
 // The three sentinels a caller branches on. The text a user reads is carried by the
-// error types below, because section 3.1 fixes each text word for word.
+// error types below, because each text is fixed word for word.
 var (
 	errDumpIncomplete   = errors.New("a dump file is cut off before its footer")
 	errDumpDamaged      = errors.New("a dump file does not match the checksum and counts its footer and summary state")
@@ -51,7 +50,7 @@ type dumpVerification struct {
 	SHA256 [32]byte
 	// Source and Totals are the source and totals records of a version 2 file, nil for a
 	// version 1 file, which holds neither: a restore repeats the totals' left-out list before
-	// it contacts any server and again at its end (spec section 7).
+	// it contacts any server and again at its end.
 	Source *dumpSource
 	Totals *dumpTotals
 }
@@ -70,7 +69,7 @@ type dumpTally struct {
 // dumpRecordCounters is what one decoded record of each kind adds to the tally. A kind
 // the summary does not count has no row, and a test that registers a kind in
 // dumpRecordKinds registers its counter here too: that is what makes bringing a record
-// kind back a table edit (section 3.1, "What is frozen").
+// kind back a table edit.
 var dumpRecordCounters = map[string]func(*dumpTally, dumpRecord){
 	dumpKindDB:     func(tally *dumpTally, _ dumpRecord) { tally.databases++ },
 	dumpKindBucket: func(tally *dumpTally, _ dumpRecord) { tally.buckets++ },
@@ -80,14 +79,14 @@ var dumpRecordCounters = map[string]func(*dumpTally, dumpRecord){
 	},
 }
 
-// incompleteDumpError is the text of case 1 of section 3.1. records is the number of
-// records read completely, so an operator can tell how far the dump got before it was
-// cut off.
+// incompleteDumpError is the text for a file with no footer. records is the number
+// of records read completely, so an operator can tell how far the dump got before it
+// was cut off.
 type incompleteDumpError struct {
 	records int64
 }
 
-//nolint:staticcheck // ST1005: the user-facing text is fixed by section 3.1 of the build spec
+//nolint:staticcheck // ST1005: the user-facing text is fixed
 func (e incompleteDumpError) Error() string {
 	return fmt.Sprintf("This dump is incomplete: it ends after %d records with no footer, so it was cut off (disk full, or the dump was killed). Take a new dump; an incomplete file cannot be restored.", e.records)
 }
@@ -95,15 +94,15 @@ func (e incompleteDumpError) Error() string {
 // Unwrap returns errDumpIncomplete, so a caller can branch on the sentinel.
 func (e incompleteDumpError) Unwrap() error { return errDumpIncomplete }
 
-// damagedDumpError is the text of case 2 and case 3 of section 3.1: the last part of
-// the file that was read and what the footer says about it.
+// damagedDumpError is the text of case 2 and case 3: the last part of the file that
+// was read and what the footer says about it.
 type damagedDumpError struct {
 	covered int64
 	got     string
 	want    string
 }
 
-//nolint:staticcheck // ST1005: the user-facing text is fixed by section 3.1 of the build spec
+//nolint:staticcheck // ST1005: the user-facing text is fixed
 func (e damagedDumpError) Error() string {
 	return fmt.Sprintf("This dump is damaged: the checksum of the first %d bytes is %s and the footer says %s. The file was changed after it was written. Restore from another copy, or take a new dump.", e.covered, e.got, e.want)
 }
@@ -111,15 +110,15 @@ func (e damagedDumpError) Error() string {
 // Unwrap returns errDumpDamaged, so a caller can branch on the sentinel.
 func (e damagedDumpError) Unwrap() error { return errDumpDamaged }
 
-// countMismatchError is the text of case 4 of section 3.1 for a summary counter that
-// disagrees with what the file holds.
+// countMismatchError is the text for a summary counter that disagrees with what the
+// file holds.
 type countMismatchError struct {
 	said  int64
 	what  string
 	holds int64
 }
 
-//nolint:staticcheck // ST1005: the user-facing text is fixed by section 3.1 of the build spec
+//nolint:staticcheck // ST1005: the user-facing text is fixed
 func (e countMismatchError) Error() string {
 	return fmt.Sprintf("This dump is damaged: its summary says %d %s but the file holds %d. The file was changed after it was written. Restore from another copy, or take a new dump.", e.said, e.what, e.holds)
 }
@@ -128,9 +127,8 @@ func (e countMismatchError) Error() string {
 func (e countMismatchError) Unwrap() error { return errDumpDamaged }
 
 // newerVersionError is the refusal of a record kind or a header consistency word this
-// version does not know (section 3.1, rev 7.1). It is returned only after the checksum
-// and every count agreed, so a flipped byte in a kind or a word can never be blamed on a
-// newer version.
+// version does not know. It is returned only after the checksum and every count agreed,
+// so a flipped byte in a kind or a word can never be blamed on a newer version.
 type newerVersionError struct {
 	kind           string
 	consistency    string
@@ -138,7 +136,7 @@ type newerVersionError struct {
 	versionUnknown bool
 }
 
-//nolint:staticcheck // ST1005: the user-facing text is fixed by section 3.1 of the build spec
+//nolint:staticcheck // ST1005: the user-facing text is fixed
 func (e newerVersionError) Error() string {
 	if e.versionUnknown {
 		return fmt.Sprintf("This dump is format version %d and this version of hoarddb reads version %d. Use the hoarddb that wrote it, or take a new dump with this version.", e.version, dumpReadableFormatVersion)
@@ -153,25 +151,24 @@ func (e newerVersionError) Error() string {
 func (e newerVersionError) Unwrap() error { return errDumpNewerVersion }
 
 // notADumpError is the refusal of a file whose first bytes are not the magic. Its text
-// is the one errBadDumpMagic carries (section 3.1); the reader's own message adds the
-// context an operator does not need, and the fix is what they do.
+// is the one errBadDumpMagic carries; the reader's own message adds the context an
+// operator does not need, and the fix is what they do.
 type notADumpError struct{}
 
 func (notADumpError) Error() string { return errBadDumpMagic.Error() }
 
-// Unwrap returns errBadDumpMagic, so a caller can branch on the F3 sentinel.
+// Unwrap returns errBadDumpMagic, so a caller can branch on the sentinel.
 func (notADumpError) Unwrap() error { return errBadDumpMagic }
 
 // verifyDump verifies the dump file at path and returns what it holds. It reads the file
 // once, streaming, and never trusts the footer before it has read everything the footer
-// covers (section 3.1): every record is strict-decoded, records, databases, buckets,
-// entities and elements are counted, the sha256 of the magic through the summary is
-// computed, and only then are the footer and the summary compared with what was read.
+// covers: every record is strict-decoded, records, databases, buckets, entities and
+// elements are counted, the sha256 of the magic through the summary is computed, and
+// only then are the footer and the summary compared with what was read.
 //
 // The three sentinels errDumpIncomplete, errDumpDamaged and errDumpNewerVersion let a
-// caller branch without reading the text; the text is what a user sees and is fixed by
-// section 3.1. A file that does not start with the magic gives an error that matches
-// errBadDumpMagic.
+// caller branch without reading the text; the text is what a user sees and is fixed. A
+// file that does not start with the magic gives an error that matches errBadDumpMagic.
 func verifyDump(path string) (dumpVerification, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -268,9 +265,9 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 			formatDamage = true
 		}
 		if recordsRead == 1 && kind == dumpKindHeader {
-			// The version is decided before anything else (spec 3.1, F-3): a newer writer may
-			// have added members this build calls damage, and the operator's fix is the
-			// version sentence, never "the file was changed".
+			// The version is decided before anything else: a newer writer may have added
+			// members this build calls damage, and the operator's fix is the version
+			// sentence, never "the file was changed".
 			if version, stated := dumpHeaderVersion(raw); stated && version > dumpReadableFormatVersion {
 				return dumpVerification{}, newerVersionError{version: version, versionUnknown: true}
 			}
@@ -401,10 +398,10 @@ func verifyDumpStream(source io.Reader) (dumpVerification, error) {
 	}, nil
 }
 
-// dumpPlacement checks where the records of a version 2 file stand (spec 3.2): source is the
-// second record, the accounts follow it before the first database, totals is the last record
-// before the summary and appears once, and only the digest may follow it. A file that breaks
-// the order was not written by any hoarddb, so it is damage.
+// dumpPlacement checks where the records of a version 2 file stand: source is the second
+// record, the accounts follow it before the first database, totals is the last record before
+// the summary and appears once, and only the digest may follow it. A file that breaks the
+// order was not written by any hoarddb, so it is damage.
 type dumpPlacement struct {
 	sourceSeen, contentSeen, totalsSeen, digestSeen bool
 }

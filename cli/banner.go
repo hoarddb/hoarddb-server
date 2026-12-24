@@ -39,8 +39,7 @@ const (
 // a LIST_BUCKETS over the first database. That is fine for the handful of
 // buckets a development node holds and wrong for the many small buckets this
 // database is built for, so above this many buckets the line says so instead.
-// The real fix is a node-level field on the health response, which is a server
-// change and not this dispatch's file.
+// The real fix is a node-level field on the health response.
 const bannerRFBucketBudget = 256
 
 // bannerFacts is what the box shows, all of it read, none of it assumed.

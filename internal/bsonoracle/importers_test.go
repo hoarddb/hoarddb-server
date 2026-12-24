@@ -11,9 +11,9 @@ import (
 // subpackage a later step adds under it.
 const shimImportPath = "github.com/hoarddb/hoarddb-server/internal/bsonoracle"
 
-// TestNoProductionPackageImportsTheShim is spec §9.3 gate 4: the shim links
-// the vendor, so a non-test importer would put the oracle in a binary. go list
-// without -test reports only the imports of non-test files.
+// TestNoProductionPackageImportsTheShim: the shim links the vendor, so a
+// non-test importer would put the oracle in a binary. go list without -test
+// reports only the imports of non-test files.
 func TestNoProductionPackageImportsTheShim(t *testing.T) {
 	goModOutput, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
@@ -35,7 +35,7 @@ func TestNoProductionPackageImportsTheShim(t *testing.T) {
 		}
 		for _, imported := range fields[1:] {
 			if imported == shimImportPath || strings.HasPrefix(imported, shimImportPath+"/") {
-				t.Errorf("non-test package %s imports %s. The shim links the vendor BSON codec and is for _test.go files only (bson-codec-spec §9.3); move the import into a _test.go file", importer, imported)
+				t.Errorf("non-test package %s imports %s. The shim links the vendor BSON codec and is for _test.go files only; move the import into a _test.go file", importer, imported)
 			}
 		}
 	}

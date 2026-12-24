@@ -5,10 +5,13 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/transport"
 )
@@ -373,4 +376,43 @@ func TestReplayTakesASameIncarnationAdmissionOnlyForTheSameKeyAtANewAddress(t *t
 			t.Fatalf("row is %+v (found %v), want n1 at n1:2, incarnation 1", row, ok)
 		}
 	})
+}
+
+// descendingAdmits is a ledger founded by "a" whose n admissions name ids in descending order,
+// each signed by the founder, so every admission sorts before every member admitted earlier.
+func descendingAdmits(t *testing.T, n int) Ledger {
+	t.Helper()
+	b := newLedgerBuilder(t, "a")
+	for i := range n {
+		id := fmt.Sprintf("m%07d", n-i)
+		b.add(LedgerEntry{Kind: LedgerAdmit, Row: TrustRow{ID: id, PublicKey: trustPublic("a"), Incarnation: 1, DataAddr: id + ":1"}}, "a")
+	}
+	return b.ledger
+}
+
+// TestAuditFix05CReplayCostGrowsInProportionToTheLedger: replaying a ledger costs about the same
+// per entry whatever order its entries name members in, so a ledger eight times longer takes
+// about eight times as long, not sixty-four.
+func TestAuditFix05CReplayCostGrowsInProportionToTheLedger(t *testing.T) {
+	if testing.Short() {
+		t.Skip("times two replays of tens of thousands of entries")
+	}
+	const small, large = 4_000, 32_000
+	took := func(ledger Ledger) time.Duration {
+		fastest := time.Duration(math.MaxInt64)
+		for range 2 {
+			start := time.Now()
+			if _, err := ReplayLedger(ledger, anchorKeyID()); err != nil {
+				t.Fatalf("replaying %d entries: %v", len(ledger.Entries), err)
+			}
+			fastest = min(fastest, time.Since(start))
+		}
+		return fastest
+	}
+	short, long := took(descendingAdmits(t, small)), took(descendingAdmits(t, large))
+	t.Logf("%d entries %v, %d entries %v", small, short, large, long)
+	if ratio := float64(long) / float64(short); ratio > 16 {
+		t.Fatalf("replaying %d entries took %v and %d took %v, %.1f times as long for %d times the entries: the replay does more than a fixed amount of work per entry",
+			small, short, large, long, ratio, large/small)
+	}
 }

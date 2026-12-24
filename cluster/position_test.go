@@ -32,8 +32,8 @@ func TestPositionOrderIsLexicographic(t *testing.T) {
 }
 
 // TestPositionPrintAndParseRoundTrip pins the one print form, epoch:seq in
-// decimal (conv §2 prints 41:98213 everywhere), and that ParsePosition reads
-// it back to the same value.
+// decimal (41:98213 everywhere), and that ParsePosition reads it back to the
+// same value.
 func TestPositionPrintAndParseRoundTrip(t *testing.T) {
 	p := Position{Epoch: 41, Seq: 98213}
 	if got := p.String(); got != "41:98213" {

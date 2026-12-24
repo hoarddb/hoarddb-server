@@ -49,8 +49,8 @@ func TestAJoinersLineSaysWhatItWillHoldAndHowToFollowIt(t *testing.T) {
 	}
 }
 
-// TestTheShortfallErrorNeverPrintsANilWrap: the review's F10. [BREAK: wrap errors.Join(nil) in the
-// empty branch of shortfallError]
+// TestTheShortfallErrorNeverPrintsANilWrap: a shortfall with no cause prints no "%!w(<nil>)".
+// [BREAK: wrap errors.Join(nil) in the empty branch of shortfallError]
 func TestTheShortfallErrorNeverPrintsANilWrap(t *testing.T) {
 	err := shortfallError(5, 1, shortfall{need: 2, rf: 2, answers: 1, live: 2, fromEpoch: 3})
 	if strings.Contains(err.Error(), "%!w") || strings.Contains(err.Error(), "<nil>") {

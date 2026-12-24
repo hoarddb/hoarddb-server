@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// TestConcurrentCreatesGetDistinctIDs is spec T-27(d). Creates of different
-// names run concurrently; every third create batch is held before it commits,
-// so an allocator that released its mutex before the commit would let the
-// batches land out of id order and the persisted high-water mark go backwards.
-// After a restart the next id must still be above every id handed out.
+// TestConcurrentCreatesGetDistinctIDs: Creates of different names run
+// concurrently; every third create batch is held before it commits, so an
+// allocator that released its mutex before the commit would let the batches
+// land out of id order and the persisted high-water mark go backwards. After a
+// restart the next id must still be above every id handed out.
 func TestConcurrentCreatesGetDistinctIDs(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)

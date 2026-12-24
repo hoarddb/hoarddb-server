@@ -173,8 +173,8 @@ func TestPopAnswersAnEntryLargerThanTheCeiling(t *testing.T) {
 }
 
 // TestPopOnHashBTreeBlobRefuses: a bucket type with no pop order is refused as
-// a wrong-type ERROR (BUG-0469; it was found false in band), with spec 8.5's
-// text, with a limit and without.
+// a wrong-type ERROR (BUG-0469; it was found false in band), with the text,
+// with a limit and without.
 func TestPopOnHashBTreeBlobRefuses(t *testing.T) {
 	for _, bucketType := range []BucketType{BucketTypeHash, BucketTypeBTree, BucketTypeBlob} {
 		for _, limit := range []int{0, 2} {

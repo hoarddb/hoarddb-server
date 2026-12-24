@@ -17,10 +17,10 @@ func stepTwoBState(states map[string]cluster.MemberState) cluster.ClusterState {
 	return state
 }
 
-// TestAReportMadeToAGoneLeaderIsMadeAgainToTheNewOne: D1. The detector returns a report once
-// per failure run. The ledger keeps it until the subject answers or the committed state
-// shows it down, so a leader change can send it to whoever leads now.
-// [GUARD: forget the report when it is sent]
+// TestAReportMadeToAGoneLeaderIsMadeAgainToTheNewOne: a report is owed to whoever leads now.
+// The detector returns a report once per failure run. The ledger keeps it until the subject
+// answers or the committed state shows it down, so a leader change can send it to whoever
+// leads now. [GUARD: forget the report when it is sent]
 func TestAReportMadeToAGoneLeaderIsMadeAgainToTheNewOne(t *testing.T) {
 	ledger := newFailureLedger()
 	ledger.noteReported("n3")
@@ -35,8 +35,8 @@ func TestAReportMadeToAGoneLeaderIsMadeAgainToTheNewOne(t *testing.T) {
 	}
 }
 
-// TestADownProposalThatWasLostIsRetriedUntilTheStateShowsIt: D1, second half. [GUARD: drop
-// the entry when it is attempted; ignore the throttle]
+// TestADownProposalThatWasLostIsRetriedUntilTheStateShowsIt: only the state ends the
+// retries. [GUARD: drop the entry when it is attempted; ignore the throttle]
 func TestADownProposalThatWasLostIsRetriedUntilTheStateShowsIt(t *testing.T) {
 	ledger := newFailureLedger()
 	silent := func(string) bool { return false }
@@ -84,9 +84,9 @@ func TestAProbeThatSpannedAStallIsNotEvidence(t *testing.T) {
 	}
 }
 
-// TestTheDownTimeIsTheEarliestAcrossLeaderChanges (pi F14): feeding the detector "down now"
-// at every election would restart the stage-2 timer each time, so a leader flapping faster
-// than dead_ms would keep a down member from ever reaching dead. [GUARD: return now]
+// TestTheDownTimeIsTheEarliestAcrossLeaderChanges: feeding the detector "down now" at every
+// election would restart the stage-2 timer each time, so a leader flapping faster than
+// dead_ms would keep a down member from ever reaching dead. [GUARD: return now]
 func TestTheDownTimeIsTheEarliestAcrossLeaderChanges(t *testing.T) {
 	ledger := newFailureLedger()
 	first := ledger.noteDown("n3", 10*time.Second)
@@ -122,8 +122,8 @@ func stepTwoBSupervisor(clock *stepTwoBClock, members map[string]cluster.MemberS
 	return s
 }
 
-// TestALeaderChangeOwesTheNewLeaderEveryReport (pi: the wiring, not the ledger). [GUARD: drop
-// the resend loop in onLeaderLocked]
+// TestALeaderChangeOwesTheNewLeaderEveryReport (the wiring, not the ledger). [GUARD: drop the
+// resend loop in onLeaderLocked]
 func TestALeaderChangeOwesTheNewLeaderEveryReport(t *testing.T) {
 	s := stepTwoBSupervisor(&stepTwoBClock{now: time.Second}, map[string]cluster.MemberState{"n1": cluster.MemberActive, "n2": cluster.MemberActive, "n3": cluster.MemberActive})
 	s.onLeaderLocked("n2")
@@ -134,9 +134,9 @@ func TestALeaderChangeOwesTheNewLeaderEveryReport(t *testing.T) {
 	}
 }
 
-// TestALeaderThatChangesFasterThanDeadMsStillReachesDead (pi F14, through the supervisor):
-// every election feeds the detector the time the member was first seen down. [GUARD: feed
-// now instead]
+// TestALeaderThatChangesFasterThanDeadMsStillReachesDead (through the supervisor): every
+// election feeds the detector the time the member was first seen down. [GUARD: feed now
+// instead]
 func TestALeaderThatChangesFasterThanDeadMsStillReachesDead(t *testing.T) {
 	clock := &stepTwoBClock{now: 10 * time.Second}
 	s := stepTwoBSupervisor(clock, map[string]cluster.MemberState{"n1": cluster.MemberActive, "n2": cluster.MemberActive, "n3": cluster.MemberDown})
@@ -152,7 +152,7 @@ func TestALeaderThatChangesFasterThanDeadMsStillReachesDead(t *testing.T) {
 	}
 }
 
-// TestAProbeFailureAcrossAStallIsDropped (pi: the wiring). [GUARD: skip the stall check in
+// TestAProbeFailureAcrossAStallIsDropped (the wiring). [GUARD: skip the stall check in
 // probeVerdictLocked]
 func TestAProbeFailureAcrossAStallIsDropped(t *testing.T) {
 	clock := &stepTwoBClock{now: 10 * time.Second}
@@ -173,7 +173,7 @@ func TestAProbeFailureAcrossAStallIsDropped(t *testing.T) {
 	}
 }
 
-// TestALostDownProposalIsListedAgainByTheSupervisor (pi: the wiring). [GUARD: return nothing]
+// TestALostDownProposalIsListedAgainByTheSupervisor (the wiring). [GUARD: return nothing]
 func TestALostDownProposalIsListedAgainByTheSupervisor(t *testing.T) {
 	clock := &stepTwoBClock{now: 10 * time.Second}
 	s := stepTwoBSupervisor(clock, map[string]cluster.MemberState{"n1": cluster.MemberActive, "n2": cluster.MemberActive, "n3": cluster.MemberActive})

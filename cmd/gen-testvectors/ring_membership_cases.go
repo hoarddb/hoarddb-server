@@ -6,9 +6,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// ringMembershipReplyFields are the members of a membership reply (admin-wire section 9.2). The
-// request members node_id, data_addr and witness are in ringFieldTable["admin"], because a
-// request vector's allowed fields are those of its opcode.
+// ringMembershipReplyFields are the members of a membership reply. The request members node_id,
+// data_addr and witness are in ringFieldTable["admin"], because a request vector's allowed
+// fields are those of its opcode.
 var ringMembershipReplyFields = []string{"cmd", "epoch", "state_seq", "result"}
 
 // membershipVectors are the five membership commands: a request and its reply each, the refusals

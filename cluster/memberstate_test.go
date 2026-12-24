@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// TestMemberStateBytesAreFrozen pins conventions section 14: the wire byte of
-// each member state is defined once, and drivers decode the same table.
+// TestMemberStateBytesAreFrozen: the wire byte of each member state is
+// defined once, and drivers decode the same table.
 func TestMemberStateBytesAreFrozen(t *testing.T) {
 	frozen := []struct {
 		state MemberState

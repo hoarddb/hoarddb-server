@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// TestReadIndexKindsRoundTripOnTheControlChannel (final review F4): READ_INDEX_REQ and
-// READ_INDEX_REPLY are control-channel kinds 0x31 and 0x32 whose bodies decode back to what was
-// encoded, and a body of the wrong length is refused.
+// TestReadIndexKindsRoundTripOnTheControlChannel: READ_INDEX_REQ and READ_INDEX_REPLY are
+// control-channel kinds 0x31 and 0x32 whose bodies decode back to what was encoded, and a body
+// of the wrong length is refused.
 func TestReadIndexKindsRoundTripOnTheControlChannel(t *testing.T) {
 	if KindReadIndexReq != 0x31 || KindReadIndexReply != 0x32 {
 		t.Fatalf("read index kinds are 0x%02x and 0x%02x, want 0x31 and 0x32", KindReadIndexReq, KindReadIndexReply)

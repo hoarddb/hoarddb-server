@@ -28,7 +28,7 @@ type Document struct {
 	Body []byte
 	// Decl is the declaration the owner read it under, which names the store fields.
 	Decl machine.Declaration
-	// ServedBy is the owner that answered (queries §1).
+	// ServedBy is the owner that answered.
 	ServedBy string
 	// Expired is set on the answer of a keyed read that found the document past its 'expire at'
 	// time: nothing else of the Document is filled, and the read is a not-found.
@@ -91,13 +91,16 @@ type ReaderConfig struct {
 	// together with the commit observer of KV: a cache over a store that does not tell it of
 	// its commits is stale by construction.
 	DocCache *docCache
+	// Pins is the node's dump snapshot registry a pinned read goes through; nil, or a nil
+	// registry, refuses every pinned read as an unknown snapshot.
+	Pins func() *DumpPins
 }
 
 // defaultNearestMaxElements is the nearest ceiling when the node sets none.
 const defaultNearestMaxElements = 100_000
 
-// Reader answers keyed reads at the owner (write §11, queries §1). It keeps no state
-// and takes no pair lock: a read consumes no position.
+// Reader answers keyed reads at the owner. It keeps no state and takes no pair lock:
+// a read consumes no position.
 type Reader struct{ cfg ReaderConfig }
 
 // NewReader returns a Reader over cfg.
@@ -120,12 +123,15 @@ func (r *Reader) Get(ctx context.Context, slot uint16, db uint64, bucket uint64,
 // the owner and the declaration have been checked again after the document was read; a
 // state that moves under a read twice in a row is refused, not looped on.
 func (r *Reader) Read(ctx context.Context, req ReadRequest) (Document, error) {
-	if doc, ok := r.readFromCopy(req); ok {
-		return doc, nil
+	// A pinned read never answers from a copy: only the owner's pin holds the moment.
+	if !req.Pinned() {
+		if doc, ok := r.readFromCopy(req); ok {
+			return doc, nil
+		}
 	}
 	got, err := routeRead(ctx, r, req, readRoute[documentRead]{
-		local: func(admitted ReadVerdict) (documentRead, error) {
-			doc, found, err := r.load(req, admitted)
+		local: func(admitted ReadVerdict, pinned storage.KVSnapshot) (documentRead, error) {
+			doc, found, err := r.load(req, admitted, pinned)
 			return documentRead{doc: doc, found: found}, err
 		},
 		forward: func(ctx context.Context, owner string, hopped ReadRequest) (documentRead, error) {
@@ -165,7 +171,7 @@ func (r *Reader) readFromCopy(req ReadRequest) (Document, bool) {
 	if !ok {
 		return Document{}, false
 	}
-	doc, found, err := r.load(req, verdict)
+	doc, found, err := r.load(req, verdict, nil)
 	if err != nil || !found {
 		return Document{}, false
 	}
@@ -185,9 +191,10 @@ type documentRead struct {
 
 // readRoute is the two things a read does besides being admitted, for the answer type T.
 type readRoute[T any] struct {
-	// local answers from this node's own store under the verdict the gate gave. A refusal it
+	// local answers from this node's own store under the verdict the gate gave: from pinned,
+	// the dump snapshot's, when it is not nil, else from a snapshot of its own. A refusal it
 	// returns is final; the answer is confirmed against the gate before it is given.
-	local func(admitted ReadVerdict) (T, error)
+	local func(admitted ReadVerdict, pinned storage.KVSnapshot) (T, error)
 	// forward sends the read to the owner. Its request has the hop already counted.
 	forward func(ctx context.Context, owner string, req ReadRequest) (T, error)
 }
@@ -206,8 +213,17 @@ func routeRead[T any](ctx context.Context, r *Reader, req ReadRequest, route rea
 
 // routeReadOnce is one pass of routeRead. A refusal of the owner that may be a race comes out
 // marked (racedForward).
+//
+// A pinned read acquires the pin before the gate, never parks on a hold (the hold's exit ends the
+// pin), lets go of it before a forward, and confirms it after the gate's last look, so a pair
+// that left a hold in between refuses what was read.
 func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route readRoute[T]) (T, error) {
 	var none T
+	pinned, err := pinFor(pinsOf(r.cfg.Pins), r.cfg.Self, req)
+	if err != nil {
+		return none, err
+	}
+	defer pinned.done()
 	budget := &readBudget{}
 	admitted, err := r.cfg.Gate.admit(ctx, req, budget)
 	if err != nil {
@@ -216,6 +232,9 @@ func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route
 	released := false
 	// Two passes: the read, and the one re-entry after what moved under it.
 	for pass := 0; pass < 2; pass++ {
+		if admitted.Held && pinned.pin != nil {
+			return none, pinned.held(req.Slot, req.DBID)
+		}
 		if admitted.Held {
 			if released {
 				return none, r.cfg.Gate.holdRefusal(req, admitted.HoldCause)
@@ -235,9 +254,10 @@ func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route
 			continue
 		}
 		if admitted.Forward {
+			pinned.done()
 			return forwardRead(ctx, r, admitted.Owner, req, route.forward)
 		}
-		answer, err := route.local(admitted)
+		answer, err := route.local(admitted, pinned.snapshot)
 		if err != nil {
 			return none, err
 		}
@@ -246,6 +266,9 @@ func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route
 			return none, err
 		}
 		if confirmed.Answerable() && confirmed.Version == admitted.Version {
+			if err := pinned.confirm(); err != nil {
+				return none, err
+			}
 			return answer, nil
 		}
 		admitted = confirmed
@@ -256,7 +279,9 @@ func routeReadOnce[T any](ctx context.Context, r *Reader, req ReadRequest, route
 // forwardRead reroutes the read once, to owner, keeping its request id.
 func forwardRead[T any](ctx context.Context, r *Reader, owner string, req ReadRequest, send func(context.Context, string, ReadRequest) (T, error)) (T, error) {
 	req.Hop++
-	if req.Hop > 1 {
+	// No owner means every copy of the slot is down (BUG-0785): the gate's NOT_OWNER refusal
+	// without an owner is the UNAVAILABLE text that says so, and nothing goes to a node named "".
+	if req.Hop > 1 || owner == "" {
 		var none T
 		return none, r.cfg.Gate.refusal(cluster.CodeNotOwner, req)
 	}
@@ -280,14 +305,18 @@ func (r *Reader) hold(ctx context.Context, req ReadRequest) (HoldRelease, error)
 	return release, nil
 }
 
-// load reads the document and builds its body: from the cache when it holds the document, else
-// from one snapshot.
-func (r *Reader) load(req ReadRequest, admitted ReadVerdict) (Document, bool, error) {
-	if r.cfg.DocCache != nil {
+// load reads the document and builds its body: from pinned, the dump snapshot's, when it is not
+// nil, else from the cache when it holds the document, else from one snapshot. A pinned read
+// never uses the cache, which holds the latest committed body.
+func (r *Reader) load(req ReadRequest, admitted ReadVerdict, pinned storage.KVSnapshot) (Document, bool, error) {
+	if pinned == nil && r.cfg.DocCache != nil {
 		return r.loadCached(r.cfg.DocCache, req, admitted)
 	}
-	snapshot := r.cfg.KV.NewSnapshot()
-	defer snapshot.Discard()
+	snapshot := pinned
+	if snapshot == nil {
+		snapshot = r.cfg.KV.NewSnapshot()
+		defer snapshot.Discard()
+	}
 	stored, found, err := readStoredDocument(snapshot, req, r.cfg.CorruptKeyAdvice)
 	if err != nil || !found {
 		return Document{}, false, err
@@ -298,7 +327,7 @@ func (r *Reader) load(req ReadRequest, admitted ReadVerdict) (Document, bool, er
 		if err != nil {
 			return Document{}, false, fmt.Errorf("reading the expire field of %s: %w", req.idText(), err)
 		}
-		if expiredAt(expiresAt, clockOrSystem(r.cfg.WallMillis)()) {
+		if expiredAt(expiresAt, readWall(snapshot, r.cfg.WallMillis)) {
 			return Document{Expired: true}, false, nil
 		}
 	}
@@ -321,10 +350,10 @@ func storeFieldIDs(dst []uint16, table machine.FieldTable) []uint16 {
 	return dst
 }
 
-// loadCached is load with the cache on (read-cache spec §2, §3.1). The order is the point:
-// lookup, which hands back the shard's token on a miss, happens before the snapshot opens. A
-// token taken after the snapshot would let a commit slip between them and the fill would put
-// the version from before the commit where nothing removes it.
+// loadCached is load with the cache on. The order is the point: lookup, which hands back the
+// shard's token on a miss, happens before the snapshot opens. A token taken after the
+// snapshot would let a commit slip between them and the fill would put the version from
+// before the commit where nothing removes it.
 func (r *Reader) loadCached(cache *docCache, req ReadRequest, admitted ReadVerdict) (Document, bool, error) {
 	headerKey := storage.Key(req.Slot, req.DBID, req.BucketID, storage.NSDocuments, req.EncID)
 	var needStores []uint16
@@ -476,7 +505,7 @@ type walkedDocument struct {
 // collected size passes docCacheEntryCap, and when a value the projection does not return fails
 // to read: the walk then finishes as readStoredDocument would, steps over what the projection
 // skips, and nothing is filled. Collecting must never fail a read that the cache-off path
-// answers (spec §9), so only a value the projection returns can fail it.
+// answers, so only a value the projection returns can fail it.
 func readStoredDocumentCollecting(snapshot storage.KVSnapshot, req ReadRequest, advice string) (walkedDocument, bool, error) {
 	prefix := storage.Key(req.Slot, req.DBID, req.BucketID, storage.NSDocuments, req.EncID)
 	iter := snapshot.NewIterator(storage.DocumentIterOptions(prefix))
@@ -540,10 +569,10 @@ func (w *walkedDocument) abandonCollection() {
 // Render is RenderDocument over the declaration the owner read the document under.
 func (d Document) Render() string { return RenderDocument(d, d.Decl) }
 
-// RenderDocument is the one text rendering of a document, shared by get and list
-// (placement §8): the declared fields in field-id order with _id_ first, each as
-// "Name: value"; a field with no key is not printed; a store field prints its marker
-// and the element count from its state key, as in "Items: lifoStore (3 elements)".
+// RenderDocument is the one text rendering of a document, shared by get and list:
+// the declared fields in field-id order with _id_ first, each as "Name: value"; a
+// field with no key is not printed; a store field prints its marker and the element
+// count from its state key, as in "Items: lifoStore (3 elements)".
 func RenderDocument(d Document, decl machine.Declaration) string {
 	// The body is checked first by the validator written for bytes from outside the process.
 	if _, err := bson.Validate(d.Body, bson.Limits{Depth: bson.MaxNestingCeiling}); err != nil {

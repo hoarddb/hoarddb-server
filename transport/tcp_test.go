@@ -64,7 +64,7 @@ func testTCPConfig(overrides TCPConfig) TCPConfig {
 	if overrides.PipelineBytes != 0 {
 		cfg.PipelineBytes = overrides.PipelineBytes
 	}
-	cfg.PeerMode = overrides.PeerMode
+	cfg.LoginDeadline = overrides.LoginDeadline
 	return cfg
 }
 
@@ -248,10 +248,10 @@ func TestTCPFrameDeadline(t *testing.T) {
 }
 
 // TestTCPIdleDeadlineResetsOnTraffic verifies the idle timeout measures the
-// gap between frames, not the connection's age (spec 5.7). A driver whose
-// session outlives the idle timeout while it is continuously busy — the 10M
-// leg of the benchmark is one — must not be cut off mid-request; only a
-// connection that genuinely goes quiet is closed.
+// gap between frames, not the connection's age. A driver whose session
+// outlives the idle timeout while it is continuously busy — the 10M leg of
+// the benchmark is one — must not be cut off mid-request; only a connection
+// that genuinely goes quiet is closed.
 func TestTCPIdleDeadlineResetsOnTraffic(t *testing.T) {
 	cfg := testTCPConfig(TCPConfig{IdleTimeout: 500 * time.Millisecond, FrameTimeout: 2 * time.Second})
 	ln := startTestTCPListener(t, cfg, authEchoHandler, nil)
@@ -411,7 +411,7 @@ func TestTCPWindowSequentialW1(t *testing.T) {
 }
 
 // TestTCPNodeToNodeRefused verifies a node-to-node opcode over TCP is
-// refused by name (spec 7): a driver bug must be debuggable, not silent.
+// refused by name: a driver bug must be debuggable, not silent.
 func TestTCPNodeToNodeRefused(t *testing.T) {
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{}), authEchoHandler, nil)
 	conn := dialTestTCP(t, ln.Addr().String())
@@ -436,7 +436,7 @@ func TestTCPNodeToNodeRefused(t *testing.T) {
 
 // TestTCPALPNRefusedWithSupportedList verifies the negotiated-ALPN gate: a
 // client that offers no ALPN completes the TLS handshake but is refused
-// before any frame, with the supported version named (spec 3.1).
+// before any frame, with the supported version named.
 func TestTCPALPNRefusedWithSupportedList(t *testing.T) {
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{}), authEchoHandler, nil)
 	conn := dialTestTCPNoALPN(t, ln.Addr().String())
@@ -456,9 +456,9 @@ func TestTCPALPNRefusedWithSupportedList(t *testing.T) {
 	}
 }
 
-// TestTCPAuthRateLimitDelaysAfterThreshold verifies spec 5.5 end to end:
-// after 5 consecutive failed AUTHs from one IP, the sixth attempt is
-// delayed (1s at count 5) before any auth work happens.
+// TestTCPAuthRateLimitDelaysAfterThreshold, end to end: after 5 consecutive
+// failed AUTHs from one IP, the sixth attempt is delayed (1s at count 5)
+// before any auth work happens.
 func TestTCPAuthRateLimitDelaysAfterThreshold(t *testing.T) {
 	cfg := testTCPConfig(TCPConfig{AuthMaxFails: 20})
 	failingAuth := func(ctx context.Context, frame *Frame) (*Frame, error) {
@@ -579,105 +579,6 @@ func TestTCPPerIPCap(t *testing.T) {
 		t.Fatalf("refusal %q does not name the per-IP cap", message)
 	}
 	_ = second.Close()
-}
-
-// TestTCPPeerModeServesNodeToNode is the mirror of the driver-port
-// refusal: on the internode port (PeerMode) a node-to-node opcode is
-// served, not refused by name.
-func TestTCPPeerModeServesNodeToNode(t *testing.T) {
-	cfg := testTCPConfig(TCPConfig{PeerMode: true})
-	ln := startTestTCPListener(t, cfg, authEchoHandler, nil)
-	conn := dialTestTCP(t, ln.Addr().String())
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	br := bufio.NewReader(conn)
-
-	// The internode port still requires AUTH before anything else — same
-	// gate, same first-frame contract as every transport.
-	if _, err := conn.Write(NewFrame(OpAuth, []byte("any")).Encode()); err != nil {
-		t.Fatalf("write auth: %v", err)
-	}
-	if resp := mustDecode(t, br); resp.Opcode != OpAuthOK {
-		t.Fatalf("auth response opcode = %s, want AUTH_OK", resp.Opcode)
-	}
-
-	if _, err := conn.Write(NewFrame(OpReplPush, []byte("entry")).Encode()); err != nil {
-		t.Fatalf("write repl push: %v", err)
-	}
-	resp := mustDecode(t, br)
-	if resp.Opcode == OpError {
-		t.Fatalf("peer-mode listener refused REPL_PUSH: %s", resp.Payload)
-	}
-	if resp.Opcode != OpReplPush {
-		t.Fatalf("response opcode = %s, want the REPL_PUSH echo", resp.Opcode)
-	}
-}
-
-// TestTCPPeerModeDrawsPeerBudget verifies the internode port's accept
-// budget is the reserved peer budget: with the client budget full (a
-// driver flood), a peer connects fine, a second peer is refused only by
-// the peer cap, and the client budget stays untouched.
-func TestTCPPeerModeDrawsPeerBudget(t *testing.T) {
-	lim := NewConnLimiter(1, 1)
-	cfg := testTCPConfig(TCPConfig{PeerMode: true})
-	ln := startTestTCPListenerWithLimiter(t, cfg, authEchoHandler, nil, lim)
-
-	// The flood: the single client slot is held.
-	clientRelease, ok := lim.AcquireClient()
-	if !ok {
-		t.Fatal("seed client acquire failed")
-	}
-	defer clientRelease()
-
-	// First peer is admitted — peer capacity, not client capacity.
-	peer1 := dialTestTCP(t, ln.Addr().String())
-	_ = peer1.SetDeadline(time.Now().Add(10 * time.Second))
-
-	// Second peer hits the peer cap and is refused with the peer knob named.
-	peer2 := dialTestTCP(t, ln.Addr().String())
-	_ = peer2.SetDeadline(time.Now().Add(10 * time.Second))
-	br := bufio.NewReader(peer2)
-	resp := mustDecode(t, br)
-	if resp.Opcode != OpError {
-		t.Fatalf("second peer response = %s, want OpError (peer cap)", resp.Opcode)
-	}
-	code, message := wireErrorOf(t, resp)
-	if code != ErrOverloaded {
-		t.Fatalf("error code = %s, want OVERLOADED", code)
-	}
-	if !strings.Contains(message, "HOARDDB_MAX_PEER_CONNS") {
-		t.Fatalf("refusal %q does not name the peer cap", message)
-	}
-	_ = peer2.Close()
-
-	// The client budget is intact: the flood's slot is still held, and a
-	// fresh client acquire must still fail.
-	if _, ok := lim.AcquireClient(); ok {
-		t.Fatal("peer-mode listener drew client capacity: client slot freed")
-	}
-	_ = peer1.Close()
-}
-
-// TestInternodePeerAddrDerivation verifies the udp→tcp port+1 convention
-// both the listener (from the QUIC listen address) and the dialer (from
-// the ring member address) rely on.
-func TestInternodePeerAddrDerivation(t *testing.T) {
-	got, err := InternodePeerAddr("127.0.0.1:4433")
-	if err != nil {
-		t.Fatalf("InternodePeerAddr: %v", err)
-	}
-	if got != "127.0.0.1:4434" {
-		t.Fatalf("InternodePeerAddr(127.0.0.1:4433) = %q, want 127.0.0.1:4434", got)
-	}
-	got, err = InternodePeerAddr("[::1]:4433")
-	if err != nil {
-		t.Fatalf("InternodePeerAddr v6: %v", err)
-	}
-	if got != "[::1]:4434" {
-		t.Fatalf("InternodePeerAddr([::1]:4433) = %q, want [::1]:4434", got)
-	}
-	if _, err := InternodePeerAddr("not-an-address"); err == nil {
-		t.Fatal("InternodePeerAddr accepted a garbage address")
-	}
 }
 
 // scriptedAuthHandler answers the n-th AUTH it receives with script[n]: a

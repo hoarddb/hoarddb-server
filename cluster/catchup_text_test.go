@@ -1,6 +1,9 @@
 package cluster
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestCatchUpStatusNamesWhatIsMissingAndTheFix (BUG-1046): the Catch-up line says "0 pairs
 // behind" only when the member has checked and nothing is behind, held or seeding; otherwise it
@@ -30,5 +33,48 @@ func TestCatchUpStatusNamesWhatIsMissingAndTheFix(t *testing.T) {
 		if caughtUp := tc.state.CaughtUp(); caughtUp != (tc.want == "0 pairs behind") {
 			t.Errorf("%s: CaughtUp() = %t and the words are %q", tc.name, caughtUp, tc.want)
 		}
+	}
+}
+
+// TestStatusNamesTheMemberAPairWaitsFor: a node whose pairs wait for a down member names the
+// member and the time left, and the wait is not counted in the held-until-caught-up clause.
+// The stopping warning stays.
+func TestStatusNamesTheMemberAPairWaitsFor(t *testing.T) {
+	const notSafe = ". Stopping another node now can lose writes acknowledged with one copy; wait until this reads 0 pairs behind (run 'status' again)"
+	many := CatchUp{Waiting: 1357, WaitingFor: "n1", WaitingLeftMS: 520000, Checked: true}
+	wantMany := "1357 pairs this node owns wait for n1, which is down: they open when n1 is back, or without it in 8m40s" + notSafe
+	if got := CatchUpStatus(many); got != wantMany {
+		t.Fatalf("waiting pairs:\n got  %s\n want %s", got, wantMany)
+	}
+	if many.CaughtUp() {
+		t.Fatal("a node whose pairs wait for a down member is not caught up")
+	}
+	one := CatchUp{Waiting: 1, WaitingFor: "n1", WaitingLeftMS: 520000, Checked: true}
+	wantOne := "1 pair this node owns waits for n1, which is down: it opens when n1 is back, or without it in 8m40s" + notSafe
+	if got := CatchUpStatus(one); got != wantOne {
+		t.Fatalf("one waiting pair:\n got  %s\n want %s", got, wantOne)
+	}
+	if got := CatchUpStatus(CatchUp{Waiting: 2, WaitingFor: "n1", WaitingLeftMS: 1000, Held: 3, Checked: true}); !strings.Contains(got, "3 pairs this node owns are held until it has caught up to their copies; 2 pairs this node owns wait for n1") {
+		t.Fatalf("waiting and held together:\n got %s", got)
+	}
+	if got := CatchUpStatus(CatchUp{Waiting: 1, WaitingFor: "n1", WaitingLeftMS: 520000}); !strings.Contains(got, "this node has not checked its copies since it started") || !strings.Contains(got, "1 pair this node owns waits for n1") {
+		t.Fatalf("waiting before checked:\n got %s", got)
+	}
+}
+
+// TestStatusNamesEveryMemberPairsWaitFor: when pairs wait for different down members, status
+// names each member with its own pair count and time left, so no pair is reported under another
+// member and each count falls as that member's pairs open.
+func TestStatusNamesEveryMemberPairsWaitFor(t *testing.T) {
+	const notSafe = ". Stopping another node now can lose writes acknowledged with one copy; wait until this reads 0 pairs behind (run 'status' again)"
+	state := CatchUp{Checked: true, Waiting: 2, WaitingFor: "n2", WaitingLeftMS: 300000,
+		WaitingMembers: []WaitingMember{
+			{Member: "n2", Pairs: 1, LeftMS: 300000},
+			{Member: "n1", Pairs: 1, LeftMS: 600000},
+		}}
+	want := "1 pair this node owns waits for n2, which is down: it opens when n2 is back, or without it in 5m0s; " +
+		"1 pair this node owns waits for n1, which is down: it opens when n1 is back, or without it in 10m0s" + notSafe
+	if got := CatchUpStatus(state); got != want {
+		t.Fatalf("two waiting members:\n got  %s\n want %s", got, want)
 	}
 }

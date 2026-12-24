@@ -95,8 +95,34 @@ func (c *Cluster) HoldBootReplays() (release func()) {
 // five times 200 ms apart. The node's log and Raft state stay as the kill leaves them.
 func (c *Cluster) KillKeepingLiveStore(id string) {
 	c.tb.Helper()
+	if err := c.TryKillKeepingLiveStore(id); err != nil {
+		c.tb.Fatalf("SCENARIO NOT REACHED: %v", err)
+	}
+}
+
+// afterLiveCopy runs between the copy of a live store and the kill that follows it; nil in every run but the
+// test of that window.
+var afterLiveCopy func(id string)
+
+// SetAfterLiveCopyHookForTest installs a function that runs, with the node still serving, after the live copy of
+// its store is taken and before the node is killed, and returns what puts the old one back. It is process-wide.
+func SetAfterLiveCopyHookForTest(hook func(id string)) (restore func()) {
+	previous := afterLiveCopy
+	afterLiveCopy = hook
+	return func() { afterLiveCopy = previous }
+}
+
+// TryKillKeepingLiveStore is KillKeepingLiveStore that kills nothing and returns an error when the store does
+// not hold still for a copy, for a runner whose clients write while it runs (the seeded schedules). A failure
+// after the kill began is still fatal: the cluster is then not in a state a test can go on from.
+func (c *Cluster) TryKillKeepingLiveStore(id string) error {
+	c.tb.Helper()
 	c.Node(id) // fails the test when id is not running
 	live, image, check := c.storeDir(id), c.storeCopyDir(id), c.storeCopyDir(id)+"-check"
+	segments, err := logSegments(filepath.Join(c.DataDir(id), "wal"))
+	if err != nil {
+		return err
+	}
 	var lastErr error
 	held := false
 	for attempt := range 5 {
@@ -117,9 +143,25 @@ func (c *Cluster) KillKeepingLiveStore(id string) {
 		c.tb.Logf("harness: the live copy of %s's store, attempt %d: %v", id, attempt+1, lastErr)
 	}
 	if !held {
-		c.tb.Fatalf("SCENARIO NOT REACHED: the store of %s did not hold still for a copy: %v", id, lastErr)
+		return fmt.Errorf("the store of %s did not hold still for a copy: %w", id, lastErr)
+	}
+	if afterLiveCopy != nil {
+		afterLiveCopy(id)
 	}
 	c.Kill(id)
+	// The node served until it closed. A cut that removed log after the copy leaves a copy whose marker needs
+	// what is gone, a state no kill -9 at the copy instant leaves: the clean store the close wrote is the one
+	// that matches the log, so it stays.
+	after, err := logSegments(filepath.Join(c.DataDir(id), "wal"))
+	if err != nil {
+		c.tb.Fatalf("harness: listing the log of %s after its kill: %v", id, err)
+	}
+	for name := range segments {
+		if !after[name] {
+			c.tb.Logf("harness: a log cut removed %s of %s after the live copy of its store; the kill keeps the store as the close left it", name, id)
+			return errors.Join(ErrLiveCopyOutdated, os.RemoveAll(image), os.RemoveAll(check))
+		}
+	}
 	if err := os.RemoveAll(live); err != nil {
 		c.tb.Fatalf("harness: removing the store of %s after its kill: %v", id, err)
 	}
@@ -129,6 +171,26 @@ func (c *Cluster) KillKeepingLiveStore(id string) {
 	if err := os.RemoveAll(check); err != nil {
 		c.tb.Fatalf("harness: removing the second copy of the store of %s: %v", id, err)
 	}
+	return nil
+}
+
+// ErrLiveCopyOutdated is what TryKillKeepingLiveStore returns, after killing the node, when a log cut ran between the
+// copy of its store and the kill. The node's store is then the clean one the close wrote, and the kill counts as a clean kill.
+var ErrLiveCopyOutdated = errors.New("a log cut ran between the live copy of the store and the kill")
+
+// logSegments is the set of log segment files in dir.
+func logSegments(dir string) (map[string]bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("listing the log %s: %w", dir, err)
+	}
+	names := map[string]bool{}
+	for _, entry := range entries {
+		if name := entry.Name(); strings.HasPrefix(name, "wal_") && strings.HasSuffix(name, ".log") {
+			names[name] = true
+		}
+	}
+	return names, nil
 }
 
 // liveStoreMarker is the vouched cut's marker file (storage's vouchedFileName).

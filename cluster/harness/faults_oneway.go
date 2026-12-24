@@ -14,7 +14,7 @@ import (
 // and the connections from dialed to to are severed, while the connections to dialed to
 // from, and every other pair, are untouched. Heal also lifts it.
 //
-// A test that needs one direction of one channel of one pair only (the seeding S1 end-to-end
+// A test that needs one direction of one channel of one pair only (the seeding end-to-end
 // test) combines this with DropChannel or DropReplies, which take a channel; this one cuts
 // every channel of the direction. Raft dials pass through the same dialer
 // (peer.Network.DialRaft), so a one-way cut from a follower to the leader also stops the

@@ -6,14 +6,13 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// Step 0 of the ingest-build record: characterisation tests. Each pins a
-// fact the ingest design rests on, so a server change that breaks one fails a
-// test with a name instead of silently changing what ingest does. They pass on
-// today's tree; each comment names the spec section it defends.
+// Characterisation tests. Each pins a fact the ingest design rests on, so a
+// server change that breaks one fails a test with a name instead of silently
+// changing what ingest does. They pass on the server as it is.
 
-// TestCharExtJSONDropsTrailingContent defends ingest-spec.md §4.3: the
-// Extended JSON decoder reports success after the first value, so the reader
-// must validate one value per line itself.
+// TestCharExtJSONDropsTrailingContent: the Extended JSON decoder reports
+// success after the first value, so the reader must validate one value per
+// line itself.
 func TestCharExtJSONDropsTrailingContent(t *testing.T) {
 	for _, line := range []string{`{"a":1}{"b":2}`, `{"a":1} trailing`, `{"a":1,"a":2}`} {
 		var decoded bson.M

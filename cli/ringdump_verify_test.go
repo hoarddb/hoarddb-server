@@ -80,14 +80,15 @@ func TestDumpOutputVerifies(t *testing.T) {
 	}
 
 	verifyCode, verifyStdout, verifyStderr := captureProcessStreams(t, func() int {
-		return verbRunners["restore"]([]string{outPath, "--verify"})
+		return verbRunners["restore"](ProcessInvocation(), []string{outPath, "--verify"})
 	})
 	if verifyCode != ExitOK {
 		t.Fatalf("restore --verify exited %d, want %d\nstdout: %s\nstderr: %s", verifyCode, ExitOK, verifyStdout, verifyStderr)
 	}
 	lines := strings.Split(strings.TrimRight(verifyStdout, "\n"), "\n")
-	if len(lines) == 0 || lines[0] != restoreConsistencyStatement {
-		t.Fatalf("restore --verify printed %q first, want the dump's consistency statement %q", verifyStdout, restoreConsistencyStatement)
+	wantStatement, _ := consistencyStatement(dumpSnapshotConsistencyWord)
+	if len(lines) == 0 || lines[0] != wantStatement {
+		t.Fatalf("restore --verify printed %q first, want the dump's consistency statement %q", verifyStdout, wantStatement)
 	}
 	wantVerified := fmt.Sprintf("Verified %s: databases %d, buckets %d, entities %d, elements %d",
 		outPath, summary.Databases, summary.Buckets, summary.Entities, summary.Elements)

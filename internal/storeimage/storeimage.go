@@ -1,6 +1,6 @@
 // Package storeimage builds the images of a store directory the vouched cut's tests open:
-// what a power cut can leave, assembled from copies of the files taken at named instants
-// (store-vouched-cut-build.md §2). Test use only; no production code imports it.
+// what a power cut can leave, assembled from copies of the files taken at named instants.
+// Test use only; no production code imports it.
 //
 // There is deliberately no function that writes a marker from a version: the marker's bytes
 // in an image are the real file's, copied at the instant named, never synthesised from a
@@ -8,6 +8,7 @@
 package storeimage
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -127,9 +128,40 @@ func Write(dst string, files ...Capture) error {
 		}
 	}
 	for name, content := range merged {
-		if err := os.WriteFile(filepath.Join(dst, name), content, 0o600); err != nil {
+		if err := writeSparse(filepath.Join(dst, name), content); err != nil {
 			return fmt.Errorf("writing %s of the image %s: %w", name, dst, err)
 		}
 	}
 	return nil
+}
+
+// sparseBlock is the run of zeros writeSparse leaves as a hole: a filesystem block.
+const sparseBlock = 4 << 10
+
+// writeSparse writes content to a new file at path and leaves a hole for every block of zeros.
+// The file reads back byte for byte. A store's value log and memtable log are files of a fixed
+// length that hold little (256 MiB for the value log of a store that has written a few KiB), and
+// a test that takes dozens of images of one store filled its temp filesystem writing those zeros.
+func writeSparse(path string, content []byte) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	zeros := make([]byte, sparseBlock)
+	for offset := 0; offset < len(content); offset += sparseBlock {
+		block := content[offset:min(offset+sparseBlock, len(content))]
+		if bytes.Equal(block, zeros[:len(block)]) {
+			continue
+		}
+		if _, err := file.WriteAt(block, int64(offset)); err != nil {
+			return err
+		}
+	}
+	// The length covers a hole at the end, which no write reached.
+	return file.Truncate(int64(len(content)))
 }

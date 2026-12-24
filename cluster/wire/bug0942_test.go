@@ -15,8 +15,7 @@ import (
 // places are all held answers SEED_BUSY with the time until its longest-idle place may be
 // given away, not a fixed retry interval, and the pull that is refused names the cause, the
 // key and the longest wait, so a join held up by a killed copier can be explained without
-// reading the source (BUG-0942 part 1: text only, no wire change; part 2 made the wait the
-// grace instead of the hold).
+// reading the source (BUG-0942; the same fix made the wait the grace instead of the hold).
 func TestBug0942ABusyAnswerSaysWhenAPlaceFreesAndThePullSaysWhyItWaits(t *testing.T) {
 	t.Run("the source answers with the grace left of its longest-idle place", func(t *testing.T) {
 		rig := newT2Rig(t, SeedOptions{IncomingMax: 2, ResumeHold: 300 * time.Second, BusyRetryAfter: time.Second})
@@ -69,7 +68,7 @@ func TestBug0942ABusyAnswerSaysWhenAPlaceFreesAndThePullSaysWhyItWaits(t *testin
 }
 
 // TestBug0942ABusyAnswerThatCannotBeReadIsSaidSo: a SEED_BUSY that does not decode is not a
-// normal wait; the waiting text carries the decode error (rule 3, BUG-0942 review).
+// normal wait; the waiting text carries the decode error (rule 3, BUG-0942).
 func TestBug0942ABusyAnswerThatCannotBeReadIsSaidSo(t *testing.T) {
 	rig := newT3Rig(t, t3Options{})
 	rig.puller.cfg.Call = func(_ context.Context, _ string, msg transport.Message) (*transport.Message, error) {

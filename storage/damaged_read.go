@@ -47,8 +47,8 @@ func storeRepairAdvice(dir string) string {
 // repairAdvice holds, by store directory, the advice of a ring store's runtime refusals (a damaged
 // read, the write refusal and the close of a store stalled behind a damaged table): what is safe
 // depends on whether the node is a cluster member, so the vouched open registers none and the ring
-// node sets its own (BadgerKV.SetRepairAdvice; review R2 F-4). A directory not in it is a legacy
-// store's, which gets storeRepairAdvice. One entry per open ring store, removed at its close.
+// node sets its own (BadgerKV.SetRepairAdvice). A directory not in it is a legacy store's, which
+// gets storeRepairAdvice. One entry per open ring store, removed at its close.
 var repairAdvice sync.Map
 
 // withRepairAdvice returns ". " and the repair advice for the store in dir, or nothing for a ring
@@ -72,8 +72,8 @@ func (kv *BadgerKV) SetRepairAdvice(advice string) {
 
 // withoutRepairAdvice marks a refusal of the ring node's store as one whose advice the caller
 // adds: what is safe to do with a damaged ring store depends on whether the node is a cluster
-// member, and storage does not know (store-vouched-cut review R-1). A refusal with a repair of
-// its own (Repair set) keeps it; any other error is returned as it is.
+// member, and storage does not know. A refusal with a repair of its own (Repair set) keeps it;
+// any other error is returned as it is.
 func withoutRepairAdvice(err error) error {
 	var damaged *StoreDamagedError
 	if errors.As(err, &damaged) && damaged.Repair == "" {

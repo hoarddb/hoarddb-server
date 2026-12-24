@@ -44,19 +44,19 @@ var (
 	// ErrPepperKeyMissing means a record names a pepper key the keyring no
 	// longer holds, so its peppered password cannot be verified. The cause is
 	// almost always changed key material (the keyring or the deployment id),
-	// not a wrong password, and the error says so (spec 6.2.1).
+	// not a wrong password, and the error says so.
 	ErrPepperKeyMissing = errors.New("password pepper key missing")
 
 	// ErrLastAdmin refuses a mutation that would leave no enabled user with
-	// user-manager, cluster-manager or root authority (spec 4.7).
+	// user-manager, cluster-manager or root authority.
 	ErrLastAdmin = errors.New("refusing to remove the last administrator")
 	// ErrUserVersion refuses an alter whose version does not match committed
-	// state, so a concurrent grant is not silently dropped (spec 6.1).
+	// state, so a concurrent grant is not silently dropped.
 	ErrUserVersion = errors.New("user config version mismatch")
 	// ErrSaltReused refuses a creation whose salt already exists, because one
-	// leaked salt must not become a table (spec 6.2).
+	// leaked salt must not become a table.
 	ErrSaltReused = errors.New("credential salt is already in use")
-	// ErrTooManyUsers refuses creation past the supported ceiling (spec 9).
+	// ErrTooManyUsers refuses creation past the supported ceiling.
 	ErrTooManyUsers = errors.New("user limit reached")
 
 	// ErrUnknownRole is under every refusal of a role name that is not one of
@@ -77,8 +77,8 @@ var (
 // derivation slot open. Nil in production.
 var verifyUserHook func()
 
-// Grant is one role bound to one database. DB is "*" for every database
-// (spec 3.2): the same shape whether the grant is scoped or global.
+// Grant is one role bound to one database. DB is "*" for every database: the
+// same shape whether the grant is scoped or global.
 type Grant struct {
 	Role string `json:"role"`
 	DB   string `json:"db"`
@@ -103,9 +103,9 @@ type CredentialMaterial struct {
 	PepperKID string       `json:"pepper_kid"`
 }
 
-// UserRecord is the one user shape, both persisted and in memory (spec 3.2).
-// There is deliberately no second type with a mapping layer: two shapes to
-// keep in sync is how a role edit goes missing.
+// UserRecord is the one user shape, both persisted and in memory. There is
+// deliberately no second type with a mapping layer: two shapes to keep in
+// sync is how a role edit goes missing.
 type UserRecord struct {
 	Username          string             `json:"user"`
 	Roles             []Grant            `json:"roles"`
@@ -131,17 +131,16 @@ type UserRecord struct {
 	standing *transport.LoginStanding
 
 	// createdSeq and changedSeq are set only on a record installed from a
-	// cluster's replicated table (ring user store spec 4.1, 6.3): the
-	// state_seq that created the account (its incarnation) and the one that
-	// last changed it. A non-zero createdSeq is the record's origin: its hash
-	// is peppered with the cluster's password key, not this node's keyring.
-	// Never persisted.
+	// cluster's replicated table: the state_seq that created the account (its
+	// incarnation) and the one that last changed it. A non-zero createdSeq is the
+	// record's origin: its hash is peppered with the cluster's password key, not
+	// this node's keyring. Never persisted.
 	createdSeq int64
 	changedSeq int64
 }
 
 // RoleNames returns the distinct role names in first-seen order: the flat
-// list a login reply carries, so there is exactly one stored shape (spec 3.2).
+// list a login reply carries, so there is exactly one stored shape.
 func (r *UserRecord) RoleNames() []string {
 	if len(r.Roles) == 0 {
 		return nil
@@ -177,14 +176,14 @@ func (r *UserRecord) DatabaseNames() []string {
 
 // hasAdminGrant reports whether the record holds the authority the
 // last-administrator guard protects: root or user-manager on every database
-// (authrules.CanAdministerUsers, ring user store spec 4.2 B8).
+// (authrules.CanAdministerUsers).
 func (r *UserRecord) hasAdminGrant() bool {
 	return grantsHaveAdmin(r.Roles)
 }
 
 // Argon2Params carries the password-hashing cost. JSON keeps the field names
-// of the frozen users.json params object (spec 3.2); BSON carries the same names
-// on the client-user-creation wire so a driver and the server agree field for field.
+// of the frozen users.json params object; BSON carries the same names on the
+// client-user-creation wire so a driver and the server agree field for field.
 type Argon2Params struct {
 	Memory      uint32 `json:"memory" bson:"memory"`
 	Iterations  uint32 `json:"iterations" bson:"iterations"`
@@ -230,14 +229,14 @@ type AuthOptions struct {
 	// key instead, so a cluster member sets no keyring.
 	Keyring *Keyring
 	// DeploymentID is the domain-separation suffix the pepper is derived
-	// under (spec 6.2.1). It must match the value the keyring was built under, or stored
-	// passwords stop verifying. Empty is valid.
+	// under. It must match the value the keyring was built under, or stored passwords
+	// stop verifying. Empty is valid.
 	DeploymentID string
 	// Master is the cluster master a pre-cluster user file recorded. Nothing
 	// reads it now that users live in the cluster state.
 	Master string
 	// MaxDerivations bounds concurrent Argon2 derivations process-wide. <=0
-	// uses GOMAXPROCS, which is the documented default (spec 14.7).
+	// uses GOMAXPROCS, which is the documented default.
 	MaxDerivations int
 	// DerivationTimeout is how long a password AUTH waits for a derivation
 	// slot before being answered AuthFailRateLimited. <=0 uses 5s.
@@ -248,8 +247,8 @@ type AuthOptions struct {
 	// so the number a client enforces is the one the operator set.
 	PasswordMinLength int32
 	// ClusterMember is true on a node with cluster.enabled: its users are the
-	// cluster's replicated table (ring user store spec 6.3), installed by the
-	// table follower, so UsersPath is empty and every direct change refuses.
+	// cluster's replicated table, installed by the table follower, so UsersPath
+	// is empty and every direct change refuses.
 	ClusterMember bool
 }
 
@@ -261,14 +260,14 @@ type AuthManager struct {
 	deploymentID string
 	master       string
 	version      uint64
-	// dropSeq is the user_drop_seq of this store (ring-user-store.md 4.3, R3): it rises on every
-	// drop, whichever path made it, and on every install, to at least the store version. It is not
-	// persisted, so after a restart it starts at the loaded version and a fence read before the
-	// restart is refused once rather than trusted.
+	// dropSeq is the user_drop_seq of this store: it rises on every drop, whichever path made it,
+	// and on every install, to at least the store version. It is not persisted, so after a restart
+	// it starts at the loaded version and a fence read before the restart is refused once rather
+	// than trusted.
 	dropSeq int64
 	loaded  bool
 	// gate bounds concurrent Argon2 derivations; derivationTimeout is how
-	// long an AUTH waits for a slot before being rate-limited (spec 3.8).
+	// long an AUTH waits for a slot before being rate-limited.
 	gate              *derivationGate
 	derivationTimeout time.Duration
 	// passwordMinLength is reported on AUTH_OK; it is set once here and never
@@ -321,7 +320,7 @@ func (am *AuthManager) revokeLoginsLocked(username string) {
 // derivationGate bounds concurrent Argon2 derivations process-wide. It is a
 // semaphore, not a queue: a caller that cannot acquire a slot within the
 // timeout is refused rather than left waiting forever, because a queued AUTH
-// that never returns is its own failure mode (spec 3.8).
+// that never returns is its own failure mode.
 type derivationGate struct {
 	slots chan struct{}
 }
@@ -406,9 +405,9 @@ func NewAuthManager(opts AuthOptions, logger *slog.Logger) *AuthManager {
 
 // CountPepperKID reports how many stored records name a pepper key. It is
 // the keyring's prune guard: a key still named by a credential is never
-// dropped, however old (spec 6.2.1). It takes am.mu.RLock and is called from
-// under the keyring lock, so no AuthManager method may hold am.mu while
-// calling a keyring method.
+// dropped, however old. It takes am.mu.RLock and is called from under the
+// keyring lock, so no AuthManager method may hold am.mu while calling a
+// keyring method.
 func (am *AuthManager) CountPepperKID(kid string) int {
 	am.mu.RLock()
 	defer am.mu.RUnlock()
@@ -492,7 +491,7 @@ func (am *AuthManager) deriveStored(what, password string, mask credentialMasker
 // The record is copied under RLock and the lock is released before the
 // Argon2id derivation runs. Holding a write lock across ~33 ms of hashing
 // would serialize every AUTH in the process and defeat the derivation
-// semaphore (spec 3.8).
+// semaphore.
 func (am *AuthManager) VerifyUser(username, password string) (bool, error) {
 	standing, err := am.verifyLogin(username, password)
 	return standing != nil, err
@@ -504,7 +503,7 @@ func (am *AuthManager) VerifyUser(username, password string) (bool, error) {
 func (am *AuthManager) verifyLogin(username, password string) (*transport.LoginStanding, error) {
 	// A cluster member checks passwords under the cluster's password key and
 	// asks for it first: without it no password can be checked, so nothing
-	// is derived, for a known account or an unknown one (spec 5.5).
+	// is derived, for a known account or an unknown one.
 	var clusterKey clusterpepper.Key
 	var clusterKID string
 	if am.clusterMember {
@@ -583,9 +582,8 @@ func (am *AuthManager) deriveWithoutAccount(password string, params Argon2Params
 // saw it, which moved the generation.
 func sameLogin(current, next *UserRecord) bool {
 	// A row of a cluster's table names its account by the commit that created
-	// it (created_seq, ring user store spec 4.1 F17): a drop and a re-create
-	// seen in one install keep no session even with the proposer's clock
-	// giving both the same created time.
+	// it (created_seq): a drop and a re-create seen in one install keep no
+	// session even with the proposer's clock giving both the same created time.
 	if current.createdSeq != 0 || next.createdSeq != 0 {
 		return current.createdSeq == next.createdSeq && current.LoginGeneration == next.LoginGeneration
 	}

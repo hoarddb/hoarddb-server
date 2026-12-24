@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func countingListener(t *testing.T) (addr string, accepts *atomic.Int64) {
 }
 
 // TestRestoreOfACorruptFileNeverContactsTheServer: pass 1 stops a damaged file before a
-// connection is opened (section 3.4), for a flipped byte and for a cut-off file.
+// connection is opened, for a flipped byte and for a cut-off file.
 func TestRestoreOfACorruptFileNeverContactsTheServer(t *testing.T) {
 	addr, accepts := countingListener(t)
 	good := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "fifoStore"), dumpVerifyTestCounts)
@@ -98,6 +99,77 @@ func TestRestorePrintsTheDumpsConsistencyStatementFirst(t *testing.T) {
 	lines := strings.Split(stderr, "\n")
 	if lines[0] != restoreConsistencyStatement {
 		t.Fatalf("first line = %q, want %q\nfull stderr:\n%s", lines[0], restoreConsistencyStatement, stderr)
+	}
+}
+
+// TestRestoreStatesTheConsistencyOfTheFile: every place that says what a dump promises says it for
+// the word in that file's header, whether the dump was read through a snapshot or not.
+func TestRestoreStatesTheConsistencyOfTheFile(t *testing.T) {
+	// The dump writes only the snapshot word now, so the file with the earlier word is
+	// written record by record.
+	withoutSnapshot := func(t *testing.T) string {
+		return writeShapedRestoreDump(t, [][]string{{"B1"}})
+	}
+	throughSnapshot := func(t *testing.T) string {
+		path := filepath.Join(t.TempDir(), "app.hoarddump")
+		if code, _, stderr := runStubDump(t, settleStub(t, []int64{1}), "--out", path); code != ExitOK {
+			t.Fatalf("dump: exit %d\n%s", code, stderr)
+		}
+		return path
+	}
+	for _, dump := range []struct {
+		word, statement string
+		write           func(*testing.T) string
+	}{
+		{dumpConsistencyWord, restoreConsistencyStatement, withoutSnapshot},
+		{dumpSnapshotConsistencyWord, restoreSnapshotStatement, throughSnapshot},
+	} {
+		t.Run(dump.word, func(t *testing.T) {
+			path := dump.write(t)
+			addr, _ := newRingDriverHost(t)
+			code, stdout, stderr := restoreOnHost(t, addr, path, "--json")
+			if code != ExitOK {
+				t.Fatalf("restore --json: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+			}
+			if first, _, _ := strings.Cut(stderr, "\n"); first != dump.statement {
+				t.Errorf("restore's first line is %q, want %q", first, dump.statement)
+			}
+			var restored ringRestoreJSON
+			if err := json.Unmarshal([]byte(stdout), &restored); err != nil {
+				t.Fatal(err)
+			}
+			if want := (ringDumpJSONConsistency{Word: dump.word, Statement: dump.statement}); restored.Consistency != want {
+				t.Errorf("restore --json says consistency %+v, want %+v", restored.Consistency, want)
+			}
+			code, stdout, stderr = runRingRestoreForTest(t, path, "--verify", "--json")
+			if code != ExitOK {
+				t.Fatalf("restore --verify --json: exit %d\nstderr: %s", code, stderr)
+			}
+			var verified map[string]any
+			if err := json.Unmarshal([]byte(stdout), &verified); err != nil {
+				t.Fatal(err)
+			}
+			if verified["consistency"] != dump.word || verified["consistency_statement"] != dump.statement {
+				t.Errorf("restore --verify --json says %v, %v; want %q, %q", verified["consistency"], verified["consistency_statement"], dump.word, dump.statement)
+			}
+		})
+	}
+}
+
+// TestRestoreHelpStatesBothConsistencies: restore reads both kinds of file, so its help cannot
+// promise one statement for every file.
+func TestRestoreHelpStatesBothConsistencies(t *testing.T) {
+	code, stdout, _ := runRingRestoreForTest(t, "--help")
+	if code != ExitOK {
+		t.Fatalf("restore --help: exit %d", code)
+	}
+	for _, want := range []string{
+		dumpConsistencyWord + ": " + restoreConsistencyStatement,
+		dumpSnapshotConsistencyWord + ": " + restoreSnapshotStatement,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("restore --help does not say %q", want)
+		}
 	}
 }
 

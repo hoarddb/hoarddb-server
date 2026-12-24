@@ -14,11 +14,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The factor alter: alter bucket Sessions { replication_factor: 5 }
-// (bucket-replication-rev8-spec rev 9.1, §3 to §6; build doc
-// bucket-replication-g1g2-build.md). The alter is an entry of the owner's term,
-// logged and shipped on the owner's stream to the union of the bucket's sets
-// before and after the change (§5.1).
+// The factor alter: alter bucket Sessions { replication_factor: 5 }. The alter
+// is an entry of the owner's term, logged and shipped on the owner's stream to
+// the union of the bucket's sets before and after the change.
 //
 // The factor is held in three places and the alter writes all three, in this
 // order and inside the bucket's exclusive fence: the catalog entry, in the
@@ -26,12 +24,12 @@ import (
 // (bucketRec.replicationFactor), which a snapshot ships and the listings read;
 // then the registry (Cluster.bucketFactors), which places and routes. An apply
 // that left the record at the old factor would compile and route correctly and
-// ship the old factor to every puller (§3.1, RF-2). On the owner the awaiting
-// map is published before all three (§5.2 step 5).
+// ship the old factor to every puller. On the owner the awaiting map is
+// published before all three.
 //
 // The handler decides the owner's path or a member's by the entry's origin, as
 // its log records it, never by the ring: an `own` alter replayed at start takes
-// the owner's path even after a membership change (§5.2).
+// the owner's path even after a membership change.
 
 // decodeAlter reads an alter's payload.
 func decodeAlter(payload []byte) (AlterBucketRequest, error) {
@@ -42,16 +40,16 @@ func decodeAlter(payload []byte) (AlterBucketRequest, error) {
 	return req, nil
 }
 
-// The alter's refusals before it is logged (spec §4.3). R2 and R3 are the
-// shape predicate the create shares, in the alter's own words, answered as a
-// success: false body, which the same request meets again until an operator
-// acts; R4 is UNAVAILABLE, retried with back-off. A refused alter is in no log
-// and can never be replayed.
+// The alter's refusals before it is logged. Two are the shape predicate the
+// create shares, in the alter's own words, answered as a success: false body,
+// which the same request meets again until an operator acts; the third is
+// UNAVAILABLE, retried with back-off. A refused alter is in no log and can
+// never be replayed.
 
-// alterShapeRefusal is R2 or R3 for an alter, in its own words, or "". A
-// factor below one is no number of copies (spec §4.1: an integer of 1 or
-// more). It reads only the factor asked for: a decrease has no shape refusal
-// of its own, and R11 judges it on the owner (G5 removed R10).
+// alterShapeRefusal is the shape refusal of an alter, in its own words, or
+// "". A factor below one is no number of copies (an integer of 1 or more). It
+// reads only the factor asked for: a decrease has no shape refusal of its
+// own, and the owner judges it.
 func (s *Server) alterShapeRefusal(req AlterBucketRequest) string {
 	if req.ReplicationFactor < 1 {
 		return fmt.Sprintf("replication_factor of bucket %q must be 1 or more: it is the number of copies the cluster keeps, and %d asks for none. "+
@@ -84,12 +82,11 @@ func handleAlterBucket(ctx context.Context, frame *transport.Frame, s *Server) (
 	return respond(frame, transport.OpAlterBucket, resp)
 }
 
-// alterAsOwner is the owner's apply of an alter it stamped (spec §5.2 steps 4
-// and 5): in the apply's batch, the catalog entry rewritten and, for an
-// increase, one awaiting record per member it newly places; once the batch
-// has committed, the awaiting map, then the record, then the registry, all
-// inside the fence the caller holds exclusively, so nothing here takes it
-// again (build doc §2 traps 2 and 6).
+// alterAsOwner is the owner's apply of an alter it stamped: in the apply's
+// batch, the catalog entry rewritten and, for an increase, one awaiting
+// record per member it newly places; once the batch has committed, the
+// awaiting map, then the record, then the registry, all inside the fence the
+// caller holds exclusively, so nothing here takes it again.
 func (s *Server) alterAsOwner(ctx context.Context, req AlterBucketRequest) (*AlterBucketResponse, error) {
 	bucket, unlock, err := s.lockBucket(req.Database, req.Name)
 	if err != nil {
@@ -127,7 +124,7 @@ func (s *Server) alterAsOwner(ctx context.Context, req AlterBucketRequest) (*Alt
 // each with awaiting's fields and the copy's term, and, on the owner, the
 // set at the new factor: the apply deletes the awaiting record of every member
 // not in it, and lists them in superseded. On a member, marks, when set, are
-// the copy's placement marks the batch writes (rule F4).
+// the copy's placement marks the batch writes.
 type factorRewrite struct {
 	req        AlterBucketRequest
 	info       store.ApplyInfo
@@ -218,15 +215,15 @@ func alterApplyFailure(req AlterBucketRequest, applyErr error) (*AlterBucketResp
 	return nil, applyErr
 }
 
-// alterAnswerOf is the owner's answer to an alter it applied (spec §4.2): the
-// members an increase newly places, or a decrease un-places, at req's epoch
-// (the one the alter was logged under, or ownerPlacingEpoch's current one),
-// and the sentence for the case.
+// alterAnswerOf is the owner's answer to an alter it applied: the members an
+// increase newly places, or a decrease un-places, at req's epoch (the one the
+// alter was logged under, or ownerPlacingEpoch's current one), and the
+// sentence for the case.
 func (s *Server) alterAnswerOf(req AlterBucketRequest, previous int32) (*AlterBucketResponse, error) {
 	answer := &AlterBucketResponse{Success: true, ReplicationFactor: req.ReplicationFactor, PreviousFactor: previous}
 	if previous == req.ReplicationFactor {
 		// An inheriting bucket asked for the factor it inherits: inherit
-		// becomes declared (owner R9-Q7).
+		// becomes declared.
 		answer.Message = fmt.Sprintf("bucket %q now declares %s (it inherited %d from this node's default); "+
 			"a later change of the default no longer changes it.", req.Name, copiesOf(req.ReplicationFactor), previous)
 		return answer, nil

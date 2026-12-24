@@ -17,11 +17,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// This file is the codec and the server end of the three seeding commands of RING_ADMIN
-// (entry-ring-admin-wire.md, "Seeding"): seeding_status, seeding_retry and seeding_forget.
-// The codec follows ringadmin.go: members in the stated order, none duplicated or extra, an
-// optional member absent rather than written as its default, sizes checked before a document
-// is unpacked. The server end forwards to the node's SeedingView and nothing else.
+// This file is the codec and the server end of the three seeding commands of RING_ADMIN:
+// seeding_status, seeding_retry and seeding_forget. The codec follows ringadmin.go: members
+// in the stated order, none duplicated or extra, an optional member absent rather than
+// written as its default, sizes checked before a document is unpacked. The server end
+// forwards to the node's SeedingView and nothing else.
 
 const (
 	// AdminSeedingStatus lists the slot pulls of this node.

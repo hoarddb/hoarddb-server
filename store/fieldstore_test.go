@@ -167,7 +167,8 @@ func (p *fieldParent) state() BucketState {
 	return st
 }
 
-// TestFieldStoreKeyspaceIsPerDocument is spec T-02.
+// TestFieldStoreKeyspaceIsPerDocument: two documents' stores of one field
+// share no key.
 func TestFieldStoreKeyspaceIsPerDocument(t *testing.T) {
 	p := newFieldParent(t)
 	one, two := p.ref("p1", 1, FieldFIFO), p.ref("p2", 1, FieldFIFO)
@@ -194,8 +195,7 @@ func TestFieldStoreKeyspaceIsPerDocument(t *testing.T) {
 	}
 }
 
-// TestFifoFieldPopsOldestOfThatDocument is spec T-03, with its lifo and heap
-// cases.
+// TestFifoFieldPopsOldestOfThatDocument, and the lifo and heap cases.
 func TestFifoFieldPopsOldestOfThatDocument(t *testing.T) {
 	t.Run("fifo", func(t *testing.T) {
 		p := newFieldParent(t)
@@ -239,7 +239,8 @@ func TestFifoFieldPopsOldestOfThatDocument(t *testing.T) {
 	})
 }
 
-// TestFieldCountersSurviveRestart is spec T-04.
+// TestFieldCountersSurviveRestart: a field store's counters are the same
+// after a restart.
 func TestFieldCountersSurviveRestart(t *testing.T) {
 	p := openFieldParent(t, t.TempDir())
 	t.Cleanup(func() { _ = p.kv.Close() })
@@ -264,7 +265,8 @@ func TestFieldCountersSurviveRestart(t *testing.T) {
 	}
 }
 
-// TestFieldEntriesAreNotCountedAsDocuments is spec T-05.
+// TestFieldEntriesAreNotCountedAsDocuments: a bucket's document count leaves
+// out the entries of its field stores.
 func TestFieldEntriesAreNotCountedAsDocuments(t *testing.T) {
 	p := newFieldParent(t)
 	for _, key := range []string{"p1", "p2", "p3"} {
@@ -318,7 +320,7 @@ func TestFieldEntriesAreNotCountedAsDocuments(t *testing.T) {
 		fieldBytes += int64(len(it.Key()) + len(value))
 	}
 	if st.LogicalBytes != documentBytes+fieldBytes {
-		t.Errorf("LogicalBytes = %d, want the documents' %d plus the field stores' %d (S-8)", st.LogicalBytes, documentBytes, fieldBytes)
+		t.Errorf("LogicalBytes = %d, want the documents' %d plus the field stores' %d", st.LogicalBytes, documentBytes, fieldBytes)
 	}
 }
 

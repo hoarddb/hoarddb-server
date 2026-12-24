@@ -34,7 +34,7 @@ func skippedBy(t *testing.T, fn func(t *testing.T)) bool {
 }
 
 // TestReadPrivateFindsPrivateFilesInThePrivateLayout is the guard against a
-// vacuous pass: ReadPrivate skips when a file is missing, so if the private
+// vacuous pass: ReadPrivate skips when a file is missing, so if the development
 // layout were mis-detected every private-only test would skip and still show
 // green. Here the file exists one level above the module, as in the repository,
 // and the read must return it and must not skip.
@@ -76,7 +76,7 @@ func TestPublishedLayoutMapsUserDocsAndSkipsPrivateOnlyFiles(t *testing.T) {
 	}
 }
 
-// TestTheRealRepositoryIsSeenAsPrivateWhenItIs fails if, in the private
+// TestTheRealRepositoryIsSeenAsPrivateWhenItIs fails if, in the development
 // repository, ReadPrivate would skip for a spec that is there. It does nothing
 // in the published tree, which has no specs directory.
 func TestTheRealRepositoryIsSeenAsPrivateWhenItIs(t *testing.T) {

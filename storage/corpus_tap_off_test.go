@@ -12,7 +12,7 @@ import (
 // In a normal build the tap is a constant-false branch: nothing is recorded
 // even when the output directory is set, and the constant is false so the
 // compiler removes the calls. That the calls vanish from the binary is shown
-// by the build (step 1d's report), not by a test.
+// by the build, not by a test.
 func TestCorpusTapIsOffWithoutTheTag(t *testing.T) {
 	if storage.CorpusTapEnabled {
 		t.Fatal("corpusTapEnabled is true in a build without the bsoncorpus tag")

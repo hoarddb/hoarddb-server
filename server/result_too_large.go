@@ -8,12 +8,11 @@ import (
 
 // ErrResultTooLarge is the sentinel under every query result refused for
 // exceeding the node's result ceiling (HOARDDB_QUERY_MAX_RESULT_BYTES). It
-// reaches the wire as RESULT_TOO_LARGE, code 0x0E (query-pipelining spec W-2).
+// reaches the wire as RESULT_TOO_LARGE, code 0x0E.
 var ErrResultTooLarge = errors.New("result too large")
 
-// resultShape picks which of W-2's messages a refusal renders, because the
-// fix differs: page with a smaller limit, page by the sort field, or narrow a
-// distinct.
+// resultShape picks which message a refusal renders, because the fix differs:
+// page with a smaller limit, page by the sort field, or narrow a distinct.
 type resultShape int
 
 const (
@@ -37,7 +36,7 @@ const (
 
 // resultTooLargeError is a query refused by its result budget. errorFrame
 // sends its own Error() text as the message and its ceiling and retained
-// bytes as W-3's fields, whatever wraps it on the way.
+// bytes as the frame's own fields, whatever wraps it on the way.
 type resultTooLargeError struct {
 	// query is the display form: `find() on app.events`,
 	// `distinct("session_id") on app.events`.
@@ -59,8 +58,8 @@ type resultTooLargeError struct {
 	onOwner bool
 }
 
-// Error renders W-2's message for the refusal's shape (AGENTS.md rule 3:
-// the query, the ceiling, and the fix).
+// Error renders the message for the refusal's shape (the query, the ceiling,
+// and the fix).
 func (e *resultTooLargeError) Error() string {
 	ceiling := formatMiB(e.ceiling)
 	switch e.shape {

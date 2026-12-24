@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// u48 vector: conventions Formats 4, app.Users, _id_ "ada", database id 7, bucket id 66.
+// A key vector: app.Users, _id_ "ada", database id 7, bucket id 66.
 const u48CursorHex = "01000000000000000700000000000000421669065061646100000efdef57"
 
 func u48Cursor() ListCursor {

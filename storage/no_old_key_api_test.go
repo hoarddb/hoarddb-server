@@ -12,10 +12,10 @@ import (
 )
 
 // TestNoOldKeyAPIRemains walks the whole module and fails on any use of the
-// storage key API that entry-ring unit U1 replaced: BucketPrefix, the
-// three-argument Key(slot, id, ns) and the two-argument SlotOf(database,
-// bucket). The compiler catches most of these; the walk also covers files a
-// build tag hides (bsoncorpus) and keeps the old names from coming back.
+// storage key API that was replaced: BucketPrefix, the three-argument
+// Key(slot, id, ns) and the two-argument SlotOf(database, bucket). The
+// compiler catches most of these; the walk also covers files a build tag
+// hides (bsoncorpus) and keeps the old names from coming back.
 func TestNoOldKeyAPIRemains(t *testing.T) {
 	fset := token.NewFileSet()
 	walkErr := filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {

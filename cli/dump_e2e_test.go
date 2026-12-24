@@ -105,12 +105,11 @@ func (h *driverAddressCapture) Handle(_ context.Context, record slog.Record) err
 	return nil
 }
 
-// requireClusterMemberDataDir is a ported fixture's acceptance check
-// (cluster-always-on spec 7.3, A3-cli). A cluster member keeps its users in the
-// cluster's replicated table, so it writes no users.json, and it holds the
-// cluster's password key beside the node's other credential files. Both are
-// read from the data directory, which is everything a package outside server
-// can see of the mode a fixture started in.
+// requireClusterMemberDataDir is a ported fixture's acceptance check. A cluster
+// member keeps its users in the cluster's replicated table, so it writes no
+// users.json, and it holds the cluster's password key beside the node's other
+// credential files. Both are read from the data directory, which is everything
+// a package outside server can see of the mode a fixture started in.
 func requireClusterMemberDataDir(t *testing.T, dataDir string) {
 	t.Helper()
 	usersFile := filepath.Join(dataDir, "users.json")
@@ -122,10 +121,10 @@ func requireClusterMemberDataDir(t *testing.T, dataDir string) {
 	}
 }
 
-// TestTheLoopbackTestServiceIsAClusterMember is the ported helper's own test
-// (cluster-always-on spec 7.3, A3-cli): every real-server CLI test starts its
-// node through startLoopbackService, and after A2a refuses a cluster-off start
-// that node must be a one-member cluster.
+// TestTheLoopbackTestServiceIsAClusterMember is the helper's own test: every
+// real-server CLI test starts its node through startLoopbackService, and
+// because a cluster-off start is refused that node must be a one-member
+// cluster.
 func TestTheLoopbackTestServiceIsAClusterMember(t *testing.T) {
 	_, cfg := startLoopbackService(t, "cluster-member-password", nil)
 	requireClusterMemberDataDir(t, cfg.Storage.DataDir)
@@ -145,29 +144,56 @@ const clusterTestPortAttempts = 5
 // and commits (cluster.advertise is unset, so the commit is the address the listener binds).
 // The kernel cannot choose it the way it chooses the driver's: a node cannot commit
 // 127.0.0.1:0, so the address has to be named before it is owned.
-func reserveClusterPeerAddr(t *testing.T) string {
+//
+// driverAddr is the driver listener's address. Each reservation is closed before the server
+// binds, so the kernel may hand the peer the driver's own port, or the port below it, which makes
+// the derived node-to-node listener (server.listen plus one) land on the driver's. The config
+// refuses either at NewService, which is not an address-in-use a retry would catch (BUG-1146),
+// so such a port is drawn again here.
+func reserveClusterPeerAddr(t *testing.T, driverAddr string) string {
 	t.Helper()
-	addr, err := reserveLoopbackPort()
-	if err != nil {
-		t.Fatal(err)
+	for {
+		addr, err := reserveLoopbackPort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !peerPortCollides(addr, driverAddr) {
+			return addr
+		}
 	}
-	return addr
+}
+
+// peerPortCollides reports whether a peer address on port P would collide with the driver
+// listener: the driver is on P itself or on P+1, the node-to-node port derived from server.listen.
+// A driver on port 0 has no port yet, so nothing collides with it.
+func peerPortCollides(peerAddr, driverAddr string) bool {
+	_, peerPort, peerErr := net.SplitHostPort(peerAddr)
+	_, driverPort, driverErr := net.SplitHostPort(driverAddr)
+	if peerErr != nil || driverErr != nil {
+		return false
+	}
+	peer, peerErr := strconv.Atoi(peerPort)
+	driver, driverErr := strconv.Atoi(driverPort)
+	if peerErr != nil || driverErr != nil || driver == 0 {
+		return false
+	}
+	return peer == driver || peer+1 == driver
 }
 
 // startLoopbackService starts a real server whose driver listener binds
 // 127.0.0.1:0, so the port is never named before it is owned, and returns it
 // with cfg.TCP.Listen rewritten to the address the kernel chose. The server is
-// a one-member cluster (cluster-always-on spec 7.3, A3-cli), so its first
-// administrator comes from the root task the way cmd/server arms it, not from
-// SeedRootUser, which a cluster member refuses. It stops the server at test end.
+// a one-member cluster, so its first administrator comes from the root task the
+// way cmd/server arms it, not from SeedRootUser, which a cluster member refuses.
+// It stops the server at test end.
 func startLoopbackService(t *testing.T, password string, edit func(*config.Config)) (*server.Service, *config.Config) {
 	t.Helper()
 	for attempt := 1; ; attempt++ {
 		cfg := config.DefaultConfig()
 		cfg.Storage.DataDir = t.TempDir()
 		cfg.Server.NodeID = clusterTestNodeID
-		cfg.Server.Listen = reserveClusterPeerAddr(t)
 		cfg.TCP.Listen = "127.0.0.1:0"
+		cfg.Server.Listen = reserveClusterPeerAddr(t, cfg.TCP.Listen)
 		cfg.Cluster.Enabled = true
 		// Metrics are on by default on one fixed loopback port, which every test
 		// service in this package would try to bind; no test here reads them.
@@ -222,9 +248,8 @@ var beforeServerStart func(t *testing.T, cfg *config.Config)
 
 // newDumpTestServer starts a real hoardDB server (TCP+TLS, on disk) and
 // returns a connected, authenticated CLI pointed at it — the same
-// connection path RunDumpCommand and the REPL use, so a dump driven through
-// it exercises the real wire protocol end to end, not just the in-process
-// dispatch table.
+// connection path the REPL uses, so a statement driven through it exercises
+// the real wire protocol end to end, not just the in-process dispatch table.
 func newDumpTestServer(t *testing.T) *CLI {
 	t.Helper()
 	return newDumpTestServerWith(t, nil)
@@ -330,5 +355,24 @@ func TestFindBSONFieldTypeStopsAtUnrecognizedType(t *testing.T) {
 		t.Fatalf("findBSONFieldType: reported ts field with type 0x%02x from inside "+
 			"an unrecognized field's opaque payload; the scan should have stopped "+
 			"at the unrecognized type instead", typeByte)
+	}
+}
+
+// TestPeerPortCollides pins the ports reserveClusterPeerAddr draws again (BUG-1146): the
+// driver's own port and the one below it, whose derived node-to-node port is the driver's.
+func TestPeerPortCollides(t *testing.T) {
+	for _, tc := range []struct {
+		peer, driver string
+		want         bool
+	}{
+		{"127.0.0.1:40000", "127.0.0.1:40000", true},
+		{"127.0.0.1:39999", "127.0.0.1:40000", true},
+		{"127.0.0.1:40001", "127.0.0.1:40000", false},
+		{"127.0.0.1:40000", "127.0.0.1:0", false},
+		{"127.0.0.1:41000", "127.0.0.1:40000", false},
+	} {
+		if got := peerPortCollides(tc.peer, tc.driver); got != tc.want {
+			t.Errorf("peerPortCollides(%q, %q) = %v, want %v", tc.peer, tc.driver, got, tc.want)
+		}
 	}
 }

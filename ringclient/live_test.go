@@ -34,8 +34,7 @@ func startLiveServer(tb testing.TB) string {
 	const attempts = 20
 	var startErr error
 	for range attempts {
-		peerAddr := reserveLiveAddr(tb)
-		driverAddr := reserveLiveAddr(tb)
+		peerAddr, driverAddr := reserveLiveAddrPair(tb)
 		cfg := config.DefaultConfig()
 		cfg.Storage.DataDir = tb.TempDir()
 		cfg.Server.NodeID = "node-a"
@@ -76,18 +75,29 @@ func startLiveServer(tb testing.TB) string {
 	return ""
 }
 
-// reserveLiveAddr asks the kernel for a free loopback address and releases it.
-func reserveLiveAddr(tb testing.TB) string {
+// liveListen asks the kernel for a free loopback port. A test replaces it to play a kernel that
+// hands a released port straight out again.
+var liveListen = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+
+// reserveLiveAddrPair picks the node's peer address and its driver address: two free loopback
+// ports, both held until both are known, then released for the server to bind. Released one at a
+// time, the kernel can give the first port out again as the second, and the server refuses a
+// cluster.listen on the port tcp.listen binds.
+func reserveLiveAddrPair(tb testing.TB) (peerAddr, driverAddr string) {
 	tb.Helper()
-	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	peer, err := liveListen()
 	if err != nil {
 		tb.Fatal(err)
 	}
-	addr := reserved.Addr().String()
-	if err := reserved.Close(); err != nil {
+	driver, err := liveListen()
+	if err != nil {
 		tb.Fatal(err)
 	}
-	return addr
+	peerAddr, driverAddr = peer.Addr().String(), driver.Addr().String()
+	if err := errors.Join(peer.Close(), driver.Close()); err != nil {
+		tb.Fatal(err)
+	}
+	return peerAddr, driverAddr
 }
 
 // awaitLiveRoot waits until the cluster's first administrator exists and the driver port

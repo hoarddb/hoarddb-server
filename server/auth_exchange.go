@@ -18,7 +18,7 @@ import (
 // on OpAuth is answered with server-first on OpAuthChallenge, client-final on OpAuthProof with
 // OpAuthOK carrying server-final, or OpAuthFail. The server runs no Argon2: a challenge costs one
 // HMAC (the unknown-name salt, computed for every name), a proof two HMACs to unmask the keys, one
-// HMAC and one SHA-256 to check it and one HMAC to sign. Rule 11: one LoginExchange per connection
+// HMAC and one SHA-256 to check it and one HMAC to sign. Cost: one LoginExchange per connection
 // between its two frames; nothing per bucket.
 
 // unknownUserSaltHook, when set, is called each time a client-first computes the salt an unknown
@@ -30,7 +30,7 @@ var unknownUserSaltHook func()
 // same for each, so the reply names no account.
 var errCredentialsRefused = errors.New("the proof does not check against a usable credential")
 
-// credentialsRefusalMessage is the CREDENTIALS text (§4.5).
+// credentialsRefusalMessage is the CREDENTIALS text.
 const credentialsRefusalMessage = "invalid username or password. Check both; if the password was changed, connect with the new one; " +
 	"an administrator can set a new one with 'alter user <name> password'"
 
@@ -39,7 +39,7 @@ const credentialsRefusalMessage = "invalid username or password. Check both; if 
 var errNoNodePasswordKey = errors.New("logins are not available on this node: it holds no password key (its password keyring is empty or could not be read). " +
 	"Check the node's start-up log for the keyring error and restart the node")
 
-// exchangeRefusal is the EXCHANGE text (§4.5): rule is the rule broken.
+// exchangeRefusal is the EXCHANGE text: rule is the rule broken.
 func exchangeRefusal(rule string) string {
 	return "the login exchange was refused: " + rule + ". hoardDB logs in with a challenge-response exchange (scram-argon2id) " +
 		"and never takes a password or token at login; use hoarddb-go or the hoarddb CLI of this version"
@@ -56,7 +56,7 @@ type loginPepper struct {
 }
 
 // loginPepper is this node's password key, or the refusal of every login now: a node without it
-// cannot answer an unknown name the way it answers a known one, so it answers neither (M24).
+// cannot answer an unknown name the way it answers a known one, so it answers neither.
 func (am *AuthManager) loginPepper() (loginPepper, error) {
 	if am.clusterMember {
 		key, kid, err := am.passwordKey()
@@ -87,12 +87,12 @@ func (p loginPepper) unknownUserSalt(name string, saltLen int) ([]byte, error) {
 	return salt, nil
 }
 
-// recordMask is the masker a record's keys were masked with, chosen by where the record came from
-// (ring user store spec 5.5): a row of the cluster's table under the cluster's key, a record that
-// did not come from that table under the node's pepper keyring, for the kid it names, which is what
-// makes a pepper-key rotation a window rather than a fleet-wide re-auth. A miss means the key
-// material changed and the operator has to restore it or reset the password: say so, because
-// "invalid password" would send them looking in the wrong place.
+// recordMask is the masker a record's keys were masked with, chosen by where the record came from:
+// a row of the cluster's table under the cluster's key, a record that did not come from that table
+// under the node's pepper keyring, for the kid it names, which is what makes a pepper-key rotation
+// a window rather than a fleet-wide re-auth. A miss means the key material changed and the operator
+// has to restore it or reset the password: say so, because "invalid password" would send them
+// looking in the wrong place.
 func (am *AuthManager) recordMask(username string, material CredentialMaterial, fromCluster bool, clusterKey clusterpepper.Key, clusterKID string) (credentialMasker, error) {
 	if fromCluster {
 		if !am.clusterMember || material.PepperKID != clusterKID {
@@ -119,10 +119,10 @@ type loginChallenge struct {
 }
 
 // challengeFor is the challenge for name. The unknown-name salt is computed for every name, known
-// or not, so the two cost the same HMAC (§4.3, review F5).
+// or not, so the two cost the same HMAC.
 func (am *AuthManager) challengeFor(name string, pepper loginPepper) (loginChallenge, error) {
 	// The clients' constants, not anything this node chose: every account a client creates
-	// carries them, and so does every account the server derives (final review F2).
+	// carries them, and so does every account the server derives.
 	shape := defaultArgon2Params()
 	fabricated, err := pepper.unknownUserSalt(name, shape.SaltLen)
 	if err != nil {
@@ -155,7 +155,7 @@ type provenLogin struct {
 
 // checkProof checks a client-final's proof against the record of exchange's name. A record that is
 // gone, disabled, or holds another salt than the one challenged is refused after the same HMAC
-// work as a wrong proof (§4.4).
+// work as a wrong proof.
 func (am *AuthManager) checkProof(exchange transport.LoginExchange, pepper loginPepper, authMessage []byte, proof [authscram.KeyLen]byte) (provenLogin, error) {
 	am.mu.RLock()
 	record, exists := am.users[exchange.Username]
@@ -211,9 +211,9 @@ func imitateProofCheck(authMessage []byte, proof [authscram.KeyLen]byte) {
 	authscram.Verify(zeroKey, authMessage, proof[:])
 }
 
-// handleClientFirst answers an OpAuth that carries client-first (§4.3). Every refusal is marked
-// unchecked: client-first checks no credential, so it never counts in the per-IP ledger (owner
-// ruling Q5), and a locked-out address was refused before it reached here.
+// handleClientFirst answers an OpAuth that carries client-first. Every refusal is marked
+// unchecked: client-first checks no credential, so it never counts in the per-IP ledger, and a
+// locked-out address was refused before it reached here.
 func (s *Server) handleClientFirst(ctx context.Context, frame *transport.Frame, req AuthRequest, authMgr *AuthManager, sess *transport.Session) *transport.Frame {
 	refuse := func(reason transport.AuthFailReason, logged, message string) *transport.Frame {
 		s.logger.Warn("login exchange refused at client-first", "addr", remoteAddr(sess), "reason", reason, "why", logged)
@@ -222,10 +222,6 @@ func (s *Server) handleClientFirst(ctx context.Context, frame *transport.Frame, 
 	}
 	if sess == nil {
 		return refuse(transport.AuthFailInternal, "no session", "the login exchange needs a connection; this request came without one")
-	}
-	if sess.Peer {
-		return refuse(transport.AuthFailCredentials, "user login on internode port",
-			"user accounts are not accepted on the internode listener; connect to the driver port (HOARDDB_TCP_LISTEN, 7433 by default)")
 	}
 	if req.Password != "" {
 		return refuse(transport.AuthFailExchange, "password sent", exchangeRefusal("the AUTH frame carries a password"))
@@ -262,14 +258,16 @@ func (s *Server) handleClientFirst(ctx context.Context, frame *transport.Frame, 
 			"this connection already used its one login exchange; open a new connection to try again")
 	}
 	// The table must hold every user change the cluster acknowledged before this node challenges
-	// from it (§17 item 1); a node cut off from the majority hands out no salt.
+	// from it; a node cut off from the majority hands out no salt.
 	if err := s.awaitUsersCurrent(ctx); err != nil {
 		s.logger.Warn("login refused: this node could not confirm its user table is current", "addr", remoteAddr(sess), "error", err)
 		return refuse(transport.AuthFailInternal, "user table not current", usersCurrentRefusal(err))
 	}
 	challenge, err := authMgr.challengeFor(clientFirst.Username, pepper)
 	if err != nil {
-		return refuse(transport.AuthFailInternal, "challenge", err.Error())
+		// The detail names the account; it goes to the node's log and audit, not to a caller who
+		// has proved nothing yet.
+		return refuse(transport.AuthFailCredentials, err.Error(), credentialsRefusalMessage)
 	}
 	combinedNonce := clientFirst.Nonce + serverNonce
 	serverFirst := authscram.EncodeServerFirst(combinedNonce, challenge.salt, scramParams(challenge.params))
@@ -284,9 +282,9 @@ func (s *Server) handleClientFirst(ctx context.Context, frame *transport.Frame, 
 	return transport.NewFrameWithID(transport.OpAuthChallenge, frame.RequestID, payload)
 }
 
-// handleAuthProof answers an OpAuthProof carrying client-final (§4.4). The pending exchange is
-// taken first, so a refusal of any kind consumes the challenge; every refusal counts in the
-// per-IP ledger (§4.6).
+// handleAuthProof answers an OpAuthProof carrying client-final. The pending exchange is taken
+// first, so a refusal of any kind consumes the challenge; every refusal counts in the per-IP
+// ledger.
 func handleAuthProof(ctx context.Context, frame *transport.Frame, s *Server) (*transport.Frame, error) {
 	sess, _ := transport.SessionFromContext(ctx)
 	refuse := func(reason transport.AuthFailReason, user, logged, message string) (*transport.Frame, error) {
@@ -324,7 +322,10 @@ func handleAuthProof(ctx context.Context, frame *transport.Frame, s *Server) (*t
 	case errors.Is(err, errCredentialsRefused):
 		return refuse(transport.AuthFailCredentials, exchange.Username, "bad proof", credentialsRefusalMessage)
 	case err != nil:
-		return refuse(transport.AuthFailInternal, exchange.Username, "proof check", err.Error())
+		// The detail names the account and the node's key ids: log and audit only.
+		// INTERNAL, not CREDENTIALS: a key this member lacks is per member, and a client that
+		// reads CREDENTIALS ends its login instead of trying a member that holds the key.
+		return refuse(transport.AuthFailInternal, exchange.Username, err.Error(), credentialsRefusalMessage)
 	}
 	sess.SetIdentity(loginIdentity(proven.record))
 	s.audit.Log(AuditEntry{Event: EventAuthLogin, User: proven.record.Username, Result: "ok", AuthMethod: "scram"})
@@ -371,9 +372,9 @@ const featureBucketRF = "bucket_rf"
 
 // featureBatch is advertised by a build that runs a BATCH request: to drivers
 // at AUTH, and to members on gossip, where it says the member runs a
-// REPL_PUSH with Batch set as one sub-batch of independent entries
-// (batch-request spec §5.2 step 7). A coordinator sends an owner that does not
-// advertise it one forward per item instead.
+// REPL_PUSH with Batch set as one sub-batch of independent entries. A
+// coordinator sends an owner that does not advertise it one forward per item
+// instead.
 const featureBatch = "batch"
 
 // serverCapabilities is what this server tells a driver at AUTH. Its entries
@@ -381,11 +382,11 @@ const featureBatch = "batch"
 // says it honours CreateBucketRequest.ReplicationFactor, so a driver that
 // intends to set one learns by name rather than sending a field an older
 // server drops in silence.
-// `query_pipelining` promises (query-pipelining spec §3.7, W-1) that queries in
-// flight on one connection run independently, that each request gets one
-// answer while the connection lives, that an oversized result leaves the
-// connection up, that a query is abandoned when its client goes away, and
-// that a connection with a request in flight is not closed for idleness.
+// `query_pipelining` promises that queries in flight on one connection run
+// independently, that each request gets one answer while the connection lives,
+// that an oversized result leaves the connection up, that a query is abandoned
+// when its client goes away, and that a connection with a request in flight is
+// not closed for idleness.
 func serverCapabilities() []string {
 	return []string{"pipelining", "get_fast", "write_concern", "consistent_get", featureBucketRF, "query_pipelining", featureBatch}
 }

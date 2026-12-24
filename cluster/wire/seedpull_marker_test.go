@@ -63,8 +63,8 @@ func recordOnDisk(t *testing.T, kv storage.KV, slot uint16) (SeedRecord, bool) {
 // commit that writes its ready record. Every earlier step of an attempt (the accepted
 // registration, the final chunk, the drained record, and the explicit sync before the ready
 // record) used to sync too, about five syncs and four marker writes per pair, which made a
-// seeded join two to three times slower under the vouched cut (seeding-speed-note.md). The
-// count, not a wall time, is the claim.
+// seeded join two to three times slower under the vouched cut. The count, not a wall time, is
+// the claim.
 func TestSeedingAPairCostsOneStoreSyncAndOneMarkerAdvance(t *testing.T) {
 	const pairs = 12
 	vouched, _, _ := openVouchedReceiver(t)
@@ -105,7 +105,7 @@ func TestSeedingAPairCostsOneStoreSyncAndOneMarkerAdvance(t *testing.T) {
 // the node recounts; a report then tells the cluster). The image, opened with the cut, must hold
 // the ready record and exactly the source's keys: the ready record's commit is the attempt's one
 // sync, and it must make the record and everything the attempt wrote before it durable and
-// vouched before anything acts on it (vouched cut I-4).
+// vouched before anything acts on it.
 func TestAPairIsReadyOnlyWhenAPowerCutKeepsItsReadyRecordAndItsData(t *testing.T) {
 	vouched, dir, closed := openVouchedReceiver(t)
 	var (

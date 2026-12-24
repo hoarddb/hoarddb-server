@@ -24,15 +24,14 @@ import (
 
 // The node store: one ordered key-value store per node, holding the catalog,
 // the bucket id allocator and (as each engine moves into it) every bucket's
-// keys. Shared-storage spec §5.1, §5.2.2 and §3.1.1; the directory and the
-// data key are the build doc's SA-3.
+// keys.
 
 const (
 	// nodeStoreDirName is the store's directory under the data directory.
 	nodeStoreDirName = "store"
 	// blobRootDirName is the node-wide tree of blob payload files under the
-	// data directory (spec §3.5) when storage.blob_dir is unset: the one
-	// thing the node writes outside its store.
+	// data directory when storage.blob_dir is unset: the one thing the node
+	// writes outside its store.
 	blobRootDirName = "blobs"
 	// nodeStoreKeyFileName is the store's wrapped data key, under <data>/keys.
 	nodeStoreKeyFileName = "store.wrapped"
@@ -54,11 +53,11 @@ var allocatorCommitHook atomic.Pointer[func(id uint64)]
 
 // bucketIDAllocator hands out bucket ids. The mutex is held from taking the
 // next id until the batch that records it has committed, so the persisted
-// high-water mark is written in id order and never goes backwards (spec
-// §5.2.2, T-27(d)). The one lock taken while it is held is Cluster.migrateMu,
-// which a database drop and a materialise's catalog commit take under it to
-// order the drop's pull cancel against the commit; migrateMu guards
-// only map bookkeeping and takes nothing, so the order cannot cycle.
+// high-water mark is written in id order and never goes backwards. The one
+// lock taken while it is held is Cluster.migrateMu, which a database drop and
+// a materialise's catalog commit take under it to order the drop's pull
+// cancel against the commit; migrateMu guards only map bookkeeping and takes
+// nothing, so the order cannot cycle.
 type bucketIDAllocator struct {
 	mu sync.Mutex
 	// last is the highest id handed out, seeded from the store's allocator
@@ -66,7 +65,7 @@ type bucketIDAllocator struct {
 	last uint64
 }
 
-// bucketIDsExhaustedError is the ceiling's refusal, worded as spec §3.1 gives it.
+// bucketIDsExhaustedError is the ceiling's refusal.
 type bucketIDsExhaustedError struct {
 	bucket string
 	last   uint64
@@ -104,11 +103,10 @@ func reclaimKey(id uint64) []byte {
 	return storage.NodeKey(storage.NSReclaim, encodeBucketID(id))
 }
 
-// reclaimRecord is the value of a reclaim record (spec §5.2.2). It carries the
-// bucket's recorded slot because the reclaimer walks [slot][id] … [slot][id+1]
-// and must not recompute the slot from the name (build doc §1 item 6). The
-// cursor and the two counters are the reclaimer's (Step 15); a drop writes
-// them empty.
+// reclaimRecord is the value of a reclaim record. It carries the bucket's
+// recorded slot because the reclaimer walks [slot][id] … [slot][id+1] and must
+// not recompute the slot from the name. The cursor and the two counters are
+// the reclaimer's; a drop writes them empty.
 type reclaimRecord struct {
 	ID       int64      `bson:"id"`
 	Slot     int32      `bson:"slot"`
@@ -122,8 +120,8 @@ type reclaimRecord struct {
 	RangeDatabase string `bson:"range_database,omitempty"`
 	DroppedSeq    int64  `bson:"dropped_seq"`
 	// DroppedAt is when the drop committed. The reclaimer's oldest-pending
-	// gauge and its day-old warning read it; the spec's record lists no time,
-	// and without one the age is unknowable without O(pending) memory.
+	// gauge and its day-old warning read it; the record lists no time, and
+	// without one the age is unknowable without O(pending) memory.
 	DroppedAt     time.Time `bson:"dropped_at"`
 	Cursor        []byte    `bson:"cursor"`
 	KeysDeleted   int64     `bson:"keys_deleted"`
@@ -151,14 +149,13 @@ func databaseDropRange() (lower, upper []byte) {
 	return reclaimKey(storage.DatabaseDropID), storage.NodeKey(storage.NSReclaim + 1)
 }
 
-// databaseDropRecord is the value of a database-drop record (spec §5.2.2):
-// one record for the whole database, which the reclaimer expands into bucket
-// reclaim records in the background. MaxID is the allocator's high-water mark
-// at the drop: every bucket of the dropped database has an id at or below it,
-// and every bucket created afterwards — in a re-created database of the same
-// name too — has one above it, which is what tells the two apart without a WAL
-// sequence. Cursor is the expander's position in the database's catalog
-// entries.
+// databaseDropRecord is the value of a database-drop record: one record for
+// the whole database, which the reclaimer expands into bucket reclaim records
+// in the background. MaxID is the allocator's high-water mark at the drop:
+// every bucket of the dropped database has an id at or below it, and every
+// bucket created afterwards — in a re-created database of the same name too —
+// has one above it, which is what tells the two apart without a WAL sequence.
+// Cursor is the expander's position in the database's catalog entries.
 type databaseDropRecord struct {
 	Database   string    `bson:"database"`
 	DroppedSeq int64     `bson:"dropped_seq"`
@@ -185,7 +182,7 @@ func (r databaseDropRecord) covers(entry catalogEntry) bool {
 
 // readDatabaseDrops reads every pending database-drop record — O(pending
 // database drops), normally none. Catalog load reads them before it scans the
-// catalog (spec §5.2.2, N-04).
+// catalog.
 func (s *Server) readDatabaseDrops() (map[string]databaseDropRecord, error) {
 	lower, upper := databaseDropRange()
 	snap := s.kv.NewSnapshot()
@@ -237,7 +234,7 @@ func (s *Server) pendingDatabaseDrop(database string) (databaseDropRecord, bool,
 // database dropped again before its first drop was expanded keeps the first
 // drop's time, which is what the oldest-pending age measures. A drop logged
 // before generations names every generation, so it deletes every awaiting and
-// needs-a-copy record of the database in its batch (spec §3.3).
+// needs-a-copy record of the database in its batch.
 func (s *Server) commitDatabaseDrop(database string, droppedSeq uint64) error {
 	earlier, pending, err := s.pendingDatabaseDrop(database)
 	if err != nil {
@@ -329,8 +326,8 @@ func (s *Server) blobRoot() string {
 	return filepath.Join(s.config.Storage.DataDir, blobRootDirName)
 }
 
-// RefuseLegacyLayout is spec §7's trigger, both shapes. NewService runs it
-// first, before it creates any key, token or store in the data directory.
+// RefuseLegacyLayout is the trigger, both shapes. NewService runs it first,
+// before it creates any key, token or store in the data directory.
 func RefuseLegacyLayout(cfg *config.Config) error {
 	if err := refuseLegacyCatalog(cfg.Storage.DataDir); err != nil {
 		return err
@@ -340,7 +337,7 @@ func RefuseLegacyLayout(cfg *config.Config) error {
 
 // refuseLegacyCatalog refuses a data directory that holds catalog.json: it was
 // written by the per-bucket layout, which this server does not convert in
-// place (spec §7).
+// place.
 func refuseLegacyCatalog(dataDir string) error {
 	raw, err := os.ReadFile(filepath.Join(dataDir, legacyCatalogFileName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -365,12 +362,12 @@ func refuseLegacyCatalog(dataDir string) error {
 // instances and its wrapped key.
 var legacyBucketMarkers = []string{"badger", "segments", "blobs", "indexes", "key.wrapped"}
 
-// refuseLegacyBucketDirs is the second shape of spec §7's trigger: a data
-// directory with no catalog.json that still holds <database>/<bucket>/
-// directories of the per-bucket layout. Without it the server would start
-// beside them and log a warning whose remedy no longer re-attaches anything.
-// It looks two levels down and no further, and skips the directories the node
-// owns, so on a shared-layout directory it reads a handful of entries.
+// refuseLegacyBucketDirs is the second shape of the trigger: a data directory
+// with no catalog.json that still holds <database>/<bucket>/ directories of
+// the per-bucket layout. Without it the server would start beside them and
+// log a warning whose remedy no longer re-attaches anything. It looks two
+// levels down and no further, and skips the directories the node owns, so on
+// a shared-layout directory it reads a handful of entries.
 func refuseLegacyBucketDirs(cfg *config.Config) error {
 	dataDir := cfg.Storage.DataDir
 	skipped := map[string]bool{blobRootDirName: true}
@@ -418,7 +415,7 @@ func refuseLegacyBucketDirs(cfg *config.Config) error {
 }
 
 // legacyLayoutError is the refusal for a data directory in the per-bucket
-// layout (spec §7's trigger): a sentence an operator reads, capitalised and
+// layout (the trigger): a sentence an operator reads, capitalised and
 // punctuated as one. It names no other build: none was released, so the fix
 // is an empty data directory.
 type legacyLayoutError struct {
@@ -544,9 +541,9 @@ func keyFileMissingError(keyPath, storeDir string) error {
 // encryption.mode. The server is in ring mode on every start of this build, and
 // this refusal fires only when the ring directory holds no evidence of its mode
 // (loadRingAtRest answers first otherwise), so its advice is the ring's mode
-// switch: move the earlier store and its key aside with the ring directory (ring
-// encryption at rest spec §5.5). A cluster member is told to move only the earlier
-// store and its key, and to leave the ring directory in place. It goes with the earlier engine.
+// switch: move the earlier store and its key aside with the ring directory. A cluster member is
+// told to move only the earlier store and its key, and to leave the ring directory in place. It
+// goes with the earlier engine.
 func storeModeMismatch(storeDir, sealing, mode, storeMode string, member bool) error {
 	dataDir := filepath.Dir(storeDir)
 	if member {
@@ -630,12 +627,12 @@ func writeFileSynced(path string, contents []byte) error {
 	return nil
 }
 
-// seedBucketIDAllocator reads the allocator's record and nothing else (spec
-// §5.2.2). Present and 8 bytes: the counter starts there. Absent in a store
-// that holds no key at all: a new store, which is given its record now so
-// that from here on a store with any key always has one. Anything else is a
-// refusal to start — never a scan of surviving ids, which is exactly the
-// reuse the record exists to prevent.
+// seedBucketIDAllocator reads the allocator's record and nothing else.
+// Present and 8 bytes: the counter starts there. Absent in a store that holds
+// no key at all: a new store, which is given its record now so that from here
+// on a store with any key always has one. Anything else is a refusal to start
+// — never a scan of surviving ids, which is exactly the reuse the record
+// exists to prevent.
 func seedBucketIDAllocator(kv storage.KV, dataDir string) (uint64, error) {
 	snap := kv.NewSnapshot()
 	recorded, getErr := snap.Get(allocatorKey())
@@ -674,8 +671,7 @@ func seedBucketIDAllocator(kv storage.KV, dataDir string) (uint64, error) {
 	return 0, &allocatorRecordError{dataDir: dataDir}
 }
 
-// allocatorRecordError is spec §5.2.2's refusal to start, worded as the spec
-// gives it.
+// allocatorRecordError is the refusal to start, worded as the spec gives it.
 type allocatorRecordError struct {
 	dataDir string
 }
@@ -705,14 +701,13 @@ func slotForCreate(database, bucket string) uint16 {
 // commit. When the
 // name's catalog key still holds an entry of a dropped database the expander
 // has not reached, converted is that entry's reclaim record: it goes in the
-// same batch, so the new entry never overwrites the old range's only pointer
-// (spec §5.2.2, Q21).
+// same batch, so the new entry never overwrites the old range's only pointer.
 func (s *Server) commitBucketCreate(entry catalogEntry, state store.BucketState, converted *reclaimRecord) (uint64, error) {
 	s.bucketIDs.mu.Lock()
 	defer s.bucketIDs.mu.Unlock()
-	// G-6 (a) under the mutex a drop's tombstones are written under: a drop
-	// of the generation either committed before this, and the create is
-	// refused, or commits after it and drops the bucket with the rest.
+	// It runs under the mutex a drop's tombstones are written under: a drop of
+	// the generation either committed before this, and the create is refused, or
+	// commits after it and drops the bucket with the rest.
 	if dropped, err := s.generationDropped(entry.database, entryGeneration(entry)); err != nil || dropped {
 		if err == nil {
 			err = errGenerationDropped
@@ -789,7 +784,7 @@ func materializeRecordsRange() (lower, upper []byte) {
 // same batch as it writes the catalog entry — so a record exists exactly while
 // the id holds data no catalog entry names. It carries what a reclaim record
 // needs: the slot, because the range is walked by the recorded slot and never
-// a recomputed one (build doc §1 item 6).
+// a recomputed one.
 type materializeRecord struct {
 	ID         int64      `bson:"id"`
 	Slot       int32      `bson:"slot"`

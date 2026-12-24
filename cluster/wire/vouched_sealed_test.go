@@ -112,7 +112,7 @@ func requireSealedOnDisk(t testing.TB, storeDir, logDir string) {
 
 // walSegmentHeaderLength is the length of a log segment's header, the bytes
 // storage.IsPlainWALSegmentHeader judges (as atrest_test.go reads them).
-const walSegmentHeaderLength = 24
+const walSegmentHeaderLength = storage.WALSegmentHeaderLen
 
 // withSealedVouchedTests seals every node and store this test opens through the helpers above,
 // until the test ends, and fails it when it ends without one sealed store or log segment seen on disk.
@@ -134,15 +134,15 @@ func withSealedVouchedTests(t *testing.T) {
 
 // TestTheVouchedNodeTestsPassSealed: [REGRESSION RUN, no guard: these tests pass with or without
 // keys, so none can turn red because of encryption alone] the vouched cut's node tests, each run as
-// written on a node whose store and log are sealed under the test keys: the acceptance tests (T1
-// and the large-value pair), the floor and anchor tests including the zero-cursor pair's boot scan
-// cut short by a kill, the sweep and drop records across the
-// cut, the seed pull's power cuts, the ring store's refusal texts byte for byte, and the
-// empty-store guard with the single node's rebuild from its log. All passed sealed the first time
-// they ran with keys. requireValueMissing's search for a value's plaintext in the value log finds
-// nothing in a sealed one, so sealed it rests on its count of the bytes written. Each store and log a
-// test opened through the helpers is read back when the test ends and must be sealed on disk
-// (requireSealedOnDisk), so a test cannot pass here on plaintext files.
+// written on a node whose store and log are sealed under the test keys: the acceptance tests (the
+// holed image and the large-value pair), the floor and anchor tests including the zero-cursor pair's
+// boot scan cut short by a kill, the sweep and drop records across the cut, the seed pull's power
+// cuts, the ring store's refusal texts byte for byte, and the empty-store guard with the single
+// node's rebuild from its log. All passed sealed the first time they ran with keys.
+// requireValueMissing's search for a value's plaintext in the value log finds nothing in a sealed
+// one, so sealed it rests on its count of the bytes written. Each store and log a test opened through
+// the helpers is read back when the test ends and must be sealed on disk (requireSealedOnDisk), so a
+// test cannot pass here on plaintext files.
 func TestTheVouchedNodeTestsPassSealed(t *testing.T) {
 	for _, test := range []struct {
 		name string

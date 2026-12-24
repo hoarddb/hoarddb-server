@@ -48,9 +48,8 @@ func (cb *concurrentBuffer) String() string {
 // TestNoArgumentStartPathInTempDir checks that, with no
 // arguments and no credential environment, startup must use a data directory
 // relative to the working directory and arm a root credential, so the CLI can
-// authenticate afterwards. Cluster mode is the only layout (A3-cmd): the start
-// is a one-node cluster, so its data directory holds none of the cluster-off
-// files.
+// authenticate afterwards. Cluster mode is the only layout: the start is a
+// one-node cluster, so its data directory holds none of the cluster-off files.
 func TestNoArgumentStartPathInTempDir(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOARDDB_DATA_DIR", "")
@@ -68,7 +67,7 @@ func TestNoArgumentStartPathInTempDir(t *testing.T) {
 	if cfg.Server.RootUser != "admin" {
 		t.Fatalf("root user = %q, want admin", cfg.Server.RootUser)
 	}
-	// The no-argument start is a one-node cluster (A3-cmd): a data directory of its own, on
+	// The no-argument start is a one-node cluster: a data directory of its own, on
 	// loopback, with an identity of its own and no ports fixed here (BUG-0923).
 	clusterModeConfig(cfg)
 
@@ -162,9 +161,9 @@ func TestVersionFlagHasNoSideEffects(t *testing.T) {
 
 // loadStartConfig is config.Load in a fresh working directory with no
 // credential or encryption environment leaking in from the caller's shell.
-// Cluster mode is the only supported layout (cluster-always-on spec 7.3, step
-// A3-cmd): the returned configuration is a one-node cluster, and the cluster-off
-// path (users.json, auth.token.key) is refused by A2a and deleted by A4.
+// Cluster mode is the only supported layout: the returned configuration is a
+// one-node cluster, and the cluster-off path (users.json, auth.token.key) is
+// refused.
 func loadStartConfig(t *testing.T) *config.Config {
 	t.Helper()
 	t.Chdir(t.TempDir())
@@ -181,12 +180,11 @@ func loadStartConfig(t *testing.T) *config.Config {
 }
 
 // clusterModeConfig makes cfg a one-node cluster on reserved loopback ports: cluster mode is the
-// only layout this release starts (cluster-always-on spec 7.3, step A3-cmd), and port 0 keeps a
-// test off the default 4433 and 4434, which another process on the host may hold (BUG-0923).
+// only layout this release starts, and port 0 keeps a test off the default 4433 and 4434, which
+// another process on the host may hold (BUG-0923).
 func clusterModeConfig(cfg *config.Config) {
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.TCP.Listen = "127.0.0.1:0"
-	cfg.TCP.InternodeListen = "127.0.0.1:0"
 	// The metrics endpoint is on by default on a fixed loopback port, so every
 	// start in this package would bind the same one; nothing here scrapes it.
 	cfg.Metrics.Enabled = false
@@ -218,7 +216,7 @@ func TestACommandPathStartsWithTheDefaultPortsTaken(t *testing.T) {
 
 // clusterStartedFile is the path a cluster-mode start creates once the node's ring is open, and
 // therefore the file the tests that used to wait for users.json wait for: users live in the
-// cluster, in the ring directory (cluster-always-on spec 7.3, step A3-cmd).
+// cluster, in the ring directory.
 func clusterStartedFile(dataDir string) string {
 	return filepath.Join(dataDir, "ring")
 }
@@ -230,15 +228,15 @@ func ringFormatFile(dataDir string) string {
 	return filepath.Join(dataDir, "ring", "FORMAT")
 }
 
-// TestTheSharedStartConfigIsAClusterNode (cluster-always-on spec 7.3, step A3-cmd): the
-// cluster-off path is refused by A2a and deleted by A4, so no test in this package may build it.
-// loadStartConfig is the configuration every service-building test here starts from, and it must
-// name a cluster node: with cluster mode off prepare builds users.json, auth.token.key and the
-// cluster-off auth manager, which nothing supports after the flip.
+// TestTheSharedStartConfigIsAClusterNode: the cluster-off path is refused, so no test in
+// this package may build it. loadStartConfig is the configuration every service-building
+// test here starts from, and it must name a cluster node: with cluster mode off prepare
+// builds users.json, auth.token.key and the cluster-off auth manager, which nothing supports
+// after the flip.
 func TestTheSharedStartConfigIsAClusterNode(t *testing.T) {
 	cfg := loadStartConfig(t)
 	if !cfg.Cluster.Enabled {
-		t.Fatal("loadStartConfig returns a cluster-off configuration; this package's tests start one-node clusters (A3-cmd)")
+		t.Fatal("loadStartConfig returns a cluster-off configuration; this package's tests start one-node clusters")
 	}
 	if cfg.Server.NodeID == "" || cfg.Server.NodeIDDefaulted {
 		t.Fatalf("loadStartConfig leaves the node id unset (id %q, defaulted %v): a cluster node names itself",
@@ -293,7 +291,7 @@ func startedNodeMaster(t *testing.T, cfg *config.Config) *server.NodeMaster {
 // TestPrepareLoadsTheCatalogBeforeStart: main starts the server it prepared,
 // so prepare must have loaded the catalog. The cluster's start-time sweep walks
 // the catalog, and over an empty one it would mark the node settled at a
-// membership change it never handed off (join-freeze build doc step 5, S-8).
+// membership change it never handed off.
 func TestPrepareLoadsTheCatalogBeforeStart(t *testing.T) {
 	cfg := loadStartConfigWithRoot(t)
 	srv, err := prepare(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), io.Discard, noTerminal())
@@ -308,8 +306,8 @@ func TestPrepareLoadsTheCatalogBeforeStart(t *testing.T) {
 
 // TestEncryptionBannerOnFirstEncryptedStart: the first start that generates
 // the node master prints one screen an operator cannot miss, naming what is
-// sealed, where the keys are, and that losing the keystore loses the data
-// (spec §3 step 10). No key byte appears in it or in the log.
+// sealed, where the keys are, and that losing the keystore loses the data. No
+// key byte appears in it or in the log.
 func TestEncryptionBannerOnFirstEncryptedStart(t *testing.T) {
 	cfg := loadStartConfigWithRoot(t)
 	sealWithKeyFile(t, cfg)
@@ -344,9 +342,9 @@ func TestEncryptionBannerOnFirstEncryptedStart(t *testing.T) {
 }
 
 // TestEncryptionBannerOnlyOnFirstStart: a later start prints no banner, and
-// logs the mode and the kid on one line instead (spec §2.6). The first start is started, not
-// only prepared: on a one-node cluster the root user and the cluster's state exist once the node
-// has run, so the second prepare is the restart of a node that has one (A3-cmd).
+// logs the mode and the kid on one line instead. The first start is started, not only prepared:
+// on a one-node cluster the root user and the cluster's state exist once the node has run, so
+// the second prepare is the restart of a node that has one.
 func TestEncryptionBannerOnlyOnFirstStart(t *testing.T) {
 	cfg := loadStartConfigWithRoot(t)
 	sealWithKeyFile(t, cfg)
@@ -413,9 +411,9 @@ func writeTestKEK(t *testing.T, path string, seed byte) {
 // keystore -> new KEK -> import) through the -export-key and -import-key
 // flags, the pattern of TestVersionFlagHasNoSideEffects. On the pre-fix tree
 // this fails at flag parsing ("flag provided but not defined: -export-key"),
-// which is the bug. It also covers two more acceptance criteria: export
-// refuses while a server holds the driver port, and import refuses over a
-// live wrapped file without -force.
+// which is the bug. It also covers two more rules: export refuses while a
+// server holds the driver port, and import refuses over a live wrapped file
+// without -force.
 func TestExportAndImportFlagsAreWired(t *testing.T) {
 	buildDir := t.TempDir()
 	buildOut, err := exec.Command("go", "build", "-C", "../..", "-o", buildDir+"/hsrv", "./cmd/server").CombinedOutput()
@@ -457,15 +455,14 @@ func TestExportAndImportFlagsAreWired(t *testing.T) {
 		"HOARDDB_ENCRYPTION_KEY_FILE="+kekPath1,
 		"HOARDDB_ENCRYPTION_MODE=on",
 		"HOARDDB_TCP_LISTEN="+tcpAddr,
-		// Cluster mode is the only layout this release starts (A3-cmd); the key flags read the
-		// data directory of a stopped node whatever the layout.
+		// Cluster mode is the only layout this release starts; the key flags read the data
+		// directory of a stopped node whatever the layout.
 		"HOARDDB_CLUSTER_ENABLED=true",
 		"HOARDDB_NODE_ID=node-a",
 		"HOARDDB_LISTEN=127.0.0.1:0",
-		"HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:0",
 	)
 
-	// Acceptance criterion: export refuses while the server runs.
+	// Export refuses while the server runs.
 	refusedExportPath := filepath.Join(t.TempDir(), "should-not-exist.key")
 	cmd := exec.Command(binary, "-export-key", refusedExportPath)
 	cmd.Env = env1
@@ -522,11 +519,9 @@ func TestExportAndImportFlagsAreWired(t *testing.T) {
 		"HOARDDB_CLUSTER_ENABLED=true",
 		"HOARDDB_NODE_ID=node-a",
 		"HOARDDB_LISTEN=127.0.0.1:0",
-		"HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:0",
 	)
 
-	// Acceptance criterion: import refuses over a live wrapped file without
-	// -force.
+	// Import refuses over a live wrapped file without -force.
 	cmd = exec.Command(binary, "-import-key", exportPath)
 	cmd.Env = env2
 	noForceOut, err := cmd.CombinedOutput()
@@ -694,14 +689,13 @@ func TestHelpShowsTheConfigFlagWithAnExample(t *testing.T) {
 // contend for 4433 or 7433. Port 0 lets the server's own bind pick them: a
 // port named here and released before the server binds can be taken in
 // between (BUG-0499). The server is a one-node cluster, the only layout this
-// release starts (cluster-always-on spec 7.3, step A3-cmd), with an identity
-// of its own and its peer listener on a reserved port too.
+// release starts, with an identity of its own and its peer listener on a
+// reserved port too.
 func listenEnvironment(t *testing.T) []string {
 	t.Helper()
 	return []string{
 		"HOARDDB_LISTEN=127.0.0.1:0",
 		"HOARDDB_TCP_LISTEN=127.0.0.1:0",
-		"HOARDDB_TCP_INTERNODE_LISTEN=127.0.0.1:0",
 		"HOARDDB_CLUSTER_ENABLED=true",
 		"HOARDDB_NODE_ID=node-a",
 	}
@@ -940,11 +934,11 @@ func TestRefusedLegacyStartWritesNothing(t *testing.T) {
 		t.Fatalf("config.Load: %v", err)
 	}
 	cfg.Storage.DataDir = dataDir
-	// Cluster mode is the only layout (A3-cmd), and the layout refusal comes before any cluster
-	// file is written.
+	// Cluster mode is the only layout, and the layout refusal comes before any cluster file is
+	// written.
 	cfg.Cluster.Enabled = true
 	cfg.Server.NodeID, cfg.Server.NodeIDDefaulted = "node-a", false
-	cfg.Server.Listen, cfg.TCP.Listen, cfg.TCP.InternodeListen = "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1:0"
+	cfg.Server.Listen, cfg.TCP.Listen = "127.0.0.1:0", "127.0.0.1:0"
 
 	_, err = prepare(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), io.Discard, noTerminal())
 	if err == nil || !strings.Contains(err.Error(), "per-bucket storage layout") {

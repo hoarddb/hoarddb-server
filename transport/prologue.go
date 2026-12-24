@@ -6,7 +6,7 @@ import (
 )
 
 // PrologueSize is the length of the client prologue at payload offset 0 of a
-// frame a client sends to a node (conventions section 6).
+// frame a client sends to a node.
 const PrologueSize = 20
 
 // Prologue is the client's routing hint: its table's epoch and state_seq, both

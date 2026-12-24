@@ -74,7 +74,7 @@ func startAdminStubServer(t *testing.T, answer func(n int, request wire.RingAdmi
 }
 
 // startAdminStubDriver starts the stub and returns the hoarddb-go driver's client connected to
-// it, for the dump (C2).
+// it, for the dump.
 func startAdminStubDriver(t *testing.T, answer func(n int, request wire.RingAdminRequest) (wire.RingAdminReply, ringwire.Code, string)) (*adminStub, *ring.Client) {
 	t.Helper()
 	stub, addr, fingerprint := startAdminStubServer(t, answer)

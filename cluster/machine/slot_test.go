@@ -122,7 +122,7 @@ func slotShape(a SlotAction) SlotAction {
 }
 
 // TestSlotStatesAreSeedStates pins that the lifecycle and the seed machine
-// persist the same state byte (conv §12).
+// persist the same state byte.
 func TestSlotStatesAreSeedStates(t *testing.T) {
 	for _, c := range []struct {
 		got  SlotState
@@ -134,9 +134,9 @@ func TestSlotStatesAreSeedStates(t *testing.T) {
 	}
 }
 
-// TestSlotReconciliationTable is one case per line of the table in build doc
-// §4.10 / seeding §3, plus the lines the gate adds. [guard: change any row's
-// action, or let a retired slot that comes back stay ready]
+// TestSlotReconciliationTable is one case per line of the reconciliation
+// table, plus the lines the gate adds. [guard: change any row's action, or
+// let a retired slot that comes back stay ready]
 func TestSlotReconciliationTable(t *testing.T) {
 	nothing := SlotAction{}
 	cases := []struct {
@@ -198,7 +198,7 @@ func TestSlotReconciliationTable(t *testing.T) {
 }
 
 // TestSlotLinesFedByOtherEvents is the table's non-reconcile lines: each event
-// of build doc §4.10 against the records it can meet.
+// against the records it can meet.
 func TestSlotLinesFedByOtherEvents(t *testing.T) {
 	retiredOpen := func(mods ...func(*SlotView)) SlotRecord {
 		r := slotRec(SlotRetired)
@@ -494,9 +494,9 @@ func TestSlotStaleEvidenceIsIgnored(t *testing.T) {
 	}
 }
 
-// TestSlotRecordIsRemovedOnlyAfterTheRangeIsDeleted is seeding §8's tail: RETIRE
-// first, then the record goes, and never over data. [guard: remove on
-// RetireCommitted without the deleted range, or before RETIRE is committed]
+// TestSlotRecordIsRemovedOnlyAfterTheRangeIsDeleted is the tail: RETIRE first,
+// then the record goes, and never over data. [guard: remove on RetireCommitted
+// without the deleted range, or before RETIRE is committed]
 func TestSlotRecordIsRemovedOnlyAfterTheRangeIsDeleted(t *testing.T) {
 	r := slotRec(SlotRetired)
 	slotOpenGate(&r, slotView())
@@ -530,7 +530,7 @@ func TestSlotRecordIsRemovedOnlyAfterTheRangeIsDeleted(t *testing.T) {
 	}
 }
 
-// TestSlotRetiringThatIsBackInTheSetSeedsFromReset: seeding §3's last line.
+// TestSlotRetiringThatIsBackInTheSetSeedsFromReset: the last line.
 func TestSlotRetiringThatIsBackInTheSetSeedsFromReset(t *testing.T) {
 	r := slotRec(SlotRetiring)
 	if act := slotReconcile(&r, slotView(slotIn, slotBit)); act.Do != SlotFinishDeleteFirst || act.Serve || act.CountsAsCopy {
@@ -691,10 +691,10 @@ func TestSlotEveryEventClassHasExactlyOneRow(t *testing.T) {
 	}
 }
 
-// TestSlotAStaleReconciledCannotReopenTheGate is the verifier's sequence: the
-// machine holds epoch 8 with {b, c}; a queued Reconciled from epoch 7 with a
-// smaller set arrives; a reply from epoch 7 must not become evidence.
-// [guard: remove the epoch guard so a Reconciled replaces the world whatever its epoch]
+// TestSlotAStaleReconciledCannotReopenTheGate: the machine holds epoch 8 with {b, c}; a
+// queued Reconciled from epoch 7 with a smaller set arrives; a reply from epoch 7 must
+// not become evidence. [guard: remove the epoch guard so a Reconciled replaces the
+// world whatever its epoch]
 func TestSlotAStaleReconciledCannotReopenTheGate(t *testing.T) {
 	r := slotRec(SlotRetired)
 	slotReconcileAt(&r, slotView(), slotEpoch+1)
@@ -784,8 +784,8 @@ func slotSeedingAt(phase Phase, cut cluster.Position) SlotRecord {
 // position that exists and may belong to an earlier epoch, so
 // a record that reloads with the cut (e-1, 5) under committed epoch e resumes.
 // Restarting it would restart every attempt forever, because the next attempt
-// registers the same quiet cut (seeding test 19, the bug U12 fixed).
-// [guard: require Cut.Epoch == the committed epoch in slotResumable]
+// registers the same quiet cut. [guard: require Cut.Epoch == the committed epoch
+// in slotResumable]
 func TestSlotAQuietPairWithAnEarlierEpochCutResumes(t *testing.T) {
 	for _, phase := range slotRegisteredPhases {
 		for _, behind := range []uint64{1, 2, slotEpoch - 1} {
@@ -835,14 +835,14 @@ func TestSlotAnEqualEpochCutResumes(t *testing.T) {
 }
 
 // TestSlotACommittedEpochMoveAfterRegistrationRestarts is the slot machine's
-// counterpart of SeedRecord.RegEpoch (seeding §6: "epoch changes mid-seed: the
-// same attempt, restarted with a fresh cut"). The view the machine holds is the
+// counterpart of SeedRecord.RegEpoch ("epoch changes mid-seed: the same
+// attempt, restarted with a fresh cut"). The view the machine holds is the
 // epoch it last reconciled under; a Reconciled at a later epoch for a record
 // with a registered cut means the committed epoch moved while the attempt ran,
 // so it restarts with reason 3 even though the cut itself is not later than the
 // committed epoch. A reload holds no view and resumes: the caller's
-// RegisterAccepted on the same cut is what registers it again.
-// [guard: drop the moved-epoch test from slotResumable's caller]
+// RegisterAccepted on the same cut is what registers it again. [guard: drop the
+// moved-epoch test from slotResumable's caller]
 func TestSlotACommittedEpochMoveAfterRegistrationRestarts(t *testing.T) {
 	for _, phase := range slotRegisteredPhases {
 		for _, cutEpoch := range []uint64{slotEpoch - 1, slotEpoch} {

@@ -36,21 +36,20 @@ const defaultMaxFileSize int64 = 64 * 1024 * 1024
 var walSegmentPattern = regexp.MustCompile(`^wal_(\d+)\.log$`)
 
 // walSpareTmpName is the name every segment is born under: it gets its header,
-// is fsynced, and only then is renamed to its wal_N.log name (spec §2.1).
-// It never matches walSegmentPattern, so no reader, WAL.Truncate or
-// pre-change build ever takes a segment still being born for a segment.
+// is fsynced, and only then is renamed to its wal_N.log name. It never matches
+// walSegmentPattern, so no reader, WAL.Truncate or pre-change build ever takes
+// a segment still being born for a segment.
 const walSpareTmpName = "wal_spare.tmp"
 
 // walSpareReadyName is a born, durable spare a preallocating run keeps ready
-// for its next rotation (spec §2.1). Like walSpareTmpName it is never a
-// segment name.
+// for its next rotation. Like walSpareTmpName it is never a segment name.
 const walSpareReadyName = "wal_spare.ready"
 
 // walStateFileName is the state file builds before format 2 kept beside the
 // segments, with an active index and a last sequence written without an fsync
 // (BUG-0720). The open derives both from the segments and the incarnation
-// chain, and removes the file once the log has a v2 segment with a durable name
-// (spec §3.4 step 8).
+// chain, and removes the file once the log has a v2 segment with a durable
+// name.
 const walStateFileName = "state.bson"
 
 // WAL entry framing. Each entry begins with an 8-byte big-endian word holding
@@ -76,9 +75,9 @@ const (
 	walMinEntrySize = 13
 )
 
-// Sealed WAL format constants (§3.5).
+// Sealed WAL format constants.
 const (
-	walFileHeaderLen   = 24
+	walFileHeaderLen   = 24 // formats 1 (sealed) and 2; format 3 is WALSegmentHeaderLen
 	walSeqFieldLen     = 8
 	walNonceLen        = 12
 	walTagLen          = 16
@@ -101,9 +100,9 @@ func decodeWALHeader(word uint64) (bodyLen int, checksum uint32, checksummed boo
 	return bodyLen, checksum, checksum != 0
 }
 
-// isFileSealedWAL checks if the first 6 bytes of a segment file are the 24-byte
+// isFileSealedWAL checks if the first 6 bytes of a segment file are a segment
 // header's: `00 48 44 42 02 04` (magic, version, purpose). Every v1 sealed and
-// every v2 segment starts with them; the flags byte tells the two apart.
+// every format 2 and 3 segment starts with them; the flags byte tells them apart.
 func isFileSealedWAL(header []byte) bool {
 	if len(header) < 6 {
 		return false
@@ -113,8 +112,8 @@ func isFileSealedWAL(header []byte) bool {
 }
 
 // walEntryAAD builds a sealed entry's additional authenticated data: the
-// segment's 24-byte file header, the sequence number, and the absolute offset
-// of the entry's first byte — the length word, not the nonce (§3.5).
+// first 24 bytes of the segment's header, the sequence number, and the absolute offset
+// of the entry's first byte — the length word, not the nonce.
 //
 // Every byte of it is readable before the entry is decrypted, which is the rule
 // that governs every AAD in this format. Position goes here and never into the
@@ -157,6 +156,10 @@ type walScanResult struct {
 	// torn is true when the segment ends in a partial entry, or an entry
 	// failed its checksum. Everything from validEnd on is unusable.
 	torn bool
+	// firstFrameFailed is true when the first frame failed its framing,
+	// checksum or parse check, rather than merely not rising above the
+	// sequence before it.
+	firstFrameFailed bool
 	// reason explains a torn tail in one sentence, for the startup warning.
 	reason string
 	// entryCount and lastSeq describe every framed entry the scan walked past,
@@ -165,6 +168,8 @@ type walScanResult struct {
 	// clear. The open takes the tail's last sequence from these.
 	entryCount int
 	lastSeq    uint64
+	// lastOffset is where the last entry the scan walked past starts.
+	lastOffset int64
 	// sealedWithoutKey is true when the segment is sealed and no key source was
 	// offered. The framing was validated and the bodies were not read, so a
 	// caller that wants entries must refuse rather than report an empty segment.
@@ -209,9 +214,9 @@ const (
 //
 // OutcomeNotLogged marks a replica entry read from a kind 2 block, which an
 // earlier build wrote: its OwnerOutcome and Term are zero because the build
-// did not log them, not because the owner's outcome was unknown. The owner
-// decided on 2026-10-16 that such an entry replays as on the build that wrote
-// it, so a reader that judges by the logged outcome skips it.
+// did not log them, not because the owner's outcome was unknown. Such an entry
+// replays as on the build that wrote it, so a reader that judges by the logged
+// outcome skips it.
 type WALOrigin struct {
 	Kind             WALOriginKind
 	Epoch            uint64
@@ -305,8 +310,12 @@ type WAL struct {
 	// dirGuard refuses appends once dir is no longer the directory the log
 	// opened: an append to the open, unlinked segment would be fsynced and
 	// acknowledged, and lost at the next restart (BUG-0390).
-	dirGuard    *dirGuard
-	mu          sync.Mutex
+	dirGuard *dirGuard
+	mu       sync.Mutex
+	// removeErr is the first failure of RemoveOldestSynced's removal or directory sync. Once set, every
+	// later call returns it and removes nothing, because a removal that may not be durable cannot be
+	// followed by another one that assumes it was.
+	removeErr   error
 	activeFile  *os.File
 	activeIndex int
 	// writeOff is where the next entry is written in the active segment, and
@@ -331,10 +340,27 @@ type WAL struct {
 	// incarnations is the log's incarnation chain, the link this open minted
 	// last (wal_incarnation.go). OpenWAL sets it and nothing changes it after.
 	incarnations []WALIncarnation
+	// headerRules is what the chain file says of the segments' headers. It is
+	// replaced under mu and read without it.
+	headerRules atomic.Pointer[walHeaderRules]
+	// holdFormat2 makes births write format 2 (WALOptions.HoldFormat2).
+	holdFormat2 atomic.Bool
+	// leaveFormat2At is when leaveFormat2 may try again after a preparation that
+	// failed; zero until one has. Guarded by mu.
+	leaveFormat2At time.Time
+	// spareNumber is the segment number the next fill writes into its spare's
+	// header: the one after the active segment's. A spare used under another
+	// number is re-headed. Stored under mu, read by the filler without it.
+	spareNumber atomic.Int64
+	// chainFloor is the chain file's floor as loaded before the walk: the last
+	// link's base or the last skip's end, whichever is higher.
+	chainFloor uint64
 	// skips are the runs of sequences the log passed over (FastForward),
 	// guarded by mu. FastForward replaces the slice and never changes one a
 	// reader may hold.
 	skips []WALSkip
+	// endsAtFloor is the chain file's walChainRecord.endsAtFloor, guarded by mu.
+	endsAtFloor bool
 
 	// syncMu, syncCond, syncing and syncedSeq coordinate group-commit fsync:
 	// see waitForSync. syncErr is set once an fsync fails and poisons the WAL
@@ -363,8 +389,8 @@ type WAL struct {
 	// prepared. It is an atomic so WriteRefusal reads it without mu.
 	rotationRefusal atomic.Pointer[walRotationRefusal]
 	// closed is set by Close, under mu. A nil activeFile is a closed log only
-	// with it; without it, and unpoisoned, it is a log with no active segment
-	// (spec §4.3), which the next write activates.
+	// with it; without it, and unpoisoned, it is a log with no active segment,
+	// which the next write activates.
 	closed bool
 	// counters are what Stats reports.
 	counters walCounters
@@ -427,8 +453,8 @@ func segmentLimit(opts WALOptions) int64 {
 // A non-nil result means the log ended in a partial entry — the signature of a
 // crash or a full disk — and non-zero bytes were dropped. Segment is the
 // highest segment the open cut bytes from and RecoveredTo the offset it cut it
-// to; DroppedBytes is the sum over every segment the open cut (BD-3). A clean
-// zero tail drops nothing and is not a recovery.
+// to; DroppedBytes is the sum over every segment the open cut. A clean zero
+// tail drops nothing and is not a recovery.
 type WALRecovery struct {
 	Segment      int
 	RecoveredTo  int64
@@ -494,11 +520,16 @@ type WALOptions struct {
 	// SegmentBytes is the size at which the active segment rotates; 0 means
 	// defaultMaxFileSize (64 MiB).
 	SegmentBytes int64
+	// HoldFormat2 keeps new segments in format 2, whose header has no checksum,
+	// so that release 1.3 can still open the log. ReleaseFormat2Hold ends it. A
+	// log that already holds a format 3 segment ignores it: 1.3 refuses that
+	// log as it is, and a format 2 segment above a format 3 one is damage.
+	HoldFormat2 bool
 }
 
 // OpenWALWithOptions opens the log in dir, creating it when there is none, in
-// the order of spec §3.4. It derives everything from the segments and the
-// incarnation chain, never from a state file:
+// the order. It derives everything from the segments and the incarnation
+// chain, never from a state file:
 //
 //  1. the spare names: a wal_spare.tmp is an interrupted birth and goes; a
 //     wal_spare.ready goes too unless the log preallocates;
@@ -508,7 +539,9 @@ type WALOptions struct {
 //     process crash the bytes the scan read can still be page cache, and the
 //     open counts them as synced (BUG-0718);
 //  4. the incarnation is minted at the tail's last sequence, floored at the
-//     top skip and at the previous link's base;
+//     top skip and at the previous link's base. When no segment holds an entry
+//     and retention removed segment 1, both can be far below the sequences the
+//     log gave, and a skip past them is recorded first (passOverLostEnd);
 //  5. a new segment is born at the highest index + 1. Every open starts one,
 //     so nothing is ever written over a region the scan had to judge: a torn
 //     entry can keep a zero length word while its later sectors landed, and an
@@ -541,6 +574,41 @@ func OpenWALWithOptions(dir string, keys WALKeySource, opts WALOptions) (*WAL, e
 	}
 	w.syncCond = sync.NewCond(&w.syncMu)
 
+	marker, marked, markerCause := readRepairMarker(dir)
+	if marked {
+		return nil, &WALRepairUnfinishedError{
+			Segment:    marker.Segment,
+			Offset:     marker.Offset,
+			AsideDir:   marker.AsideDir,
+			MarkerPath: filepath.Join(dir, walRepairMarkerName),
+			Cause:      markerCause,
+		}
+	}
+
+	record, _, err := loadIncarnationChain(dir)
+	if err != nil {
+		return nil, err
+	}
+	w.chainFloor = record.floor()
+
+	segments := w.listSegments()
+	if err := record.rules.lowerToHeaders(dir, segments); err != nil {
+		return nil, err
+	}
+	record.rules.keepEmptied(segments)
+	w.headerRules.Store(&record.rules)
+	w.holdFormat2.Store(opts.HoldFormat2 && record.rules.checkedFrom == 0)
+	plan, err := w.classifySegments(segments)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.passOverLostEnd(segments, plan, &record); err != nil {
+		return nil, err
+	}
+	if err := w.applyOpenPlan(plan); err != nil {
+		return nil, err
+	}
+
 	if err := w.clearSpareNames(opts.Preallocate); err != nil {
 		return nil, err
 	}
@@ -555,25 +623,19 @@ func OpenWALWithOptions(dir string, keys WALKeySource, opts WALOptions) (*WAL, e
 		}
 	}
 
-	segments := w.listSegments()
-	tailLastSeq, err := w.retireTail(segments)
-	if err != nil {
-		return nil, err
-	}
-
 	// Every open mints a link, at the last sequence found, before anything can
 	// be appended or read: a position a peer learned from an earlier process is
 	// then told apart from one learned from this process, however much this
-	// process appends (spec §20.4).
-	chain, skips, err := mintIncarnation(dir, tailLastSeq, len(segments) > 0)
+	// process appends.
+	record, err = mintIncarnation(dir, record, plan.tailLastSeq, len(segments) > 0)
 	if err != nil {
 		return nil, err
 	}
-	w.incarnations, w.skips = chain, skips
+	w.incarnations, w.skips, w.endsAtFloor = record.links, record.skips, record.endsAtFloor
 	// The base is the last sequence found, floored at the top skip and at the
 	// previous link's base: a process that skipped or wrote and then left
 	// nothing readable still never gave a sequence below it.
-	w.lastSeq = chain[len(chain)-1].Base
+	w.lastSeq = record.links[len(record.links)-1].Base
 
 	next := 1
 	if len(segments) > 0 {
@@ -594,11 +656,10 @@ func OpenWALWithOptions(dir string, keys WALKeySource, opts WALOptions) (*WAL, e
 	return w, nil
 }
 
-// clearSpareNames removes what the spare names hold at open (spec §2.1): a
-// wal_spare.tmp is a birth a crash interrupted and is never finished; a
-// wal_spare.ready left by a preallocating run is removed when this run does not
-// preallocate, since nothing would ever take it and it holds a segment's worth
-// of disk.
+// clearSpareNames removes what the spare names hold at open: a wal_spare.tmp is
+// a birth a crash interrupted and is never finished; a wal_spare.ready left by
+// a preallocating run is removed when this run does not preallocate, since
+// nothing would ever take it and it holds a segment's worth of disk.
 func (w *WAL) clearSpareNames(preallocate bool) error {
 	if err := w.sys.remove(filepath.Join(w.dir, walSpareTmpName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("removing the interrupted segment birth %s in %s: %w", walSpareTmpName, w.dir, err)
@@ -618,42 +679,362 @@ func (w *WAL) clearSpareNames(preallocate bool) error {
 	return nil
 }
 
-// retireTail finds the tail, the highest segment that holds an entry, and
-// returns its last sequence (0 when no segment holds one). Walking down from
-// the highest segment, every segment that holds no entry is cut to where its
-// entries would start (24 bytes on v2; a v1 one by v1 rules); only the highest
-// can have bytes to drop, because a rotation cuts a segment durably before the
-// next one has a name. The tail is cut where its entries end and fsynced,
-// whether or not anything was cut. Every non-zero byte cut is summed into one
-// recovery report (BD-3).
-func (w *WAL) retireTail(segments []segmentRef) (uint64, error) {
-	var recovery *WALRecovery
-	var dropped int64
-	var below segmentBelow
-	for i := len(segments) - 1; i >= 0; i-- {
-		retired, err := w.retireSegment(segments, i, &below)
+// walOpenVisit is one segment phase 1 scanned and classified.
+type walOpenVisit struct {
+	ref            segmentRef
+	path           string
+	size           int64
+	format         walSegmentFormat
+	scanned        walScanResult
+	newest         bool
+	holdsEntries   bool
+	extentBytes    int64
+	extentEnd      int64
+	lastGoodSeq    uint64
+	lastGoodOffset int64
+	probe          walProbeResult
+	// headerDamage is the Reason when the segment's header is damaged
+	// (BUG-1264); the segment is then not scanned and holds no entry.
+	headerDamage string
+}
+
+// walOpenCut is one ftruncate phase 2 will make.
+type walOpenCut struct {
+	path  string
+	cutTo int64
+}
+
+// walOpenPlan is phase 1's result: the cuts phase 2 may make, the tail to
+// fsync, its last sequence and the recovery report.
+type walOpenPlan struct {
+	cuts        []walOpenCut
+	tailPath    string
+	tailLastSeq uint64
+	recovery    *WALRecovery
+}
+
+// readOpenVisit opens one segment read-only, scans it once with the sequence
+// below it and keeps the scan.
+func (w *WAL) readOpenVisit(segments []segmentRef, i int, below *segmentBelow, pendingFirst map[int]*walFirstFrameDamage) (*walOpenVisit, error) {
+	seg := segments[i]
+	path := filepath.Join(w.dir, seg.name)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("opening WAL segment %s at open: %w", seg.name, err)
+	}
+	meta, err := f.Stat()
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("stat WAL segment %s at open: %w", seg.name, err), f.Close())
+	}
+	size := meta.Size()
+	format, err := w.rules().readFormat(f, size, seg)
+	var headerDamaged *walHeaderDamageError
+	if errors.As(err, &headerDamaged) {
+		if closeErr := f.Close(); closeErr != nil {
+			return nil, fmt.Errorf("closing WAL segment %s at open: %w", seg.name, closeErr)
+		}
+		return &walOpenVisit{ref: seg, path: path, size: size, newest: i == len(segments)-1, headerDamage: headerDamaged.refusalReason()}, nil
+	}
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("scanning WAL segment %s: %w", seg.name, err), f.Close())
+	}
+	var prevFirst uint64
+	if format.v2 {
+		prevFirst, err = w.firstSequenceBelow(segments, i, below, func(j int, damage *walFirstFrameDamage) {
+			pendingFirst[j] = damage
+		})
 		if err != nil {
-			return 0, err
+			return nil, errors.Join(err, f.Close())
 		}
-		if retired.dropped > 0 {
-			dropped += retired.dropped
+	}
+	scanned, err := w.scanSegmentFile(f, size, seg.index, prevFirst)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("scanning WAL segment %s: %w", seg.name, err), f.Close())
+	}
+	var headerDamage string
+	if format.v2 && scanned.entryCount == 0 && scanned.validEnd == format.entryStart() && scanned.validEnd < size {
+		mismatch, detail, mismatchErr := headerMismatch(f, size, format)
+		if mismatchErr != nil {
+			return nil, errors.Join(fmt.Errorf("checking the header of WAL segment %s against its entries: %w", seg.name, mismatchErr), f.Close())
+		}
+		if mismatch {
+			headerDamage = headerDamageReason(detail)
+		}
+	}
+	var extentBytes int64
+	if format.v2 {
+		extentBytes, err = nonZeroExtentFrom(f, scanned.validEnd, size)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("measuring the bytes after the entries of WAL segment %s: %w", seg.name, err), f.Close())
+		}
+	}
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("closing WAL segment %s at open: %w", seg.name, err)
+	}
+	return &walOpenVisit{
+		ref:          seg,
+		path:         path,
+		size:         size,
+		format:       format,
+		scanned:      scanned,
+		newest:       i == len(segments)-1,
+		holdsEntries: scanned.entryCount > 0,
+		extentBytes:  extentBytes,
+		extentEnd:    scanned.validEnd + extentBytes,
+		headerDamage: headerDamage,
+	}, nil
+}
+
+// walSegmentDamageRequest is the segment state walSegmentDamage judges: its
+// scan, its size and non-zero extent, its probe, whether it is the newest
+// segment and whether the joint came from the offline repair.
+type walSegmentDamageRequest struct {
+	scanned     walScanResult
+	size        int64
+	extentBytes int64
+	probe       walProbeResult
+	newest      bool
+	repair      bool
+}
+
+// walSegmentDamage is the one rule deciding whether a v2 segment's bytes
+// after its last good entry are damage. Only the newest segment may be torn or
+// end in a zero tail; below the newest any byte after the entries is damage,
+// zeros included. The open cuts a torn newest tail, including a failed first
+// frame; the offline repair treats a failed first frame as damage because its
+// argument already names that entry. It returns the reason for the refusal or
+// cut.
+func walSegmentDamage(req walSegmentDamageRequest) (bool, string) {
+	scanned := req.scanned
+	if scanned.validEnd >= req.size {
+		return false, ""
+	}
+	if req.newest {
+		if req.extentBytes == 0 {
+			return false, scanned.reason
+		}
+		reason := scanned.reason
+		if !scanned.torn {
+			reason = fmt.Sprintf("non-zero bytes after a zero length word at offset %d", scanned.validEnd)
+		}
+		return req.probe.undecided || req.probe.whole > 0 || (req.repair && scanned.firstFrameFailed), reason
+	}
+	if req.extentBytes == 0 {
+		return true, fmt.Sprintf("zeros from offset %d", scanned.validEnd)
+	}
+	if !scanned.torn {
+		return true, fmt.Sprintf("non-zero bytes after a zero length word at offset %d", scanned.validEnd)
+	}
+	return true, scanned.reason
+}
+
+// classifySegments is phase 1 of the open. It writes nothing, opens files
+// read-only, scans every visited segment once, probes after the last good
+// sequence is known and returns the lowest damaged segment as a refusal before
+// any cut.
+func (w *WAL) classifySegments(segments []segmentRef) (walOpenPlan, error) {
+	var plan walOpenPlan
+	if len(segments) == 0 {
+		return plan, nil
+	}
+	visits := make([]*walOpenVisit, len(segments))
+	pendingFirst := make(map[int]*walFirstFrameDamage)
+	var below segmentBelow
+	tailPos := -1
+	var tailLastSeq uint64
+	for i := len(segments) - 1; i >= 0; i-- {
+		visit, err := w.readOpenVisit(segments, i, &below, pendingFirst)
+		if err != nil {
+			return plan, err
+		}
+		visits[i] = visit
+		if visit.holdsEntries {
+			tailPos, tailLastSeq = i, visit.scanned.lastSeq
+			break
+		}
+	}
+
+	for _, visit := range visits {
+		if visit == nil {
+			continue
+		}
+		if visit.holdsEntries {
+			visit.lastGoodSeq, visit.lastGoodOffset = visit.scanned.lastSeq, visit.scanned.lastOffset
+		} else {
+			visit.lastGoodSeq, visit.lastGoodOffset = tailLastSeq, -1
+		}
+		if visit.headerDamage == "" && visit.format.v2 && visit.scanned.validEnd < visit.size && visit.extentBytes > 0 {
+			f, err := os.Open(visit.path)
+			if err != nil {
+				return plan, fmt.Errorf("opening WAL segment %s to probe it: %w", visit.ref.name, err)
+			}
+			probed, err := probeDamagedMiddle(walProbeRequest{
+				file: f, name: visit.ref.name, size: visit.size, format: visit.format,
+				stop: visit.scanned.validEnd, extentEnd: visit.extentEnd,
+				lastGood: visit.lastGoodSeq, chainFloor: w.chainFloor,
+			})
+			if err != nil {
+				return plan, errors.Join(fmt.Errorf("probing WAL segment %s after damage at offset %d: %w", visit.ref.name, visit.scanned.validEnd, err), f.Close())
+			}
+			if err := f.Close(); err != nil {
+				return plan, fmt.Errorf("closing WAL segment %s after probing it: %w", visit.ref.name, err)
+			}
+			visit.probe = probed
+		}
+	}
+
+	damageErrors := make(map[int]*WALDamagedError)
+	var recovery *WALRecovery
+	var totalDropped int64
+	addCut := func(visit *walOpenVisit, cutTo, dropped int64, reason string) {
+		if cutTo < visit.size {
+			plan.cuts = append(plan.cuts, walOpenCut{path: visit.path, cutTo: cutTo})
+		}
+		if dropped > 0 {
+			totalDropped += dropped
 			if recovery == nil {
-				recovery = &WALRecovery{Segment: segments[i].index, RecoveredTo: retired.cutTo, Reason: retired.reason}
+				recovery = &WALRecovery{Segment: visit.ref.index, RecoveredTo: cutTo, Reason: reason}
 			}
 		}
-		if retired.holdsEntries {
-			if recovery != nil {
-				recovery.DroppedBytes = dropped
-				w.recovery = recovery
-			}
-			return retired.lastSeq, nil
+	}
+	for i := len(segments) - 1; i >= 0; i-- {
+		visit := visits[i]
+		if visit == nil {
+			continue
 		}
+		if visit.headerDamage != "" {
+			damaged, err := w.openDamageError(segments, i, visit, visit.headerDamage)
+			if err != nil {
+				return plan, err
+			}
+			damaged.Offset, damaged.HeaderDamaged, damaged.DiscardBytes = 0, true, damaged.DiscardBytes+visit.scanned.validEnd
+			damageErrors[i] = damaged
+			continue
+		}
+		if !visit.format.v2 {
+			if visit.scanned.validEnd < visit.size {
+				addCut(visit, visit.scanned.validEnd, visit.size-visit.scanned.validEnd, visit.scanned.reason)
+			}
+			continue
+		}
+		if visit.scanned.validEnd >= visit.size {
+			continue
+		}
+		verdict, reason := walSegmentDamage(walSegmentDamageRequest{
+			scanned: visit.scanned, size: visit.size, extentBytes: visit.extentBytes,
+			probe: visit.probe, newest: visit.newest,
+		})
+		if visit.newest && visit.extentBytes == 0 {
+			addCut(visit, visit.scanned.validEnd, 0, reason)
+			continue
+		}
+		if !verdict {
+			addCut(visit, visit.scanned.validEnd, visit.extentBytes, reason)
+			continue
+		}
+		damaged, err := w.openDamageError(segments, i, visit, reason)
+		if err != nil {
+			return plan, err
+		}
+		damageErrors[i] = damaged
+	}
+
+	highest := -1
+	for pos := range damageErrors {
+		if highest == -1 || pos < highest {
+			highest = pos
+		}
+	}
+	pendingPos := -1
+	var pendingDamage *walFirstFrameDamage
+	for pos, damage := range pendingFirst {
+		if _, ok := damageErrors[pos]; ok {
+			continue
+		}
+		if pendingPos == -1 || pos < pendingPos {
+			pendingPos, pendingDamage = pos, damage
+		}
+	}
+	if pendingPos >= 0 && (highest == -1 || pendingPos < highest) {
+		return plan, w.damagedFirstFrameError(segments, pendingPos, pendingDamage)
+	}
+	if highest >= 0 {
+		return plan, damageErrors[highest]
+	}
+
+	if tailPos >= 0 {
+		plan.tailPath = visits[tailPos].path
+		plan.tailLastSeq = tailLastSeq
 	}
 	if recovery != nil {
-		recovery.DroppedBytes = dropped
-		w.recovery = recovery
+		recovery.DroppedBytes = totalDropped
+		plan.recovery = recovery
 	}
-	return 0, nil
+	return plan, nil
+}
+
+// openDamageError builds the open's refusal for one visited v2 segment.
+func (w *WAL) openDamageError(segments []segmentRef, pos int, visit *walOpenVisit, reason string) (*WALDamagedError, error) {
+	discard, err := w.discardBytesAtOpen(segments, pos, visit.scanned.validEnd, visit.size)
+	if err != nil {
+		return nil, err
+	}
+	return &WALDamagedError{
+		Segment:        visit.ref.name,
+		Path:           visit.path,
+		Offset:         visit.scanned.validEnd,
+		Reason:         reason,
+		LastGoodSeq:    visit.lastGoodSeq,
+		LastGoodOffset: visit.lastGoodOffset,
+		Whole:          visit.probe.whole,
+		FirstWholeSeq:  visit.probe.firstSeq,
+		LastWholeSeq:   visit.probe.lastSeq,
+		Undecided:      visit.probe.undecided,
+		BelowNewest:    !visit.newest,
+		LaterSegments:  len(segments) - 1 - pos,
+		ChainFloor:     w.chainFloor,
+		DiscardBytes:   discard,
+	}, nil
+}
+
+// applyOpenPlan is phase 2: it cuts the planned segments, fsyncs each cut and
+// the tail, then records the recovery report.
+func (w *WAL) applyOpenPlan(plan walOpenPlan) error {
+	tailSynced := false
+	for _, cut := range plan.cuts {
+		name := filepath.Base(cut.path)
+		f, err := os.OpenFile(cut.path, os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("opening WAL segment %s at open: %w", name, err)
+		}
+		if err := w.sys.ftruncate(f, cut.cutTo); err != nil {
+			return errors.Join(fmt.Errorf("cutting WAL segment %s at offset %d, where its entries end: %w", name, cut.cutTo, err), f.Close())
+		}
+		if err := w.sys.fsync(f); err != nil {
+			return errors.Join(fmt.Errorf("fsyncing WAL segment %s at open: %w", name, err), f.Close())
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("closing WAL segment %s at open: %w", name, err)
+		}
+		if cut.path == plan.tailPath {
+			tailSynced = true
+		}
+	}
+	if plan.tailPath != "" && !tailSynced {
+		name := filepath.Base(plan.tailPath)
+		f, err := os.OpenFile(plan.tailPath, os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("opening WAL segment %s at open: %w", name, err)
+		}
+		if err := w.sys.fsync(f); err != nil {
+			return errors.Join(fmt.Errorf("fsyncing WAL segment %s at open: %w", name, err), f.Close())
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("closing WAL segment %s at open: %w", name, err)
+		}
+	}
+	w.recovery = plan.recovery
+	return nil
 }
 
 // segmentBelow remembers the nearest segment under the open's candidate that
@@ -669,16 +1050,23 @@ type segmentBelow struct {
 
 // firstSequenceBelow is the first sequence of the nearest segment below
 // position candidate that holds an entry, or 0 when none does. It is what the
-// open compares a v2 candidate's first entry against (the rising-sequence
-// check of spec §3.3, at open): one frame read, never the whole segment below.
-func (w *WAL) firstSequenceBelow(segments []segmentRef, candidate int, below *segmentBelow) (uint64, error) {
+// open compares a v2 candidate's first entry against (at open): one frame
+// read and its checksum, never the whole segment below. A lower segment whose
+// first frame fails its check is handed to onDamage as damage to that
+// segment, and the search continues for the sequence below it.
+func (w *WAL) firstSequenceBelow(segments []segmentRef, candidate int, below *segmentBelow, onDamage func(int, *walFirstFrameDamage)) (uint64, error) {
 	if below.searched && below.position < candidate {
 		return below.firstSeq, nil
 	}
 	*below = segmentBelow{searched: true, position: -1}
 	for j := candidate - 1; j >= 0; j-- {
-		seq, found, err := w.firstSequenceOf(segments[j], -1)
+		seq, found, err := w.firstVerifiedSequenceOf(segments[j], -1)
 		if err != nil {
+			var damage *walFirstFrameDamage
+			if errors.As(err, &damage) {
+				onDamage(j, damage)
+				continue
+			}
 			return 0, fmt.Errorf("reading the first sequence of WAL segment %s below %s: %w", segments[j].name, segments[candidate].name, err)
 		}
 		if found {
@@ -689,92 +1077,92 @@ func (w *WAL) firstSequenceBelow(segments []segmentRef, candidate int, below *se
 	return 0, nil
 }
 
-// retiredSegment is what the open did to one segment of the walk-back.
-type retiredSegment struct {
-	holdsEntries bool
-	lastSeq      uint64
-	// cutTo is where the segment now ends: the end of its last entry, or of
-	// its header when it holds none.
-	cutTo int64
-	// dropped is the bytes cut that a report counts: on v2 the non-zero
-	// extent (zeros after the last entry are no damage), on v1 every byte, as
-	// the v1 repair always reported.
-	dropped int64
-	reason  string
+// damagedFirstFrameError builds the open's refusal for a lower segment whose
+// first frame failed its check. lastSequenceBelow is read only on this refusal
+// path, so a clean open still costs one frame read per segment it inspects.
+func (w *WAL) damagedFirstFrameError(segments []segmentRef, j int, damage *walFirstFrameDamage) error {
+	lastGoodSeq, err := w.lastSequenceBelow(segments, j)
+	if err != nil {
+		return fmt.Errorf("finding the last good sequence before WAL segment %s: %w", segments[j].name, err)
+	}
+	discard, err := w.discardBytesAtOpen(segments, j, damage.offset, damage.size)
+	if err != nil {
+		return err
+	}
+	seg := segments[j]
+	return &WALDamagedError{
+		Segment:        seg.name,
+		Path:           filepath.Join(w.dir, seg.name),
+		Offset:         damage.offset,
+		Reason:         damage.reason,
+		LastGoodSeq:    lastGoodSeq,
+		LastGoodOffset: -1,
+		BelowNewest:    j < len(segments)-1,
+		LaterSegments:  len(segments) - 1 - j,
+		ChainFloor:     w.chainFloor,
+		DiscardBytes:   discard,
+		HeaderDamaged:  damage.header,
+	}
 }
 
-// retireSegment scans segments[i] by its format's rules, cuts it where its
-// entries end, and fsyncs it when it holds an entry or was cut.
-func (w *WAL) retireSegment(segments []segmentRef, i int, below *segmentBelow) (retiredSegment, error) {
-	seg := segments[i]
-	f, err := os.OpenFile(filepath.Join(w.dir, seg.name), os.O_RDWR, 0)
-	if err != nil {
-		return retiredSegment{}, fmt.Errorf("opening WAL segment %s at open: %w", seg.name, err)
+// lastSequenceBelow is the sequence of the last entry in the nearest segment
+// below candidate that holds an entry, or 0 when none does. It scans only when
+// the open is already refusing damage at a segment's first frame. It meets no
+// damaged header: firstSequenceBelow has read every header down to that
+// segment, and the open refuses the lowest damage it found.
+func (w *WAL) lastSequenceBelow(segments []segmentRef, candidate int) (uint64, error) {
+	for j := candidate - 1; j >= 0; j-- {
+		seq, found, err := w.lastSequenceOf(segments[j])
+		if err != nil {
+			return 0, fmt.Errorf("reading the last sequence of WAL segment %s: %w", segments[j].name, err)
+		}
+		if found {
+			return seq, nil
+		}
 	}
-	retired, err := w.retireOpenSegment(f, segments, i, below)
-	if closeErr := f.Close(); closeErr != nil && err == nil {
-		err = fmt.Errorf("closing WAL segment %s at open: %w", seg.name, closeErr)
-	}
-	return retired, err
+	return 0, nil
 }
 
-// retireOpenSegment is retireSegment on the segment's open file.
-func (w *WAL) retireOpenSegment(f *os.File, segments []segmentRef, i int, below *segmentBelow) (retiredSegment, error) {
-	seg := segments[i]
-	info, err := f.Stat()
+// lastSequenceOf scans one segment for the sequence of its last entry.
+func (w *WAL) lastSequenceOf(seg segmentRef) (seq uint64, found bool, err error) {
+	f, err := os.Open(filepath.Join(w.dir, seg.name))
 	if err != nil {
-		return retiredSegment{}, fmt.Errorf("stat WAL segment %s at open: %w", seg.name, err)
+		return 0, false, fmt.Errorf("opening WAL segment %s for its last sequence: %w", seg.name, err)
 	}
-	size := info.Size()
-	format, err := readSegmentFormat(f, size, seg.name)
-	if err != nil {
-		return retiredSegment{}, fmt.Errorf("scanning WAL segment %s: %w", seg.name, err)
-	}
-	var prevFirst uint64
-	if format.v2 {
-		if prevFirst, err = w.firstSequenceBelow(segments, i, below); err != nil {
-			return retiredSegment{}, err
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("closing WAL segment %s after reading its last sequence: %w", seg.name, closeErr)
 		}
-	}
-	scanned, err := w.scanSegmentFile(f, size, seg.index, prevFirst)
+	}()
+	meta, err := f.Stat()
 	if err != nil {
-		return retiredSegment{}, fmt.Errorf("scanning WAL segment %s: %w", seg.name, err)
+		return 0, false, fmt.Errorf("stat WAL segment %s: %w", seg.name, err)
 	}
+	scanned, err := w.scanSegmentFile(f, meta.Size(), seg.index, 0)
+	if err != nil {
+		return 0, false, fmt.Errorf("scanning WAL segment %s: %w", seg.name, err)
+	}
+	if scanned.entryCount == 0 {
+		return 0, false, nil
+	}
+	return scanned.lastSeq, true, nil
+}
 
-	retired := retiredSegment{
-		holdsEntries: scanned.entryCount > 0,
-		lastSeq:      scanned.lastSeq,
-		cutTo:        scanned.validEnd,
-		dropped:      size - scanned.validEnd,
-		reason:       scanned.reason,
-	}
-	if format.v2 {
-		if retired.dropped, err = nonZeroExtentFrom(f, scanned.validEnd, size); err != nil {
-			return retiredSegment{}, fmt.Errorf("measuring the bytes after the entries of WAL segment %s: %w", seg.name, err)
+// discardBytesAtOpen is the number of bytes an open would discard by cutting
+// segments[candidate] at offset, plus every later segment's size.
+func (w *WAL) discardBytesAtOpen(segments []segmentRef, candidate int, offset, size int64) (int64, error) {
+	total := size - offset
+	for j := candidate + 1; j < len(segments); j++ {
+		segmentInfo, err := os.Stat(filepath.Join(w.dir, segments[j].name))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return 0, fmt.Errorf("measuring WAL segment %s to refuse a damaged log: %w", segments[j].name, err)
 		}
-		if retired.dropped > 0 && !scanned.torn {
-			retired.reason = fmt.Sprintf("non-zero bytes after a zero length word at offset %d", scanned.validEnd)
-		}
+		total += segmentInfo.Size()
 	}
-
-	if retired.cutTo < size {
-		if err := w.sys.ftruncate(f, retired.cutTo); err != nil {
-			return retiredSegment{}, fmt.Errorf("cutting WAL segment %s at offset %d, where its entries end: %w", seg.name, retired.cutTo, err)
-		}
-	}
-	if retired.cutTo < size || retired.holdsEntries {
-		if err := w.sys.fsync(f); err != nil {
-			return retiredSegment{}, fmt.Errorf("fsyncing WAL segment %s at open: %w", seg.name, err)
-		}
-	}
-	if retired.holdsEntries {
-		slog.Debug("retired the WAL tail segment at open; new entries go to a new segment",
-			"segment", seg.name, "entries_end_at", retired.cutTo, "last_sequence", retired.lastSeq)
-	} else if retired.cutTo < size {
-		slog.Debug("a WAL segment above the tail holds no entry and was cut to its header at open",
-			"segment", seg.name, "ends_at", retired.cutTo)
-	}
-	return retired, nil
+	return total, nil
 }
 
 // nonZeroExtentFrom is the number of bytes from offset from up to and
@@ -807,7 +1195,7 @@ func nonZeroExtentFrom(f *os.File, from, size int64) (int64, error) {
 // leftover of its temporary, then fsyncs the directory. The open calls it after
 // the new v2 segment's name is durable, so a build from before format 2 keeps
 // its state file for as long as the log holds no v2 segment it would refuse
-// (spec §2.2.1, the upgrade row).
+// (the upgrade row).
 func (w *WAL) removeStateFiles() error {
 	removed := false
 	for _, name := range []string{walStateFileName, walStateFileName + ".tmp"} {
@@ -850,22 +1238,31 @@ type bornSegment struct {
 // prepareSegment does every part of segment idx's birth that can fail without
 // changing the log (a rotation's R0): a preallocating log takes a spare
 // (prepareSpareSegment), any other births a growing one (prepareGrowingSegment).
-// waited is whether it held mu for a fill: one in flight, or its own.
+// waited is whether it held mu for a fill: one in flight, or its own. The hold
+// on format 2 is read once, so the header and the record of where format 3
+// starts agree; the record is durable before the segment can have a name.
 func (w *WAL) prepareSegment(idx int) (seg bornSegment, waited bool, err error) {
-	if w.preallocate {
-		return w.prepareSpareSegment(idx)
+	checked := w.writesChecked()
+	if checked {
+		if err := w.recordCheckedFrom(idx); err != nil {
+			return bornSegment{}, false, err
+		}
 	}
-	seg, err = w.prepareGrowingSegment(idx)
+	w.spareNumber.Store(int64(idx))
+	if w.preallocate {
+		return w.prepareSpareSegment(idx, checked)
+	}
+	seg, err = w.prepareGrowingSegment(idx, checked)
 	return seg, false, err
 }
 
-// prepareGrowingSegment is the off mode's birth (spec §2.1): under
-// walSpareTmpName, it writes the full v2 header in this open's
-// key mode and epoch and fsyncs it, derives the file key, and opens the file
-// for writing. A failure removes the wal_spare.tmp, so it holds no disk, and
-// leaves nothing else changed: a rotation that cannot prepare its next segment
-// refuses the entry and keeps the current one (BUG-0716).
-func (w *WAL) prepareGrowingSegment(idx int) (bornSegment, error) {
+// prepareGrowingSegment is the off mode's birth: under walSpareTmpName, it writes
+// the full header (format 3 when checked) in this open's key mode and epoch and
+// fsyncs it, derives the file key, and opens the file for writing. A failure
+// removes the wal_spare.tmp, so it holds no disk, and leaves nothing else changed:
+// a rotation that cannot prepare its next segment refuses the entry and keeps the
+// current one (BUG-0716).
+func (w *WAL) prepareGrowingSegment(idx int, checked bool) (bornSegment, error) {
 	name := segmentFileName(idx)
 	tmpPath := filepath.Join(w.dir, walSpareTmpName)
 	// A leftover is a birth a crash interrupted: never a segment, never
@@ -874,11 +1271,7 @@ func (w *WAL) prepareGrowingSegment(idx int) (bornSegment, error) {
 		return bornSegment{}, fmt.Errorf("removing a leftover %s before WAL segment %s is born: %w", walSpareTmpName, name, err)
 	}
 
-	var epochID uint64
-	if w.keys != nil {
-		epochID = w.keys.CurrentEpoch()
-	}
-	format := newWALv2Format(w.keys != nil, epochID)
+	format := w.birthFormat(idx, checked)
 	var aead cipher.AEAD
 	if format.sealed {
 		var err error
@@ -965,7 +1358,7 @@ func (w *WAL) writeSpareHeader(path string, format walSegmentFormat, segmentName
 	if err != nil {
 		return nil, fmt.Errorf("creating %s for WAL segment %s: %w", walSpareTmpName, segmentName, err)
 	}
-	if _, err := w.sys.writeAt(f, format.header, 0); err != nil {
+	if _, err := w.sys.writeAt(f, format.encodedHeader(), 0); err != nil {
 		return nil, errors.Join(fmt.Errorf("writing the header of WAL segment %s: %w", segmentName, err), f.Close())
 	}
 	if err := w.sys.fsync(f); err != nil {
@@ -978,10 +1371,10 @@ func (w *WAL) writeSpareHeader(path string, format walSegmentFormat, segmentName
 // the active one and then removes the state file of builds before format 2.
 // When the segment cannot be prepared (R0: most often no room for it) the open
 // still succeeds, with no active segment and writes refused until the next
-// write activates one (spec §3.4 step 7, §4.3): a node that cannot write can
-// still serve reads and say why in HEALTH_CHECK. The state file stays until a
-// segment is named, for the pre-change build it is kept for. A failure after
-// R0 fails the open: the segment may have a name a crash can lose.
+// write activates one: a node that cannot write can still serve reads and say
+// why in HEALTH_CHECK. The state file stays until a segment is named, for the
+// pre-change build it is kept for. A failure after R0 fails the open: the
+// segment may have a name a crash can lose.
 func (w *WAL) startOpenSegment(idx int) error {
 	seg, _, err := w.prepareSegment(idx)
 	if err != nil {
@@ -1001,13 +1394,13 @@ func (w *WAL) startOpenSegment(idx int) error {
 	return nil
 }
 
-// activate gives a log with no active segment one, at the next write under mu
-// (spec §4.3, P9): a rotation with nothing to retire, so R0, R3's rename, R5
-// and R6. R0's failure refuses the write and keeps the log without a segment;
-// a failure after it poisons, as in a rotation. The state file an open without
-// a segment kept is removed once the segment is named; a failure to remove it
-// is logged and not returned, since the entry this write makes is safe either
-// way and the file is read by no build that can open this log.
+// activate gives a log with no active segment one, at the next write under mu:
+// a rotation with nothing to retire, so R0, R3's rename, R5 and R6. R0's
+// failure refuses the write and keeps the log without a segment; a failure
+// after it poisons, as in a rotation. The state file an open without a segment
+// kept is removed once the segment is named; a failure to remove it is logged
+// and not returned, since the entry this write makes is safe either way and
+// the file is read by no build that can open this log.
 func (w *WAL) activate() error {
 	next, _, err := w.prepareSegment(w.activeIndex + 1)
 	if err != nil {
@@ -1038,6 +1431,7 @@ func (w *WAL) install(seg bornSegment) {
 	w.writeOff = seg.format.entryStart()
 	w.activePreallocated = seg.preallocated
 	w.activeDataFlush.Store(seg.preallocated)
+	w.spareNumber.Store(int64(seg.index) + 1)
 	if seg.preallocated {
 		w.setSpareIdle()
 		w.wakeFiller()
@@ -1060,20 +1454,20 @@ type walRotationRefusal struct {
 }
 
 // refuseSegment records cause, R0's failure, as the log's refusal and returns
-// the error the write is refused with (spec §4.3). The log is not poisoned:
-// nothing was changed, and a write after walRotationRetryInterval tries again.
-// standing is whether the log is left with no active segment.
+// the error the write is refused with. The log is not poisoned: nothing was
+// changed, and a write after walRotationRetryInterval tries again. standing is
+// whether the log is left with no active segment.
 func (w *WAL) refuseSegment(cause error, standing bool) error {
 	err := w.segmentRefusal(cause)
 	w.rotationRefusal.Store(&walRotationRefusal{err: err, retryAt: w.sys.now().Add(walRotationRetryInterval), standing: standing})
 	return err
 }
 
-// segmentRefusal is the text of R0's failure (spec §4.3), which an operator
-// reads in the server log and HEALTH_CHECK. A preallocating log out of room
-// names the room to free and the key that stops reserving it; anything else,
-// and every failure of a log that does not preallocate, is a segment that
-// could not be created, where the key is no help.
+// segmentRefusal is the text of R0's failure, which an operator reads in the
+// server log and HEALTH_CHECK. A preallocating log out of room names the room
+// to free and the key that stops reserving it; anything else, and every
+// failure of a log that does not preallocate, is a segment that could not be
+// created, where the key is no help.
 func (w *WAL) segmentRefusal(cause error) error {
 	if w.preallocate && errors.Is(cause, syscall.ENOSPC) {
 		return fmt.Errorf("the write-ahead log in %s has no room for its next %s segment: %w. Writes are refused until there is.\n"+
@@ -1226,7 +1620,7 @@ func (w *WAL) AppendUnsyncedFrom(bucket string, op byte, key, data []byte, origi
 func (w *WAL) SyncThrough(seq uint64) error {
 	w.mu.Lock()
 	// Checked under mu: a call that waited on mu while a rotation poisoned the
-	// log must get the poison, not the nil file R3 left (S6 verifier F2).
+	// log must get the poison, not the nil file R3 left.
 	if err := w.poisonedErr(); err != nil {
 		w.mu.Unlock()
 		return err
@@ -1293,6 +1687,12 @@ func (w *WAL) writeLocked(bucket string, op byte, key []byte, data []byte, origi
 			return 0, nil, fmt.Errorf("writing WAL entry for bucket %q: %w", bucket, err)
 		}
 	}
+	// Before the entry is measured: the segment it goes to decides its framing.
+	if !w.activeFormat.checked && w.writesChecked() {
+		if err := w.leaveFormat2(); err != nil {
+			return 0, nil, fmt.Errorf("writing WAL entry for bucket %q: %w", bucket, err)
+		}
+	}
 
 	// Encode the entry body.
 	bucketBytes := []byte(bucket)
@@ -1356,6 +1756,12 @@ func (w *WAL) writeLocked(bucket string, op byte, key []byte, data []byte, origi
 		}
 	}
 
+	if w.endsAtFloor {
+		if err := w.leaveRecordedEnd(); err != nil {
+			return 0, nil, fmt.Errorf("writing WAL entry for bucket %q: %w", bucket, err)
+		}
+	}
+
 	// The sequence is drawn only now, after the rotation, and committed only
 	// after the write: no error return above or below can give a sequence away
 	// that no entry holds (BUG-0716). One rule here replaces an undo on each
@@ -1372,9 +1778,8 @@ func (w *WAL) writeLocked(bucket string, op byte, key []byte, data []byte, origi
 		// An entry larger than a whole segment, written to a fresh one,
 		// extends the file past its preallocation. Its size changes, so from
 		// here until it is retired the segment is flushed with fsync: the
-		// data-only flush is kept for files whose size never changed (spec
-		// §4.1). Stored before writtenSeq, so a leader that covers this entry
-		// sees it.
+		// data-only flush is kept for files whose size never changed. Stored before
+		// writtenSeq, so a leader that covers this entry sees it.
 		w.activeDataFlush.Store(false)
 	}
 	if _, err := w.sys.writeAt(w.activeFile, entry, w.writeOff); err != nil {
@@ -1462,13 +1867,13 @@ func (w *WAL) frameEntry(seq uint64, body []byte, startOffset int64) ([]byte, er
 // A single growing sequence counter (syncedSeq) is enough to track this
 // safely even across a file rotation. A rotation runs under mu, strictly
 // before this runs for any entry of the next segment: it flushes the outgoing
-// segment (R1) before it closes it and names the next one (R3), makes that name
-// durable (R5) before anything is written under it, and poisons the log if any
-// of R1 to R5 fails, so no later flush is ever reported. No rotation can pass
-// R1 while this call is counted in syncWG. So every entry at or below
-// writtenSeq is either in file or in a segment a rotation already flushed, and
-// for any seq V whose flush here succeeds, every smaller seq is durable too.
-// That holds by induction no matter how many rotations happened in between.
+// segment before it closes it and names the next one, makes that name durable
+// before anything is written under it, and poisons the log if any of R1 to R5
+// fails, so no later flush is ever reported. No rotation can pass R1 while this
+// call is counted in syncWG. So every entry at or below writtenSeq is either in
+// file or in a segment a rotation already flushed, and for any seq V whose
+// flush here succeeds, every smaller seq is durable too. That holds by
+// induction no matter how many rotations happened in between.
 func (w *WAL) waitForSync(seq uint64, file *os.File) error {
 	w.syncMu.Lock()
 	defer w.syncMu.Unlock()
@@ -1527,11 +1932,10 @@ func (w *WAL) waitForSync(seq uint64, file *os.File) error {
 	return nil
 }
 
-// segmentFlush is the flush of the active segment's entries (spec §4.1): the
-// data-only one on a preallocated segment whose size never changed, since
-// every block it has was written and fsynced when it was born, and a
-// whole-file fsync on a growing or grown one, whose size is part of what must
-// be durable.
+// segmentFlush is the flush of the active segment's entries: the data-only
+// one on a preallocated segment whose size never changed, since every block
+// it has was written and fsynced when it was born, and a whole-file fsync on
+// a growing or grown one, whose size is part of what must be durable.
 func (w *WAL) segmentFlush() func(*os.File) error {
 	if w.activeDataFlush.Load() {
 		return w.sys.flushData
@@ -1549,6 +1953,11 @@ func (w *WAL) poison(cause error) error {
 	w.syncMu.Unlock()
 	return w.poisonedErr()
 }
+
+// ReleaseFormat2Hold ends WALOptions.HoldFormat2: a segment born from here on
+// has a checksummed header, which release 1.3 refuses. It does no I/O and takes
+// no lock, so the cluster's apply can call it.
+func (w *WAL) ReleaseFormat2Hold() { w.holdFormat2.Store(false) }
 
 // walPoison is the failure that poisoned the log, as WriteRefusal reads it.
 type walPoison struct{ cause error }
@@ -1612,8 +2021,8 @@ func (w *WAL) ReadFrom(seq uint64) ([]WALEntry, error) {
 	segments := w.listSegments()
 
 	// prevSeq is the last sequence of the previous non-empty segment: a v2
-	// segment's first entry must rise above it (spec §3.3), and an empty
-	// segment between them does not reset it.
+	// segment's first entry must rise above it, and an empty segment between them
+	// does not reset it.
 	var prevSeq uint64
 	for i, seg := range segments {
 		segPath := filepath.Join(w.dir, seg.name)
@@ -1633,7 +2042,7 @@ func (w *WAL) ReadFrom(seq uint64) ([]WALEntry, error) {
 		scanned, err := w.scanSegmentFile(f, size, seg.index, prevSeq)
 		_ = f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("reading WAL segment %s: %w", seg.name, err)
+			return nil, fmt.Errorf("reading WAL segment %s: %w", seg.name, w.readerHeaderRefusal(seg, err))
 		}
 
 		// Returning nothing for a segment whose bodies were never opened would
@@ -1641,8 +2050,8 @@ func (w *WAL) ReadFrom(seq uint64) ([]WALEntry, error) {
 		// answer replay must never get.
 		if scanned.sealedWithoutKey && scanned.entryCount > 0 {
 			return nil, fmt.Errorf(
-				"WAL segment %s is sealed under epoch key material this node was not given, so its %d entries cannot be read: start the node with the encryption keystore that wrote them, or restore the log from a replica",
-				seg.name, scanned.entryCount)
+				"WAL segment %s is sealed under epoch key material this node was not given, so its %d entries cannot be read: start the node with the encryption keystore that wrote them. If that keystore is lost, stop the node, %s",
+				seg.name, scanned.entryCount, keepLogAndRebuildAdvice(w.dir))
 		}
 
 		// Open repairs a torn tail in the segment it leaves active. Damage in
@@ -1650,9 +2059,17 @@ func (w *WAL) ReadFrom(seq uint64) ([]WALEntry, error) {
 		// after it cannot be trusted to be a complete history, so this is an
 		// error for a human rather than something to quietly skip past.
 		if scanned.torn && i != len(segments)-1 {
-			return nil, fmt.Errorf(
-				"WAL segment %s is damaged from offset %d (%s) and is not the active segment: entries after the damage cannot be trusted. Remove that segment and any later ones, or restore the log from a replica",
-				seg.name, scanned.validEnd, scanned.reason)
+			lastGoodSeq := scanned.lastSeq
+			lastGoodOffset := scanned.lastOffset
+			if scanned.entryCount == 0 {
+				lastGoodSeq = prevSeq
+				lastGoodOffset = -1
+			}
+			damaged, err := w.readerDamageError(seg.name, segPath, seg.index, scanned.validEnd, scanned.reason, lastGoodSeq, lastGoodOffset)
+			if err != nil {
+				return nil, err
+			}
+			return nil, damaged
 		}
 
 		for _, e := range scanned.entries {
@@ -1749,14 +2166,14 @@ func (w *WAL) SegmentBytes() (int64, error) {
 // The segment's first bytes decide its format, never the key source, so a
 // keyless open still reads a sealed segment's framing and a keyed one still
 // reads a plain segment. A v1 segment is scanned by the rules it was written
-// under. A v2 segment's entries end at the first of (spec §3.3): too few bytes
-// for a frame; a zero word (the zero tail; a zero first word means the segment
-// holds no entry, which is not damage); an implausible length; a failed CRC,
-// which an entry of another generation fails; a sequence that does not rise
-// above the previous entry's, or for the first entry above prevSeq, the last
-// sequence of the previous non-empty segment (0 when there is none to compare).
+// under. A v2 segment's entries end at the first of: too few bytes for a frame;
+// a zero word (the zero tail; a zero first word means the segment holds no
+// entry, which is not damage); an implausible length; a failed CRC, which an
+// entry of another generation fails; a sequence that does not rise above the
+// previous entry's, or for the first entry above prevSeq, the last sequence of
+// the previous non-empty segment (0 when there is none to compare).
 func (w *WAL) scanSegmentFile(f *os.File, size int64, segIdx int, prevSeq uint64) (walScanResult, error) {
-	format, err := readSegmentFormat(f, size, segmentFileName(segIdx))
+	format, err := w.rules().readFormat(f, size, segmentRef{name: segmentFileName(segIdx), index: segIdx})
 	if err != nil {
 		return walScanResult{}, err
 	}
@@ -1772,7 +2189,7 @@ func (w *WAL) scanSegmentFile(f *os.File, size int64, segIdx int, prevSeq uint64
 
 		// A partial header is a torn tail: the length prefix itself was cut.
 		if remaining < 8 {
-			res.endAt(offset, fmt.Sprintf("%d bytes of an entry header at offset %d", remaining, offset))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("%d bytes of an entry header at offset %d", remaining, offset))
 			return res, nil
 		}
 		if _, err := f.ReadAt(header, offset); err != nil {
@@ -1786,11 +2203,11 @@ func (w *WAL) scanSegmentFile(f *os.File, size int64, segIdx int, prevSeq uint64
 
 		bodyLen, checksum, _ := decodeWALHeader(word)
 		if bodyLen < walMinEntrySize || bodyLen > walMaxEntrySize {
-			res.endAt(offset, fmt.Sprintf("implausible entry length %d at offset %d", bodyLen, offset))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("implausible entry length %d at offset %d", bodyLen, offset))
 			return res, nil
 		}
 		if int64(bodyLen) > remaining-8 {
-			res.endAt(offset, fmt.Sprintf("entry at offset %d claims %d bytes but only %d remain", offset, bodyLen, remaining-8))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("entry at offset %d claims %d bytes but only %d remain", offset, bodyLen, remaining-8))
 			return res, nil
 		}
 
@@ -1800,7 +2217,7 @@ func (w *WAL) scanSegmentFile(f *os.File, size int64, segIdx int, prevSeq uint64
 		}
 		verified := format.checksumVerified(checksum)
 		if verified && format.checksum(nil, body) != checksum {
-			res.endAt(offset, fmt.Sprintf("entry at offset %d failed its checksum", offset))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("entry at offset %d failed its checksum", offset))
 			return res, nil
 		}
 
@@ -1817,16 +2234,15 @@ func (w *WAL) scanSegmentFile(f *os.File, size int64, segIdx int, prevSeq uint64
 			// it as a torn tail would give its sequence number to a different
 			// write; the sealed scan already refuses the same case.
 			if verified {
-				return res, fmt.Errorf(
-					"WAL segment %s has an entry at offset %d (sequence %d) that passed its checksum and cannot be read: %w",
-					segmentFileName(segIdx), offset, bodySeq, err)
+				return res, unparsableEntry(w.dir, segmentFileName(segIdx), offset, bodySeq, err)
 			}
-			res.endAt(offset, fmt.Sprintf("entry at offset %d is malformed: %v", offset, err))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("entry at offset %d is malformed: %v", offset, err))
 			return res, nil
 		}
 		res.entries = append(res.entries, entry)
 		res.entryCount++
 		res.lastSeq = entry.Seq
+		res.lastOffset = offset
 		prevSeq = entry.Seq
 		offset += 8 + int64(bodyLen)
 	}
@@ -1841,6 +2257,15 @@ func (res *walScanResult) endAt(offset int64, reason string) {
 	res.validEnd = offset
 	res.torn = true
 	res.reason = reason
+}
+
+// endAtFirstCheck is endAt for a first frame that failed its framing, checksum
+// or parse check; a first frame that only fails to rise is left endAt.
+func (res *walScanResult) endAtFirstCheck(offset, start int64, reason string) {
+	res.endAt(offset, reason)
+	if offset == start {
+		res.firstFrameFailed = true
+	}
 }
 
 // endAtZeroWord records a v2 zero word at offset. As the segment's first word
@@ -1883,7 +2308,7 @@ func (w *WAL) scanSealedSegmentFile(f *os.File, size int64, segIdx int, format w
 		remaining := size - offset
 
 		if remaining < int64(len(framing)) {
-			res.endAt(offset, fmt.Sprintf("%d bytes of an entry header at offset %d", remaining, offset))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("%d bytes of an entry header at offset %d", remaining, offset))
 			return res, nil
 		}
 		if _, err := f.ReadAt(framing, offset); err != nil {
@@ -1900,11 +2325,11 @@ func (w *WAL) scanSealedSegmentFile(f *os.File, size int64, segIdx int, format w
 		seq := binary.BigEndian.Uint64(framing[8:])
 
 		if onDiskLen < walSealedMinOnDisk || onDiskLen > int64(walSealedMaxOnDisk) {
-			res.endAt(offset, fmt.Sprintf("implausible entry length %d at offset %d", onDiskLen, offset))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("implausible entry length %d at offset %d", onDiskLen, offset))
 			return res, nil
 		}
 		if onDiskLen > remaining-int64(len(framing)) {
-			res.endAt(offset, fmt.Sprintf("entry at offset %d claims %d bytes but only %d remain",
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("entry at offset %d claims %d bytes but only %d remain",
 				offset, onDiskLen, remaining-int64(len(framing))))
 			return res, nil
 		}
@@ -1914,7 +2339,7 @@ func (w *WAL) scanSealedSegmentFile(f *os.File, size int64, segIdx int, format w
 			return res, fmt.Errorf("reading entry body at offset %d: %w", offset, err)
 		}
 		if format.checksum(framing[8:], onDisk) != checksum {
-			res.endAt(offset, fmt.Sprintf("entry at offset %d failed its checksum", offset))
+			res.endAtFirstCheck(offset, start, fmt.Sprintf("entry at offset %d failed its checksum", offset))
 			return res, nil
 		}
 		if format.v2 && seq <= prevSeq {
@@ -1924,20 +2349,17 @@ func (w *WAL) scanSealedSegmentFile(f *os.File, size int64, segIdx int, format w
 
 		res.entryCount++
 		res.lastSeq = seq
+		res.lastOffset = offset
 		prevSeq = seq
 
 		if aead != nil {
 			body, err := aead.Open(nil, onDisk[:walNonceLen], onDisk[walNonceLen:], walEntryAAD(format.header, seq, offset))
 			if err != nil {
-				return res, fmt.Errorf(
-					"WAL segment %s is corrupt: the entry at offset %d (sequence %d, epoch %d) passed its checksum but could not be decrypted, so it has been altered or the wrong key was offered: %w",
-					segmentFileName(segIdx), offset, seq, format.epochID, err)
+				return res, undecryptableEntry(w.dir, segmentFileName(segIdx), offset, seq, format.epochID, err)
 			}
 			entry, err := parseWALEntry(body, seq)
 			if err != nil {
-				return res, fmt.Errorf(
-					"WAL segment %s is corrupt: the entry at offset %d (sequence %d, epoch %d) decrypted but is malformed: %w",
-					segmentFileName(segIdx), offset, seq, format.epochID, err)
+				return res, unparsableEntry(w.dir, segmentFileName(segIdx), offset, seq, err)
 			}
 			res.entries = append(res.entries, entry)
 		}
@@ -1953,7 +2375,7 @@ func (w *WAL) scanSealedSegmentFile(f *os.File, size int64, segIdx int, format w
 // op(1), bucketLen(4), bucket, keyLen(4), key, [origin], data. The sequence
 // number is never part of buf -- the legacy caller reads it from the first 8
 // bytes of the on-disk body and passes the rest, the sealed caller reads it
-// from the clear framing -- because a sealed body does not carry it (§3.5).
+// from the clear framing -- because a sealed body does not carry it.
 //
 // The origin block is present when bit 31 of bucketLen is set. It sits inside
 // buf, so the checksum of a plain entry and the seal of a sealed one cover it.
@@ -2083,7 +2505,7 @@ func (w *WAL) FastForward(through uint64) (bool, error) {
 	defer w.mu.Unlock()
 	// Checked under mu: a call that waited on mu while a rotation's flush
 	// failed must not fsync after that failure and record a skip on a poisoned
-	// log (S6 verifier F1).
+	// log.
 	if err := w.poisonedErr(); err != nil {
 		return false, err
 	}
@@ -2120,7 +2542,9 @@ func (w *WAL) FastForward(through uint64) (bool, error) {
 	} else {
 		skips = append(skips, WALSkip{After: w.lastSeq, Through: through})
 	}
-	if err := writeIncarnationChain(w.dir, w.incarnations, skips); err != nil {
+	record := w.chainRecord()
+	record.skips = skips
+	if err := writeIncarnationChain(w.dir, record); err != nil {
 		return false, fmt.Errorf("recording that the log in %s passes over sequences %d to %d: %w", w.dir, w.lastSeq+1, through, err)
 	}
 	w.skips = skips
@@ -2173,7 +2597,7 @@ func (w *WAL) FirstSequence() (uint64, error) {
 // bytes that hold entries when it is the active segment (the write offset), or
 // -1 for a retired segment, which ends at its last entry.
 //
-// On a sealed segment this is three reads and no decryption: the 24-byte
+// On a sealed segment this is three reads and no decryption: the segment
 // header, the entry's length word, and the 8 clear sequence bytes that follow
 // it. That is what keeping the sequence out of the sealed body buys.
 func (w *WAL) firstSequenceOf(seg segmentRef, limit int64) (uint64, bool, error) {
@@ -2192,13 +2616,12 @@ func (w *WAL) firstSequenceOf(seg segmentRef, limit int64) (uint64, bool, error)
 	if limit >= 0 && limit < size {
 		size = limit
 	}
+	format, err := w.rules().readFormat(f, size, seg)
+	if err != nil {
+		return 0, false, w.readerHeaderRefusal(seg, err)
+	}
 	if size == 0 {
 		return 0, false, nil
-	}
-
-	format, err := readSegmentFormat(f, size, seg.name)
-	if err != nil {
-		return 0, false, err
 	}
 	start := format.entryStart()
 	if format.header != nil && size < start+format.framingLen() {
@@ -2212,7 +2635,7 @@ func (w *WAL) firstSequenceOf(seg segmentRef, limit int64) (uint64, bool, error)
 	word := binary.BigEndian.Uint64(framing[:8])
 	if format.v2 && word == 0 {
 		// A zero first word is a format rule, not a bound: it holds for a
-		// caller without mu that cannot know the write offset (spec §3.3).
+		// caller without mu that cannot know the write offset.
 		return 0, false, nil
 	}
 
@@ -2240,6 +2663,193 @@ func (w *WAL) firstSequenceOf(seg segmentRef, limit int64) (uint64, bool, error)
 		return 0, false, fmt.Errorf("parsing first entry of WAL segment %s: %w", seg.name, err)
 	}
 	return entry.Seq, true, nil
+}
+
+// walFirstFrameDamage is one segment's first frame failing the scan's checks.
+// firstSequenceBelow turns it into the open's WALDamagedError with the last
+// good sequence and the discarded bytes filled in.
+type walFirstFrameDamage struct {
+	offset int64
+	reason string
+	size   int64
+	// header is true when the segment's header, not its first entry, is the
+	// damage; offset is then 0.
+	header bool
+}
+
+func (d *walFirstFrameDamage) Error() string { return d.reason }
+
+func allBytesZero(chunk []byte) bool {
+	for _, b := range chunk {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// firstVerifiedSequenceOf reads one segment's first sequence number only after
+// checking its first frame by the scan's rules: a plausible length, a whole
+// frame, and a matching checksum. found is false for a segment that holds no
+// entry. A failed first frame returns *walFirstFrameDamage instead of the
+// unchecked number firstSequenceOf would return.
+func (w *WAL) firstVerifiedSequenceOf(seg segmentRef, limit int64) (seq uint64, found bool, err error) {
+	seq, found, err = w.firstCheckedSequenceOf(seg, limit)
+	var frameDamage *walFirstFrameDamage
+	if !errors.As(err, &frameDamage) || frameDamage.header {
+		return seq, found, err
+	}
+	// A first frame that fails while the frames are framed whole is the header's
+	// damage, not the frame's (BUG-1264).
+	return 0, false, w.firstFrameOrHeaderDamage(seg, frameDamage)
+}
+
+// firstFrameOrHeaderDamage returns damage as it is, or as damage of the
+// segment header when the segment's entries are framed whole under it.
+func (w *WAL) firstFrameOrHeaderDamage(seg segmentRef, damage *walFirstFrameDamage) error {
+	f, err := os.Open(filepath.Join(w.dir, seg.name))
+	if err != nil {
+		return fmt.Errorf("opening WAL segment %s to check its header: %w", seg.name, err)
+	}
+	format, formatErr := w.rules().readFormat(f, damage.size, seg)
+	mismatch, detail, mismatchErr := false, "", formatErr
+	if formatErr == nil && format.v2 {
+		mismatch, detail, mismatchErr = headerMismatch(f, damage.size, format)
+	}
+	if closeErr := f.Close(); closeErr != nil && mismatchErr == nil {
+		mismatchErr = fmt.Errorf("closing WAL segment %s after checking its header: %w", seg.name, closeErr)
+	}
+	if mismatchErr != nil {
+		return fmt.Errorf("checking the header of WAL segment %s against its entries: %w", seg.name, mismatchErr)
+	}
+	if !mismatch {
+		return damage
+	}
+	return &walFirstFrameDamage{offset: 0, reason: headerDamageReason(detail), size: damage.size, header: true}
+}
+
+// firstCheckedSequenceOf is firstVerifiedSequenceOf before the header check.
+func (w *WAL) firstCheckedSequenceOf(seg segmentRef, limit int64) (seq uint64, found bool, err error) {
+	f, err := os.Open(filepath.Join(w.dir, seg.name))
+	if err != nil {
+		return 0, false, fmt.Errorf("opening WAL segment %s for its first sequence: %w", seg.name, err)
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("closing WAL segment %s after reading its first sequence: %w", seg.name, closeErr)
+		}
+	}()
+
+	meta, err := f.Stat()
+	if err != nil {
+		return 0, false, fmt.Errorf("stat WAL segment %s: %w", seg.name, err)
+	}
+	size := meta.Size()
+	if limit >= 0 && limit < size {
+		size = limit
+	}
+	format, err := w.rules().readFormat(f, size, seg)
+	var headerDamaged *walHeaderDamageError
+	if errors.As(err, &headerDamaged) {
+		return 0, false, &walFirstFrameDamage{offset: 0, reason: headerDamaged.refusalReason(), size: size, header: true}
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	start := format.entryStart()
+	if size == 0 || (format.header != nil && size <= start) {
+		return 0, false, nil
+	}
+	if size-start < format.framingLen() {
+		partial := make([]byte, size-start)
+		if _, err := f.ReadAt(partial, start); err != nil {
+			return 0, false, fmt.Errorf("reading the first entry framing of WAL segment %s: %w", seg.name, err)
+		}
+		if format.v2 && allBytesZero(partial) {
+			return 0, false, nil
+		}
+		return 0, false, &walFirstFrameDamage{
+			offset: start,
+			reason: fmt.Sprintf("%d bytes of an entry header at offset %d", len(partial), start),
+			size:   size,
+		}
+	}
+	framing := make([]byte, format.framingLen())
+	if _, err := f.ReadAt(framing, start); err != nil {
+		return 0, false, fmt.Errorf("reading the first entry framing of WAL segment %s: %w", seg.name, err)
+	}
+	word := binary.BigEndian.Uint64(framing[:8])
+	if format.v2 && word == 0 {
+		return 0, false, nil
+	}
+
+	if format.sealed {
+		onDiskLen := int64(uint32(word))
+		if onDiskLen < walSealedMinOnDisk || onDiskLen > int64(walSealedMaxOnDisk) {
+			return 0, false, &walFirstFrameDamage{
+				offset: start,
+				reason: fmt.Sprintf("implausible entry length %d at offset %d", onDiskLen, start),
+				size:   size,
+			}
+		}
+		available := size - start - format.framingLen()
+		if onDiskLen > available {
+			return 0, false, &walFirstFrameDamage{
+				offset: start,
+				reason: fmt.Sprintf("entry at offset %d claims %d bytes but only %d remain", start, onDiskLen, available),
+				size:   size,
+			}
+		}
+		onDisk := make([]byte, onDiskLen)
+		if _, err := f.ReadAt(onDisk, start+format.framingLen()); err != nil {
+			return 0, false, fmt.Errorf("reading the first entry body of WAL segment %s: %w", seg.name, err)
+		}
+		if format.checksum(framing[8:], onDisk) != uint32(word>>32) {
+			return 0, false, &walFirstFrameDamage{
+				offset: start,
+				reason: fmt.Sprintf("entry at offset %d failed its checksum", start),
+				size:   size,
+			}
+		}
+		return binary.BigEndian.Uint64(framing[8:]), true, nil
+	}
+
+	bodyLen, checksum, _ := decodeWALHeader(word)
+	if bodyLen < walMinEntrySize || bodyLen > walMaxEntrySize {
+		return 0, false, &walFirstFrameDamage{
+			offset: start,
+			reason: fmt.Sprintf("implausible entry length %d at offset %d", bodyLen, start),
+			size:   size,
+		}
+	}
+	available := size - start - 8
+	if int64(bodyLen) > available {
+		return 0, false, &walFirstFrameDamage{
+			offset: start,
+			reason: fmt.Sprintf("entry at offset %d claims %d bytes but only %d remain", start, bodyLen, available),
+			size:   size,
+		}
+	}
+	body := make([]byte, bodyLen)
+	if _, err := f.ReadAt(body, start+8); err != nil {
+		return 0, false, fmt.Errorf("reading the first entry body of WAL segment %s: %w", seg.name, err)
+	}
+	if format.checksumVerified(checksum) && format.checksum(nil, body) != checksum {
+		return 0, false, &walFirstFrameDamage{
+			offset: start,
+			reason: fmt.Sprintf("entry at offset %d failed its checksum", start),
+			size:   size,
+		}
+	}
+	bodySeq := binary.BigEndian.Uint64(body[0:8])
+	if _, err := parseWALEntry(body[8:], bodySeq); err != nil {
+		return 0, false, &walFirstFrameDamage{
+			offset: start,
+			reason: fmt.Sprintf("entry at offset %d is malformed: %v", start, err),
+			size:   size,
+		}
+	}
+	return bodySeq, true, nil
 }
 
 // Truncate removes WAL segment files where all entries have seq <= upToSeq.
@@ -2343,8 +2953,8 @@ func (w *WAL) Close() error {
 	return nil
 }
 
-// rotate retires the active segment N and installs N+1, in spec §2.2's
-// order, under mu and before the entry that needs it draws a sequence:
+// rotate retires the active segment N and installs N+1, in the order, under
+// mu and before the entry that needs it draws a sequence:
 //
 //	R0 prepare N+1 under a spare name (prepareSegment): born under
 //	   wal_spare.tmp, or with preallocation the ready spare, waited for or
@@ -2371,6 +2981,54 @@ func (w *WAL) rotate() error {
 	if err != nil {
 		return w.refuseSegment(err, false)
 	}
+	return w.retireInto(next)
+}
+
+// leaveFormat2 rotates a log whose hold on format 2 has ended, so its newest
+// segment has a checksummed header from the next entry on, not from the next
+// full segment or restart. The current segment has room, so nothing here may
+// refuse or delay a write: a preallocating log does it only when a spare is
+// ready and never fills one, and a failed preparation leaves the entry to the
+// current segment and is tried again after walRotationRetryInterval. An error
+// is a failure after the preparation, which poisons as in any rotation.
+func (w *WAL) leaveFormat2() error {
+	if w.sys.now().Before(w.leaveFormat2At) || (w.preallocate && !w.spareIsReady()) {
+		return nil
+	}
+	idx := w.activeIndex + 1
+	next, err := w.prepareCheckedSegment(idx)
+	if err != nil {
+		if w.leaveFormat2At.IsZero() {
+			slog.Warn("the write-ahead log could not start a segment with a checksummed header; writes go on in the current segment and the log tries again every 10 s",
+				"dir", w.dir, "segment", segmentFileName(idx), "error", err)
+		}
+		w.leaveFormat2At = w.sys.now().Add(walRotationRetryInterval)
+		return nil
+	}
+	return w.retireInto(next)
+}
+
+// prepareCheckedSegment is leaveFormat2's R0. It differs from prepareSegment
+// in what it does without a usable spare: it wakes the filler and fails.
+func (w *WAL) prepareCheckedSegment(idx int) (bornSegment, error) {
+	if err := w.recordCheckedFrom(idx); err != nil {
+		return bornSegment{}, err
+	}
+	if !w.preallocate {
+		return w.prepareGrowingSegment(idx, true)
+	}
+	next, err := w.takeReadySpare(idx, true)
+	if err != nil {
+		// takeReadySpare deleted the spare.
+		w.setSpareIdle()
+		w.wakeFiller()
+	}
+	return next, err
+}
+
+// retireInto is a rotation from R1 on: it retires the active segment and
+// installs next, which is prepared.
+func (w *WAL) retireInto(next bornSegment) error {
 	w.rotationRefusal.Store(nil)
 
 	outgoing := segmentFileName(w.activeIndex)
@@ -2380,12 +3038,22 @@ func (w *WAL) rotate() error {
 	// has written to N+1, which has no name yet. Wait for them so this flush
 	// and close cannot race a group-commit flush of the same file.
 	w.syncWG.Wait()
+	// A flush that failed while this waited failed the log. This flush of the
+	// same file could then return nil (Linux reports a flush error once), and
+	// going on would close N and name N+1 on a failed log, leaving whatever
+	// the failed flush lost below the newest segment (BUG-1265).
+	if err := w.poisonedErr(); err != nil {
+		if closeErr := next.file.Close(); closeErr != nil {
+			return errors.Join(err, fmt.Errorf("closing the prepared WAL segment %s: %w", segmentFileName(next.index), closeErr))
+		}
+		return err
+	}
 	if err := w.segmentFlush()(w.activeFile); err != nil {
 		return w.poisonRotation(next, fmt.Errorf("flushing WAL segment %s before rotating past it: %w", outgoing, err))
 	}
 	if w.activePreallocated {
 		// R2: a segment below the tail never has a zero tail, and the cut is
-		// durable before the next segment has a name (spec §2.2, §3.3).
+		// durable before the next segment has a name.
 		if err := w.sys.ftruncate(w.activeFile, w.writeOff); err != nil {
 			return w.poisonRotation(next, fmt.Errorf("cutting WAL segment %s to its entries before rotating past it: %w", outgoing, err))
 		}
@@ -2413,8 +3081,8 @@ func (w *WAL) rotate() error {
 
 // poisonRotation poisons the log with cause, a rotation's failure after R0,
 // closes the prepared segment that will now never be installed, and returns
-// the poison as every later write will see it. The next open repairs the log
-// (spec §3.4): it deletes a wal_spare.tmp and walks back over an empty N+1.
+// the poison as every later write will see it. The next open repairs the log:
+// it deletes a wal_spare.tmp and walks back over an empty N+1.
 func (w *WAL) poisonRotation(next bornSegment, cause error) error {
 	err := w.poison(cause)
 	if closeErr := next.file.Close(); closeErr != nil {

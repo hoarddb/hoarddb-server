@@ -214,6 +214,8 @@ snapshot.members[].suffrage string
 snapshot.members[].witness boolean
 snapshot.members[].joined_epoch 64-bit integer
 snapshot.members[].joined_state_seq 64-bit integer
+snapshot.members[].down_since_epoch 64-bit integer
+snapshot.members[].live_since_epoch 64-bit integer
 snapshot.members[].public_key binary
 snapshot.databases array
 snapshot.databases[].name string

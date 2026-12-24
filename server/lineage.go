@@ -10,7 +10,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The lineage of a copy (replication spec §20.8.1, build doc step 9.1).
+// The lineage of a copy.
 //
 // Every copy of a bucket records, in the state document each apply already
 // rewrites, which owner's term it follows and how far into it: the term, and
@@ -18,11 +18,11 @@ import (
 // with the same pair hold the same entries; of two in one term, the higher
 // position holds everything the lower does. The position is the origin's
 // sequence, never this node's own log's: on the owner they are the same
-// number, on a replica they are unrelated (build doc §1 trap 6), and a replica
-// that recorded its own would hold a position no other copy shares.
+// number, on a replica they are unrelated, and a replica that recorded its own
+// would hold a position no other copy shares.
 //
-// Dispatch 9 records the lineage; nothing reads it to decide anything until
-// the hand-off of dispatch 10.
+// The lineage is recorded here; the receiver's rule reads it
+// (lineage_rule.go).
 
 type lineageCtxKey struct{}
 
@@ -61,12 +61,12 @@ func mintIncarnation() (uint64, error) {
 // on the node that originated it. A create a client sent straight to a node
 // that logs nothing for it carries no trusted term, and its incarnation is
 // minted here, because no other node will stamp it and the node keeps no log
-// to replay it from (review B-2). That is a standalone node, and also a
-// one-member cluster, whose client frames take the standalone door while the
-// cluster will grow (BUG-0624): there the first term is the membership epoch
-// and the copy is opened, as on the owner that stamped it. A create that
-// arrived stamped (a coordinator's, a replica's, a replay's) never mints
-// here: a number drawn here would differ on every node (trap 10).
+// to replay it from. That is a standalone node, and also a one-member cluster,
+// whose client frames take the standalone door while the cluster will grow
+// (BUG-0624): there the first term is the membership epoch and the copy is
+// opened, as on the owner that stamped it. A create that arrived stamped (a
+// coordinator's, a replica's, a replay's) never mints here: a number drawn
+// here would differ on every node.
 func (s *Server) createLineage(ctx context.Context, req CreateBucketRequest) (store.BucketState, error) {
 	applied := lineageFrom(ctx)
 	state := store.BucketState{Through: applied.originSeq, Opened: applied.originated}
@@ -83,11 +83,11 @@ func (s *Server) createLineage(ctx context.Context, req CreateBucketRequest) (st
 }
 
 // The in-memory copy of a bucket's term and opened flag, kept beside its id so
-// that the write and receive paths need not read the store (spec §20.8.1: 16
-// bytes per attached bucket). It is read from the state document the first
-// time it is wanted after the bucket is attached, rather than at the attach:
-// a start would otherwise read a million state documents to load a million
-// buckets. Every writer of either field sets it under the bucket's mutex.
+// that the write and receive paths need not read the store (16 bytes per
+// attached bucket). It is read from the state document the first time it is
+// wanted after the bucket is attached, rather than at the attach: a start
+// would otherwise read a million state documents to load a million buckets.
+// Every writer of either field sets it under the bucket's mutex.
 const (
 	lineageKnown uint32 = 1 << iota
 	lineageOpened

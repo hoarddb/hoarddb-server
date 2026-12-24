@@ -23,9 +23,9 @@ func ownedAtFactorOne(t *testing.T, st cluster.ClusterState) uint16 {
 	return 0
 }
 
-// retiredInTheWindow writes what a build from before the mixed-build spec left behind when its
-// reconciler ran on a frozen state (section 4): the pair's record retired, the fence durable,
-// the data untouched.
+// retiredInTheWindow writes what a build from before the dry run left behind when its
+// reconciler ran on a frozen state: the pair's record retired, the fence durable, the data
+// untouched.
 func retiredInTheWindow(t *testing.T, g *rig, slot uint16, fence cluster.Position) {
 	t.Helper()
 	rec := retiredRecord()
@@ -51,18 +51,17 @@ func requireStillRetiredAndFenced(t *testing.T, g *rig, slot uint16, fence clust
 	}
 }
 
-// TestAfterRecoveryAReplicationFactorOnePairIsStillReady is test 17, part three (spec section 4,
-// BUG-0798, failure mode 16's other side): the record store of a replication factor 1 node
-// holds a ready pair of database 1. While the node is diverged and restarted, its frozen state
-// lacks database 1 and every guard keeps the pair's slot record ready and unfenced with no pass
-// run; after the node is recovered on the build that wrote the log (a second Raft seat whose
-// replayed log holds database 1's CREATE, over the same record store) the pass runs against the
-// real state and the record is still ready and unfenced: nothing was retired, nothing deleted.
-// The two Raft seats share one Badger store because the old build's refusal cannot be
-// reproduced on a directory this build then reads (the hide hook is set only on a fresh node);
-// the record store is the part that recovery must not have changed. Break (run): remove the
-// four guards, and the first phase retires and fences the pair (today's behaviour: SlotRetired
-// with a fence, red).
+// TestAfterRecoveryAReplicationFactorOnePairIsStillReady is test 17, part three (BUG-0798,
+// failure mode 16's other side): the record store of a replication factor 1 node holds a ready
+// pair of database 1. While the node is diverged and restarted, its frozen state lacks database
+// 1 and every guard keeps the pair's slot record ready and unfenced with no pass run; after the
+// node is recovered on the build that wrote the log (a second Raft seat whose replayed log holds
+// database 1's CREATE, over the same record store) the pass runs against the real state and the
+// record is still ready and unfenced: nothing was retired, nothing deleted. The two Raft seats
+// share one Badger store because the old build's refusal cannot be reproduced on a directory
+// this build then reads (the hide hook is set only on a fresh node); the record store is the
+// part that recovery must not have changed. Break (run): remove the four guards, and the first
+// phase retires and fences the pair (today's behaviour: SlotRetired with a fence, red).
 func TestAfterRecoveryAReplicationFactorOnePairIsStillReady(t *testing.T) {
 	kv := openKV(t, t.TempDir()+"/data")
 	t.Cleanup(func() { _ = kv.Close() })
@@ -144,15 +143,15 @@ func seedingRigOn(t *testing.T, kv *storage.BadgerKV, n *Node) (*rig, *seedParts
 }
 
 // TestAfterRecoveryAReplicationFactorOnePairRetiredInTheWindowStaysRetired is test 17, part
-// four (section 4, failure mode 16, check 18): a build from before the spec retired and fenced a
+// four (failure mode 16, check 18): a build from before the dry run retired and fenced a
 // replication factor 1 pair while its state was frozen. After recovery the database is back,
 // this node is the pair's only copy, and nothing brings the pair back: the pass leaves the
 // record SeedRetired and the fence written, the gate waits for nobody and deletes nothing,
-// 'seeding retry' (SeedRetryAsked) is refused SEED_NOT_HELD and changes nothing, and the
-// record state the read path and POSITION_REPLY use is retired. This records what the code does
+// 'seeding retry' (SeedRetryAsked) is refused SEED_NOT_HELD and changes nothing, and the record
+// state the read path and POSITION_REPLY use is retired. This records what the code does
 // (BUG-0798's open part), not what is wanted. Break (run): let the gate pass without an
-// attestation (retiredPlan returns slotPlanDelete): the pass then orders DeleteRangeThenSeed
-// on the only copy.
+// attestation (retiredPlan returns slotPlanDelete): the pass then orders DeleteRangeThenSeed on
+// the only copy.
 func TestAfterRecoveryAReplicationFactorOnePairRetiredInTheWindowStaysRetired(t *testing.T) {
 	st := threeNodes(t)
 	alterRF(t, &st, 1)
@@ -194,12 +193,12 @@ func TestAfterRecoveryAReplicationFactorOnePairRetiredInTheWindowStaysRetired(t 
 }
 
 // TestAfterRecoveryAReplicationFactorTwoPairRetiredInTheWindowIsReseededFromACopy is test 17,
-// part five (the replication factor 2 and above path, section 4 and 6.2): the same record and
-// fence as the test above, but another member holds a copy. The gate names that member and
-// deletes nothing until it attests a position that covers the fence; only then the retired
-// range is deleted and the pair is seeded again from reset, which is how an RF 2 node recovers
-// a pair a pre-spec build retired. Break: open the gate before the attestation covers the fence
-// (the "behind" reply would then return DeleteRangeThenSeed).
+// part five (the replication factor 2 and above path): the same record and fence as the test
+// above, but another member holds a copy. The gate names that member and deletes nothing until
+// it attests a position that covers the fence; only then the retired range is deleted and the
+// pair is seeded again from reset, which is how an RF 2 node recovers a pair an earlier build
+// retired. Break: open the gate before the attestation covers the fence (the "behind" reply
+// would then return DeleteRangeThenSeed).
 func TestAfterRecoveryAReplicationFactorTwoPairRetiredInTheWindowIsReseededFromACopy(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)

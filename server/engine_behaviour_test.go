@@ -14,11 +14,10 @@ import (
 )
 
 // These tables pin today's behaviour of the hash, btree and blob engines at the
-// server level (shared-storage spec T-03). They are written against Server's
-// verbs, not against store.HashStore or storage.BlobStore, because the shared
-// store rewrites those types: a test written against a type being deleted is a
-// test deleted with it. Every engine step of the shared-storage build re-runs
-// them unmodified.
+// server level. They are written against Server's verbs, not against
+// store.HashStore or storage.BlobStore, because the shared store rewrites those
+// types: a test written against a type being deleted is a test deleted with it.
+// Every engine step of the shared-storage build re-runs them unmodified.
 
 // engineOp names one verb of a behaviour table.
 type engineOp string
@@ -243,7 +242,7 @@ func assertEntryKeys(t *testing.T, step engineStep, entries []BTreeEntry) {
 // TestHashCountSurvivesRestartWithoutRecount checks on the shared store that
 // the count is persisted in the bucket's state document in the batch of every
 // write, so a restart reports it exactly without walking the bucket
-// (HashStore.Recount is the audit path, never the open path — spec §3.2).
+// (HashStore.Recount is the audit path, never the open path).
 func TestHashCountSurvivesRestartWithoutRecount(t *testing.T) {
 	const database, bucket = "app", "counted"
 	const documents, perBatch = 100_000, 1_000
@@ -279,9 +278,8 @@ func TestHashCountSurvivesRestartWithoutRecount(t *testing.T) {
 	}
 }
 
-// TestHashReplayIsGated is spec §4.4 rule 2 for hash: a replayed put at or
-// below the bucket's applied_seq changes nothing — not the document, not the
-// count, not the mark.
+// TestHashReplayIsGated: a replayed put at or below the bucket's applied_seq
+// changes nothing — not the document, not the count, not the mark.
 func TestHashReplayIsGated(t *testing.T) {
 	const database, bucket = "app", "gated"
 	s := newTestServer(t)
@@ -318,12 +316,11 @@ func TestHashReplayIsGated(t *testing.T) {
 	}
 }
 
-// TestRecreatedHashBucketReadsNoOldKey is T-04 with the dropped range still
-// in the store: the reclaimer is held, so the re-created bucket is read while
-// every key of the dropped one is there, and a bucket re-created under the same
-// name gets a new id, so no read of it returns a key of the dropped one. Once
-// the reclaimer is released, the dropped range is emptied (Step 15; until then
-// the test read the interim list of ids Step 8 kept for it).
+// TestRecreatedHashBucketReadsNoOldKey, with the dropped range still in the
+// store: the reclaimer is held, so the re-created bucket is read while every
+// key of the dropped one is there, and a bucket re-created under the same name
+// gets a new id, so no read of it returns a key of the dropped one. Once the
+// reclaimer is released, the dropped range is emptied.
 func TestRecreatedHashBucketReadsNoOldKey(t *testing.T) {
 	const database, bucket = "app", "recreated"
 	s := newTestServer(t)

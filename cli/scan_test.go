@@ -6,10 +6,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestFindWithoutArgumentsScans covers the CLI decision spec section 2 adds:
-// find() with no argument is a scan, a filter document is a scan carrying that
-// filter (with {skip, limit} in a second document), and a key argument stays
-// the point read find("alice") has always been.
+// TestFindWithoutArgumentsScans covers one CLI decision: find() with no
+// argument is a scan, a filter document is a scan carrying that filter (with
+// {skip, limit} in a second document), and a key argument stays the point read
+// find("alice") has always been.
 func TestFindWithoutArgumentsScans(t *testing.T) {
 	cases := []struct {
 		label      string
@@ -77,9 +77,9 @@ func TestFindWithoutArgumentsScans(t *testing.T) {
 	}
 }
 
-// TestFindTruncationLine covers both halves of the spec 3.3 line: a page with
-// more matches prints it with the exact bucket-wide count, and an exactly-full
-// page with nothing beyond it prints nothing.
+// TestFindTruncationLine covers both halves line: a page with more matches
+// prints it with the exact bucket-wide count, and an exactly-full page with
+// nothing beyond it prints nothing.
 func TestFindTruncationLine(t *testing.T) {
 	first := scanTruncationLine(100, 1234, 0, true)
 	wantFirst := "showing 100 of 1,234 — next: find({}, {skip: 100})"

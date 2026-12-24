@@ -434,7 +434,7 @@ func TestASeedingNodeIsRefusedReason4AndANonHolderReason3(t *testing.T) {
 // grace, min(hold, 15 s), counted from its last call), and a known seed_id is never busy.
 func TestTheFifthIncomingSeedGetsBusyWithRetryAfter(t *testing.T) {
 	rig := newT2Rig(t, SeedOptions{IncomingMax: 4, ResumeHold: 25 * time.Second, BusyRetryAfter: 1500 * time.Millisecond})
-	// Four different receivers: one receiver has one pin per pair (SPEC-GAP T3-8).
+	// Four different receivers: one receiver has one pin per pair.
 	for n := byte(1); n <= 4; n++ {
 		rig.mustAccept(rig.register(fmt.Sprintf("r%d", n), t2ID(n), 0, nil))
 	}
@@ -646,7 +646,7 @@ func TestTheSourceAnswersDiskDatabaseRedirectAndEpoch(t *testing.T) {
 	}
 	rig.mustAccept(rig.register("n2", t2ID(6), 0, nil))
 	rig.epoch.Store(2)
-	// An earlier epoch than the source's is not a mismatch (conventions 12 contract 3).
+	// An earlier epoch than the source's is not a mismatch.
 	rig.mustAccept(rig.registerAt("n4", t2ID(8), 0, nil, 1))
 	rig.dropPinForTest(t2ID(8))
 	if reply := rig.ack("n2", t2ID(6), 1<<20); t2Kind(reply) != transport.KindSeedChunk {
@@ -657,8 +657,8 @@ func TestTheSourceAnswersDiskDatabaseRedirectAndEpoch(t *testing.T) {
 	if reason := rig.restartReason(rig.ack("n2", t2ID(6), 1<<20)); reason != seedRestartEpochChanged {
 		t.Errorf("an owner that moved: SEED_RESTART %d, want %d", reason, seedRestartEpochChanged)
 	}
-	// Seed 1 went when n2 registered seed 6 for the same pair (SPEC-GAP T3-8), seed 6 with the
-	// restart; seed 4 is another receiver's.
+	// Seed 1 went when n2 registered seed 6 for the same pair, seed 6 with the restart; seed 4
+	// is another receiver's.
 	if rig.src.Pins() != 1 || rig.kv.open.Load() != 1 {
 		t.Errorf("the restart should have released that pin: %d pins and %d snapshots, want the 1 left (seed 4)", rig.src.Pins(), rig.kv.open.Load())
 	}
@@ -914,10 +914,11 @@ func TestARetiredHolderWithAnIntactRangeServesASeed(t *testing.T) {
 	}
 }
 
-// TestARetiredHolderWhoseDeleteHasBegunRefusesASeed: a retiring record, a retired one whose
-// delete finished, and a retired one read after a restart (the two read alike: the flag is
-// memory) hold no whole copy, so they are refused whether or not the node is in the copy
-// set and even when the requester is the owner. This is the BUG-0817 and BUG-0819
+// TestARetiredHolderWhoseDeleteHasBegunRefusesASeed: a retiring record and a retired one whose
+// delete finished hold no whole copy, so they are refused whether or not the node is in the
+// copy set and even when the requester is the owner. (A retired record whose range is whole
+// keeps that fact across a restart from cluster version 8, BUG-1198; one that reads not whole
+// after a restart is refused here alike.) This is the BUG-0817 and BUG-0819
 // protection and passes before the fix too. [guard: serve every retired record (drop the
 // intact test)] Reading the intact flag without the retired state in sourceRefusal is not a
 // guard this test can catch: machine.SourceStanding and SlotRecord.RetiredIntact both check
@@ -932,7 +933,7 @@ func TestARetiredHolderWhoseDeleteHasBegunRefusesASeed(t *testing.T) {
 	}{
 		{"retiring", machine.SlotRetiring, false},
 		{"retiring, with a stale intact reading", machine.SlotRetiring, true},
-		{"retired, delete finished or read after a restart", machine.SlotRetired, false},
+		{"retired, delete finished", machine.SlotRetired, false},
 	} {
 		for _, holds := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, in the copy set %v", tc.name, holds), func(t *testing.T) {

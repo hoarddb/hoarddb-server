@@ -13,7 +13,8 @@ import (
 // would read as a correct one.
 
 // memberListDatabasesRequest is the LIST_DATABASES payload one member sends
-// another for its part of a cluster-wide listing. It is internode only and
+// another for its part of a cluster-wide listing. It travels on the cluster
+// peer port only and is
 // not the client's ListDatabasesRequest, whose fields the driver vectors pin;
 // a client that sends owned_counts anyway gets this node's owned counts, which
 // tell it nothing it could not compute from the ring.

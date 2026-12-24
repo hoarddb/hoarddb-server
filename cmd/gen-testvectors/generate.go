@@ -36,7 +36,7 @@ var profiles = map[string]profile{
 	"single": {name: "single"},
 	// auth is the dedicated server of the authentication refusals: the
 	// failed-login limiter counts per address, so they never share a server
-	// with anything else (handbook auth.md section 4).
+	// with anything else.
 	"auth": {name: "auth"},
 	// ratelimit refuses an address after one failure.
 	"ratelimit": {name: "ratelimit", env: map[string]string{"HOARDDB_TCP_AUTH_MAX_FAILS": "1"},

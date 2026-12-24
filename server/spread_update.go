@@ -46,8 +46,8 @@ func (s *Server) filteredUpdateRefusal(database, bucket string) (refusal error, 
 	return filteredUpdateOnSpreadError(database, bucket), true
 }
 
-// filteredUpdateOnSpreadError is the refusal, in the words of document
-// placement spec §6.7 with the fix as commands that run.
+// filteredUpdateOnSpreadError is the refusal, in the words with the fix as
+// commands that run.
 func filteredUpdateOnSpreadError(database, bucket string) error {
 	return &sentencedError{cause: ErrFilteredUpdateOnSpread, message: fmt.Sprintf(
 		"Bucket %q (database %q) is declared spread (placement: spread), and an update matching a filter is refused on a spread bucket. "+

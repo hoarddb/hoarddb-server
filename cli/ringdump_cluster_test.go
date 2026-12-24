@@ -38,10 +38,17 @@ const dumpClusterPassword = "live-test-password"
 // one machine does.
 type dumpClusterOptions struct {
 	advertise bool
-	// logger, when set, is each member's service logger by node id, which C2's live tests use
-	// to read the client name every connection of a dump logs in with. When nil the service logs
-	// to io.Discard, or to stderr with DUMP_CLUSTER_LOG set.
+	// unpublished binds each member's client listener on the wildcard address, which a member
+	// never publishes on its own, so the cluster names no driver address for any member. A
+	// loopback listener on this loopback ring is published.
+	unpublished bool
+	// logger, when set, is each member's service logger by node id, which the live driver tests
+	// use to read the client name every connection of a dump logs in with. When nil the service
+	// logs to io.Discard, or to stderr with DUMP_CLUSTER_LOG set.
 	logger func(id string) *slog.Logger
+	// idleTimeoutSeconds, when not zero, is each member's HOARDDB_TCP_IDLE_TIMEOUT: a test sets it
+	// low to show that it holds no client connection idle past the server's limit.
+	idleTimeoutSeconds int
 }
 
 // startDumpCluster starts three data members, node-a, node-b and node-c, joins b and c through
@@ -71,8 +78,18 @@ func startDumpCluster(t *testing.T, options dumpClusterOptions) []*ringJoinNode 
 		cfg.Storage.DataDir = dirs[node.id]
 		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 		cfg.Server.NodeID, cfg.Server.Listen, cfg.TCP.Listen = node.id, node.listen, node.driver
+		if options.unpublished {
+			_, port, err := net.SplitHostPort(node.driver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.TCP.Listen = net.JoinHostPort("0.0.0.0", port)
+		}
 		if options.advertise {
 			cfg.TCP.Advertise = node.driver
+		}
+		if options.idleTimeoutSeconds != 0 {
+			cfg.TCP.IdleTimeoutSeconds = options.idleTimeoutSeconds
 		}
 		cfg.Cluster.Enabled = true
 		if node.id != "node-a" {
@@ -369,6 +386,10 @@ func TestDumpOfAThreeMemberClusterHoldsEverythingOnce(t *testing.T) {
 		if code != ExitOK {
 			t.Fatalf("dump through %s: exit %d\nstdout: %s\nstderr: %s", node.id, code, stdout, stderr)
 		}
+		// Every member can open the session, pin a list on each member and forward the pinned reads.
+		if !strings.Contains(stderr, dumpSnapshotStartStatement) {
+			t.Errorf("the dump through %s does not say it read through a snapshot:\n%s", node.id, stderr)
+		}
 		contents := readDumpClusterContents(t, outPath)
 		requireDumpHoldsCluster(t, "the dump through "+node.id, expect, contents)
 		if index == 0 {
@@ -502,13 +523,13 @@ func waitMemberDown(t *testing.T, via *ringJoinNode, id string) {
 	}
 }
 
-// TestDumpAndRestoreOnAClusterWithoutPublishedAddresses: members whose client listener is on a
-// loopback address publish no client address. The dump refuses and names --member; given the
+// TestDumpAndRestoreOnAClusterWithoutPublishedAddresses: members whose client listener is on the
+// wildcard address publish no client address. The dump refuses and names --member; given the
 // addresses it dumps the cluster whole. The file restores into a three-member cluster and into
 // one node, and both read back equal; restore's emptiness check sees buckets whose declaration
 // another member owns.
 func TestDumpAndRestoreOnAClusterWithoutPublishedAddresses(t *testing.T) {
-	source := startDumpCluster(t, dumpClusterOptions{})
+	source := startDumpCluster(t, dumpClusterOptions{unpublished: true})
 	expect := seedDumpCluster(t, source)
 	outDir := t.TempDir()
 
@@ -552,7 +573,7 @@ func TestDumpAndRestoreOnAClusterWithoutPublishedAddresses(t *testing.T) {
 	}
 
 	// One node cannot hold "three" or "two": the restore is refused before it creates "one",
-	// which comes first in the file, so the run leaves nothing behind (review F9).
+	// which comes first in the file, so the run leaves nothing behind.
 	addr, singleClient := newRingDriverHost(t)
 	code, stdout, stderr = restoreOnHost(t, addr, file)
 	if code != ExitRefused || !strings.Contains(stderr, `Database "three" in the dump has 3 copies, and this cluster cannot hold them: it has 1 voter and 1 data member,`) {

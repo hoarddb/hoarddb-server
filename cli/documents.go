@@ -83,7 +83,7 @@ func markNowCalls(node interface{}) interface{} {
 
 // parseOptionDocument parses an options or DDL document: limit, sort,
 // projection, replication_factor and the like. These stay plain JSON, so their
-// numbers are float64 and every option reader keeps working (spec 7.2).
+// numbers are float64 and every option reader keeps working.
 func parseOptionDocument(arg string) (map[string]interface{}, error) {
 	strict, err := strictDocumentText(arg)
 	if err != nil {
@@ -104,7 +104,7 @@ func normalizeDocument(s string) (string, error) {
 	// containers and keyPosition track where a key really is. inObject and
 	// expectKey are left as they were, stale after a closing bracket, because
 	// the base grammar's reading of bare values depends on them; only the
-	// bracketed-position rule needs the exact answer (typed-fields T-11).
+	// bracketed-position rule needs the exact answer.
 	var containers []byte
 	keyPosition := false
 
@@ -301,9 +301,9 @@ func functionCallName(token string) (string, bool) {
 
 // skipBracketedPosition returns the index after every "[digits]" that starts
 // at s[at], or at when none does. A bare key in key position reads such a
-// position as part of itself, so {Lines[3].Qty: 2} is the key "Lines[3].Qty"
-// (typed-fields T-11). Only digits count: "[x]" stays a delimiter, so a
-// mistyped position is a syntax error rather than a key holding brackets.
+// position as part of itself, so {Lines[3].Qty: 2} is the key "Lines[3].Qty".
+// Only digits count: "[x]" stays a delimiter, so a mistyped position is a
+// syntax error rather than a key holding brackets.
 func skipBracketedPosition(s string, at int) int {
 	for at < len(s) && s[at] == '[' {
 		digitsEnd := at + 1
@@ -637,10 +637,9 @@ func objectLine(m map[string]interface{}, keys []string) string {
 
 // printableValue swaps the BSON types that have an Extended JSON wrapper for
 // that wrapper, at any depth, so the default printer shows what a developer can
-// type back (spec 7.2 item 6). encoding/json would print a UUID as
-// {"Subtype":4,"Data":"..."}, which no filter accepts. Dates keep their RFC 3339
-// text and numbers their plain form: only the types that have no JSON spelling
-// of their own change.
+// type back. encoding/json would print a UUID as {"Subtype":4,"Data":"..."},
+// which no filter accepts. Dates keep their RFC 3339 text and numbers their
+// plain form: only the types that have no JSON spelling of their own change.
 func printableValue(value interface{}) interface{} {
 	switch typed := value.(type) {
 	case primitive.Binary:
@@ -775,7 +774,7 @@ func (h *CommandHandler) printBucketList(buckets []server.BucketInfo) {
 }
 
 // replicationColumn renders a bucket's copies for `show buckets`. A server
-// that sends a State gives the owner's view (replication spec §12.1):
+// that sends a State gives the owner's view:
 //
 //	rf 3 (3/3)                                      healthy
 //	rf 3 (1/3, copying to node-b (4h))              a copy pending, with its age
@@ -1029,11 +1028,10 @@ func dateLiteralToExtJSON(literal string) (string, error) {
 	return string(result), nil
 }
 
-// copyFacts is the owner's view of a bucket's copies as describe prints it
-// (replication spec §12.2): the count and why it is short, the set with the
-// owner first, and the pending copy a member adds from its own record. A server
-// that sends no State, and a node with no one to copy to at factor 1, say
-// nothing.
+// copyFacts is the owner's view of a bucket's copies as describe prints it: the
+// count and why it is short, the set with the owner first, and the pending copy
+// a member adds from its own record. A server that sends no State, and a node
+// with no one to copy to at factor 1, say nothing.
 func copyFacts(resp server.BucketStatsResponse, now time.Time) []fact {
 	var rows []fact
 	switch resp.State {

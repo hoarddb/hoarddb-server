@@ -111,9 +111,9 @@ func awaitLedgerApplied(t *testing.T, ln *TCPListener, want int64) {
 const ledgerRecordLag = 300 * time.Millisecond
 
 // TestFailedLoginLedgerHoldsAcrossConnections pins the per-IP ledger's
-// lockout count when one address has several connections (spec 5.5). The
-// "lagging" variants delay every ledger update, as a loaded host does; the
-// reply waits for the update, so the next connection is judged against it.
+// lockout count when one address has several connections. The "lagging"
+// variants delay every ledger update, as a loaded host does; the reply waits
+// for the update, so the next connection is judged against it.
 func TestFailedLoginLedgerHoldsAcrossConnections(t *testing.T) {
 	for _, between := range []string{"bad", "good", "token"} {
 		for _, lag := range []time.Duration{0, ledgerRecordLag} {

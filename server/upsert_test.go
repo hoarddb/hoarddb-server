@@ -7,10 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestUpsertReplacesScalarsAndKeepsStores is T-03: an UPSERT of an existing
-// _id_ replaces every scalar field of the document (a field the new document
-// lacks is gone) and leaves the document's own stores alone. BATCH_UPSERT does
-// the same, per document.
+// TestUpsertReplacesScalarsAndKeepsStores: an UPSERT of an existing _id_
+// replaces every scalar field of the document (a field the new document lacks
+// is gone) and leaves the document's own stores alone. BATCH_UPSERT does the
+// same, per document.
 func TestUpsertReplacesScalarsAndKeepsStores(t *testing.T) {
 	s := newPostServer(t)
 	handler := NewHandler(s)
@@ -66,9 +66,9 @@ func TestUpsertReplacesScalarsAndKeepsStores(t *testing.T) {
 	})
 }
 
-// TestUpsertRefusedOnKeylessAndBlobBuckets (build doc BD-10): a queue or a
-// heap has no key to replace, and a blob bucket's replace verb is put. Both
-// UPSERT and BATCH_UPSERT are refused, with the verb to use instead.
+// TestUpsertRefusedOnKeylessAndBlobBuckets: a queue or a heap has no key to
+// replace, and a blob bucket's replace verb is put. Both UPSERT and
+// BATCH_UPSERT are refused, with the verb to use instead.
 func TestUpsertRefusedOnKeylessAndBlobBuckets(t *testing.T) {
 	s := newTestServer(t)
 	handler := NewHandler(s)

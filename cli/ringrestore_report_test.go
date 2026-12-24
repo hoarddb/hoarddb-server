@@ -141,7 +141,7 @@ func TestKilledRestoreReportsThePartialBucket(t *testing.T) {
 	}
 }
 
-// TestKilledRestoreThenRestoreAsANewNameSucceeds: a restore of the rule 11 ring is stopped
+// TestKilledRestoreThenRestoreAsANewNameSucceeds: a restore of the full ring is stopped
 // by a refused frame; running it again as it was is refused by pass 2, and the retry command
 // the report prints, --as another name, restores everything.
 func TestKilledRestoreThenRestoreAsANewNameSucceeds(t *testing.T) {
@@ -183,9 +183,8 @@ type failingAfterTransport struct {
 	sent          int
 }
 
-func (f *failingAfterTransport) NextRequestID() [16]byte { return f.inner.NextRequestID() }
-func (f *failingAfterTransport) close() error            { return f.inner.close() }
-func (f *failingAfterTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (f *failingAfterTransport) close() error { return f.inner.close() }
+func (f *failingAfterTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	f.sent++
 	if f.sent > f.healthyFrames {
 		answers := make([]ringDocAnswer, len(ops))

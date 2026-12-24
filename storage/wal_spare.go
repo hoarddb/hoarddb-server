@@ -16,10 +16,10 @@ import (
 // A preallocating log keeps one spare: the next segment, born ahead of the
 // rotation that needs it as a whole segment of written zeros behind a v2
 // header, so the active segment's size never changes and its group commit is a
-// data-only flush (spec §2.1, §4.1). One background filler per log (per node,
-// never per bucket) makes it; a rotation takes it under mu.
+// data-only flush. One background filler per log (per node, never per bucket)
+// makes it; a rotation takes it under mu.
 
-// spareState is where the spare is (spec §2.1). It is guarded by spareMu.
+// spareState is where the spare is. It is guarded by spareMu.
 type spareState int
 
 const (
@@ -108,18 +108,25 @@ func (w *WAL) setSpareIdle() {
 	w.spareState = spareIdle
 }
 
+// spareIsReady reports whether a rotation can take a spare without waiting.
+func (w *WAL) spareIsReady() bool {
+	w.spareMu.Lock()
+	defer w.spareMu.Unlock()
+	return w.spareState == spareReady
+}
+
 // fillSpare runs one fill with the table sys (B1 to B7) and ends with a
 // wal_spare.ready, or with nothing: a fill that fails deletes its
 // wal_spare.tmp before it returns. That delete is load-bearing, not tidiness:
-// ext4 keeps the blocks a failed fallocate managed to allocate (NR-1), so until
-// the file goes the space a full disk needs back stays taken. stop cancels the
-// fill between chunks; nil never does. The outcome is logged and counted
-// (noteFill).
-func (w *WAL) fillSpare(sys *walSyscalls, stop <-chan struct{}) error {
+// ext4 keeps the blocks a failed fallocate managed to allocate, so until the
+// file goes the space a full disk needs back stays taken. stop cancels the fill
+// between chunks; nil never does. checked asks for a format 3 header. The
+// outcome is logged and counted (noteFill).
+func (w *WAL) fillSpare(sys *walSyscalls, stop <-chan struct{}, checked bool) error {
 	fillStage(sys, "begin")
 	started := time.Now()
 	tmpPath := filepath.Join(w.dir, walSpareTmpName)
-	err := w.writeSpare(sys, tmpPath, stop)
+	err := w.writeSpare(sys, tmpPath, stop, checked)
 	if err != nil {
 		if removeErr := sys.remove(tmpPath); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
 			err = errors.Join(err, fmt.Errorf("removing %s after the failed fill, which still holds its blocks: %w", walSpareTmpName, removeErr))
@@ -130,10 +137,10 @@ func (w *WAL) fillSpare(sys *walSyscalls, stop <-chan struct{}) error {
 	return err
 }
 
-// noteFill logs and counts how a fill ended (spec §4.3): the first failure is
-// a WARN; later ones are counted into a WARN at most once an hour, so a full
-// disk the filler retries every 10 s is not a WARN every 10 s; the first fill
-// that succeeds after a failure is one INFO. A fill Close cancelled is neither.
+// noteFill logs and counts how a fill ended: the first failure is a WARN; later
+// ones are counted into a WARN at most once an hour, so a full disk the filler
+// retries every 10 s is not a WARN every 10 s; the first fill that succeeds
+// after a failure is one INFO. A fill Close cancelled is neither.
 func (w *WAL) noteFill(now time.Time, err error) {
 	if errors.Is(err, errFillCancelled) {
 		return
@@ -176,7 +183,7 @@ func fillStage(sys *walSyscalls, stage string) {
 }
 
 // writeSpare creates wal_spare.tmp, fills it and names it wal_spare.ready.
-func (w *WAL) writeSpare(sys *walSyscalls, tmpPath string, stop <-chan struct{}) error {
+func (w *WAL) writeSpare(sys *walSyscalls, tmpPath string, stop <-chan struct{}, checked bool) error {
 	// B1: a leftover is a fill a crash or a failure interrupted.
 	if err := sys.remove(tmpPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("removing a leftover %s before filling the next WAL segment: %w", walSpareTmpName, err)
@@ -186,7 +193,7 @@ func (w *WAL) writeSpare(sys *walSyscalls, tmpPath string, stop <-chan struct{})
 		return fmt.Errorf("creating %s for the next WAL segment: %w", walSpareTmpName, err)
 	}
 	fillStage(sys, "created")
-	if err := w.fillOpenSpare(sys, spare, stop); err != nil {
+	if err := w.fillOpenSpare(sys, spare, stop, checked); err != nil {
 		return errors.Join(err, spare.Close())
 	}
 	if err := spare.Close(); err != nil {
@@ -213,7 +220,7 @@ func (w *WAL) writeSpare(sys *walSyscalls, tmpPath string, stop <-chan struct{})
 }
 
 // fillOpenSpare is B2 to B6 on the open wal_spare.tmp.
-func (w *WAL) fillOpenSpare(sys *walSyscalls, spare *os.File, stop <-chan struct{}) error {
+func (w *WAL) fillOpenSpare(sys *walSyscalls, spare *os.File, stop <-chan struct{}, checked bool) error {
 	// B2: never take the filesystem to its last bytes, which the store needs:
 	// a fill starts only with room for two segments.
 	need := 2 * w.spareBytes
@@ -230,20 +237,17 @@ func (w *WAL) fillOpenSpare(sys *walSyscalls, spare *os.File, stop <-chan struct
 		return fmt.Errorf("reserving the next WAL segment: %w", err)
 	}
 	fillStage(sys, "allocated")
-	// B4: this run's key mode and epoch; a later run validates them at use.
-	var epochID uint64
-	if w.keys != nil {
-		epochID = w.keys.CurrentEpoch()
-	}
-	format := newWALv2Format(w.keys != nil, epochID)
-	if _, err := sys.writeAt(spare, format.header, 0); err != nil {
+	// B4: this run's key mode and epoch, under the number expected next; the
+	// segment that takes the spare validates them at use.
+	format := w.birthFormat(int(w.spareNumber.Load()), checked)
+	if _, err := sys.writeAt(spare, format.encodedHeader(), 0); err != nil {
 		return fmt.Errorf("writing the header of the next WAL segment: %w", err)
 	}
 	// B5: zeros, written and flushed a chunk at a time, chunk-aligned. Written
 	// rather than left to fallocate: a write into an unwritten extent converts
 	// it, and that conversion would be paid by the group commit's flush.
 	zeros := make([]byte, min(walSpareChunk, w.spareBytes))
-	for offset := int64(walFileHeaderLen); offset < w.spareBytes; {
+	for offset := format.entryStart(); offset < w.spareBytes; {
 		select {
 		case <-stop:
 			return errFillCancelled
@@ -309,7 +313,7 @@ func (w *WAL) runFiller(sys *walSyscalls) {
 		if !claimed {
 			continue
 		}
-		err := w.fillSpare(sys, w.fillerStop)
+		err := w.fillSpare(sys, w.fillerStop, w.writesChecked())
 		w.endFill(fill, err)
 		switch {
 		case errors.Is(err, errFillCancelled):
@@ -336,7 +340,7 @@ func (w *WAL) stopFiller() {
 // the single-fill rule. A spare that fails validation is deleted and the
 // rotation goes on as if none were ready, filling one itself, once. waited is
 // whether it held mu for a fill, its own or the filler's.
-func (w *WAL) prepareSpareSegment(idx int) (seg bornSegment, waited bool, err error) {
+func (w *WAL) prepareSpareSegment(idx int, checked bool) (seg bornSegment, waited bool, err error) {
 	filled := false
 	for {
 		w.spareMu.Lock()
@@ -357,14 +361,14 @@ func (w *WAL) prepareSpareSegment(idx int) (seg bornSegment, waited bool, err er
 				continue
 			}
 			waited = true
-			err := w.fillSpare(&w.sys, nil)
+			err := w.fillSpare(&w.sys, nil, checked)
 			w.endFill(own, err)
 			if err != nil {
 				return bornSegment{}, waited, fmt.Errorf("preparing the next WAL segment: %w", err)
 			}
 			filled = true
 		case spareReady:
-			seg, err := w.takeReadySpare(idx)
+			seg, err := w.takeReadySpare(idx, checked)
 			if err == nil {
 				return seg, waited, nil
 			}
@@ -380,14 +384,14 @@ func (w *WAL) prepareSpareSegment(idx int) (seg bornSegment, waited bool, err er
 }
 
 // takeReadySpare opens wal_spare.ready as segment idx: it validates it,
-// re-heads it when its key mode or epoch is not this run's, derives the
-// segment's file key and returns it open under the segment's name, still
-// named wal_spare.ready on disk until the rotation renames it (R3). On any
-// failure it deletes the spare, so the state can go back to idle: an unusable
-// one is reported with errSpareUnusable; a failed re-head fails R0.
-func (w *WAL) takeReadySpare(idx int) (bornSegment, error) {
+// re-heads it when its key mode, epoch, format or number is not this birth's,
+// derives the segment's file key and returns it open under the segment's name, still
+// named wal_spare.ready on disk until the rotation renames it. On any failure it
+// deletes the spare, so the state can go back to idle: an unusable one is reported
+// with errSpareUnusable; a failed re-head fails R0.
+func (w *WAL) takeReadySpare(idx int, checked bool) (bornSegment, error) {
 	readyPath := filepath.Join(w.dir, walSpareReadyName)
-	seg, err := w.openReadySpare(readyPath, idx)
+	seg, err := w.openReadySpare(readyPath, idx, checked)
 	if err != nil {
 		if removeErr := w.sys.remove(readyPath); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
 			err = errors.Join(err, fmt.Errorf("removing %s: %w", walSpareReadyName, removeErr))
@@ -399,7 +403,7 @@ func (w *WAL) takeReadySpare(idx int) (bornSegment, error) {
 
 // openReadySpare is takeReadySpare without the delete; it closes the spare on
 // any failure.
-func (w *WAL) openReadySpare(readyPath string, idx int) (bornSegment, error) {
+func (w *WAL) openReadySpare(readyPath string, idx int, checked bool) (bornSegment, error) {
 	spare, err := os.OpenFile(readyPath, os.O_RDWR, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return bornSegment{}, fmt.Errorf("%w: %s is missing", errSpareUnusable, walSpareReadyName)
@@ -408,8 +412,13 @@ func (w *WAL) openReadySpare(readyPath string, idx int) (bornSegment, error) {
 		return bornSegment{}, fmt.Errorf("opening %s: %w", walSpareReadyName, err)
 	}
 	format, err := w.validateSpare(spare)
-	if err == nil && w.spareIsStale(format) {
-		format, err = w.reheadSpare(spare)
+	if err == nil && format.checked && !checked {
+		// A format 2 segment's first entry starts where this header's checksum
+		// is, so a re-head would leave bytes that are not zero there.
+		err = fmt.Errorf("%w: it has a format 3 header and this log still writes format 2", errSpareUnusable)
+	}
+	if err == nil && w.spareIsStale(format, idx, checked) {
+		format, err = w.reheadSpare(spare, w.birthFormat(idx, checked))
 	}
 	var aead cipher.AEAD
 	if err == nil && format.sealed {
@@ -425,9 +434,11 @@ func (w *WAL) openReadySpare(readyPath string, idx int) (bornSegment, error) {
 	return bornSegment{file: named, index: idx, format: format, aead: aead, bornAs: walSpareReadyName, preallocated: true}, nil
 }
 
-// validateSpare checks the spare in f is what this log's fill makes (spec
-// §2.1 "Validation at use"): exactly a segment long, a v2 header, and zeros in
-// the 4 KiB after it. A spare that is not is errSpareUnusable; an I/O error
+// validateSpare checks the spare in f is what this log's fill makes: exactly a
+// segment long, a whole format 3 or format 2 header, and zeros in the 4 KiB after
+// it. Format 3 is tried first; a header half written by a crashed re-head fails its
+// checksum, or leaves bytes that are not zero where a format 2 segment's entries
+// start. A spare that is not what a fill makes is errSpareUnusable; an I/O error
 // reading it is that error.
 func (w *WAL) validateSpare(f *os.File) (walSegmentFormat, error) {
 	info, err := f.Stat()
@@ -437,40 +448,39 @@ func (w *WAL) validateSpare(f *os.File) (walSegmentFormat, error) {
 	if info.Size() != w.spareBytes {
 		return walSegmentFormat{}, fmt.Errorf("%w: it is %d bytes and a segment is %d", errSpareUnusable, info.Size(), w.spareBytes)
 	}
-	head := make([]byte, min(walFileHeaderLen+walSpareCheckLen, w.spareBytes))
+	head := make([]byte, min(WALSegmentHeaderLen+walSpareCheckLen, w.spareBytes))
 	if _, err := f.ReadAt(head, 0); err != nil {
 		return walSegmentFormat{}, fmt.Errorf("reading the start of %s: %w", walSpareReadyName, err)
 	}
-	format, err := parseWALv2Header(head)
+	format, err := segmentHeaderFormat(head[:min(WALSegmentHeaderLen, len(head))])
 	if err != nil {
 		return walSegmentFormat{}, fmt.Errorf("%w: %w", errSpareUnusable, err)
 	}
-	if i := bytes.IndexFunc(head[walFileHeaderLen:], func(r rune) bool { return r != 0 }); i >= 0 {
-		return walSegmentFormat{}, fmt.Errorf("%w: a non-zero byte at offset %d, where its zeros start", errSpareUnusable, walFileHeaderLen+i)
+	if !format.v2 {
+		return walSegmentFormat{}, fmt.Errorf("%w: it has no segment format 2 or 3 header", errSpareUnusable)
+	}
+	start := int(format.entryStart())
+	if i := bytes.IndexFunc(head[start:], func(r rune) bool { return r != 0 }); i >= 0 {
+		return walSegmentFormat{}, fmt.Errorf("%w: a non-zero byte at offset %d, where its zeros start", errSpareUnusable, start+i)
 	}
 	return format, nil
 }
 
-// spareIsStale reports whether a valid spare was filled in another key mode
-// or epoch than this run's: a spare survives Close, and a restart can add or
-// remove the key source or move to a new epoch.
-func (w *WAL) spareIsStale(format walSegmentFormat) bool {
-	if format.sealed != (w.keys != nil) {
+// spareIsStale reports whether a valid spare was filled for another birth than
+// segment idx of this run: another key mode or epoch, since a spare survives
+// Close and a restart can change either, format 2 before the log moved to
+// format 3, or another segment number.
+func (w *WAL) spareIsStale(format walSegmentFormat, idx int, checked bool) bool {
+	if format.sealed != (w.keys != nil) || format.checked != checked || (checked && format.number != uint32(idx)) {
 		return true
 	}
 	return format.sealed && format.epochID != w.keys.CurrentEpoch()
 }
 
-// reheadSpare writes a fresh header for this run's key mode and epoch, with a
-// new generation, over a stale spare's, and flushes it: an overwrite of
-// written blocks, so a data-only flush.
-func (w *WAL) reheadSpare(f *os.File) (walSegmentFormat, error) {
-	var epochID uint64
-	if w.keys != nil {
-		epochID = w.keys.CurrentEpoch()
-	}
-	format := newWALv2Format(w.keys != nil, epochID)
-	if _, err := w.sys.writeAt(f, format.header, 0); err != nil {
+// reheadSpare writes format's header, which has a new generation, over a stale
+// spare's and flushes it: an overwrite of written blocks, so a data-only flush.
+func (w *WAL) reheadSpare(f *os.File, format walSegmentFormat) (walSegmentFormat, error) {
+	if _, err := w.sys.writeAt(f, format.encodedHeader(), 0); err != nil {
 		return walSegmentFormat{}, fmt.Errorf("re-heading the stale %s: %w", walSpareReadyName, err)
 	}
 	if err := w.sys.fdatasync(f); err != nil {

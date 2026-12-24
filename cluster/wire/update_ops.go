@@ -16,10 +16,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// The operators of conventions section 9.1 "UPDATE operators" beyond set, unset and inc.
-// Each takes the stored typed value of one scalar field (nil when the field is absent) and
-// the operand, and returns the typed value to write, or nil when the stored value stays.
-// The owner's check and the apply both call updateResult, so they cannot disagree.
+// The operators beyond set, unset and inc. Each takes the stored typed value of one scalar
+// field (nil when the field is absent) and the operand, and returns the typed value to
+// write, or nil when the stored value stays. The owner's check and the apply both call
+// updateResult, so they cannot disagree.
 
 // mulNumbers is MongoDB's $mul arithmetic, typed as inc: int * int stays an int unless the
 // product leaves its range, when it becomes a long; a long and an int are a long; a double

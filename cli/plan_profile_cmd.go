@@ -35,15 +35,26 @@ Examples:
 // counted by reason, because a profiler holds millions of repeats of one refusal.
 const profileRefusalPrintLimit = 20
 
+// planTraceOptions are the flags of `hoarddb plan trace-from-profile`.
+type planTraceOptions struct {
+	database, out string
+	force         bool
+}
+
+// planTraceFromProfileFlags declares the subcommand's flags once, for parsing and for
+// the help card, which walks them instead of retyping them.
+func planTraceFromProfileFlags(fs *flag.FlagSet, options *planTraceOptions) {
+	fs.StringVar(&options.database, "db", "", "convert only the operations of this database")
+	fs.StringVar(&options.out, "out", "-", "trace file, or - for stdout")
+	fs.BoolVar(&options.force, "force", false, "overwrite an existing --out file")
+}
+
 // runPlanTraceFromProfile implements `hoarddb plan trace-from-profile`.
 func runPlanTraceFromProfile(args []string, env planEnv) int {
-	var database, out string
-	var force bool
+	var options planTraceOptions
 	fs := flag.NewFlagSet("hoarddb plan trace-from-profile", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&database, "db", "", "convert only the operations of this database")
-	fs.StringVar(&out, "out", "-", "trace file, or - for stdout")
-	fs.BoolVar(&force, "force", false, "overwrite an existing --out file")
+	planTraceFromProfileFlags(fs, &options)
 	var paths []string
 	for rest := args; len(rest) > 0; {
 		if err := fs.Parse(rest); err != nil {
@@ -63,7 +74,7 @@ func runPlanTraceFromProfile(args []string, env planEnv) int {
 		say(env.stderr, "%s", planProfileUsage)
 		return ExitUsage
 	}
-	if err := convertProfileFile(paths[0], database, out, force, env); err != nil {
+	if err := convertProfileFile(paths[0], options.database, options.out, options.force, env); err != nil {
 		reportPlanRefusal(err, false, env)
 		return ExitUsage
 	}

@@ -172,9 +172,9 @@ func shelfOn(field string) string {
 	return fmt.Sprintf("field %q of bucket %q in database %q", field, "Shelf", u30iDB)
 }
 
-// TestPushManyRefusedAtIndexKWritesNothing: element 7 of 10 fails R2, R3, R4 and R5 in turn. Each
-// refusal names index 7 and its reason; nothing is logged, applied or stored, and a retry of the
-// fixed list under the same request id applies, so no dedupe entry was recorded either.
+// TestPushManyRefusedAtIndexKWritesNothing: element 7 of 10 fails each per-element check in turn.
+// Each refusal names index 7 and its reason; nothing is logged, applied or stored, and a retry of
+// the fixed list under the same request id applies, so no dedupe entry was recorded either.
 func TestPushManyRefusedAtIndexKWritesNothing(t *testing.T) {
 	node := manyRig(t)
 	future := primitive.DateTime(time.Now().Add(time.Hour).UnixMilli())
@@ -419,8 +419,8 @@ func expiryEntryCount(t *testing.T, node *Node) int {
 }
 
 // TestManyBatchNeedRefusesAndNamesTheFit: an operation whose batch would not fit the cluster-wide
-// bound is refused before a position with R6, naming the largest leading count that fits; that
-// many are applied and one more is refused.
+// bound is refused before a position, naming the largest leading count that fits; that many are
+// applied and one more is refused.
 func TestManyBatchNeedRefusesAndNamesTheFit(t *testing.T) {
 	node := u30iOpen(t, t.TempDir())
 	id, elements := wideByRig(t, node, 8, 700)
@@ -563,7 +563,7 @@ func TestManyBatchNeedChargesActualAggregateKeyLengths(t *testing.T) {
 
 // TestManyVerbOnWrongStoreTypeNamesTheVerbThatFits: at the edge a push many to a hashStore is
 // refused with the field's type and the verbs it takes; at the owner (a record that bypassed the
-// edge) with R7, explainVerb's text with the many rows.
+// edge) with explainVerb's text with the many rows.
 func TestManyVerbOnWrongStoreTypeNamesTheVerbThatFits(t *testing.T) {
 	node := manyRig(t)
 	ctx := context.Background()

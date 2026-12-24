@@ -13,12 +13,11 @@ import (
 var spreadPlacementWord = regexp.MustCompile(`placement\s*:\s*spread`)
 
 // uniqueOnSpreadRefusal refuses a create that declares a unique field other
-// than _id_ on a bucket recorded spread (document placement spec 8.3): the
-// parts of a spread bucket are separate stores on separate nodes, and no part
-// can see another's values, so the rule could not be checked. The text names
-// the create that works, built from this declaration. Nil when specs declare
-// no such field. The unique index of a path is unusable and never enforced,
-// so it is not refused here.
+// than _id_ on a bucket recorded spread: the parts of a spread bucket are
+// separate stores on separate nodes, and no part can see another's values, so
+// the rule could not be checked. The text names the create that works, built
+// from this declaration. Nil when specs declare no such field. The unique
+// index of a path is unusable and never enforced, so it is not refused here.
 func uniqueOnSpreadRefusal(req CreateBucketRequest, specs []store.IndexSpec) *CreateBucketResponse {
 	for _, spec := range usableIndexSpecs(specs) {
 		if !spec.Unique {
@@ -29,8 +28,8 @@ func uniqueOnSpreadRefusal(req CreateBucketRequest, specs []store.IndexSpec) *Cr
 			continue
 		}
 		state := "declared spread (placement: spread)"
-		// Reachable only while defaultHashPlacement is spread (MVP step 7);
-		// until then a create naming no placement is whole and never gets here.
+		// Reachable only while defaultHashPlacement is spread; while it is whole a
+		// create naming no placement is whole and never gets here.
 		if _, named := req.Options["placement"]; !named {
 			state = "spread by default (this create named no placement)"
 		}

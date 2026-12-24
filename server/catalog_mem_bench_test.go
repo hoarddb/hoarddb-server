@@ -15,11 +15,10 @@ import (
 // the catalog-gc swap no engine or index manager is resident between
 // operations.
 //
-// It answers what the retired layout raised and this one cannot. VER-17's
-// descriptors, mappings and address space were per-instance and are gone — no
-// server path opens a Badger of its own (storage.OpenBadger has no caller
-// outside the retired density harness) — but the catalog is still O(buckets) resident
-// on every node. That figure is what a density claim has to be stated against.
+// It answers what the retired layout raised and this one cannot. The old layout's descriptors,
+// mappings and address space were per-instance and are gone — no server path opens a Badger of its own
+// (storage.OpenBadger has no caller outside the retired density harness) — but the catalog is still
+// O(buckets) resident on every node. That figure is what a density claim has to be stated against.
 //
 // Three shapes are measured because they differ, and the copy has to know
 // which one it is quoting: an empty bucket, one declared index, one declared
@@ -28,10 +27,9 @@ import (
 //	go test -run XXX -bench BenchmarkCatalogHeapPerEntry -benchtime=1s -memprofile=catalog.mem ./server/
 //	go tool pprof -sample_index=inuse_space -top catalog.mem
 //
-// Nothing here asserts a threshold. the shared-storage-build record Step 24
-// names 1 KB per catalog entry as the ceiling to record and stop at; the
-// deliverable here is the measurement, and the number is read from -benchmem
-// and published where the other density evidence lives.
+// Nothing here asserts a threshold. The ceiling to record and stop at is 1 KB per catalog entry; the
+// deliverable here is the measurement, and the number is read from -benchmem and published where the
+// other density evidence lives.
 func BenchmarkCatalogHeapPerEntry(b *testing.B) {
 	shapes := []struct {
 		name    string
@@ -56,7 +54,7 @@ func BenchmarkCatalogHeapPerEntry(b *testing.B) {
 			// The bucket count is fixed, not b.N: one op builds a whole
 			// catalog, so letting b.N drive the count would make the run's
 			// work quadratic in the iteration count and the per-op figure
-			// meaningless. 10^4 is Step 24's lowest density point.
+			// meaningless. 10^4 is the lowest density point.
 			for i := 0; i < b.N; i++ {
 				held := buildCatalogForBench(b, shape.indexes, shape.stores, catalogBenchBuckets)
 				// The catalog has to stay reachable: this reports resident
@@ -72,22 +70,18 @@ func BenchmarkCatalogHeapPerEntry(b *testing.B) {
 // entry, and that only means something at a stated catalog size.
 const catalogBenchBuckets = 10_000
 
-// catalogHeapCeilingBytes is the per-entry resident cost Step 24 names as the
-// point to record and stop at (N-24). A catalog above it means the published
-// density figure has to account for it rather than be quoted as if buckets
-// were free.
+// catalogHeapCeilingBytes is the per-entry resident cost at which to record
+// and stop. A catalog above it means the published density figure has to
+// account for it rather than be quoted as if buckets were free.
 const catalogHeapCeilingBytes = 1024
 
 // TestCatalogHeapPerEntry is the measurement the benchmark cannot make.
 // -benchmem reports bytes allocated, which includes everything the build
 // discards; a density claim needs bytes resident, so this forces a GC and
-// reads the live heap (Step 24: "force a GC, record runtime.MemStats.HeapInuse
-// per entry with GOGC at its default"; residentHeapAfterGC says why it reads
-// HeapAlloc now).
+// reads the live heap (residentHeapAfterGC says why it reads HeapAlloc now).
 //
-// It asserts only Step 24's stop condition. It does not assert a target: the
-// figure is published in the private design records, and this exists so the ceiling
-// cannot be crossed unnoticed.
+// It asserts only the ceiling. It does not assert a target: the figure is published
+// elsewhere, and this exists so the ceiling cannot be crossed unnoticed.
 func TestCatalogHeapPerEntry(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a 10^4-bucket catalog; skipped under -short")

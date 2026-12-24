@@ -219,9 +219,9 @@ func (l *Login) Exchange(ctx context.Context, addr string, roundTrip RoundTrip) 
 	return LoginResult{PasswordMinLength: int(accepted.PasswordMinLength)}, nil
 }
 
-// clearSighting forgets a foreign-salt sighting once a node proved the kept keys current (spec §17
-// item 2): without it, two lagging nodes seen more than lagGrace apart while they serve the same
-// old salt would end a login whose password never changed.
+// clearSighting forgets a foreign-salt sighting once a node proved the kept keys current: without
+// it, two lagging nodes seen more than lagGrace apart while they serve the same old salt would end
+// a login whose password never changed.
 func (l *Login) clearSighting() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -229,7 +229,7 @@ func (l *Login) clearSighting() {
 }
 
 // verifiedAuthOK reads an AUTH_OK body and checks its server-final against serverKey before it
-// returns anything of it (M26): an unverified reply is never adopted.
+// returns anything of it: an unverified reply is never adopted.
 func verifiedAuthOK(serverKey [authscram.KeyLen]byte, authMessage, payload []byte) (loginReply, error) {
 	var accepted loginReply
 	if err := bson.Unmarshal(payload, &accepted); err != nil {
@@ -323,8 +323,8 @@ func (l *Login) foreignSalt(addr string, challenge authscram.ServerFirst) error 
 }
 
 // refused turns a login frame that is not the expected step into an error. A refusal of the
-// credentials, of the exchange or of the protocol ends the Login (§6.1): retrying with the same
-// keys cannot succeed. RATE_LIMITED, INTERNAL and ALREADY_AUTHED fail this dial only.
+// credentials, of the exchange or of the protocol ends the Login: retrying with the same keys
+// cannot succeed. RATE_LIMITED, INTERNAL and ALREADY_AUTHED fail this dial only.
 func (l *Login) refused(addr string, reply *transport.Frame) error {
 	switch reply.Opcode {
 	case transport.OpAuthFail:

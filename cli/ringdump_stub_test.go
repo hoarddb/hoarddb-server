@@ -13,7 +13,11 @@ import (
 	ringwire "github.com/hoarddb/hoarddb-wire"
 
 	"github.com/hoarddb/hoarddb-go/ring"
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
+
+// belowDumpSnapshotVersion is the last cluster version whose dump reads without a snapshot.
+var belowDumpSnapshotVersion = int32(cluster.FeatureDumpSnapshot.Level) - 1
 
 // dumpStub answers the dump's ring calls from scripted pages and declarations, so a test
 // can run the verb without a server and count what it asked for. It grows one method per
@@ -37,9 +41,9 @@ type dumpStub struct {
 	// "StoreList <db>/<bucket>/<id>/<field>".
 	failures map[string]error
 	// failuresFirst makes the calls of a key answer a scripted error for a while and then
-	// answer normally, so a test can have a page refused and then served (Db4a). It is a
-	// second table rather than a field of failures because a refusal that passes is a
-	// different answer from a key that always fails.
+	// answer normally, so a test can have a page refused and then served. It is a second
+	// table rather than a field of failures because a refusal that passes is a different
+	// answer from a key that always fails.
 	failuresFirst map[string]failFirst
 	// beforeStoreList runs with a StoreList call's arguments before its answer, so a test
 	// can act at that moment: a write that lands between an entity's List entry and its
@@ -54,6 +58,8 @@ type dumpStub struct {
 	elementPageSource func(key string, after []byte) (ring.ElementPage, error)
 	// servers answers DescribeServers; nil answers one member, stubDumpServer.
 	servers []dumpServer
+	// clusterVersion is the cluster version the members report; 0 is the first that has dump snapshots.
+	clusterVersion int32
 	// storeCounts answers StoreCount per "<db>/<bucket>/<id>/<field>": the counts in order, the
 	// last one repeating, so a settle loop reads a scripted sequence.
 	storeCounts map[string][]int64
@@ -75,6 +81,8 @@ type dumpStub struct {
 	storeCountCalls  map[string]int
 	// storeCountFn, when set, answers StoreCount instead of the table.
 	storeCountFn func(key string) int64
+	// snapshot is the dump snapshot the stub serves; nil serves one that never fails.
+	snapshot *dumpStubSnapshot
 	// mu guards calls and the logs in it: a dump with --parallel N reads N entities at
 	// once, so every counter and every log below is touched from several goroutines.
 	mu    sync.Mutex
@@ -91,7 +99,7 @@ func (s *dumpStub) callCounts() dumpStubCalls {
 
 // failFirst is one key's scripted refusals: skip calls answer normally, the next count
 // calls answer err, and every later call answers its page. skip is what lets a test refuse
-// a chain's second page rather than its first (Db4a).
+// a chain's second page rather than its first.
 type failFirst struct {
 	skip  int
 	count int
@@ -199,19 +207,23 @@ func (s *dumpStub) ShowDatabases(ctx context.Context, page ring.PageRequest) (ri
 var stubDumpServer = dumpServer{ID: "stub-node", Version: "devel"}
 
 // DescribeServers answers the scripted members, or the one stub member.
-func (s *dumpStub) DescribeServers(ctx context.Context) ([]dumpServer, error) {
+func (s *dumpStub) DescribeServers(ctx context.Context) ([]dumpServer, int32, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.failures["DescribeServers"]; err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	clusterVersion := s.clusterVersion
+	if clusterVersion == 0 {
+		clusterVersion = int32(cluster.FeatureDumpSnapshot.Level)
 	}
 	if s.servers == nil {
-		return []dumpServer{stubDumpServer}, nil
+		return []dumpServer{stubDumpServer}, clusterVersion, nil
 	}
-	return s.servers, nil
+	return s.servers, clusterVersion, nil
 }
 
 // DescribeDatabase answers with the scripted description.
@@ -291,6 +303,11 @@ func (s *dumpStub) DescribeBucket(ctx context.Context, database, bucket string) 
 // ListDocuments answers one scripted page of a bucket's documents. A bucket the stub was
 // given no page for holds no document, as an empty bucket on the ring does.
 func (s *dumpStub) ListDocuments(ctx context.Context, database, bucket string, page ring.PageRequest) (ring.EntryPage, error) {
+	s.noteUnpinned()
+	return s.listDocuments(ctx, database, bucket, page)
+}
+
+func (s *dumpStub) listDocuments(ctx context.Context, database, bucket string, page ring.PageRequest) (ring.EntryPage, error) {
 	if err := ctx.Err(); err != nil {
 		return ring.EntryPage{}, err
 	}
@@ -326,6 +343,11 @@ func (s *dumpStub) ListDocuments(ctx context.Context, database, bucket string, p
 // StoreList answers one scripted page of a store field of a document. A field the stub was
 // given no page for holds no element, as an empty store on the ring does.
 func (s *dumpStub) StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ring.ElementPage, error) {
+	s.noteUnpinned()
+	return s.storeList(ctx, database, bucket, id, field, limit, after)
+}
+
+func (s *dumpStub) storeList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ring.ElementPage, error) {
 	if err := ctx.Err(); err != nil {
 		return ring.ElementPage{}, err
 	}
@@ -520,6 +542,9 @@ func (s *dumpStub) AckLease(ctx context.Context, database, bucket, id, field str
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if s.snapshot != nil && s.snapshot.opened.Load() {
+		s.snapshot.acksAfterOpen.Add(1)
+	}
 	key := database + "/" + bucket + "/" + id + "/" + field
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -529,6 +554,11 @@ func (s *dumpStub) AckLease(ctx context.Context, database, bucket, id, field str
 
 // GetDocument answers the scripted document of the key, or NOT_FOUND.
 func (s *dumpStub) GetDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error) {
+	s.noteUnpinned()
+	return s.getDocument(ctx, database, bucket, id)
+}
+
+func (s *dumpStub) getDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

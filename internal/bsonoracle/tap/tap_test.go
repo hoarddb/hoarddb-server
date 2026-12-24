@@ -155,9 +155,9 @@ func TestTapAgreesWhenTheLibraryAgrees(t *testing.T) {
 	t.Logf("%d calls compared with the vendor, no divergence", Calls()-callsBefore)
 }
 
-// TestTapFailsOnDivergence is the build doc's 4f row: with a stand-in that
-// makes the library's result differ by one byte, the tap fails the call that
-// made it, and the same call without the stand-in passes.
+// TestTapFailsOnDivergence: with a stand-in that makes the library's result
+// differ by one byte, the tap fails the call that made it, and the same call
+// without the stand-in passes.
 func TestTapFailsOnDivergence(t *testing.T) {
 	sample := sampleDocument()
 	encoded, err := bson.Marshal(sample)

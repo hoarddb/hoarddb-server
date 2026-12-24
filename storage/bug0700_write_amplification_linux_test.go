@@ -20,8 +20,8 @@ const (
 	amplificationDurableWrites   = 200
 	// The bound from the bug file: a durable write of about 1 KB may cost a
 	// few pages of the log, its metadata and the value log's header page, not
-	// a large folio. Unfixed, the dev host measured 72-85 KB per acknowledged
-	// write end to end, and about 1 MiB per write at this offset.
+	// a large folio. Unfixed, a development machine measured 72-85 KB per
+	// acknowledged write end to end, and about 1 MiB per write at this offset.
 	amplificationBoundPerWrite = 16 << 10
 )
 

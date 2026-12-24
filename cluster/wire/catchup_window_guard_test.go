@@ -8,8 +8,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The guards of BUG-0980's R-1 step 3 (the BUG-0980 note, section 6): each
-// protects the windowed read and names, in its [BREAK] line, the one edit that turns it red.
+// The guards of BUG-0980's windowed read: each protects the windowed read and names, in its
+// [BREAK] line, the one edit that turns it red.
 
 // smallSegmentSource is windowSource over a log of 4 KiB segments, so a test can cut its front.
 func smallSegmentSource(t *testing.T, batchBytes int, mutate func(*ReplicatorConfig)) (*u32Node, *countingLog) {
@@ -172,11 +172,10 @@ func TestANarrowWindowNeverAnswersBelowTheHorizonOrDivergentWrongly(t *testing.T
 	})
 }
 
-// TestAHorizonAnswerStillReadsTheRetainedLog pins the second class of the note's section 1: a
-// requester below a cut log is answered LOG_BELOW_HORIZON only after the windows reached the
-// first retained record, so the answer still reads the whole retained log, once. A change to that
-// cost should be deliberate.
-// [BREAK: answer the horizon without reaching the first retained record]
+// TestAHorizonAnswerStillReadsTheRetainedLog: a requester below a cut log is answered
+// LOG_BELOW_HORIZON only after the windows reached the first retained record, so the answer still
+// reads the whole retained log, once. A change to that cost should be deliberate. [BREAK: answer
+// the horizon without reaching the first retained record]
 func TestAHorizonAnswerStillReadsTheRetainedLog(t *testing.T) {
 	source, counted := smallSegmentSource(t, 1, nil)
 	source.rep.catchUpWindow = 16

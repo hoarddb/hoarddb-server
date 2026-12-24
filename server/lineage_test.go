@@ -6,12 +6,11 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// Dispatch 9, step 9.1: a term and a position in the bucket's state document
-// (T-114, T-115, T-116; A-9.1).
+// A term and a position in the bucket's state document.
 
-// TestACreatesTermTravelsAsTerm pins the wire name of a create's first term
-// (A-9.1), and that a create without one — logged before this build — carries
-// no such element.
+// TestACreatesTermTravelsAsTerm pins the wire name of a create's first term,
+// and that a create without one — logged before this build — carries no such
+// element.
 func TestACreatesTermTravelsAsTerm(t *testing.T) {
 	encoded, err := bson.Marshal(CreateBucketRequest{Database: "app", Name: "b", Type: BucketTypeHash, Term: 3})
 	if err != nil {

@@ -1,7 +1,7 @@
 // Package wire joins the pure state machines of cluster/machine to storage,
 // the clock and the network. It sits above both cluster and cluster/machine
 // because machine imports cluster, so a wiring file in cluster could not name
-// a machine type (build doc, Layer 4 note).
+// a machine type (Layer 4 note).
 package wire
 
 import (
@@ -13,16 +13,22 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// seedRecordVersion is byte 0 of the record (conv §12).
+// seedRecordVersion is byte 0 of the record.
 const seedRecordVersion = 0x01
+
+// seedRecordFlagRetiredIntact is bit 0 of byte 3, the flags byte: a retired record whose range is
+// whole, its delete never started (BUG-1198). Only state 3 carries it. It is written only from
+// cluster version 8 on (cluster.FeatureRetiredIntactRecord): a build of the release before refuses
+// any flag, so a record it cannot read stops it loudly instead of being misread.
+const seedRecordFlagRetiredIntact = 0x01
 
 // seedRecordFixedBytes is the record up to and including the source length
 // byte: 4 header bytes, five 8-byte words, the cut, the seed id and the length.
 const seedRecordFixedBytes = 4 + 8*4 + 16 + 16 + 1
 
-// SeedRecord is the per-(slot, database) record of conv §12 as it lies on
-// disk. machine.SeedRecord holds the lifecycle fields; the applied WAL cursor
-// and the applied ordinal belong to the write path, not to either machine, so
+// SeedRecord is the per-(slot, database) record as it lies on disk.
+// machine.SeedRecord holds the lifecycle fields; the applied WAL cursor and
+// the applied ordinal belong to the write path, not to either machine, so
 // they are added here. One value per (slot, database), never per bucket.
 type SeedRecord struct {
 	machine.SeedRecord
@@ -32,6 +38,9 @@ type SeedRecord struct {
 	// Ordinal is the pair's cumulative count of applied records, the unit the
 	// dedupe window is measured in. An epoch never resets it.
 	Ordinal uint64
+	// RetiredIntact is machine.SlotRecord.RetiredIntact as it lies on disk: a retired record whose
+	// range is whole. Only a retired record may carry it.
+	RetiredIntact bool
 }
 
 // SeedRecordKey is the 21-byte key of the record for one pair:
@@ -50,12 +59,12 @@ const (
 	seedRecordMaxCursor = 65535
 )
 
-// EncodeSeedRecord writes the value of conv §12: 71 bytes for a ready record
-// with no source and no cursor (a pair written here and never seeded: the
-// loader's rewrite, the first write's record and the interim of seeding S0),
-// 77 with a 6-character source. It refuses a source over 255 bytes
-// or a cursor over 65,535, which the length fields cannot hold: cutting them
-// would name a member that does not exist.
+// EncodeSeedRecord writes the value: 71 bytes for a ready record with no source
+// and no cursor (a pair written here and never seeded: the loader's rewrite,
+// the first write's record and the interim), 77 with a 6-character source. It
+// refuses a source over 255 bytes or a cursor over 65,535, which the length
+// fields cannot hold: cutting them would name a member that does not exist. It
+// refuses RetiredIntact on a record that is not retired.
 func EncodeSeedRecord(rec SeedRecord) ([]byte, error) {
 	if len(rec.Source) > seedRecordMaxSource {
 		return nil, fmt.Errorf("seed record: source of %d bytes does not fit its 1-byte length. Node ids are limited to %d bytes; rename the node", len(rec.Source), seedRecordMaxSource)
@@ -63,8 +72,17 @@ func EncodeSeedRecord(rec SeedRecord) ([]byte, error) {
 	if len(rec.Cursor) > seedRecordMaxCursor {
 		return nil, fmt.Errorf("seed record: cursor of %d bytes does not fit its 2-byte length (limit %d)", len(rec.Cursor), seedRecordMaxCursor)
 	}
+	var flags byte
+	if rec.RetiredIntact {
+		// A stale bit carried onto a record that is no longer retired would read, after a restart,
+		// as a whole range over one a delete may have emptied: refuse it instead of writing it.
+		if rec.State != machine.SeedRetired {
+			return nil, fmt.Errorf("seed record: the retired-intact flag is set on a record in state %d; only a retired record (3) carries it", rec.State)
+		}
+		flags = seedRecordFlagRetiredIntact
+	}
 	out := make([]byte, 0, seedRecordFixedBytes+len(rec.Source)+2+len(rec.Cursor))
-	out = append(out, seedRecordVersion, rec.State, byte(rec.Phase), 0)
+	out = append(out, seedRecordVersion, rec.State, byte(rec.Phase), flags)
 	out = cluster.AppendPosition(out, rec.Applied)
 	out = binary.BigEndian.AppendUint64(out, rec.WALCursor)
 	out = binary.BigEndian.AppendUint64(out, rec.Ordinal)
@@ -77,8 +95,9 @@ func EncodeSeedRecord(rec SeedRecord) ([]byte, error) {
 }
 
 // DecodeSeedRecord reads a value written by EncodeSeedRecord. It refuses an
-// unknown version, a state or phase outside conv §12, non-zero flags, a short
-// value and trailing bytes, so an accepted value re-encodes to itself.
+// unknown version, a state or phase it does not know, a flag other than the
+// retired-intact bit, that bit on a record that is not retired, a short value
+// and trailing bytes, so an accepted value re-encodes to itself.
 func DecodeSeedRecord(raw []byte) (SeedRecord, error) {
 	if len(raw) < seedRecordFixedBytes+2 {
 		return SeedRecord{}, fmt.Errorf("seed record: %d bytes is shorter than the %d-byte minimum", len(raw), seedRecordFixedBytes+2)
@@ -92,11 +111,14 @@ func DecodeSeedRecord(raw []byte) (SeedRecord, error) {
 	if machine.Phase(raw[2]) > machine.PhaseBuffer {
 		return SeedRecord{}, fmt.Errorf("seed record: phase %d is not 0 to 3", raw[2])
 	}
-	if raw[3] != 0 {
-		return SeedRecord{}, fmt.Errorf("seed record: flags %d are not 0", raw[3])
+	if raw[3]&^seedRecordFlagRetiredIntact != 0 {
+		return SeedRecord{}, fmt.Errorf("seed record: flags %d are not 0 or %d", raw[3], seedRecordFlagRetiredIntact)
+	}
+	if raw[3] != 0 && raw[1] != machine.SeedRetired {
+		return SeedRecord{}, fmt.Errorf("seed record: the retired-intact flag is set on a record in state %d; only a retired record (3) carries it", raw[1])
 	}
 	var rec SeedRecord
-	rec.State, rec.Phase = raw[1], machine.Phase(raw[2])
+	rec.State, rec.Phase, rec.RetiredIntact = raw[1], machine.Phase(raw[2]), raw[3] != 0
 	rec.Applied = cluster.Position{Epoch: binary.BigEndian.Uint64(raw[4:12]), Seq: binary.BigEndian.Uint64(raw[12:20])}
 	rec.WALCursor = binary.BigEndian.Uint64(raw[20:28])
 	rec.Ordinal = binary.BigEndian.Uint64(raw[28:36])

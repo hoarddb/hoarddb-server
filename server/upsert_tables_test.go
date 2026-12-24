@@ -11,18 +11,18 @@ import (
 )
 
 // writeOpcodesOfTheVerbs are the opcodes that put a whole document into a
-// hash or btree bucket. Document-placement spec §1.4 lists a table every one of
-// them must be in; a miss is silent (an id not minted, a limit skipped, a
-// bypass of the internal-field refusals), so each row below is asserted.
+// hash or btree bucket. There is a table every one of them must be in; a miss
+// is silent (an id not minted, a limit skipped, a bypass of the internal-field
+// refusals), so each row below is asserted.
 var writeOpcodesOfTheVerbs = []transport.Opcode{transport.OpUpsert, transport.OpBatchUpsert, transport.OpBTreeInsert}
 
 // upsertOpcodes are the opcodes this step adds.
 var upsertOpcodes = []transport.Opcode{transport.OpUpsert, transport.OpBatchUpsert}
 
-// TestEveryWriteOpcodeIsInEveryTable is T-48: UPSERT, BATCH_UPSERT and
-// BTREE_INSERT are in every per-opcode table of document-placement spec §1.4.
-// Falling through a table is an answer, so each sub-test asserts the answer
-// the table must give, not that the table "does not fail".
+// TestEveryWriteOpcodeIsInEveryTable: UPSERT, BATCH_UPSERT and BTREE_INSERT
+// are in every per-opcode table. Falling through a table is an answer, so
+// each sub-test asserts the answer the table must give, not that the table
+// "does not fail".
 func TestEveryWriteOpcodeIsInEveryTable(t *testing.T) {
 	t.Run("Opcode.String", func(t *testing.T) {
 		names := map[transport.Opcode]string{
@@ -218,8 +218,8 @@ func TestEveryWriteOpcodeIsInEveryTable(t *testing.T) {
 	})
 
 	t.Run("batchCarried", func(t *testing.T) {
-		// A recorded decision (build doc BD-8): BATCH carries no document-level
-		// write today, not even PUT. Changing this is a stop-and-ask (SA-5).
+		// A recorded decision: BATCH carries no document-level write today, not even
+		// PUT. Change this only on purpose.
 		for _, op := range append([]transport.Opcode{transport.OpPut}, writeOpcodesOfTheVerbs...) {
 			if batchCarried(op) {
 				t.Errorf("batchCarried(%s) = true; BD-8 records that Phases 1 and 2 do not carry it", op)

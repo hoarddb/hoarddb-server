@@ -63,7 +63,7 @@ func TestStatusUpgradeAndFinalizeRunThroughTheSession(t *testing.T) {
 	}
 }
 
-// TestANodeThatDoesNotKnowTheUpgradeStatementsIsNamedOlder: D13, for these two statements only.
+// TestANodeThatDoesNotKnowTheUpgradeStatementsIsNamedOlder, for these two statements only.
 func TestANodeThatDoesNotKnowTheUpgradeStatementsIsNamedOlder(t *testing.T) {
 	session, fake := u52Session()
 	old := &ring.Error{Code: ringwire.CodeInvalidArgument, Message: `cmd "finalize" is not an admin command. Send one of create_database`}

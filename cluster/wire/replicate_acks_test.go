@@ -168,9 +168,9 @@ func TestAcksOfSeveralPairsLeaveInOneCall(t *testing.T) {
 	}
 }
 
-// TestAnAppliedAckIsQueuedOnlyAfterTheApply (BUG-0745, invariant I3): with a batching link the
-// worker still hands an ack to the lane only once the record is durable and applied.
-// [GUARD: queue the ack before applyQueued returns]
+// TestAnAppliedAckIsQueuedOnlyAfterTheApply (BUG-0745): with a batching link the worker still
+// hands an ack to the lane only once the record is durable and applied. [GUARD: queue the ack
+// before applyQueued returns]
 func TestAnAppliedAckIsQueuedOnlyAfterTheApply(t *testing.T) {
 	link := newAckBatchLink()
 	c := newQueueCopy(t, func(cfg *ReplicatorConfig) { cfg.Link = link })
@@ -198,9 +198,9 @@ func TestAnAppliedAckIsQueuedOnlyAfterTheApply(t *testing.T) {
 	}
 }
 
-// TestCoalescingKeepsTheHighestAppliedAckOfAPair (invariant I6): acks of one pair that wait
-// together leave as one entry at the highest position, and a lower one never lowers it.
-// [GUARD: keep the first ack of a pair]
+// TestCoalescingKeepsTheHighestAppliedAckOfAPair: acks of one pair that wait together leave
+// as one entry at the highest position, and a lower one never lowers it. [GUARD: keep the
+// first ack of a pair]
 func TestCoalescingKeepsTheHighestAppliedAckOfAPair(t *testing.T) {
 	node, link, ctx := newAckRig(t)
 	link.hold()
@@ -218,9 +218,9 @@ func TestCoalescingKeepsTheHighestAppliedAckOfAPair(t *testing.T) {
 	}
 }
 
-// TestCoalescingNeverMergesAcrossANotAppliedAck (invariant I6): an applied ack after a
-// not-applied answer for the same pair is a new entry, never folded into one before it.
-// [GUARD: merge applied acks across a not-applied one]
+// TestCoalescingNeverMergesAcrossANotAppliedAck: an applied ack after a not-applied
+// answer for the same pair is a new entry, never folded into one before it. [GUARD:
+// merge applied acks across a not-applied one]
 func TestCoalescingNeverMergesAcrossANotAppliedAck(t *testing.T) {
 	node, link, ctx := newAckRig(t)
 	link.hold()
@@ -277,9 +277,9 @@ func TestTheAckLaneAddsNoGoroutinePerPair(t *testing.T) {
 	}
 }
 
-// TestAFailedAckBatchIsReportedAndDropped (invariant I10): a failed call is reported once and
-// its acks are not sent again; the owner's ack deadline does the recovery, and the next ack goes out.
-// [GUARD: keep the failed acks and retry them]
+// TestAFailedAckBatchIsReportedAndDropped: a failed call is reported once and its acks are not sent
+// again; the owner's ack deadline does the recovery, and the next ack goes out. [GUARD: keep the
+// failed acks and retry them]
 func TestAFailedAckBatchIsReportedAndDropped(t *testing.T) {
 	node, link, ctx := newAckRig(t)
 	boom := errors.New("the owner is gone")

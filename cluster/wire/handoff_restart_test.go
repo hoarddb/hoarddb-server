@@ -8,9 +8,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// u57r19 tests the restart barrier (BUG-0743, SPEC-GAP U57-19): a node that booted into a
-// committed epoch holds every pair it owns until the stop bound counted from boot has
-// passed and it caught up to its copies.
+// u57r19 tests the restart barrier (BUG-0743): a node that booted into a committed epoch
+// holds every pair it owns until the stop bound counted from boot has passed and it
+// caught up to its copies.
 
 // u57r19Bound is step_down_ms + heartbeat_ms of u33State.
 const u57r19Bound = u33Bound
@@ -196,9 +196,9 @@ func TestRestartHoldOfASingleMemberClusterHasNoBound(t *testing.T) {
 	}
 }
 
-// TestRestartHoldOpensOnTheSurvivorsWhenAMajorityIsGone: the degraded rule (U57-17) applies
-// to a restart: the pair does not hang when two of three copies are down.
-// [GUARD: Target's structural branch]
+// TestRestartHoldOpensOnTheSurvivorsWhenAMajorityIsGone: the degraded rule applies to a
+// restart: the pair does not hang when two of three copies are down. [GUARD: Target's
+// structural branch]
 func TestRestartHoldOpensOnTheSurvivorsWhenAMajorityIsGone(t *testing.T) {
 	applied := cluster.Position{Epoch: 1, Seq: 7}
 	slot, states := u5717Slot(t)

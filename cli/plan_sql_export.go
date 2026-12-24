@@ -19,8 +19,8 @@ const planSQLKeySeparator = ":"
 
 // planSQLExports writes, per bucket, the command that exports its table as
 // JSON Lines with the key as _id and the columns under the field names the
-// create statement declares (spec section 7). The load lines come from
-// Plan.Load, which also says which store fields ingest cannot load.
+// create statement declares. The load lines come from Plan.Load, which also
+// says which store fields ingest cannot load.
 func planSQLExports(model *PlanModel, kinds []PlanKind) []PlanExport {
 	var exports []PlanExport
 	for _, kind := range kinds {

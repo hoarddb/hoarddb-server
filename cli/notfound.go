@@ -2,12 +2,12 @@ package cli
 
 import "strings"
 
-// A Found:false reply carries three different meanings and no code (spec
-// gap24-one-shot-spec.md 6.4): the thing asked about is absent, the store
-// failed, or the bucket's type does not have the verb. The server says which
-// only in the message, so the CLI sorts the message against an allow-list of
-// the server's absence wording. Anything that is not on the list is a refusal,
-// so a failure can never again pass as a clean miss.
+// A Found:false reply carries three different meanings and no code: the thing
+// asked about is absent, the store failed, or the bucket's type does not have
+// the verb. The server says which only in the message, so the CLI sorts the
+// message against an allow-list of the server's absence wording. Anything that
+// is not on the list is a refusal, so a failure can never again pass as a clean
+// miss.
 //
 // This is string matching across the server boundary. It is acceptable only
 // because TestFoundFalseClassification drives a real server into every literal:

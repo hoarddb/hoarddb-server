@@ -23,12 +23,11 @@ func seedLineage(t *testing.T, kv storage.KV, term, through, seq uint64) {
 }
 
 // TestTheStoreAppliesAnEntryOnlyInItsTermAndAboveItsPosition is the receiver's
-// rule in the store (spec §20.8.3 R-7): a replica's live
-// apply of an entry of its own term above its position applies; one at or
-// below the position, or of an older term, is passed over and its local
-// sequence consumed, so a replay of the log does not apply it either; one of
-// a later term writes nothing. Guard: drop the term comparison — the older
-// term's entry is applied over the copy.
+// rule in the store: a replica's live apply of an entry of its own term above
+// its position applies; one at or below the position, or of an older term, is
+// passed over and its local sequence consumed, so a replay of the log does not
+// apply it either; one of a later term writes nothing. Guard: drop the term
+// comparison — the older term's entry is applied over the copy.
 func TestTheStoreAppliesAnEntryOnlyInItsTermAndAboveItsPosition(t *testing.T) {
 	cases := []struct {
 		name          string

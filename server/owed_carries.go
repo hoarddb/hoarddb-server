@@ -7,12 +7,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// owedCarries is the failed-apply carry table (catalog-gc spec §5.1 item 2,
-// §5.2 "side tables"). store.OwedApplies is replication state — the sequences
-// a bucket's next batch must record in its failed_seqs — and it used to live
-// in the bucket's engine, surviving because the engine did. Engines are going
-// to be built per operation, so the carry is kept here, keyed by bucket id,
-// and every engine built for the bucket is handed the same one.
+// owedCarries is the failed-apply carry table. store.OwedApplies is
+// replication state — the sequences a bucket's next batch must record in its
+// failed_seqs — and it used to live in the bucket's engine, surviving because
+// the engine did. Engines are going to be built per operation, so the carry
+// is kept here, keyed by bucket id, and every engine built for the bucket is
+// handed the same one.
 //
 // It holds an entry for exactly the buckets whose carry owed an apply after
 // their last one (noteApplyOutcome settles it), so it is O(outstanding

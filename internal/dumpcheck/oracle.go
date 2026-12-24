@@ -1,7 +1,6 @@
 // Package dumpcheck reads a ring cluster back as canonical text and fills one with a known
 // population, so a dump and restore can be judged by comparing two clusters and never by
-// reading the dump file (the ring dump-complete spec, T1 and T7). The release
-// gate scripts/dump-from-release.sh runs it through cmd/dumpcheck.
+// reading the dump file. A release check runs it through cmd/dumpcheck.
 package dumpcheck
 
 import (
@@ -41,7 +40,7 @@ const oracleStoreLines = 50
 // Read writes the canonical text of the cluster to out, one fact per line, sorted, so two
 // clusters compare with diff. It prints nothing a restore mints anew: no ids, versions,
 // times or aggregate states. A document body leaves out its store-field members, which the
-// server derives (a restored queue that was empty has none until its first push, spec 7).
+// server derives (a restored queue that was empty has none until its first push).
 func (o Oracle) Read(ctx context.Context, out io.Writer) error {
 	databases, err := o.databases(ctx)
 	if err != nil {

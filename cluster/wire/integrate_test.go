@@ -71,7 +71,7 @@ func TestWriterMovesThePairRecordThroughTheAdvancerWithoutHoldingTheLock(t *test
 		t.Fatalf("advancer calls = %d, lock held by the writer = %v, want one call with the lock free", advancer.calls.Load(), advancer.lockHeld.Load())
 	}
 	pairs := &cluster.PairSet{}
-	cursor, err := LoadLocalPairRecords(fx.kv, pairs, false)
+	cursor, _, err := LoadLocalPairRecords(fx.kv, pairs, false)
 	if err != nil {
 		t.Fatalf("LoadLocalPairRecords: %v", err)
 	}
@@ -126,7 +126,7 @@ func u30iLiveDocWithQueue(t *testing.T, fx *fixture, id string) {
 }
 
 // TestClaimIsStampedWithTheOwnersClockAndANonceBeforeTheAppend: the log record is what a
-// replay reads, so it must already carry the clock and the nonce (conv 9.1).
+// replay reads, so it must already carry the clock and the nonce.
 func TestClaimIsStampedWithTheOwnersClockAndANonceBeforeTheAppend(t *testing.T) {
 	fx := u30iFixtureWith(t, func(fx *fixture) PairAdvancer { return NewLocalAdvancer(fx.pairs, fx.kv) }, func() int64 { return 424242 })
 	u30iLiveDocWithQueue(t, fx, "p1")
@@ -149,7 +149,7 @@ func TestClaimIsStampedWithTheOwnersClockAndANonceBeforeTheAppend(t *testing.T) 
 }
 
 // TestOversizeClaimResultIsRefusedBeforeAPositionIsTaken: a result that cannot fit its
-// dedupe entry would fail the apply after the append on every replay (spec-patch 84).
+// dedupe entry would fail the apply after the append on every replay.
 func TestOversizeClaimResultIsRefusedBeforeAPositionIsTaken(t *testing.T) {
 	fx := newFixture(t)
 	u30iDeclareQueue(fx)

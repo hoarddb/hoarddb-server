@@ -7,12 +7,13 @@ import (
 	"sync"
 )
 
-// The guarded seam to the log's truncation (seeding-completion plan §1.7). storage.WAL.Truncate
-// honours no pin, so an exported method that called it directly would let a caller cut the log
-// out from under a catch-up or a seed that is reading it. TruncateLogBelow refuses instead, and
-// names the pin. Nothing in cluster/wire truncates by itself yet: the retention pass that will
-// (storage-format F11) goes through this method, and the legacy server.Cluster loop truncates
-// the legacy stack's own log and does not use it.
+// The guarded seam to the log's truncation. storage.WAL.Truncate honours no pin, so an exported
+// method that called it directly would let a caller cut the log out from under a catch-up or a
+// seed that is reading it. TruncateLogBelow refuses instead, and names the pin. It is a seam for
+// the cluster harness. The node's own removal of log segments is the armed log cut (logcut.go),
+// which does not go through it: the cut removes the oldest segment with
+// storage.WAL.RemoveOldestSynced, reads the floors of this registry again before every removal,
+// and keeps everything at or above the lowest one.
 //
 // Cost: one slice of functions per node; a truncation asks each for its floors.
 
@@ -62,14 +63,29 @@ func (f *floorRegistry) lowest() (PinnedFloor, bool) {
 // transaction, not a WAL floor, and its closing round is a catch-up that pins through pinFloor.
 // No test in this package forces the race between the check and the truncation.
 //
-// TODO(BUG-0760, retention): a pair whose boot replay waits for a declaration keeps its pair record
-// at the cursor of its first unapplied record, and the log must keep everything from there. The
-// automatic retention pass must floor at the lowest cursor of the pairs PairOwnership.Defer holds
-// (replayDeferrals.stopped gives it); today no automatic truncation runs, and a hand-run one
-// below that cursor would drop an acknowledged record the replay still owes.
+// A pair whose boot replay waits for a declaration (BUG-0760) keeps its pair record at the cursor of
+// its first unapplied record, and the log must keep everything from there, or a hand-run truncation
+// drops an acknowledged record the replay still owes (BUG-0774). The boot hold is that floor: it is
+// raised to the lowest cursor replayDeferrals.stopped reports and released when no pair waits. While
+// a pair is deferred, a seq at or above it is refused, by the same rule as a pin, with the pair named.
+// A boot hold with no deferred pair is not refused: outside OpenNode only a test sets one, to give the
+// store's marker a floor below the log's first sequence (log_clamp_test.go), and no pair owes the log
+// anything then. The armed cut reads the same hold as its term H.
+//
+// Unlike the armed cut, this seam does not check after its store sync that the store's sync marker
+// carries a log floor at or above seq (a sync that returns nil has not always written the marker; see
+// attemptLogCut). That is deliberate: the harness uses it to put a node into states the cut refuses to
+// make, a log that begins above what a copy or a marker still needs, and it honours the pins and the
+// boot hold only. A node truncated through it and then killed may refuse to open. Production code must
+// not call it.
 func (n *Node) TruncateLogBelow(seq uint64) error {
 	if floor, pinned := n.floors.lowest(); pinned && seq >= floor.Floor {
 		return fmt.Errorf("the log cannot be truncated below %d: a %s of slot %d of database %d pins %d. Wait for it to finish, or run 'status seeding'", seq, floor.Kind, floor.Slot, floor.DB, floor.Floor)
+	}
+	if at, held := n.floor.bootHold(); held && seq >= at {
+		if first, count := n.own.firstDeferred(); count > 0 {
+			return deferredPairRefusal(seq, at, first, count)
+		}
 	}
 	if n.wal == nil {
 		return errors.New("this node has no log to truncate")
@@ -84,6 +100,18 @@ func (n *Node) TruncateLogBelow(seq uint64) error {
 		return fmt.Errorf("truncating the log below %d: %w", seq, err)
 	}
 	return nil
+}
+
+// deferredPairRefusal names what the boot hold at keeps: the deferred pair with the lowest slot, and
+// how many others wait with it.
+func deferredPairRefusal(seq, at uint64, first pairKey, count int) error {
+	others := ""
+	if count > 1 {
+		others = fmt.Sprintf(" and %d other deferred pair(s)", count-1)
+	}
+	return fmt.Errorf("the log cannot be truncated below %d: the boot replay of slot %d of database %d%s still owes the records from %d. "+
+		"The replay waits for the database's declaration and retries by itself: check that the node that owns the declaration is up ('nodes' lists the members), "+
+		"or truncate below %d", seq, first.slot, first.db, others, at, at)
 }
 
 // SetLogSegmentBytes lowers the size at which the log rotates, so a test can make a log of a

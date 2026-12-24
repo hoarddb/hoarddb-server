@@ -78,6 +78,8 @@ func HelpFor(topic string) (string, error) {
 		return helpIndex(ringDBPage), nil
 	case "expire":
 		return helpExpire(), nil
+	case "find":
+		return helpFind(), nil
 	}
 	forms, also := ringTopicForms(topic)
 	verb, isVerb := ringVerbByName(topic)
@@ -90,6 +92,21 @@ func HelpFor(topic string) (string, error) {
 		return helpForms(topic, forms, also), nil
 	}
 	return "", ringUnknownTopic(topic)
+}
+
+// helpFind points a developer bringing a document-store find() to the two HQL
+// statements that replace it.
+func helpFind() string {
+	lines := ringHeading("find — is list or get")
+	lines = append(lines,
+		"In HQL a find is one of these statements:",
+		"",
+		`  db.<bucket>["<id>"].get()      one document by id`,
+		`  db.<bucket>.list({filter: …})  many documents, a page at a time`,
+		"")
+	lines = append(lines, ringIndented(`Coming from a document store: find({_id_: "ada"}) is db.User["ada"].get(), and find({…}) is db.User.list({filter: {…}}).`, 0, ringParagraphWidth+2)...)
+	lines = append(lines, "", "Next: help list, help get.")
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // ringUnknownTopic is the refusal for a topic with no page: it lists the topics, and a store word
@@ -164,10 +181,9 @@ func helpForms(topic string, forms []ringForm, also []string) string {
 		}
 		lines = append(lines, "  "+form.Syntax(), "")
 		if form.Unavailable {
-			// The same sentence the card carries as a statement's reason
-			// (helpcard.go:helpUnavailableReason), so a page and the document
-			// cannot word one fact two ways.
-			lines = append(lines, ringIndented(helpUnavailableReason, 2, ringParagraphWidth+2)...)
+			// The same sentence the card carries as a statement's reason, so a
+			// page and the document cannot word one fact two ways.
+			lines = append(lines, ringIndented(form.UnavailableReason, 2, ringParagraphWidth+2)...)
 		} else {
 			lines = append(lines, ringExampleLines(form.Examples)...)
 			lines = append(lines, "")
@@ -390,6 +406,7 @@ func ringTopics(typed string) []string {
 			add(name)
 		}
 		add("types")
+		add("find")
 		add("all")
 	}
 	return out

@@ -15,8 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Defaults of the stream: replication.repl_window, and the catch-up chunk bounds of
-// write path §6 step 3.
+// Defaults of the stream: replication.repl_window, and the catch-up chunk bounds.
 const (
 	defaultWindow       = 64
 	defaultChunkRecords = 1024
@@ -26,7 +25,7 @@ const (
 	defaultAckTimeout = 5 * time.Second
 )
 
-// AckOutcome is the outcome byte of WRITE_ACK (conv §6.1).
+// AckOutcome is the outcome byte of WRITE_ACK.
 type AckOutcome byte
 
 // The three WRITE_ACK outcomes, the only value table for the byte.
@@ -42,9 +41,8 @@ const (
 )
 
 // PairRecord is one retained-log record of a pair with the position it was ordered at
-// and the sender's node-local log sequence. conv §6.1 gives a WRITE frame and a
-// CATCHUP_CHUNK record no position of their own, so the byte codec waits on that
-// ruling; this is the message the codec will carry.
+// and the sender's node-local log sequence. A WRITE frame and a CATCHUP_CHUNK record
+// carry no position of their own on the wire; this is the message the codec carries.
 type PairRecord struct {
 	Pos cluster.Position
 	// Cursor is the sending node's WAL sequence of the record; a copy stores it as the
@@ -87,7 +85,25 @@ type CatchUpRequest struct {
 	// FromCursor is the requester's applied cursor plus one. It indexes the
 	// requester's own log, so the source treats it as a hint at most (see Seek).
 	FromCursor uint64
+	// Kind says how long the requester waits for the chunk (BUG-1027); CatchUpKindUnstated is the
+	// form of a sender below FeatureCatchUpKind.
+	Kind CatchUpKind
 }
+
+// CatchUpKind is the trailing byte of CATCHUP_REQ: how long the caller waits for its chunk, which is
+// how long the source may read for it (BUG-0980's rule), not who the caller is.
+type CatchUpKind byte
+
+const (
+	// CatchUpKindUnstated is the 24-byte form of a sender below cluster version 8; it never goes on
+	// the wire as a byte.
+	CatchUpKindUnstated CatchUpKind = 0
+	// CatchUpKindCopy is a long caller: the copy catch-up queue, which waits catchUpCallTimeout.
+	CatchUpKindCopy CatchUpKind = 1
+	// CatchUpKindShort is a short caller: the handoff's catch-up (250 ms budget) and a seed's
+	// closing round.
+	CatchUpKindShort CatchUpKind = 2
+)
 
 // CatchUpChunk is CATCHUP_CHUNK.
 type CatchUpChunk struct {
@@ -124,7 +140,7 @@ type Log interface {
 }
 
 // ReseedCause is why a copy's pair is being reset and seeded again. It picks the
-// SEED_RESTART reason and the words of the status row (seeding-completion plan §1.2).
+// SEED_RESTART reason and the words of the status row.
 type ReseedCause uint8
 
 const (
@@ -148,7 +164,7 @@ func (c ReseedCause) String() string {
 
 // Seeder resets and seeds again a pair that cannot be caught up: one whose tail nobody
 // owns, or whose need is below the source's log. It is the only place a copy's records are
-// discarded (conv §10 rule 5, SEED_RESTART reasons 2 and 4).
+// discarded (SEED_RESTART reasons 2 and 4).
 type Seeder interface {
 	// ResetAndSeed resets the pair's range and seeds it. The stream never deletes a
 	// record itself.
@@ -158,7 +174,7 @@ type Seeder interface {
 // SeedBuffer takes the frames a pair that is not ready cannot apply, so a live write that
 // arrives during a seed is kept for the drain after it instead of being lost to the owner's
 // retry alone. The replicator only offers; the buffer's bound, its order and its drain belong
-// to the buffer (seeding-completion plan §2).
+// to the buffer.
 type SeedBuffer interface {
 	// Offer keeps the frame and reports whether it did. The ack to the owner is not applied
 	// either way: nothing a buffer holds has been applied or made durable as a copy.
@@ -168,14 +184,18 @@ type SeedBuffer interface {
 // ReplicatorConfig wires a Replicator to the node. The Replicator keeps no state per
 // bucket: its state is per (slot, database) pair and per copy of that pair.
 type ReplicatorConfig struct {
+	// ClusterVersion is the committed cluster version, which gates the kind byte of CATCHUP_REQ
+	// (cluster.FeatureCatchUpKind). Nil means the old 24-byte form, so a build that sets nothing
+	// sends today's bytes.
+	ClusterVersion func() uint8
 	// Self is this node's id, stamped on frames and acks it sends.
 	Self string
 	// Committed is the committed epoch; the data channel requires frames at an equal one.
 	Committed func() uint64
 	// MarkBehind, when set, is told the epoch of a frame ahead of Committed: the cluster
-	// moved, and this node stops serving until its own epoch catches up (conventions
-	// section 7). Behind reports that mark against a committed epoch; while it holds, a
-	// pushed record is not applied.
+	// moved, and this node stops serving until its own epoch catches up. Behind reports
+	// that mark against a committed epoch; while it holds, a pushed record is not
+	// applied.
 	MarkBehind func(epoch uint64)
 	Behind     func(committed uint64) bool
 	// Pairs holds the per-pair applied state this node shares with its write path.
@@ -206,6 +226,10 @@ type ReplicatorConfig struct {
 	// already has for the pair (nil for none): the members it names need not be asked again to find
 	// that no copy is ahead, and are all asked again before one is chosen as the source.
 	CatchUpSource func(slot uint16, db uint64, known PairPositions) (string, error)
+	// OnHorizon is called when a catch-up is answered LOG_BELOW_HORIZON, with the member that
+	// answered, and with "" when the answer is divergent, which clears an earlier entry. It runs
+	// before the pair is reset and holds no lock of the replicator. Nil means nobody listens.
+	OnHorizon func(slot uint16, db uint64, source string)
 	// FloorCursor is a log sequence at or before the first unshipped record of the pair.
 	FloorCursor func(slot uint16, db uint64) uint64
 	// Ready reports whether the pair is ready; a seeding pair answers AckNotApplied.
@@ -216,13 +240,13 @@ type ReplicatorConfig struct {
 	// Nil means never.
 	Deferred func(slot uint16, db uint64) bool
 	// Buffer, when set, is offered every frame a pair that is not ready was pushed. Nil here:
-	// the live-write buffer sets it (plan §2).
+	// the live-write buffer sets it.
 	Buffer SeedBuffer
 	// Window is replication.repl_window; 0 means 64.
 	Window int
 	// DedupeWindow is replication.dedupe_window and the stored result cap, the same
 	// values the node's Writer holds: a copy writes the dedupe entry of every record it
-	// applies with them (write §5). Zero takes the Writer's defaults.
+	// applies with them. Zero takes the Writer's defaults.
 	DedupeWindow machine.WindowConfig
 	// ChunkRecords and ChunkBytes bound one catch-up chunk; 0 means 1,024 and 4 MiB.
 	ChunkRecords int
@@ -231,7 +255,7 @@ type ReplicatorConfig struct {
 	// nil once this copy has published the declaration version the record was written
 	// under (waiting a bounded time for the publication), or a retryable refusal. A record
 	// whose store field the copy cannot resolve yet must be refused, never appended and
-	// then failed (U40-7): the owner retries it, or the copy catches up, later.
+	// then failed: the owner retries it, or the copy catches up, later.
 	SchemaReady func(db uint64, op cluster.Op) error
 	// RetryBackoff is how long a copy that answered "not applied" is left alone before the
 	// same frames are shipped again; zero takes 200 ms.
@@ -369,7 +393,7 @@ type pairSend struct {
 }
 
 // Replicator is the replication stream of one node: the owner's push from the log, the
-// copy's apply, and catch-up in both directions (write path §4 and §6).
+// copy's apply, and catch-up in both directions.
 type Replicator struct {
 	cfg ReplicatorConfig
 
@@ -379,6 +403,10 @@ type Replicator struct {
 	tails   []storage.WALCursor
 	dirty   map[pairKey]struct{}
 	current map[pairKey]struct{}
+	// gapped holds the copies that refused a pushed record for a gap and were not marked current
+	// since (guarded by mu): the pairs this node knows it is short on. The catch-up queue cannot
+	// answer that, because it forgets a pair as soon as this node owns it (BUG-1278).
+	gapped map[pairKey]struct{}
 	// catching holds the catch-ups in flight, one per pair at most (guarded by mu): an entry
 	// lives only while its catch-up runs.
 	catching map[pairKey]*catchUpFlight
@@ -481,6 +509,7 @@ func NewReplicator(cfg ReplicatorConfig) (*Replicator, error) {
 		pairs:      make(map[pairKey]*pairSend),
 		dirty:      make(map[pairKey]struct{}),
 		current:    make(map[pairKey]struct{}),
+		gapped:     make(map[pairKey]struct{}),
 		catching:   make(map[pairKey]*catchUpFlight),
 		lanes:      make(map[string]*sendLane),
 		failed:     make(map[retryKey]struct{}),
@@ -951,7 +980,7 @@ func (r *Replicator) readShipmentChained(ctx context.Context, key pairKey, peer 
 		floor := r.cfg.FloorCursor(key.slot, key.db)
 		// The copy's acknowledged record was truncated away. Ship from the first retained
 		// record: the copy finds a gap, asks for a catch-up and is told the horizon, and the
-		// catch-up's answer reseeds it (plan §1.1).
+		// catch-up's answer reseeds it.
 		r.mu.Lock()
 		// The tails remembered below the horizon point into segments that are gone; a read that
 		// started from one would find the horizon again and again.
@@ -1231,9 +1260,9 @@ func rewindLocked(st *peerState, floor func() uint64) {
 	st.generation++
 }
 
-// Two rules about acknowledgements (seeding-completion plan §1.4). A copy can reset itself
-// (the Seeder reseeds it) and the owner is told nothing but the acks that follow, so the owner's
-// view of the copy, st.acked, has to be lowered by the right ack and by no other.
+// Two rules about acknowledgements. A copy can reset itself (the Seeder reseeds it) and the
+// owner is told nothing but the acks that follow, so the owner's view of the copy, st.acked, has
+// to be lowered by the right ack and by no other.
 //
 // Rule 1: only an applied ack carrying a position can change st.acked. A refusal or a
 // not-applied ack never touches it, whatever position it carries: a gap refusal carries the
@@ -1371,7 +1400,7 @@ func (r *Replicator) ackedLocked(key pairKey, pos cluster.Position) int {
 // returns when no copy that has not acked is both current and not suspect: what is still missing
 // cannot answer in time (a peer the breaker marked, or a member committed down and so no longer a
 // copy), and the count it returns is still the real acks, so the answer built from it is no
-// stronger than the wait would have made it (the entry ring degraded ack breaker spec).
+// stronger than the wait would have made it.
 func (r *Replicator) Await(ctx context.Context, slot uint16, db uint64, pos cluster.Position, copies int) int {
 	key := pairKey{slot, db}
 	for {

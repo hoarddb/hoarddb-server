@@ -6,10 +6,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// TestFieldOnlyTableIsNotSkipped is the store half of the prefix bloom spec's T2: a
-// document's header is flushed into one table and a later update of one field into another,
-// which holds a key of the document and not its header. The read must return the new field,
-// and the second table must not be counted as skipped.
+// TestFieldOnlyTableIsNotSkipped: a document's header is flushed into one table and a later
+// update of one field into another, which holds a key of the document and not its header.
+// The read must return the new field, and the second table must not be counted as skipped.
 // Against: skipping on the header key's hash alone.
 func TestFieldOnlyTableIsNotSkipped(t *testing.T) {
 	store := openBloomStore(t, storage.OpenBadgerKVNoCompaction)

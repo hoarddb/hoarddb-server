@@ -21,38 +21,37 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The reclaimer (shared-storage spec §5.2.3–§5.2.6, build doc Step 15): one
-// goroutine per node deletes the key ranges of dropped buckets in the
-// background. A drop hides a bucket in one synced batch and leaves a reclaim
-// record at [0xFFFF][0][0x08][id]; the reclaimer pages those records from the
-// store — it keeps one record cursor, so its memory is O(1) in the number of
-// pending records — and gives each record one bounded batch per lap, round
-// robin, so one huge bucket cannot starve ten thousand small ones.
+// The reclaimer: one goroutine per node deletes the key ranges of dropped
+// buckets in the background. A drop hides a bucket in one synced batch and
+// leaves a reclaim record at [0xFFFF][0][0x08][id]; the reclaimer pages those
+// records from the store — it keeps one record cursor, so its memory is O(1)
+// in the number of pending records — and gives each record one bounded batch
+// per lap, round robin, so one huge bucket cannot starve ten thousand small
+// ones.
 //
 // Each batch deletes keys with the store's plain Delete and never through an
-// engine's verbs (spec §5.2.5): it holds only the store, and store's
-// ReclaimVerbHook counts every verb so a test can prove it. It writes no WAL
-// entry, takes no catalog lock and no fence: the id is unreachable, which is
-// the point.
+// engine's verbs: it holds only the store, and store's ReclaimVerbHook counts
+// every verb so a test can prove it. It writes no WAL entry, takes no catalog
+// lock and no fence: the id is unreachable, which is the point.
 
 const (
 	// defaultReclaimKeysPerSecond is the budget when storage.
-	// reclaim_keys_per_second is zero (spec §11 Q19, decided): visits plus
-	// unlinks per second, node-wide. [unmeasured] — a starting point chosen so
-	// 10⁴ small drops drain in minutes.
+	// reclaim_keys_per_second is zero (decided): visits plus unlinks per second,
+	// node-wide. [unmeasured] — a starting point chosen so 10⁴ small drops drain
+	// in minutes.
 	defaultReclaimKeysPerSecond = 10_000
 	// reclaimStepVisits bounds one batch in visits: every stored version the
 	// walk passes, delete markers included, so a run of markers left before
-	// the drop is walked in bounded steps rather than inside one (N-08). A
-	// key deleted is a key visited, so it bounds the batch's deletes too.
+	// the drop is walked in bounded steps rather than inside one. A key deleted
+	// is a key visited, so it bounds the batch's deletes too.
 	reclaimStepVisits = 1_000
 	// reclaimStepBytes bounds one batch's deleted keys in bytes, below half
 	// the store's atomic batch bound as well (reclaimer.byteBound).
 	reclaimStepBytes = 1 << 20
 	// reclaimRetryDelay is how long the loop waits after a failed lap.
 	reclaimRetryDelay = time.Second
-	// reclaimWarnAge and reclaimWarnInterval are Q19's trigger: past a day,
-	// warn once an hour.
+	// reclaimWarnAge and reclaimWarnInterval are the warning's trigger: past a
+	// day, warn once an hour.
 	reclaimWarnAge      = 24 * time.Hour
 	reclaimWarnInterval = time.Hour
 	// bucketIDLen is a bucket id's width in a key.
@@ -61,10 +60,10 @@ const (
 
 // reclaimRecordKeyLen is a bucket reclaim record's key length: the node-record
 // prefix [0xFFFF][0][0x08] and an 8-byte id — 2 + 8 + 1 + 8 = 19 under the
-// slot (spec §3.1.1), where rev 4 said 17. A filter left at 17 matches no
-// record: nothing is ever reclaimed, with no error and no log line (build doc
-// §1 item 6). The length alone does not exclude the orphan pass's cursor,
-// whose key is 19 bytes too; the lap's exclusive upper bound does.
+// slot, where rev 4 said 17. A filter left at 17 matches no record: nothing is
+// ever reclaimed, with no error and no log line. The length alone does not
+// exclude the orphan pass's cursor, whose key is 19 bytes too; the lap's
+// exclusive upper bound does.
 var reclaimRecordKeyLen = len(storage.NodeKey(storage.NSReclaim)) + bucketIDLen
 
 // reclaimRecordsRange bounds the bucket reclaim records, half-open: from the
@@ -99,7 +98,7 @@ type reclaimStep struct {
 var reclaimStepHook atomic.Pointer[func(reclaimStep) error]
 
 // afterUnlinkHook, when set, runs after each payload file a step unlinks and
-// before the step's batch commits — the window T-26(c) cuts the power in; an
+// before the step's batch commits — the window a test cuts the power in; an
 // error ends the lap there. Nil in production.
 var afterUnlinkHook atomic.Pointer[func(path string) error]
 
@@ -152,7 +151,7 @@ func (wallClock) Sleep(ctx context.Context, d time.Duration) error {
 // last. The credit is what keeps the rate honest: a sleep that overshoots —
 // every timer does, by about a millisecond — is paid back as credit, where a
 // bucket that forgot it lost the overshoot on every one of tens of thousands
-// of small charges and ran at a third of its rate (T-05's drain).
+// of small charges and ran at a third of its rate.
 type reclaimBudget struct {
 	clock     reclaimClock
 	perSecond float64
@@ -245,11 +244,11 @@ func (s *Server) wakeReclaimer() {
 // unlink (BUG-0527). The record is in the store from the commit, because a
 // crash after the hide must still reclaim the range, so the reclaimer can read
 // it while the name is still linked and a reader that resolved the name, and
-// holds db.mu for reading, has yet to take its snapshot. Spec §5.2.2's reader
-// rule rests on the reclaimer not receiving the id until the unlink, so a drop
-// holds its bucket id, and a database drop its database, from before its
-// commit until the name is unlinked (windowHold), and a lap skips any record
-// either still names. The drop's wake after the unlink brings the next lap.
+// holds db.mu for reading, has yet to take its snapshot. The reader rule rests
+// on the reclaimer not receiving the id until the unlink, so a drop holds its
+// bucket id, and a database drop its database, from before its commit until
+// the name is unlinked (windowHold), and a lap skips any record either still
+// names. The drop's wake after the unlink brings the next lap.
 //
 // It holds only the drops in flight, never per-bucket state, and the reclaimer
 // reads it under its own mutex, never db.mu, so a lap does not queue behind
@@ -479,7 +478,7 @@ func readNextNodeRecord[T any](kv storage.KV, after, upper []byte, keyLen int) (
 	return nil, record, it.Visits(), nil
 }
 
-// expandDatabaseDrops is the top of every lap (spec §5.2.3's record table):
+// expandDatabaseDrops is the top of every lap (the record table):
 // database-drop records sort after every bucket record, so the lap seeks to
 // them explicitly and expands them before any range work. Each gets one
 // bounded page of its catalog entries per lap, so a dropped database of 10⁵
@@ -619,8 +618,8 @@ func (s *Server) advanceDropRecord(recordKey []byte, read databaseDropRecord, cu
 // pageDroppedEntries walks the database's catalog keys from the record's
 // cursor, up to the visit bound, collecting the buckets whose entries are the
 // dropped database's — id at or below max_id. An entry above it belongs to a
-// database re-created under the name and is skipped (spec §5.2.2, Q21); so is
-// the re-created database's marker.
+// database re-created under the name and is skipped; so is the re-created
+// database's marker.
 func (r *reclaimer) pageDroppedEntries(record databaseDropRecord) (droppedEntries, error) {
 	lower, upper := databaseCatalogRange(record.Database)
 	from := lower
@@ -667,9 +666,9 @@ func (r *reclaimer) pageDroppedEntries(record databaseDropRecord) (droppedEntrie
 // bucket's reclaim record, in one batch, under that bucket's fence held
 // exclusively: a write that resolved the bucket before the database vanished
 // has finished before its range can be reclaimed — the single drop's
-// guarantee, paid one bucket at a time (spec §5.2.2). The entry is read again
-// under the fence, because a create may have converted it first. The slot is
-// the entry's: the expander has no in-memory bucket, and the entry is the only
+// guarantee, paid one bucket at a time. The entry is read again under the
+// fence, because a create may have converted it first. The slot is the
+// entry's: the expander has no in-memory bucket, and the entry is the only
 // place the slot is recorded.
 func (r *reclaimer) convertEntry(record databaseDropRecord, bucket string) error {
 	if hook := expandBucketHook.Load(); hook != nil {
@@ -716,10 +715,10 @@ type reclaimBatch struct {
 	visits            int64
 }
 
-// step is one batch of one record (spec §5.2.3 steps 2–7): collect from the
-// record's cursor, unlink the payload files the collected metadata names,
-// then commit the deletes and the record's progress together, unsynced. It
-// reports whether the record is gone.
+// step is one batch of one record: collect from the record's cursor, unlink
+// the payload files the collected metadata names, then commit the deletes and
+// the record's progress together, unsynced. It reports whether the record is
+// gone.
 func (r *reclaimer) step(ctx context.Context, recordKey []byte, record reclaimRecord) (bool, error) {
 	slot, id := uint16(record.Slot), uint64(record.ID)
 	collected, err := r.collect(slot, record.rangeDatabaseID(), id, record.Cursor)
@@ -746,7 +745,7 @@ func (r *reclaimer) step(ctx context.Context, recordKey []byte, record reclaimRe
 	// Files first: a crash after an unlink and before the commit leaves
 	// metadata naming a missing file in an unreachable bucket, which the resume
 	// unlinks again (ENOENT) and deletes; the other order could leave a file no
-	// metadata names (spec §5.2.4).
+	// metadata names.
 	for _, rel := range collected.files {
 		if err := r.unlinkPayload(slot, id, rel); err != nil {
 			return false, err
@@ -768,7 +767,7 @@ func (r *reclaimer) step(ctx context.Context, recordKey []byte, record reclaimRe
 // start, which would walk every marker earlier steps wrote (the tombstone wall)
 // — until the visit bound or the byte bound, collecting the keys to delete.
 // The slot is the record's: never storage.SlotOf over the names the record
-// also carries (build doc §1 item 6).
+// also carries.
 func (r *reclaimer) collect(slot uint16, databaseID, id uint64, cursor []byte) (reclaimBatch, error) {
 	lower, upper := storage.Scope(slot, databaseID, id), storage.Scope(slot, databaseID, id+1)
 	batch := reclaimBatch{from: lower}
@@ -885,12 +884,12 @@ func (r *reclaimer) commitRecordDone(recordKey []byte, what string) error {
 // publish sets the two gauges from what the lap left pending, and warns when
 // the oldest record is past a day old.
 //
-// The warning is spec §11 Q19's age trigger only. Its second trigger — the
-// backlog past 10% of the store's estimated size — needs the backlog's size,
-// a sum over every pending record that nothing maintains incrementally and a
-// start-time scan may not compute; it is deferred until a persisted aggregate
-// is specified (build doc §5 SA-9). The warning names the maintenance window
-// and no command: the escape hatch has none in this build (SA-8).
+// The warning is the age trigger only. Its second trigger — the backlog past
+// 10% of the store's estimated size — needs the backlog's size, a sum over
+// every pending record that nothing maintains incrementally and a start-time
+// scan may not compute; it is deferred until a persisted aggregate is
+// specified. The warning names the maintenance window and no command: the
+// escape hatch has none in this build.
 func (r *reclaimer) publish(tally reclaimTally) {
 	reclaimPendingRecords.Set(float64(tally.pending))
 	if tally.pending == 0 {
@@ -915,7 +914,7 @@ func (r *reclaimer) publish(tally reclaimTally) {
 // reclaimTarget is one pending record's range, by the record's own slot and
 // id: never an id alone. An 8-byte [id] prefix compared against slotted keys
 // matches slot 0's keys whose bucket ids begin with the id's low six bytes —
-// live buckets on a node with enough of them (build doc §1 item 6).
+// live buckets on a node with enough of them.
 type reclaimTarget struct {
 	slot       uint16
 	databaseID uint64
@@ -928,13 +927,12 @@ type prefixDropper interface {
 	DropPrefixes(prefixes [][]byte) error
 }
 
-// dropPendingPrefixes is spec §5.2.6's escape hatch: one DropPrefix call over
-// the 18-byte [slot][database id][id] scope of every target. It blocks every writer on the
-// node while it runs, so it is for a scheduled maintenance window, and in this
-// build it is reachable from tests and the engine spike only — no opcode, no
-// CLI verb, no config key (build doc SA-8). It never deletes a reclaim record:
-// DropPrefix can return nil with keys surviving, and the ordinary loop deletes
-// each record once it finds its range empty (N-07).
+// dropPendingPrefixes is the escape hatch: one DropPrefix call over the 18-byte
+// [slot][database id][id] scope of every target. It blocks every writer on the node while
+// it runs, so it is for a scheduled maintenance window, and in this build it is reachable
+// from tests and the engine spike only — no opcode, no CLI verb, no config key. It never
+// deletes a reclaim record: DropPrefix can return nil with keys surviving, and the
+// ordinary loop deletes each record once it finds its range empty.
 func (s *Server) dropPendingPrefixes(targets []reclaimTarget) error {
 	dropper, ok := s.kv.(prefixDropper)
 	if !ok {
@@ -977,10 +975,10 @@ func (s *Server) pendingReclaimTargets() ([]reclaimTarget, error) {
 	return targets, nil
 }
 
-// The orphan pass (spec §5.6, §5.2.4; build doc Step 17): the reclaimer's
-// second work source. It finds the payload files whose metadata never
-// committed — a put that stopped between its rename and its commit (spec §3.5)
-// — which the range reclaim cannot, because an orphan has no key to walk to.
+// The orphan pass: the reclaimer's second work source. It finds the payload
+// files whose metadata never committed — a put that stopped between its rename
+// and its commit — which the range reclaim cannot, because an orphan has no
+// key to walk to.
 //
 // It walks the node-wide blob tree one leaf per tick. A tick reads its leaf's
 // directory whole (os.ReadDir returns the names sorted), examines the names
@@ -992,27 +990,25 @@ func (s *Server) pendingReclaimTargets() ([]reclaimTarget, error) {
 // consulted: the pass holds no in-memory bucket and keeps no id → slot map, so
 // the metadata key it reads is built from the parsed slot alone. Read with
 // slot 0 or a computed slot, the point read misses on a live bucket and the
-// pass unlinks a live blob's file (build doc §1 item 6, review M-1).
+// pass unlinks a live blob's file.
 
 const (
-	// orphanLapRatio is spec §5.2.4's ratio: at most one orphan tick in this
-	// many laps, so a drop backlog is never starved and the tree is still
-	// swept.
+	// orphanLapRatio is the ratio: at most one orphan tick in this many laps, so
+	// a drop backlog is never starved and the tree is still swept.
 	orphanLapRatio = 10
 	// orphanTickFiles is the number of names one tick examines. [unmeasured]
-	// A leaf holds about 1,500 names at 10⁸ blobs (spec §3.5), so a full leaf
-	// takes about fifteen ticks.
+	// A leaf holds about 1,500 names at 10⁸ blobs, so a full leaf takes about
+	// fifteen ticks.
 	orphanTickFiles = 100
-	// orphanGraceAge is spec §5.6 rule 1: a file younger than this is never an
-	// orphan, because a live put's rename-to-commit window is inside it. Not a
-	// config key for 1.0. [unmeasured]
+	// orphanGraceAge: a file younger than this is never an orphan, because a live
+	// put's rename-to-commit window is inside it. Not a config key for 1.0.
+	// [unmeasured]
 	orphanGraceAge = time.Hour
 	// orphanIdleInterval is how often an idle reclaimer wakes for one orphan
 	// tick. At one leaf a second the 65,536 leaves take about 18 hours a
-	// sweep; an orphan reclaimed a day late costs nothing (spec §5.6).
-	// [unmeasured]
+	// sweep; an orphan reclaimed a day late costs nothing. [unmeasured]
 	orphanIdleInterval = time.Second
-	// blobLeafCount is the blob tree's leaves, <h[0:2]>/<h[2:4]> (spec §3.5).
+	// blobLeafCount is the blob tree's leaves, <h[0:2]>/<h[2:4]>.
 	blobLeafCount = 1 << 16
 )
 
@@ -1156,11 +1152,11 @@ func (r *reclaimer) readBlobLeaf(leaf string) ([]string, error) {
 
 // collectOrphan examines one name and unlinks it if it is an orphan: a name
 // that parses, whose file is older than the grace age, and which is either a
-// temporary — metadata never names one, so no read is made (SA-25) — or a
-// final name whose metadata key, built from the parsed slot, bucket id and
-// blob id, holds nothing. A name that does not parse is never unlinked: a
-// foreign file is not an orphan. A bucket with a reclaim record is the range
-// reclaim's, and its files are left to it.
+// temporary — metadata never names one, so no read is made — or a final name
+// whose metadata key, built from the parsed slot, bucket id and blob id,
+// holds nothing. A name that does not parse is never unlinked: a foreign file
+// is not an orphan. A bucket with a reclaim record is the range reclaim's,
+// and its files are left to it.
 func (r *reclaimer) collectOrphan(leaf, name string) (bool, error) {
 	parsed, ok := store.ParsePayloadFileName(name)
 	if !ok {
@@ -1191,8 +1187,7 @@ func (r *reclaimer) collectOrphan(leaf, name string) (bool, error) {
 
 // payloadIsOwned reports whether a parsed payload name is accounted for: its
 // bucket has a reclaim record, or its metadata key exists. The key is built
-// from the name's own slot — the one right source the pass has (build doc §1
-// item 6).
+// from the name's own slot — the one right source the pass has.
 func (r *reclaimer) payloadIsOwned(parsed store.PayloadName) (bool, error) {
 	snap := r.s.kv.NewSnapshot()
 	defer snap.Discard()

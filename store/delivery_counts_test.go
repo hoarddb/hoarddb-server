@@ -28,9 +28,9 @@ func (s *deliverySubject) counts() (viaCounts, viaPeek DeliveryCounts) {
 	return viaCounts, viaPeek
 }
 
-// TestCountsReportPendingDeadAndTheSoonestDeadline (claim-ack-spec 8.1, 8.2): a
-// read reports the claimed and dead entries and the soonest lease deadline from
-// the one state document, and two reads of the same snapshot agree.
+// TestCountsReportPendingDeadAndTheSoonestDeadline: a read reports the claimed
+// and dead entries and the soonest lease deadline from the one state document,
+// and two reads of the same snapshot agree.
 func TestCountsReportPendingDeadAndTheSoonestDeadline(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {

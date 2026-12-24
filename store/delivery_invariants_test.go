@@ -69,9 +69,9 @@ func cursorViolations(st BucketState, positions []uint64, kind invariantKind) []
 }
 
 // deliveryInvariantViolations walks the bucket's whole range, not its
-// counters, and returns every claim-ack-spec §3.3 invariant the range and the
-// state document disagree on. Later steps extend it with the 'h', 'd', 'e',
-// 'c' and 'x' kinds; every randomized sequence calls it after every step.
+// counters, and returns every delivery invariant the range and the state
+// document disagree on. Later steps extend it with the 'h', 'd', 'e', 'c' and
+// 'x' kinds; every randomized sequence calls it after every step.
 //
 // The reachability invariant is the one a counter cannot show: a live 0x04
 // key the cursor can never reach is stranded, and Entries still counts it.
@@ -110,7 +110,7 @@ func deliveryInvariantViolations(kv storage.KV, slot uint16, id uint64, kind inv
 	}
 	records := deliveryRecordViolations(snap, slot, id, st, liveKeys, kind)
 	violations = append(violations, records.violations...)
-	// LogicalBytes is the bytes of the 0x04, 'e' and 'x' keys (spec §3.3).
+	// LogicalBytes is the bytes of the 0x04, 'e' and 'x' keys.
 	if want := logicalBytes + records.dataBytes; want != st.LogicalBytes {
 		violations = append(violations, fmt.Sprintf("state counts %d logical bytes, the 0x04, 'e' and 'x' keys hold %d", st.LogicalBytes, want))
 	}
@@ -131,12 +131,11 @@ type recordCheck struct {
 }
 
 // deliveryRecordViolations walks the bucket's NSDelivery range and checks the
-// record invariants of claim-ack-spec §3.3 against st: one 'h' and one 'd' per
-// lease with the same deadline, every 'e' key under a lease that has a header,
-// each header's count and bytes equal to its 'e' keys, a 'c' record only for a
-// live entry, a well-formed dead record behind every 'x' key, and the state's
-// counters equal to what the keys hold. live is the origin suffixes of the
-// live 0x04 keys.
+// record invariants against st: one 'h' and one 'd' per lease with the same
+// deadline, every 'e' key under a lease that has a header, each header's count
+// and bytes equal to its 'e' keys, a 'c' record only for a live entry, a
+// well-formed dead record behind every 'x' key, and the state's counters equal
+// to what the keys hold. live is the origin suffixes of the live 0x04 keys.
 func deliveryRecordViolations(snap storage.KVSnapshot, slot uint16, id uint64, st BucketState, live map[string]bool, kind invariantKind) recordCheck {
 	var check recordCheck
 	complain := func(format string, args ...any) {
@@ -393,10 +392,10 @@ func TestDeliveryInvariantCheckerSeesAStrandedKey(t *testing.T) {
 	}
 }
 
-// TestInvariantCheckerAcceptsARestoredMaxDeliveriesRecord (§4.12): RestoreDead
-// asks of a max_deliveries record only a known reason and one delivery or more,
-// because a bucket's own max_deliveries (D-18) can be lower than the default.
-// The checker must not ask for more than the rule it checks.
+// TestInvariantCheckerAcceptsARestoredMaxDeliveriesRecord: RestoreDead asks of
+// a max_deliveries record only a known reason and one delivery or more, because
+// a bucket's own max_deliveries can be lower than the default. The checker must
+// not ask for more than the rule it checks.
 func TestInvariantCheckerAcceptsARestoredMaxDeliveriesRecord(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {

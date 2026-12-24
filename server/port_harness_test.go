@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,68 +37,44 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
-// testNodePorts holds a node's reserved-and-still-bound listeners. The ports
-// stay bound from reservation until the server closes them, so no outbound
-// connection can claim one in the gap the old reserve-then-close helper left.
+// testNodePorts holds a node's addresses and its reserved-and-still-bound driver listener. The
+// driver port stays bound from reservation until the server closes it, so no outbound connection
+// can claim it in the gap the old reserve-then-close helper left.
 type testNodePorts struct {
-	// ringAddr is the node's ring/identity address. Its internode port is
-	// ringAddr's port + 1, which is the port internode is bound to, so a peer
-	// that derives the internode address still dials the held listener.
-	ringAddr      string
-	internodeAddr string
-	driverAddr    string
-	internode     net.Listener
-	driver        net.Listener
+	// ringAddr is the node's ring/identity address, where its peer listener binds at Start.
+	ringAddr   string
+	driverAddr string
+	driver     net.Listener
 }
 
-// reserveNodePorts binds a node's internode and driver ports and returns them
-// with the ring address. The caller hands the listeners to the server
-// (Service.driverListener / Service.internodeListener) rather than passing a
-// released port string.
+// reserveNodePorts binds a node's driver port and picks its ring address. The caller hands the
+// driver listener to the server (Service.driverListener) rather than passing a released port
+// string. The ring port is free when it is picked and the ring node binds it at Start.
 func reserveNodePorts(t testing.TB) *testNodePorts {
 	t.Helper()
-	internode := listenLoopback(t, "internode")
-	tcpAddr, ok := internode.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("internode listener address %T is not a TCP address", internode.Addr())
-	}
-	if tcpAddr.Port <= 1 {
-		t.Fatalf("internode port %d cannot serve as ring port+1", tcpAddr.Port)
-	}
-	ports := &testNodePorts{
-		ringAddr:      net.JoinHostPort("127.0.0.1", strconv.Itoa(tcpAddr.Port-1)),
-		internodeAddr: internode.Addr().String(),
-		internode:     internode,
-		driver:        listenLoopback(t, "driver"),
-	}
+	ring := listenLoopback(t, "ring")
+	ringAddr := ring.Addr().String()
+	// The driver port is bound while the ring port is still held: released first, the kernel can give
+	// the ring port out again as the driver's, and the node refuses the two on one port.
+	ports := &testNodePorts{ringAddr: ringAddr, driver: listenLoopback(t, "driver")}
 	ports.driverAddr = ports.driver.Addr().String()
-	// The server owns these once handed over; a second Close at test end is a
+	if err := ring.Close(); err != nil {
+		t.Fatalf("release the picked ring port %s: %v", ringAddr, err)
+	}
+	// The server owns it once handed over; a second Close at test end is a
 	// harmless no-op and catches a reservation that never reached a server.
-	t.Cleanup(func() {
-		_ = ports.internode.Close()
-		_ = ports.driver.Close()
-	})
+	t.Cleanup(func() { _ = ports.driver.Close() })
 	return ports
 }
 
-// rebind returns fresh listeners on the same addresses after Stop closed the
-// previous ones. A restarted node must come back on the same ports — a fresh
-// :0 reservation would change its identity and its peers would keep dialing
-// the old address — so the addresses are re-bound explicitly and retried
-// briefly for a socket that has not finished closing.
+// rebind returns a fresh driver listener on the same address after Stop closed the previous
+// one. A restarted node must come back on the same ports — a fresh :0 reservation would change
+// its identity and its peers would keep dialing the old address — so the address is re-bound
+// explicitly and retried briefly for a socket that has not finished closing.
 func (p *testNodePorts) rebind(t testing.TB) *testNodePorts {
 	t.Helper()
-	fresh := &testNodePorts{
-		ringAddr:      p.ringAddr,
-		internodeAddr: p.internodeAddr,
-		internode:     listenLoopbackAddr(t, "internode", p.internodeAddr),
-		driverAddr:    p.driverAddr,
-		driver:        listenLoopbackAddr(t, "driver", p.driverAddr),
-	}
-	t.Cleanup(func() {
-		_ = fresh.internode.Close()
-		_ = fresh.driver.Close()
-	})
+	fresh := &testNodePorts{ringAddr: p.ringAddr, driverAddr: p.driverAddr, driver: listenLoopbackAddr(t, "driver", p.driverAddr)}
+	t.Cleanup(func() { _ = fresh.driver.Close() })
 	return fresh
 }
 
@@ -107,12 +82,16 @@ func (p *testNodePorts) rebind(t testing.TB) *testNodePorts {
 // listener, which stays bound until the caller (or t.Cleanup) closes it.
 func listenLoopback(t testing.TB, what string) net.Listener {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := loopbackListen()
 	if err != nil {
 		t.Fatalf("reserve %s port: %v", what, err)
 	}
 	return ln
 }
+
+// loopbackListen asks the kernel for a free loopback port. A test replaces it to play a kernel
+// that hands a released port straight out again.
+var loopbackListen = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
 
 // rebindWindow bounds how long a restarted node waits for its old port. The
 // port is free between Stop and the rebind, and on a host running other test
@@ -144,7 +123,7 @@ func listenLoopbackAddr(t testing.TB, what, addr string) net.Listener {
 // TestReservedPortIsStillHeld is the acceptance test that a port
 // reserved by the harness must be bound from the moment it is reserved, so no
 // outbound connection can claim it in the gap. reserveNodePorts keeps the
-// listener bound and hands it to the server, and a second net.Listen on either
+// listener bound and hands it to the server, and a second net.Listen on the
 // port must fail.
 //
 // The assertion before Start is the discriminating one: that is the window the
@@ -171,7 +150,6 @@ func TestReservedPortIsStillHeld(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 	srv.driverListener = ports.driver
-	srv.internodeListener = ports.internode
 	if err := srv.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -184,16 +162,16 @@ func TestReservedPortIsStillHeld(t *testing.T) {
 }
 
 // TestClusterTestConfigStartsOnThePortsItReserved is the shared config fixture's own acceptance
-// test (cluster-always-on spec 7.3, step A3): a test that builds a node from clusterTestConfig must
-// be able to start it. The listeners its ports were reserved on have to reach the service, or Start
-// finds its own reservation in the way and refuses to bind the configured address.
+// test: a test that builds a node from clusterTestConfig must be able to start it. The listeners
+// its ports were reserved on have to reach the service, or Start finds its own reservation in the
+// way and refuses to bind the configured address.
 func TestClusterTestConfigStartsOnThePortsItReserved(t *testing.T) {
 	cfg, ports := clusterTestConfig(t)
 	qs, err := NewService(cfg, discardLogger())
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.Start(); err != nil {
 		t.Fatalf("Start on the ports clusterTestConfig reserved: %v", err)
 	}
@@ -204,9 +182,6 @@ func TestClusterTestConfigStartsOnThePortsItReserved(t *testing.T) {
 	})
 	if got := qs.tcpListener.Addr().String(); got != ports.driverAddr {
 		t.Errorf("the driver listener is on %s, want the reserved %s", got, ports.driverAddr)
-	}
-	if got := qs.internodeTCPLn.Addr().String(); got != ports.internodeAddr {
-		t.Errorf("the internode listener is on %s, want the reserved %s", got, ports.internodeAddr)
 	}
 }
 
@@ -221,7 +196,6 @@ func assertPortsHeld(t *testing.T, ports *testNodePorts, when string) {
 		addr string
 	}{
 		{what: "driver", addr: ports.driverAddr},
-		{what: "internode", addr: ports.internodeAddr},
 	} {
 		second, err := net.Listen("tcp", reserved.addr)
 		if err != nil {

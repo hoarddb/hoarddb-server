@@ -179,9 +179,9 @@ func itoa(n int) string { return string(rune('0' + n)) }
 
 // TestVoterCapHoldsAcrossALeaderChangeMidPromote: a leader that died after AddVoter and before
 // SET_VOTERS leaves the configuration one voter ahead of the state; a promotion at the next leader
-// counts the configuration and is refused P1. The state list is simulated behind the configuration
-// by adding the voter through the library alone, which is exactly what the next leader finds.
-// [BREAK: count len(state.Voters)].
+// counts the configuration and is refused. The state list is simulated behind the configuration by
+// adding the voter through the library alone, which is exactly what the next leader finds. [BREAK:
+// count len(state.Voters)].
 func TestVoterCapHoldsAcrossALeaderChangeMidPromote(t *testing.T) {
 	leader := capCluster(t, "n2", "n3", "n4")
 	if _, err := leader.PromoteWithin("n2", 3); err != nil {
@@ -306,10 +306,10 @@ func TestTheSweepDoesNotRemoveAJoinerThatRegisteredAfterItReadItsState(t *testin
 
 // TestVoterCapCountsAWitnessWhoseVoteIsCommittedButNotApplied: a witness votes by SET_VOTERS alone,
 // so the cap reads it from the applied state. A just-elected leader can hold that entry committed and
-// not yet applied; PromoteWithin waits for the log to be applied before it counts, and refuses P1.
-// The FSM is held on the witness's SET_VOTERS, so the entry is committed and unapplied for as long as
-// the test wants. The test releases the hold when the count has been taken, or after half a second
-// when the code is (correctly) still waiting for the log. [BREAK: drop the Barrier in PromoteWithin]
+// not yet applied; PromoteWithin waits for the log to be applied before it counts, and refuses. The
+// FSM is held on the witness's SET_VOTERS, so the entry is committed and unapplied for as long as the
+// test wants. The test releases the hold when the count has been taken, or after half a second when
+// the code is (correctly) still waiting for the log. [BREAK: drop the Barrier in PromoteWithin]
 func TestVoterCapCountsAWitnessWhoseVoteIsCommittedButNotApplied(t *testing.T) {
 	leader := capCluster(t, "n2", "n3")
 	witness := openJoinerAt(t, "w")
@@ -421,9 +421,9 @@ func holdTheFSM(t *testing.T, leader *Raft, kind byte) (release func()) {
 	return func() { close(hold) }
 }
 
-// TestTheSweepDoesNotWaitForTheLogForAnOrphanItAlreadyReported (pi S6): a voter with no row is
-// reported once and stays unrecorded; every later supervisor step must not pay a barrier for it,
-// because the step also renews leases. With the FSM held, a step that waited would take the whole
+// TestTheSweepDoesNotWaitForTheLogForAnOrphanItAlreadyReported: a voter with no row is reported
+// once and stays unrecorded; every later supervisor step must not pay a barrier for it, because
+// the step also renews leases. With the FSM held, a step that waited would take the whole
 // barrier. [BREAK: hasUnrecordedServer stops skipping reported orphan voters]
 func TestTheSweepDoesNotWaitForTheLogForAnOrphanItAlreadyReported(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
@@ -442,9 +442,9 @@ func TestTheSweepDoesNotWaitForTheLogForAnOrphanItAlreadyReported(t *testing.T) 
 	}
 }
 
-// TestTheSweepsWaitForTheLogIsBounded (pi S6): for a server it has not judged yet, the sweep waits
-// at most the barrier bound while the FSM is held, and the bound is a fraction of a lease.
-// [BREAK: Barrier(raftApplyTimeout) in ReconcileVoters]
+// TestTheSweepsWaitForTheLogIsBounded: for a server it has not judged yet, the sweep waits at most
+// the barrier bound while the FSM is held, and the bound is a fraction of a lease. [BREAK:
+// Barrier(raftApplyTimeout) in ReconcileVoters]
 func TestTheSweepsWaitForTheLogIsBounded(t *testing.T) {
 	leader, _ := orphanLeader(t)
 	if reconcileBarrier > 500*time.Millisecond {

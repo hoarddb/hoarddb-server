@@ -15,12 +15,12 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// TestMeasureTheSettleCost is the measurement of build step B2, not a gate: it runs only when
+// TestMeasureTheSettleCost is a measurement, not a gate: it runs only when
 // HOARDDB_MEASURE_SETTLE is set (to "one" for one node at one copy, "three" for three members at
 // three copies), because it seeds HOARDDB_MEASURE_ENTITIES entities (default 10,000) with two
 // queue fields each and holds no lease. It logs the wall time of a dump with and without
-// --settle-queues at --parallel 1 and 8, and the p50 and p99 of 300 single acks, which the
-// build report extrapolates to 10^6 entities (spec 8).
+// --settle-queues at --parallel 1 and 8, and the p50 and p99 of 300 single acks, which the build
+// report extrapolates to 10^6 entities.
 func TestMeasureTheSettleCost(t *testing.T) {
 	layout := os.Getenv("HOARDDB_MEASURE_SETTLE")
 	if layout == "" {

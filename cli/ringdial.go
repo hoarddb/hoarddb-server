@@ -22,6 +22,7 @@ const ringDialTimeout = 20 * time.Second
 // ringTrustRefusal is the one text for a ring dial that trusts no server. The
 // session and the verbs share it, so the two cannot drift apart.
 const ringTrustRefusal = "The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), " +
+	"or run 'hoarddb fingerprint <data_dir>/keys/server.crt' on the server's host, " +
 	"or -insecure for a node you started yourself on this machine"
 
 // ringLoginFix replaces the driver's "check Options" sentence after a refused login: a CLI user
@@ -125,7 +126,7 @@ func driverConnectText(err error, addr string) string {
 	return driverAdviceText(err.Error())
 }
 
-// pinMismatchText is the one sentence for a key that no -fingerprint pins (§7). addr is the
+// pinMismatchText is the one sentence for a key that no -fingerprint pins. addr is the
 // address to name when the error does not carry one.
 func pinMismatchText(mismatch *trust.MismatchError, addr string) string {
 	if mismatch.Address != "" {
@@ -230,18 +231,30 @@ func ringDumpMemberOptions(entry ring.Options, addr string) ring.Options {
 // -fingerprint may be given once per cluster member: routed calls dial the owning member,
 // and a member with no pin is reached through the entry node instead.
 func dialDriverSession(ctx context.Context, stderr, notice io.Writer, flags *globalFlags, connection []CLIOption) (*ring.Client, string, string, int) {
+	client, addr, username, _, exit := dialDriverSessionWithWaiting(ctx, stderr, notice, flags, connection)
+	return client, addr, username, exit
+}
+
+// dialDriverSessionWithWaiting is dialDriverSession plus the in-repo describe_node reader that
+// carries the waiting members the pinned driver drops.
+func dialDriverSessionWithWaiting(ctx context.Context, stderr, notice io.Writer, flags *globalFlags, connection []CLIOption) (*ring.Client, string, string, RingWaitingAPI, int) {
 	resolved := NewCLI(connection...)
 	if resolved.username == "" || resolved.password == "" {
 		_, _ = fmt.Fprintln(stderr, terminalSafeText(errNoCredentials().Error()))
-		return nil, "", "", ExitUsage
+		return nil, "", "", nil, ExitUsage
 	}
+	flags.secrets.AddCredential(stderr, "login password", resolved.password)
 	first, all := ringFingerprints(flags.fingerprints)
 	options := ring.Options{
 		Addr: resolved.addr, User: resolved.username, Password: resolved.password,
 		Insecure: flags.insecure, Fingerprint: first, Fingerprints: all,
 	}
 	client, exit := dialDriver(ctx, stderr, notice, options)
-	return client, options.Addr, resolved.username, exit
+	if client == nil {
+		return nil, "", "", nil, exit
+	}
+	waiting := newRingWaitingDial(options.Addr, options.User, options.Password, options.Fingerprint, options.Fingerprints, options.Insecure)
+	return client, options.Addr, resolved.username, waiting, exit
 }
 
 // dialDriverForVerb is dialDriverSession for a standalone verb. It resolves the verb's

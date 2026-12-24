@@ -60,8 +60,8 @@ func (pt *pepperRaftTest) propose(kind byte, body []byte) {
 	}
 }
 
-// bootstrapUsers commits USER_BOOTSTRAP with a root credential peppered under p, as the root task
-// of M2b will, and so fixes the state's pepper kid to p's.
+// bootstrapUsers commits USER_BOOTSTRAP with a root credential peppered under p, as the server's
+// root task does, and so fixes the state's pepper kid to p's.
 func (pt *pepperRaftTest) bootstrapUsers(p clusterpepper.Pepper) {
 	pt.t.Helper()
 	pt.next++
@@ -96,10 +96,10 @@ func mustGenerate(t *testing.T) clusterpepper.Pepper {
 	return p
 }
 
-// TestTheProposerOfUserBootstrapGeneratesThePepper (spec 5.2, F1): a data member that sees no kid
-// in the state and holds no pepper generates one, writes it durably before it is used, and hands
-// the same pepper back when asked again (a crash before the commit keeps it); once its
-// USER_BOOTSTRAP commits, the node holds the cluster's key.
+// TestTheProposerOfUserBootstrapGeneratesThePepper: a data member that sees no kid in the state
+// and holds no pepper generates one, writes it durably before it is used, and hands the same
+// pepper back when asked again (a crash before the commit keeps it); once its USER_BOOTSTRAP
+// commits, the node holds the cluster's key.
 func TestTheProposerOfUserBootstrapGeneratesThePepper(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	if got := pt.node.PasswordKeyStatus(); got != PasswordKeyNoneYet {
@@ -136,8 +136,8 @@ func TestTheProposerOfUserBootstrapGeneratesThePepper(t *testing.T) {
 	}
 }
 
-// TestANodeThatIsNotBootstrappingNeverGeneratesAPepper (spec 5.2): once the state names a kid no
-// node generates (it fetches), a witness never generates, and a node that keeps no pepper file
+// TestANodeThatIsNotBootstrappingNeverGeneratesAPepper: once the state names a kid no node
+// generates (it fetches), a witness never generates, and a node that keeps no pepper file
 // generates nothing. Break: let BootstrapPepper generate whenever the node holds none; red.
 func TestANodeThatIsNotBootstrappingNeverGeneratesAPepper(t *testing.T) {
 	pt := newPepperRaftTest(t)
@@ -163,9 +163,9 @@ func TestANodeThatIsNotBootstrappingNeverGeneratesAPepper(t *testing.T) {
 	}
 }
 
-// TestAWitnessIsRefusedThePepper (spec 5.3): a holder answers ok to a joining data
-// member and refuses a witness with the spec's text, whatever channel admitted it. Break: drop the
-// witness check from servePepper; red.
+// TestAWitnessIsRefusedThePepper: a holder answers ok to a joining data member and refuses a
+// witness with the text, whatever channel admitted it. Break: drop the witness check from
+// servePepper; red.
 func TestAWitnessIsRefusedThePepper(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	p, err := pt.node.BootstrapPepper()
@@ -186,10 +186,9 @@ func TestAWitnessIsRefusedThePepper(t *testing.T) {
 	}
 }
 
-// TestAPepperIsRefusedToAnAskerWhoseCommittedRowMayNotHoldIt (spec 5.3, F12): the holder re-reads
-// its committed state for every request: no row, leaving and dead are refused, down is served (a
-// member restarting after a failure recovers its key). Break: drop the per-request row check;
-// red.
+// TestAPepperIsRefusedToAnAskerWhoseCommittedRowMayNotHoldIt: the holder re-reads its committed
+// state for every request: no row, leaving and dead are refused, down is served (a member
+// restarting after a failure recovers its key). Break: drop the per-request row check; red.
 func TestAPepperIsRefusedToAnAskerWhoseCommittedRowMayNotHoldIt(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	p, err := pt.node.BootstrapPepper()
@@ -211,9 +210,9 @@ func TestAPepperIsRefusedToAnAskerWhoseCommittedRowMayNotHoldIt(t *testing.T) {
 	}
 }
 
-// TestAHolderAnswersNotHeldUnlessItHoldsTheStatesKey (spec 5.3): a node with no pepper, and a
-// bootstrap candidate whose pepper no committed row uses, answer not held, so no asker can take a
-// pepper that may lose the bootstrap race.
+// TestAHolderAnswersNotHeldUnlessItHoldsTheStatesKey: a node with no pepper, and a bootstrap
+// candidate whose pepper no committed row uses, answer not held, so no asker can take a pepper
+// that may lose the bootstrap race.
 func TestAHolderAnswersNotHeldUnlessItHoldsTheStatesKey(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	if reply := pt.ask("data2"); reply.Status != transport.PepperNotHeld {
@@ -231,9 +230,9 @@ func TestAHolderAnswersNotHeldUnlessItHoldsTheStatesKey(t *testing.T) {
 	}
 }
 
-// TestTheNoKeyTextIsChosenByCase (spec 6.2, B7, B6): before any user, while fetching and on a
-// witness, PasswordKey refuses with its own text, and never with a key. Break: return the
-// fetching text in every case; red.
+// TestTheNoKeyTextIsChosenByCase: before any user, while fetching and on a witness,
+// PasswordKey refuses with its own text, and never with a key. Break: return the fetching
+// text in every case; red.
 func TestTheNoKeyTextIsChosenByCase(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	assertNoKey := func(want string) {
@@ -257,8 +256,8 @@ func TestTheNoKeyTextIsChosenByCase(t *testing.T) {
 	}
 }
 
-// TestANodeWithTheWrongPepperMovesItAsideAndRefusesUntilItFetches (spec 5.4, 6.2, 7.1): a node
-// whose file names another kid than the state's stops using it at once, keeps it as
+// TestANodeWithTheWrongPepperMovesItAsideAndRefusesUntilItFetches: a node whose file names
+// another kid than the state's stops using it at once, keeps it as
 // auth.cluster.pepper.wrong-<kid>, logs the wrong-key text, and refuses with the fetching text;
 // the fetch then stores the cluster's key and logins resume.
 func TestANodeWithTheWrongPepperMovesItAsideAndRefusesUntilItFetches(t *testing.T) {
@@ -307,9 +306,9 @@ func TestANodeWithTheWrongPepperMovesItAsideAndRefusesUntilItFetches(t *testing.
 	}
 }
 
-// TestAFetchedKeyIsCheckedBeforeItIsKept (spec 5.3): a reply whose kid is not the state's, whose
-// bytes do not give its kid, or that echoes another nonce is discarded and logged, and the node
-// keeps asking.
+// TestAFetchedKeyIsCheckedBeforeItIsKept: a reply whose kid is not the state's, whose bytes do
+// not give its kid, or that echoes another nonce is discarded and logged, and the node keeps
+// asking.
 func TestAFetchedKeyIsCheckedBeforeItIsKept(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	clusterKey := mustGenerate(t)
@@ -358,9 +357,9 @@ func TestAFetchedKeyIsCheckedBeforeItIsKept(t *testing.T) {
 	}
 }
 
-// TestAWitnessRunsNoPepperFetcher (spec 5.3, F16): a node configured as a witness never asks for
-// the key, so it is never refused and never logs on both sides every 30 seconds. Break: start the
-// fetcher on a witness; red.
+// TestAWitnessRunsNoPepperFetcher: a node configured as a witness never asks for the key, so it
+// is never refused and never logs on both sides every 30 seconds. Break: start the fetcher on a
+// witness; red.
 func TestAWitnessRunsNoPepperFetcher(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	pt.node.cfg.Witness = true
@@ -388,8 +387,8 @@ func containsLine(lines []string, want string) bool {
 	return false
 }
 
-// TestAMissingPepperFileIsFetchedAgain (spec 5.4): a data member whose file was moved away opens
-// without a key and without an error, and its first step after the state names a kid fetches it.
+// TestAMissingPepperFileIsFetchedAgain: a data member whose file was moved away opens without a
+// key and without an error, and its first step after the state names a kid fetches it.
 func TestAMissingPepperFileIsFetchedAgain(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	p, err := pt.node.BootstrapPepper()
@@ -414,9 +413,9 @@ func TestAMissingPepperFileIsFetchedAgain(t *testing.T) {
 	}
 }
 
-// TestDescribeNodeCarriesThePasswordKeyStatus (spec 5.2, B2, B22): describe_node reports the
-// node's password_key after cluster_version and before host, leaves it out on a node that is not
-// a cluster member, refuses a value outside the four, and a node reports its own status.
+// TestDescribeNodeCarriesThePasswordKeyStatus: describe_node reports the node's password_key
+// after cluster_version and before host, leaves it out on a node that is not a cluster member,
+// refuses a value outside the four, and a node reports its own status.
 func TestDescribeNodeCarriesThePasswordKeyStatus(t *testing.T) {
 	node := &RingAdminNode{NodeID: "node-a", Version: "v", MemberState: "active", Members: 3, Voters: 3, DefaultRF: 1, Serving: ServingOK,
 		ClusterVersion: 2, PasswordKey: PasswordKeyHeld, Host: &RingAdminHost{CPUs: 1}}
@@ -487,10 +486,10 @@ func (f *failingMoveFile) MoveAside(kid string) (string, error) {
 	return f.File.MoveAside(kid)
 }
 
-// TestAWrongPepperFileIsNeverOverwrittenWhenItCannotBeMovedAside (review F6): a wrong file the node
-// failed to move aside is not replaced by a fetched key: the node keeps refusing, retries the move
-// on its next round, and only then stores the cluster's key, so the wrong file is never deleted.
-// Break: let fetchPepper store while a wrong file is still in place; red.
+// TestAWrongPepperFileIsNeverOverwrittenWhenItCannotBeMovedAside: a wrong file the node failed to
+// move aside is not replaced by a fetched key: the node keeps refusing, retries the move on its
+// next round, and only then stores the cluster's key, so the wrong file is never deleted. Break:
+// let fetchPepper store while a wrong file is still in place; red.
 func TestAWrongPepperFileIsNeverOverwrittenWhenItCannotBeMovedAside(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	wrong := mustGenerate(t)
@@ -538,9 +537,9 @@ func TestAWrongPepperFileIsNeverOverwrittenWhenItCannotBeMovedAside(t *testing.T
 	}
 }
 
-// TestAKeyWhoseKidSharesAPrefixIsDiscarded (review F5): a reply carrying a real key whose kid shares
-// the state's first 4 hex characters is discarded, so the kid compare is the full 8 characters.
-// Break: compare reply.KID[:4] with the state's; red.
+// TestAKeyWhoseKidSharesAPrefixIsDiscarded: a reply carrying a real key whose kid shares the state's
+// first 4 hex characters is discarded, so the kid compare is the full 8 characters. Break: compare
+// reply.KID[:4] with the state's; red.
 func TestAKeyWhoseKidSharesAPrefixIsDiscarded(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	clusterKey := mustGenerate(t)
@@ -613,10 +612,10 @@ func stuckNode(t *testing.T) (*pepperRaftTest, *movingFile, clusterpepper.Pepper
 	return pt, file, wrong, clusterKey
 }
 
-// TestProbeOperatorMovesByHand (review G1): the node could not move a wrong file aside and the
-// operator does it by hand, to the very name the node would pick; within one more round the node
-// sees the file gone, fetches the cluster's key and reports held, and the operator's copy is kept.
-// Break: treat ErrSourceGone as a failed move; red.
+// TestProbeOperatorMovesByHand: the node could not move a wrong file aside and the operator does
+// it by hand, to the very name the node would pick; within one more round the node sees the file
+// gone, fetches the cluster's key and reports held, and the operator's copy is kept. Break: treat
+// ErrSourceGone as a failed move; red.
 func TestProbeOperatorMovesByHand(t *testing.T) {
 	pt, file, wrong, clusterKey := stuckNode(t)
 	byHand := pt.file.Path + ".wrong-" + wrong.KID()
@@ -635,9 +634,9 @@ func TestProbeOperatorMovesByHand(t *testing.T) {
 	}
 }
 
-// TestARenameWhoseDirectorySyncFailedCountsAsMoved (review G1): a move whose rename succeeded and
-// whose directory sync failed is a move: the node does not pick another name or retry the rename,
-// and it fetches in the same round (the key's write syncs the directory again). Break: treat
+// TestARenameWhoseDirectorySyncFailedCountsAsMoved: a move whose rename succeeded and whose
+// directory sync failed is a move: the node does not pick another name or retry the rename, and
+// it fetches in the same round (the key's write syncs the directory again). Break: treat
 // ErrMovedNotSynced as a failed move; red.
 func TestARenameWhoseDirectorySyncFailedCountsAsMoved(t *testing.T) {
 	pt, file, wrong, clusterKey := stuckNode(t)
@@ -656,11 +655,11 @@ func TestARenameWhoseDirectorySyncFailedCountsAsMoved(t *testing.T) {
 	}
 }
 
-// TestFirstAdministratorReadyNeedsItsOwnCommittedDataRow (spec 6.5; M2b review a, d): with a
-// leader known, a node may propose the cluster's first administrator only when its own committed
-// row exists, is not a witness and is joining, active or down: a node whose row is missing (a
-// joiner that has not applied its admission), leaving or dead is not ready. Break: drop the
-// membership half, or the state check; red.
+// TestFirstAdministratorReadyNeedsItsOwnCommittedDataRow: with a leader known, a node may
+// propose the cluster's first administrator only when its own committed row exists, is not a
+// witness and is joining, active or down: a node whose row is missing (a joiner that has not
+// applied its admission), leaving or dead is not ready. Break: drop the membership half, or the
+// state check; red.
 func TestFirstAdministratorReadyNeedsItsOwnCommittedDataRow(t *testing.T) {
 	pt := newPepperRaftTest(t)
 	if pt.node.LeaderID() == "" {
@@ -698,8 +697,8 @@ func TestFirstAdministratorReadyNeedsItsOwnCommittedDataRow(t *testing.T) {
 	}
 }
 
-// TestPepperLineForASoleMemberNamesTheFile (A1a-8): with one data node the pepper file is the only
-// copy, so the line says which file it is and to back it up; a second member keeps the old line.
+// TestPepperLineForASoleMemberNamesTheFile: with one data node the pepper file is the only copy,
+// so the line says which file it is and to back it up; a second member keeps the old line.
 func TestPepperLineForASoleMemberNamesTheFile(t *testing.T) {
 	sole := bareNode(openDivergedRaft(t, t.TempDir()))
 	soleFile := clusterpepper.File{Path: filepath.Join(t.TempDir(), clusterpepper.FileName)}

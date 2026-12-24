@@ -10,7 +10,6 @@ import (
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/bootclock"
-	"github.com/hoarddb/hoarddb-server/cluster/machine"
 )
 
 // RingNodeFacts are the facts describe_node reports that the node cannot know itself.
@@ -106,13 +105,16 @@ type RingAdminNode struct {
 	// ClusterVersion is the cluster version of the state the node has applied, 0 when it holds
 	// none (and then left out of the reply).
 	ClusterVersion int32
-	// PasswordKey is the node's cluster password key status (ring user store spec 5.2): held,
-	// fetching, none_yet or witness; empty on a node that is not a cluster member (and then left out).
+	// PasswordKey is the node's cluster password key status: held, fetching, none_yet or witness;
+	// empty on a node that is not a cluster member (and then left out).
 	PasswordKey string
 	// CatchUp is the node's own catch-up state (BUG-1046): how many of its pairs are behind, held or
 	// still seeding, and whether it has looked since it started. nil when the node runs no cluster
 	// parts or the reply comes from a build that sends none; then the reply leaves it out.
 	CatchUp *cluster.CatchUp
+	// StaleReads is the committed cluster.stale_reads this node applied: true lets a ready copy answer
+	// a keyed read with no local flag. Off is left out of the reply.
+	StaleReads bool
 	// Host is nil when the server cannot read the machine.
 	Host *RingAdminHost
 }
@@ -133,7 +135,7 @@ type RingAdminLoad struct{ One, Five, Fifteen float64 }
 // RingAdminProcess is the memory the process uses and the limit it is measured against.
 type RingAdminProcess struct{ Used, Limit int64 }
 
-// The wire documents of describe_node. Member order is the spec's table and is the canonical
+// The wire documents of describe_node. Member order is the table and is the canonical
 // layout; an optional member is a pointer or a zero value that omitempty leaves out.
 type adminNodeRequestDoc struct {
 	Cmd string `bson:"cmd"`
@@ -163,11 +165,32 @@ type adminNodeReplyDoc struct {
 	// driver's vectors pin keep their bytes. A driver that does not know it drops it (it decodes an
 	// admin reply again without its unknown top-level members).
 	CatchUp *adminCatchUpDoc `bson:"catch_up,omitempty"`
-	Host    *adminHostDoc    `bson:"host,omitempty"`
+	// StaleReads follows catch_up and is left out while off, the default, for the same reason.
+	StaleReads bool `bson:"stale_reads,omitempty"`
+	// Waiting, WaitingFor and WaitingLeftMS are describe_node's wait for an owed down member. They
+	// are top-level members after catch_up and before host, not members of catch_up: the pinned
+	// driver decodes a known nested document strictly and refuses any member it does not know
+	// there, while it skips an unknown top-level member. They are written only while waiting is
+	// above 0, so every reply without a wait keeps its bytes.
+	Waiting       *int64  `bson:"waiting,omitempty"`
+	WaitingFor    *string `bson:"waiting_for,omitempty"`
+	WaitingLeftMS *int64  `bson:"waiting_left_ms,omitempty"`
+	// WaitingMembers carries each waited member's own pair count and time left when pairs wait
+	// for more than one down member; it is a top-level member so the pinned driver skips it.
+	WaitingMembers []adminWaitingMemberDoc `bson:"waiting_members,omitempty"`
+	Host           *adminHostDoc           `bson:"host,omitempty"`
+}
+
+// adminWaitingMemberDoc is one down member pairs wait for in describe_node's waiting_members.
+type adminWaitingMemberDoc struct {
+	Member string `bson:"member"`
+	Pairs  int64  `bson:"pairs"`
+	LeftMS int64  `bson:"left_ms"`
 }
 
 // adminCatchUpDoc is describe_node's catch_up: every member is always written, so 0 and false are
-// answers and not absences.
+// answers and not absences. Held counts every held pair, the waiting ones included, so a reader
+// that skips the top-level waiting members never reads a waiting node as caught up.
 type adminCatchUpDoc struct {
 	PairsBehind int64 `bson:"pairs_behind"`
 	Held        int64 `bson:"held"`
@@ -193,9 +216,17 @@ func adminNodeReplyDocOf(reply RingAdminReply) adminNodeReplyDoc {
 	doc := adminNodeReplyDoc{Cmd: reply.Cmd, NodeID: node.NodeID, Version: node.Version, UptimeMS: node.UptimeMS, MemberState: node.MemberState,
 		Members: node.Members, Voters: node.Voters, Epoch: node.Epoch, Leader: node.Leader, DefaultRF: node.DefaultRF, Serving: node.Serving,
 		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion, PasswordKey: node.PasswordKey,
-		KeyID: node.KeyID, ClusterIdentity: node.ClusterIdentity}
+		KeyID: node.KeyID, ClusterIdentity: node.ClusterIdentity, StaleReads: node.StaleReads}
 	if catchUp := node.CatchUp; catchUp != nil {
-		doc.CatchUp = &adminCatchUpDoc{PairsBehind: catchUp.PairsBehind, Held: catchUp.Held, Seeding: catchUp.Seeding, Checked: catchUp.Checked}
+		held := catchUp.Held + catchUp.Waiting
+		doc.CatchUp = &adminCatchUpDoc{PairsBehind: catchUp.PairsBehind, Held: held, Seeding: catchUp.Seeding, Checked: catchUp.Checked}
+		if catchUp.Waiting > 0 {
+			waiting, member, left := catchUp.Waiting, catchUp.WaitingFor, catchUp.WaitingLeftMS
+			doc.Waiting, doc.WaitingFor, doc.WaitingLeftMS = &waiting, &member, &left
+			for _, wait := range catchUp.WaitingMembers {
+				doc.WaitingMembers = append(doc.WaitingMembers, adminWaitingMemberDoc{Member: wait.Member, Pairs: wait.Pairs, LeftMS: wait.LeftMS})
+			}
+		}
 	}
 	if host := node.Host; host != nil {
 		hostDoc := adminHostDoc{CPUs: host.CPUs, HostCPUs: host.HostCPUs, MemUsed: host.MemUsed, MemTotal: host.MemTotal, MemSource: host.MemSource}
@@ -214,9 +245,27 @@ func adminNodeOf(doc adminNodeReplyDoc) (*RingAdminNode, error) {
 	node := &RingAdminNode{NodeID: doc.NodeID, Version: doc.Version, UptimeMS: doc.UptimeMS, MemberState: doc.MemberState,
 		Members: doc.Members, Voters: doc.Voters, Epoch: doc.Epoch, Leader: doc.Leader, DefaultRF: doc.DefaultRF, Serving: doc.Serving,
 		StateRange: doc.StateRange, RefusedPeers: doc.RefusedPeers, ClusterVersion: doc.ClusterVersion, PasswordKey: doc.PasswordKey,
-		KeyID: doc.KeyID, ClusterIdentity: doc.ClusterIdentity}
+		KeyID: doc.KeyID, ClusterIdentity: doc.ClusterIdentity, StaleReads: doc.StaleReads}
 	if catchUp := doc.CatchUp; catchUp != nil {
-		node.CatchUp = &cluster.CatchUp{PairsBehind: catchUp.PairsBehind, Held: catchUp.Held, Seeding: catchUp.Seeding, Checked: catchUp.Checked}
+		held := catchUp.Held
+		if doc.Waiting != nil {
+			held -= *doc.Waiting
+		}
+		node.CatchUp = &cluster.CatchUp{PairsBehind: catchUp.PairsBehind, Held: held, Seeding: catchUp.Seeding, Checked: catchUp.Checked}
+		if doc.Waiting != nil {
+			node.CatchUp.Waiting = *doc.Waiting
+		}
+		if doc.WaitingFor != nil {
+			node.CatchUp.WaitingFor = *doc.WaitingFor
+		}
+		if doc.WaitingLeftMS != nil {
+			node.CatchUp.WaitingLeftMS = *doc.WaitingLeftMS
+		}
+		for _, wait := range doc.WaitingMembers {
+			node.CatchUp.WaitingMembers = append(node.CatchUp.WaitingMembers, cluster.WaitingMember{Member: wait.Member, Pairs: wait.Pairs, LeftMS: wait.LeftMS})
+		}
+	} else if doc.Waiting != nil || doc.WaitingFor != nil || doc.WaitingLeftMS != nil || len(doc.WaitingMembers) > 0 {
+		return nil, ringRefusal("a describe_node reply carries waiting members and no catch_up. Write waiting, waiting_for, waiting_left_ms and waiting_members with catch_up, or leave them out")
 	}
 	if doc.Host == nil {
 		return node, nil
@@ -289,8 +338,38 @@ func checkAdminNode(node *RingAdminNode) error {
 	default:
 		return ringRefusal("a describe_node reply has serving %q and it is %s, %s, %s, %s, %s or %s", node.Serving, ServingOK, ServingNoQuorum, ServingLeaseLapsed, ServingEpochBehind, ServingReplaying, ServingDiverged)
 	}
-	if catchUp := node.CatchUp; catchUp != nil && (catchUp.PairsBehind < 0 || catchUp.Held < 0 || catchUp.Seeding < 0) {
-		return ringRefusal("a describe_node reply has catch_up with pairs_behind %d, held %d and seeding %d, each 0 or more", catchUp.PairsBehind, catchUp.Held, catchUp.Seeding)
+	if catchUp := node.CatchUp; catchUp != nil {
+		if catchUp.PairsBehind < 0 || catchUp.Held < 0 || catchUp.Seeding < 0 || catchUp.Waiting < 0 || catchUp.WaitingLeftMS < 0 {
+			return ringRefusal("a describe_node reply has catch_up with pairs_behind %d, held %d, seeding %d, waiting %d and waiting_left_ms %d, each 0 or more", catchUp.PairsBehind, catchUp.Held, catchUp.Seeding, catchUp.Waiting, catchUp.WaitingLeftMS)
+		}
+		if catchUp.Waiting > 0 && catchUp.Held > math.MaxInt64-catchUp.Waiting {
+			return ringRefusal("a describe_node reply has catch_up held %d and waiting %d whose sum overflows a signed 64-bit count. Send each count within its own range", catchUp.Held, catchUp.Waiting)
+		}
+		if catchUp.Waiting > 0 && catchUp.WaitingFor == "" {
+			return ringRefusal("a describe_node reply has catch_up with waiting %d and no waiting_for. Name the down member the pairs wait for", catchUp.Waiting)
+		}
+		if catchUp.Waiting == 0 && (catchUp.WaitingFor != "" || catchUp.WaitingLeftMS != 0) {
+			return ringRefusal("a describe_node reply has waiting_for %q and waiting_left_ms %d with waiting 0. Write the waiting members only while waiting is above 0", catchUp.WaitingFor, catchUp.WaitingLeftMS)
+		}
+		if catchUp.WaitingFor != "" {
+			if err := text("waiting_for", catchUp.WaitingFor, 1, ringMaxName); err != nil {
+				return err
+			}
+		}
+		if len(catchUp.WaitingMembers) > 0 && catchUp.Waiting == 0 {
+			return ringRefusal("a describe_node reply has waiting_members with waiting 0. Write waiting_members only while waiting is above 0")
+		}
+		for _, wait := range catchUp.WaitingMembers {
+			if err := text("waiting_members.member", wait.Member, 1, ringMaxName); err != nil {
+				return err
+			}
+			if wait.Pairs < 1 {
+				return ringRefusal("a describe_node reply has waiting_members with pairs %d. Write each waited member with 1 or more pairs", wait.Pairs)
+			}
+			if wait.LeftMS < 0 {
+				return ringRefusal("a describe_node reply has waiting_members with left_ms %d. Write each waited member with 0 or more milliseconds left", wait.LeftMS)
+			}
+		}
 	}
 	if node.Host == nil {
 		return nil
@@ -380,6 +459,7 @@ func (n *Node) behindEpoch() bool {
 type nodeLive struct {
 	node  *Node
 	clock bootclock.Clock
+	wall  func() time.Duration
 }
 
 // Loading implements loadingMarked.
@@ -398,7 +478,7 @@ func (l nodeLive) Leader() string { return l.node.raft.Leader() }
 
 // LeaseValid implements nodeLiveness.
 func (l nodeLive) LeaseValid() bool {
-	return l.node.lease.Serve(machine.ServeCheck{At: l.clock.BootNow(), CommittedEpoch: l.node.topology.Committed()}).Valid
+	return l.node.lease.Serve(serveCheckNow(l.clock, l.wall, l.node.topology.Committed())).Valid
 }
 
 // describeNode answers describe_node. It reads the committed view (one atomic load), the Raft
@@ -439,7 +519,7 @@ func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
 		MemberState: view.selfState, Members: int32(view.members), Voters: int32(view.voters), Epoch: int64(view.epoch),
 		Leader: leader, DefaultRF: defaultReplicationFactor, Serving: serving,
 		StateRange: fmt.Sprintf("%d-%d", n.stateRange().Min, n.stateRange().Max), ClusterVersion: int32(view.clusterVersion),
-		PasswordKey: n.PasswordKeyStatus(), ClusterIdentity: view.clusterIdentity,
+		PasswordKey: n.PasswordKeyStatus(), ClusterIdentity: view.clusterIdentity, StaleReads: view.staleReads,
 	}
 	node.CatchUp = n.catchUpState()
 	if n.cfg.NodeKey != nil {
@@ -460,14 +540,22 @@ func (n *Node) describeNode(facts RingNodeFacts) RingAdminNode {
 // catchUpState is the node's catch-up state for describe_node (BUG-1046): the length of the copy
 // catch-up queue, the awaiting holds the last Handoff.Tick counted, the pulls the puller still has,
 // and whether the seeding driver's first pass, the one that offers every ready copy pair to the
-// queue, has run. Each is a counter its own loop keeps: two map lengths, one atomic word and one
+// queue, has run. Each is a counter its own loop keeps: two map lengths, atomic words and one
 // flag, nothing per pair or bucket. It is nil for a node that runs no cluster parts, and for one
 // whose queue and handoff are not wired (a test's partial node): the reply then leaves catch_up out.
 func (n *Node) catchUpState() *cluster.CatchUp {
 	if n.cl == nil || n.cl.catchUps == nil || n.handoff == nil {
 		return nil
 	}
-	state := &cluster.CatchUp{PairsBehind: int64(n.cl.catchUps.Behind()), Held: n.handoff.AwaitingHolds()}
+	wait := n.handoff.waitingState()
+	state := &cluster.CatchUp{PairsBehind: int64(n.cl.catchUps.Behind()), Held: wait.awaiting - wait.waiting}
+	if wait.waiting > 0 {
+		state.Waiting, state.WaitingFor = wait.waiting, wait.member
+		state.WaitingLeftMS = max(wait.left.Milliseconds(), int64(0))
+		if len(wait.waits) > 1 {
+			state.WaitingMembers = wait.waits
+		}
+	}
 	if parts := n.cl.seeding.Load(); parts != nil {
 		state.Seeding = int64(parts.puller.Pending())
 		state.Checked = parts.firstPassDone()

@@ -9,8 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// declarableWords is typed-fields spec §3.1's table: every canonical word and
-// every synonym the CLI accepts today, with the kind each means.
+// declarableWords is the table of type words: every canonical word and every
+// synonym the CLI accepts today, with the kind each means.
 var declarableWords = []struct {
 	word      string
 	kind      fieldKind
@@ -47,7 +47,7 @@ var canonicalWords = []string{
 	"uuid", "objectid", "object", "array", "regex", "null", "any",
 }
 
-// TestEveryDeclarableWordMapsToItsBSONTypes: the §3.1 table, word by word,
+// TestEveryDeclarableWordMapsToItsBSONTypes: the whole table, word by word,
 // synonyms and capitals included. A word outside the table is not a type.
 func TestEveryDeclarableWordMapsToItsBSONTypes(t *testing.T) {
 	for _, row := range declarableWords {
@@ -87,8 +87,8 @@ func toUpper(word string) string {
 
 // everyBSONType holds one value per BSON type as a wire decode yields it
 // (and the deprecated ones as the codec builds them), with the canonical
-// words that accept it. This is typed-fields spec §3.1 read down the other
-// column; it is written out, not derived from accepts, so the two can disagree.
+// words that accept it. This is the table read down the other column; it is
+// written out, not derived from accepts, so the two can disagree.
 var everyBSONType = []struct {
 	name     string
 	value    interface{}
@@ -171,7 +171,7 @@ func TestIntAcceptsInt32(t *testing.T) {
 }
 
 // TestDoubleAcceptsIntegersUpTo2Pow53: every integer up to 2^53 in magnitude
-// is a double exactly; one past it is not (E-3), for both signs.
+// is a double exactly; one past it is not, for both signs.
 func TestDoubleAcceptsIntegersUpTo2Pow53(t *testing.T) {
 	const limit = int64(1) << 53
 	for _, held := range []int64{0, 10, limit, -limit} {
@@ -189,8 +189,8 @@ func TestDoubleAcceptsIntegersUpTo2Pow53(t *testing.T) {
 	}
 }
 
-// TestDoubleNeverSatisfiesAnIntegerType: a whole double is still a double
-// (E-4), and the reason says so, for the sender to be told to drop the point.
+// TestDoubleNeverSatisfiesAnIntegerType: a whole double is still a double,
+// and the reason says so, for the sender to be told to drop the point.
 func TestDoubleNeverSatisfiesAnIntegerType(t *testing.T) {
 	for _, word := range []string{"int32", "int"} {
 		kind, _ := canonicalWord(word)
@@ -202,7 +202,7 @@ func TestDoubleNeverSatisfiesAnIntegerType(t *testing.T) {
 	}
 }
 
-// TestNaNAndInfinitySatisfyDoubleAndNumber: they are doubles (spec §3.3).
+// TestNaNAndInfinitySatisfyDoubleAndNumber: they are doubles.
 func TestNaNAndInfinitySatisfyDoubleAndNumber(t *testing.T) {
 	for _, odd := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		for _, kind := range []fieldKind{kindDouble, kindNumber} {
@@ -213,8 +213,8 @@ func TestNaNAndInfinitySatisfyDoubleAndNumber(t *testing.T) {
 	}
 }
 
-// TestDecimalAcceptsOnlyDecimal128 is OC-5: an int32, an int64 and a double
-// are refused, and a double says why it is not a decimal (E-4's variant).
+// TestDecimalAcceptsOnlyDecimal128: an int32, an int64 and a double are
+// refused, and a double says why it is not a decimal (E-4's variant).
 func TestDecimalAcceptsOnlyDecimal128(t *testing.T) {
 	if reason := accepts(kindDecimal, primitive.NewDecimal128(0, 10)); reason != mismatchNone {
 		t.Errorf("a Decimal128 into decimal: refused (reason %d)", reason)
@@ -251,7 +251,7 @@ func TestUUIDRequiresSubtype4And16Bytes(t *testing.T) {
 
 // TestNullAndMissingSatisfyOptionalAndFailRequired, the accepts half: null is
 // a value of its own type, so only `null` and `any` accept it. That a null
-// satisfies an optional field is the document check's rule (§4.2), proved in
+// satisfies an optional field is the document check's rule, proved in
 // TestNullAndMissingSatisfyOptionalAndFailRequiredInADocument.
 func TestNullAndMissingSatisfyOptionalAndFailRequired(t *testing.T) {
 	if reason := accepts(kindNull, nil); reason != mismatchNone {
@@ -266,8 +266,8 @@ func TestNullAndMissingSatisfyOptionalAndFailRequired(t *testing.T) {
 }
 
 // TestInProcessGoTypesAreClassifiedAsTheyEncode: a value only an in-process
-// caller can pass is classified by the BSON type it would encode as (spec
-// §4.5.4's slow path), so the answer is the same as for the wire form.
+// caller can pass is classified by the BSON type it would encode as (the slow
+// path), so the answer is the same as for the wire form.
 func TestInProcessGoTypesAreClassifiedAsTheyEncode(t *testing.T) {
 	type address struct{ City string }
 	rows := []struct {
@@ -305,7 +305,7 @@ func TestInProcessGoTypesAreClassifiedAsTheyEncode(t *testing.T) {
 	}
 }
 
-// TestReceivedWordsAreTheSpecsWords: spec §6.2's <received> list, exactly.
+// TestReceivedWordsAreTheSpecsWords: the <received> list, exactly.
 func TestReceivedWordsAreTheSpecsWords(t *testing.T) {
 	want := map[string]string{
 		"string":                "a string",

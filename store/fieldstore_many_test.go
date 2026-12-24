@@ -104,7 +104,7 @@ func manyEntries(t *testing.T, numbers ...int) [][]byte {
 }
 
 // TestFieldPushManyTakesConsecutivePositions: a push many takes the positions n single pushes
-// would, in list order, so a fifo pops the list first to last and a lifo last to first (spec §4.2).
+// would, in list order, so a fifo pops the list first to last and a lifo last to first.
 func TestFieldPushManyTakesConsecutivePositions(t *testing.T) {
 	for _, engine := range []FieldEngine{FieldFIFO, FieldLIFO} {
 		m := newManyStore(t)
@@ -138,7 +138,7 @@ func TestFieldPushManyTakesConsecutivePositions(t *testing.T) {
 // TestLIFOPushManyAfterPopKeepsTheTail: push 0, 1, 2; pop (2); push many [10, 11]; the pops give
 // 11, 10, 1, 0 and the store is empty. A pop leaves Tail at the popped position minus one and Next
 // alone, so Tail += n would leave Tail at 3, strand 11 at position 4 and fence the pair with
-// ErrFieldCursorLost (the review's probe, B1); Tail = max(Tail, first+n-1) keeps it.
+// ErrFieldCursorLost; Tail = max(Tail, first+n-1) keeps it.
 func TestLIFOPushManyAfterPopKeepsTheTail(t *testing.T) {
 	m := newManyStore(t)
 	ref := m.ref(3, FieldLIFO)
@@ -188,8 +188,7 @@ func TestLIFOPushManyAfterPopKeepsTheTail(t *testing.T) {
 // TestFieldPutManyCountsEveryNewKey: over a store of 3 keys, a put many of 5 new keys and the 3
 // present ones leaves 8, with the 3 replaced. A loop of FieldPut over the one snapshot of an apply
 // counts from the same state each time and ends low with no error, which is the trap the many form
-// exists for (spec §16 item 1); the test shows the trap too, so a "simplified" FieldPutMany that
-// loops is caught.
+// exists for; the test shows the trap too, so a "simplified" FieldPutMany that loops is caught.
 func TestFieldPutManyCountsEveryNewKey(t *testing.T) {
 	m := newManyStore(t)
 	for _, engine := range []FieldEngine{FieldHash, FieldBTree} {
@@ -225,7 +224,7 @@ func TestFieldPutManyCountsEveryNewKey(t *testing.T) {
 }
 
 // TestFieldHeapPushManyReplacesSamePair: an entry at a stored (p, e) is replaced and not counted;
-// the same entry id at another priority is another element (spec §4.3, §4.4).
+// the same entry id at another priority is another element.
 func TestFieldHeapPushManyReplacesSamePair(t *testing.T) {
 	m := newManyStore(t)
 	ref := m.ref(6, FieldHeap)
@@ -242,8 +241,8 @@ func TestFieldHeapPushManyReplacesSamePair(t *testing.T) {
 }
 
 // TestFieldManyRefusesARepeatedKey: a list naming one key, or one (p, e), twice is an error and
-// writes nothing. The owner refuses it first (R3); the store's error catches a record that
-// bypassed the owner, so a replay fails loudly instead of miscounting.
+// writes nothing. The owner refuses it first; the store's error catches a record that bypassed
+// the owner, so a replay fails loudly instead of miscounting.
 func TestFieldManyRefusesARepeatedKey(t *testing.T) {
 	m := newManyStore(t)
 	keyed := m.ref(4, FieldHash)

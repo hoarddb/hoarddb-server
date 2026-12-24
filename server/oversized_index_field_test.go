@@ -5,11 +5,10 @@ import (
 	"testing"
 )
 
-// TestOversizedIndexedFieldRefusalSaysWhatToDo defends AGENTS.md rule 3 for
-// BUG-0181: an index entry's key holds the field's value, and the store caps a
-// key at about 65,000 bytes. The refusal must name the field and the document,
-// say nothing was written, say what to do, and keep the key's hex dump out of
-// the client text.
+// TestOversizedIndexedFieldRefusalSaysWhatToDo (BUG-0181): an index entry's
+// key holds the field's value, and the store caps a key at about 65,000 bytes.
+// The refusal must name the field and the document, say nothing was written,
+// say what to do, and keep the key's hex dump out of the client text.
 func TestOversizedIndexedFieldRefusalSaysWhatToDo(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucketWithOptions(t, s, "app", "notes", BucketTypeHash, map[string]interface{}{"indices": []interface{}{"body"}})

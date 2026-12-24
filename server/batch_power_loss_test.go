@@ -16,8 +16,8 @@ import (
 // The ledger is the reply itself, as the social bench's acknowledged-write
 // ledger is the server's answers. The fault store takes the place of a cluster
 // owner's log: a node with the ring to itself has none, and its batch is made
-// durable by the one sync it takes before the reply (§5.1). Break: answer the
-// batch before that sync, and the acknowledged pushes are gone.
+// durable by the one sync it takes before the reply. Break: answer the batch
+// before that sync, and the acknowledged pushes are gone.
 func TestClusterBatchPowerLoss(t *testing.T) {
 	const buckets = 20
 	dataDir := t.TempDir()

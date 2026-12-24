@@ -11,11 +11,10 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// A user across real cluster members (ring user store steps M2a.3 and M2a.4): created through one
-// member over the ring, it logs in on another once that member holds the cluster's password key
-// and has applied the create; a witness refuses the login with its text; a drop through the second
-// member ends it on the first. The first administrator comes from node-a's root task, given a root
-// password as cmd/server gives it.
+// A user across real cluster members: created through one member over the ring, it logs in on
+// another once that member holds the cluster's password key and has applied the create; a witness
+// refuses the login with its text; a drop through the second member ends it on the first. The
+// first administrator comes from node-a's root task, given a root password as cmd/server gives it.
 
 // ringDriverLogin logs in as user on addr with the driver, failing the test unless it works
 // within timeout.
@@ -85,10 +84,10 @@ func TestAUserCreatedThroughOneMemberLogsInOnAnother(t *testing.T) {
 	}
 }
 
-// TestTheCLIUserStatementsWorkThroughAClusterMember is U2's end-to-end proof on a cluster: a ring
-// CLI session on node-a runs create user and alter user password (each from its own password
-// file) and show users; the user then logs in on every data member with the new password, and the
-// old one is refused on each; the witness refuses the login with its text; a create of a name that
+// TestTheCLIUserStatementsWorkThroughAClusterMember is the end-to-end proof on a cluster: a ring
+// CLI session on node-a runs create user and alter user password (each from its own password file)
+// and show users; the user then logs in on every data member with the new password, and the old
+// one is refused on each; the witness refuses the login with its text; a create of a name that
 // exists exits 2 (USER_EXISTS).
 func TestTheCLIUserStatementsWorkThroughAClusterMember(t *testing.T) {
 	nodes := ringJoinCluster(t)

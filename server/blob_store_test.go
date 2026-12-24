@@ -43,11 +43,11 @@ func readBlob(t *testing.T, s *Server, database, bucket, key string) []byte {
 	return resp.Data
 }
 
-// TestBlobBucketLivesOnTheNodeStore is build doc Step 13 at the server: a blob
-// bucket opens no Badger instance and makes no directory of its own, on create
-// and — because Server.LoadCatalog attaches every catalogued bucket through the
-// same path — on reopen. Its large payloads are in the node-wide tree under a
-// name that parses to the bucket's recorded slot and id (Part A).
+// TestBlobBucketLivesOnTheNodeStore: a blob bucket opens no Badger instance and
+// makes no directory of its own, on create and — because Server.LoadCatalog
+// attaches every catalogued bucket through the same path — on reopen. Its large
+// payloads are in the node-wide tree under a name that parses to the bucket's
+// recorded slot and id.
 func TestBlobBucketLivesOnTheNodeStore(t *testing.T) {
 	const database, bucket = "app", "files"
 	dataDir := t.TempDir()
@@ -99,10 +99,10 @@ func TestBlobBucketLivesOnTheNodeStore(t *testing.T) {
 	}
 }
 
-// TestReplayedBlobWriteIsGated is spec §4.4 rule 2 for a blob: a replayed
-// write at or below the bucket's applied_seq changes nothing. The blob write
-// handler carried no context before blob moved onto the node store, so a
-// replayed write put its old content back over a newer one.
+// TestReplayedBlobWriteIsGated, for a blob: a replayed write at or below the
+// bucket's applied_seq changes nothing. The blob write handler carried no
+// context before blob moved onto the node store, so a replayed write put its
+// old content back over a newer one.
 func TestReplayedBlobWriteIsGated(t *testing.T) {
 	const database, bucket = "app", "gated-files"
 	s := newTestServer(t)

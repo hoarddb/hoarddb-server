@@ -1,19 +1,19 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // existingEnvKeys are the product keys that predate the entry-ring scheme.
-// They keep their names (conventions §16: "Existing product keys keep their
-// names and are not part of this scheme"), so the derivation rule does not
-// apply to them. Each value is the environment name the key already has; the
-// test checks that the table still matches the struct tags, so it cannot rot
-// silently.
+// They keep their names, so the derivation rule does not apply to them. Each
+// value is the environment name the key already has; the test checks that the
+// table still matches the struct tags, so it cannot rot silently.
 var existingEnvKeys = map[string]string{
 	"query.max_result_bytes":      "HOARDDB_QUERY_MAX_RESULT_BYTES",
 	"query.concurrency":           "HOARDDB_QUERY_CONCURRENCY",
@@ -21,9 +21,8 @@ var existingEnvKeys = map[string]string{
 	"hash_ring.seed_fingerprints": "HOARDDB_SEED_FINGERPRINTS",
 }
 
-// entryRingGroups are the three groups that conventions §16 names. Only the
-// query group is shared with an existing struct; cluster and replication are
-// new.
+// entryRingGroups are the three groups of ring settings. Only the query group
+// is shared with an existing struct; cluster and replication are new.
 var entryRingGroups = []string{"cluster", "replication", "query"}
 
 // topLevelConfigKeys is every top-level YAML key the configuration file
@@ -92,12 +91,12 @@ func TestTimingOrderingIsValidated(t *testing.T) {
 	}
 }
 
-// TestTimingMarginIsTheRealOne pins conventions §15's arithmetic. The lease
-// margin is the real commit time of down minus the lease's reach:
-// (probe_failures - 1) x probe_interval_ms + probe_timeout_ms - step_down_ms -
-// heartbeat_ms. It is 400 ms at the defaults, and a set of timings whose margin
-// is below 0 is refused. The sweep moves the probe interval too, so a check
-// that hard-codes 2500 ms cannot pass every case.
+// TestTimingMarginIsTheRealOne pins the arithmetic. The lease margin is the
+// real commit time of down minus the lease's reach: (probe_failures - 1) x
+// probe_interval_ms + probe_timeout_ms - step_down_ms - heartbeat_ms. It is 400
+// ms at the defaults, and a set of timings whose margin is below 0 is refused.
+// The sweep moves the probe interval too, so a check that hard-codes 2500 ms
+// cannot pass every case.
 func TestTimingMarginIsTheRealOne(t *testing.T) {
 	defaults := DefaultCommittedTimings()
 	if err := defaults.Validate(); err != nil {
@@ -105,7 +104,7 @@ func TestTimingMarginIsTheRealOne(t *testing.T) {
 	}
 	detection := (defaults.ProbeFailures-1)*defaults.ProbeIntervalMS + defaults.ProbeTimeoutMS
 	if margin := detection - defaults.StepDownMS - defaults.HeartbeatMS; margin != 400 {
-		t.Fatalf("the margin at the defaults = %d ms, want 400 (conventions §15)", margin)
+		t.Fatalf("the margin at the defaults = %d ms, want 400", margin)
 	}
 
 	cases := []struct {
@@ -138,9 +137,9 @@ func TestTimingMarginIsTheRealOne(t *testing.T) {
 	}
 }
 
-// TestStepDownRefusalQuotesTheGivenValue pins the refusal text of membership §5: it
-// quotes the given step_down_ms and heartbeat_ms, and the margin those values leave. The
-// default is named only as the fix.
+// TestStepDownRefusalQuotesTheGivenValue pins the refusal text: it quotes the given
+// step_down_ms and heartbeat_ms, and the margin those values leave. The default is named
+// only as the fix.
 func TestStepDownRefusalQuotesTheGivenValue(t *testing.T) {
 	heartbeat := DefaultCommittedTimings()
 	heartbeat.StepDownMS = 2400
@@ -155,10 +154,10 @@ func TestStepDownRefusalQuotesTheGivenValue(t *testing.T) {
 	}
 }
 
-// TestDedupeWindowZeroIsRefused pins conventions §16: replication.dedupe_window
-// is a positive count of applied records, and a zero or negative value is
-// refused at start, through the file and through the environment, with the
-// key, the default and the environment form in the text.
+// TestDedupeWindowZeroIsRefused: replication.dedupe_window is a positive count
+// of applied records, and a zero or negative value is refused at start, through
+// the file and through the environment, with the key, the default and the
+// environment form in the text.
 func TestDedupeWindowZeroIsRefused(t *testing.T) {
 	const wantTail = "and it must be a positive number of applied records: a window of 0 or less leaves every dedupe entry dead, " +
 		"so a retried request applies twice. Set 'replication.dedupe_window: 8192' (the default) in the configuration file, " +
@@ -321,8 +320,8 @@ func TestLogMaxBytesReadsBackAbove32Bits(t *testing.T) {
 	}
 }
 
-// TestPeerLimitDefaultsAreTheDocumentedOnes pins the numbers conventions §16 gives for the
-// internode bounds; cluster/wire keeps a test that its own defaults equal these.
+// TestPeerLimitDefaultsAreTheDocumentedOnes pins the documented numbers for the internode
+// bounds; cluster/wire keeps a test that its own defaults equal these.
 func TestPeerLimitDefaultsAreTheDocumentedOnes(t *testing.T) {
 	got := DefaultClusterConfig()
 	want := map[string][2]int{
@@ -333,7 +332,7 @@ func TestPeerLimitDefaultsAreTheDocumentedOnes(t *testing.T) {
 	}
 	for key, pair := range want {
 		if pair[0] != pair[1] {
-			t.Errorf("cluster.%s defaults to %d, conventions §16 says %d", key, pair[0], pair[1])
+			t.Errorf("cluster.%s defaults to %d, want %d", key, pair[0], pair[1])
 		}
 	}
 	cfg := DefaultConfig()
@@ -369,13 +368,14 @@ func TestARaftIdleBoundUnderTheRaftTimersIsRefused(t *testing.T) {
 }
 
 // TestTheRaftTimersDefaultToTheValuesTheClusterRuns: a node that sets none of the three Raft timers
-// opens on 200/200/100 ms, the values cluster/wire carries for every node. The default has to be the
-// value the cluster actually runs, or a node that sets nothing changes behaviour the moment the
-// settings start reaching it (BUG-1094). [BREAK: change a default in DefaultClusterConfig]
+// opens on 400/400/300 ms (raft-timings spec, rung C, BUG-1127): a leader rides out a Raft answer
+// 220 to 260 ms late where 200/200/100 deposed it at 60 to 80 ms; 300/300/200 still stepped down
+// in two of six reproduction runs. cluster/wire reads these values, so they
+// are the ones every node runs. [BREAK: change a default in DefaultClusterConfig]
 func TestTheRaftTimersDefaultToTheValuesTheClusterRuns(t *testing.T) {
 	got := DefaultClusterConfig()
-	if got.RaftHeartbeatMS != 200 || got.RaftElectionMS != 200 || got.RaftLeaderLeaseMS != 100 {
-		t.Errorf("the Raft timers default to %d/%d/%d ms, want the cluster's own 200/200/100",
+	if got.RaftHeartbeatMS != 400 || got.RaftElectionMS != 400 || got.RaftLeaderLeaseMS != 300 {
+		t.Errorf("the Raft timers default to %d/%d/%d ms, want 400/400/300",
 			got.RaftHeartbeatMS, got.RaftElectionMS, got.RaftLeaderLeaseMS)
 	}
 }
@@ -434,8 +434,8 @@ func TestPeerLimitEnvOverridesReachTheKeys(t *testing.T) {
 }
 
 // TestRetentionCheckSecondsIsValidatedAndReadFromTheEnvironment: replication.retention_check_seconds
-// (storage-format spec §3.7) defaults to 60, is refused outside 1 to 3600 naming the key and
-// the range, and reaches the field from its derived environment name.
+// defaults to 60, is refused outside 1 to 3600 naming the key and the range, and reaches the field
+// from its derived environment name.
 func TestRetentionCheckSecondsIsValidatedAndReadFromTheEnvironment(t *testing.T) {
 	if got := DefaultReplicationConfig().RetentionCheckSeconds; got != 60 {
 		t.Fatalf("replication.retention_check_seconds defaults to %d, want 60", got)
@@ -526,5 +526,73 @@ func TestStopDrainDefaultValidationAndZero(t *testing.T) {
 	}
 	if cfg.Replication.StopDrainMS != 0 {
 		t.Errorf("replication.stop_drain_ms: 0 in the file loaded as %d, want 0 (not replaced by the default)", cfg.Replication.StopDrainMS)
+	}
+}
+
+// TestALeadersDeathAloneNeverLapsesASurvivorAtTheDefaults pins 3 x raft_heartbeat_ms <=
+// step_down_ms - 4 x heartbeat_ms: with three voters and no split vote a new leader exists within
+// three heartbeat timeouts of the old one's death, and a survivor's lease holds while the election
+// takes under step_down_ms - 4 x heartbeat_ms. A guard: green at 200/200/100, 300/300/200 and
+// 400/400/300. [BREAK: raise RaftHeartbeatMS to 600]
+func TestALeadersDeathAloneNeverLapsesASurvivorAtTheDefaults(t *testing.T) {
+	raft, lease := DefaultClusterConfig(), DefaultCommittedTimings()
+	election := 3 * raft.RaftHeartbeatMS
+	margin := lease.StepDownMS - 4*lease.HeartbeatMS
+	if election > margin {
+		t.Errorf("3 x cluster.raft_heartbeat_ms is %d ms, over step_down_ms - 4 x heartbeat_ms = %d ms: a leader's death alone could lapse a survivor's lease", election, margin)
+	}
+}
+
+// TestTheStartRefusesALogPolicyItCannotKeep pins the two validators of the automatic log retention (BUG-0829):
+// a negative window and a cap below three 64 MiB segments are refused with the key, the value and the fix; 0
+// seconds (no age window) and exactly 192 MiB start.
+func TestTheStartRefusesALogPolicyItCannotKeep(t *testing.T) {
+	tests := []struct {
+		name, env, value string
+		wantRefusal      []string
+	}{
+		{"negative window", "HOARDDB_REPLICATION_RETAINED_LOG_SECONDS", "-1",
+			[]string{"replication.retained_log_seconds is -1, and it must be 0 or more seconds", "'replication.retained_log_seconds: 1800'", "HOARDDB_REPLICATION_RETAINED_LOG_SECONDS=1800"}},
+		{"cap below three segments", "HOARDDB_REPLICATION_LOG_MAX_BYTES", "201326591",
+			[]string{"replication.log_max_bytes is 201326591, and it must be at least 201326592 (192 MiB)", "'replication.log_max_bytes: 4294967296'", "HOARDDB_REPLICATION_LOG_MAX_BYTES=4294967296"}},
+		{"zero window", "HOARDDB_REPLICATION_RETAINED_LOG_SECONDS", "0", nil},
+		{"cap at three segments", "HOARDDB_REPLICATION_LOG_MAX_BYTES", "201326592", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.env, tc.value)
+			_, err := Load("")
+			if tc.wantRefusal == nil {
+				if err != nil {
+					t.Fatalf("%s=%s: Load = %v, want it accepted", tc.env, tc.value, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("%s=%s: Load accepted it, want a refusal", tc.env, tc.value)
+			}
+			for _, want := range tc.wantRefusal {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%s=%s: Load = %q, want it to contain %q", tc.env, tc.value, err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestRetainedLogWindowSaturates: a retained_log_seconds that overflows a Duration keeps the whole log (a
+// positive, largest window) and never wraps to a negative one.
+func TestRetainedLogWindowSaturates(t *testing.T) {
+	cfg := DefaultConfig()
+	for seconds, want := range map[int]time.Duration{
+		0:                 0,
+		90:                90 * time.Second,
+		math.MaxInt64:     time.Duration(math.MaxInt64),
+		math.MaxInt64 / 2: time.Duration(math.MaxInt64),
+	} {
+		cfg.Replication.RetainedLogSeconds = seconds
+		if got := cfg.RetainedLogWindow(); got != want {
+			t.Errorf("RetainedLogWindow(%d s) = %v, want %v", seconds, got, want)
+		}
 	}
 }

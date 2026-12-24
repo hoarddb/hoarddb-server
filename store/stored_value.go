@@ -14,7 +14,7 @@ import (
 // level, where a decode of the value on its own would give a document as
 // primitive.D. The paths that read single fields of stored bytes, instead of
 // decoding the whole document, use it so that every value they hand on is
-// the one the whole-document decode gave (bson-codec-spec 7.2).
+// the one the whole-document decode gave.
 func DecodeStoredValue(valueType bsontype.Type, valueBytes []byte) (interface{}, error) {
 	switch valueType {
 	case bsontype.EmbeddedDocument:

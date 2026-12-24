@@ -8,9 +8,9 @@ import (
 )
 
 // clientFacing is the error a forwarder shows its caller for a refusal the owner sent.
-// EPOCH_FENCED is node-to-node only (membership 7): the caller sees STALE_EPOCH, never a code
-// its error table has no fix for. A forward that retryFenced already waited out reaches it still fenced, so it says to retry and not to refresh:
-// the disagreement is between the members, and the client has no table that mends it.
+// EPOCH_FENCED is node-to-node only: the caller sees STALE_EPOCH, never a code its error table has no fix for.
+// A forward that retryFenced already waited out reaches it still fenced, so it says to retry and not to
+// refresh: the disagreement is between the members, and the client has no table that mends it.
 func clientFacing(err error, owner string) error {
 	var coded *cluster.Error
 	if errors.As(err, &coded) && coded.Code == cluster.CodeEpochFenced {

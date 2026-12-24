@@ -11,7 +11,7 @@ import (
 // expireLocked applies a TTL sweep's conditional delete to a hash bucket
 // whose mutex the caller holds. It is an ordinary delete through the ordinary
 // write path — the same WAL entry, apply turn and shipping — whose condition
-// every node evaluates against its own stored document (build doc S-7).
+// every node evaluates against its own stored document.
 //
 // It is the same delete as a user's: the document's
 // field stores go in its batch and its blob payloads are unlinked after it,

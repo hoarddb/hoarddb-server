@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// TestSeedlessClusterNodeMayDefaultItsNodeID (A1a-2): a node that lists no remote seed founds a
-// cluster of one, so the hostname is a good enough id. A remote seed keeps the old refusal, and a
-// seed that names this node's own address is not remote.
+// TestSeedlessClusterNodeMayDefaultItsNodeID: a node that lists no remote seed founds a cluster
+// of one, so the hostname is a good enough id. A remote seed keeps the old refusal, and a seed
+// that names this node's own address is not remote.
 func TestSeedlessClusterNodeMayDefaultItsNodeID(t *testing.T) {
 	clearClusterModeEnv(t)
 	t.Setenv("HOARDDB_NODE_ID", "")
@@ -47,8 +47,8 @@ func TestSeedlessClusterNodeMayDefaultItsNodeID(t *testing.T) {
 	}
 }
 
-// TestSeedlessWildcardListenNeedsNoAdvertise (A1a-3): a wildcard listener with no seeds loads,
-// because the node dials nobody; with a remote seed the advertise address is still required.
+// TestSeedlessWildcardListenNeedsNoAdvertise: a wildcard listener with no seeds loads, because
+// the node dials nobody; with a remote seed the advertise address is still required.
 func TestSeedlessWildcardListenNeedsNoAdvertise(t *testing.T) {
 	clearClusterModeEnv(t)
 	t.Setenv("HOARDDB_SEED_NODES", "")
@@ -63,7 +63,7 @@ func TestSeedlessWildcardListenNeedsNoAdvertise(t *testing.T) {
 	}
 }
 
-// TestAdvertiseOnARoutableAddressNeedsAListenerThere (A1a-5): an advertised address that only a
+// TestAdvertiseOnARoutableAddressNeedsAListenerThere: an advertised address that only a
 // loopback listener serves would tell peers to dial a socket nobody can reach.
 func TestAdvertiseOnARoutableAddressNeedsAListenerThere(t *testing.T) {
 	clearClusterModeEnv(t)

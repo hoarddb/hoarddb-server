@@ -11,7 +11,7 @@ import (
 
 // PairSeq is the sequence state of one (slot, database) pair on one node:
 // where the node has appended and applied, what it is waiting for, and the
-// flags that gate assignment (write §2, §3; epoch continuity).
+// flags that gate assignment (epoch continuity).
 //
 // Owner is an input the caller keeps equal to "rank 1 at Epoch": no event
 // demotes an owner, so the caller clears Owner before sending the
@@ -53,7 +53,7 @@ type EpochAdvanced struct{ Epoch uint64 }
 // RecordApplied offers one record to this node: a live push, a catch-up record
 // or a drained seed buffer. PrevEnd and PrevEndID are the opener's boundary
 // (meaningful when Pos.Seq == 1); PrevEndID is zero when the caller does not
-// know the request id held at PrevEnd (SPEC-GAP G16).
+// know the request id held at PrevEnd.
 type RecordApplied struct {
 	Pos       cluster.Position
 	RequestID [16]byte
@@ -117,8 +117,8 @@ func catchUpFrom(p cluster.Position) *cluster.Position {
 
 // boundaryHolds reports whether the opener's prevEnd names the record this copy
 // holds: the position must be equal, and the request id too when the caller
-// knows the one held at prevEnd (SPEC-GAP G16: zero means unknown, so numeric
-// equality decides).
+// knows the one held at prevEnd (zero means unknown, so numeric equality
+// decides).
 func boundaryHolds(s *PairSeq, ev RecordApplied) bool {
 	return ev.PrevEnd == s.AppliedPos && (ev.PrevEndID == noID || ev.PrevEndID == s.AppliedID)
 }
@@ -158,10 +158,9 @@ func gapFromApplied(s *PairSeq, _ RecordApplied) SeqOutcome {
 	return SeqOutcome{Refusal: cluster.CodeSeqGap, AskCatchUp: catchUpFrom(s.AppliedPos)}
 }
 
-// recordRows is the whole RecordApplied table (build doc §4.3, as amended by
-// the coordinator's rulings A and B). Epoch relations use the record's own
-// epoch, so a catch-up record of an earlier epoch is judged by the same rules
-// as a live one: one apply mechanism (write §6).
+// recordRows is the whole RecordApplied table. Epoch relations use the
+// record's own epoch, so a catch-up record of an earlier epoch is judged by
+// the same rules as a live one: one apply mechanism.
 var recordRows = []recordRow{
 	{"record/seq-zero", // seq 0 names no record, because the first seq of an epoch is 1
 		func(_ *PairSeq, ev RecordApplied) bool { return ev.Pos.Seq == 0 }, none},
@@ -269,7 +268,7 @@ func (s *PairSeq) applyEpoch(epoch uint64) {
 	}
 	s.Epoch, s.AppendedSeq, s.Target = epoch, 0, cluster.Position{}
 	if !s.Owner {
-		s.Hold = true // ownership moved; M4 owns the hold
+		s.Hold = true // ownership moved; the hold tracker owns the hold
 	}
 }
 
@@ -289,7 +288,7 @@ func (s *PairSeq) applyOwnership(ev OwnershipAcquired) {
 
 // Apply feeds one event to the machine. The bool reports whether any field
 // changed. A refusal never changes state, so a refused order consumes no
-// position (write §2).
+// position.
 func (s *PairSeq) Apply(ev SeqEvent) (SeqOutcome, bool) {
 	before := *s
 	var out SeqOutcome

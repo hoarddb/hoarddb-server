@@ -14,10 +14,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// BUG-0933: the RF 1 join refusal (J-1) lived only in the join statement, so a data member left
-// joining by a join cut short on an empty cluster was activated over a database created at
-// replication factor 1 afterwards, and every slot that moved to it stopped answering. The refusal
-// now sits in the activation gate, which every path that ranks a member passes.
+// BUG-0933: the RF 1 join refusal lived only in the join statement, so a data member left joining
+// by a join cut short on an empty cluster was activated over a database created at replication
+// factor 1 afterwards, and every slot that moved to it stopped answering. The refusal now sits in
+// the activation gate, which every path that ranks a member passes.
 
 // bug0933Docs is how many documents a test writes: enough that some of them land on slots the
 // joiner would take (17 to 19 of 40 did in the PoC).
@@ -142,8 +142,8 @@ func requireReadable(t *testing.T, c *harness.Cluster, ids []string) {
 // TestAStaleJoinerIsNotActivatedOverAnRF1Database: [GUARD BUG-0933: a data member left joining
 // before a database at replication factor 1 existed is refused by the activation gate itself,
 // INVALID_ARGUMENT naming it and the database, and stays joining; every acknowledged document stays
-// readable]. Red on next ac3b7e9c6: the gate activates it and about half the documents stop
-// answering. [BREAK: drop the RF 1 check from activationRefusal]
+// readable]. Before the fix: the gate activates it and about half the documents stop answering.
+// [BREAK: drop the RF 1 check from activationRefusal]
 func TestAStaleJoinerIsNotActivatedOverAnRF1Database(t *testing.T) {
 	c, joiner, ids := bug0933StaleJoiner(t, 1, 1, harness.Options{})
 	requireRF1ActivationRefusal(t, bug0933ActivateOnce(t, c, joiner), joiner, proofDB)

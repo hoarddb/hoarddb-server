@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// A user command tells its proposer whether its outcome is known (ring user store spec 6.1 step
-// 6, 6.2 B3, step M2a.3): the binding answers "nothing changed" only for a decided ending and the
-// may-have-been-applied text after any attempt whose outcome was lost.
+// A user command tells its proposer whether its outcome is known: the binding answers "nothing
+// changed" only for a decided ending and the may-have-been-applied text after any attempt whose
+// outcome was lost.
 
 // userCreateFrom builds a create of name by root on node's applied table.
 func userCreateFrom(t *testing.T, node *wire.Node, key userCredential, name string) []byte {
@@ -28,7 +28,7 @@ func userCreateFrom(t *testing.T, node *wire.Node, key userCredential, name stri
 		Roles: nil, Credential: key.cred, Enabled: true, CreatedMs: 1}.Encode()
 }
 
-// TestAUserCommandRelayedToALeaderWithoutAQuorumIsUndecided (B3): the leader took the relayed
+// TestAUserCommandRelayedToALeaderWithoutAQuorumIsUndecided: the leader took the relayed
 // command but could not commit it, so the proposer cannot know whether it will be: the error is
 // a *wire.UndecidedError. Break: return the bare refusal; red.
 func TestAUserCommandRelayedToALeaderWithoutAQuorumIsUndecided(t *testing.T) {
@@ -49,8 +49,8 @@ func TestAUserCommandRelayedToALeaderWithoutAQuorumIsUndecided(t *testing.T) {
 	}
 }
 
-// TestAUserCommandWithNoLeaderKnownIsDecided (B3): a node that knows no leader sends nothing, so
-// its ending is decided: the error is not a *wire.UndecidedError. Break: mark every ending
+// TestAUserCommandWithNoLeaderKnownIsDecided: a node that knows no leader sends nothing, so its
+// ending is decided: the error is not a *wire.UndecidedError. Break: mark every ending
 // undecided; red.
 func TestAUserCommandWithNoLeaderKnownIsDecided(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{ClusterPepper: true, HoldSeedReports: true, NoDetection: true, ProposalBudget: 2 * time.Second})

@@ -21,7 +21,7 @@ type vectorFile struct {
 	ServerCommit  string `json:"server_commit"`
 	ServerVersion string `json:"server_version"`
 	// ServerEnv is the environment every replaying server starts with, on top
-	// of the per-test directories and ports (handbook testing.md section 3.1).
+	// of the per-test directories and ports.
 	ServerEnv      map[string]string `json:"server_env"`
 	Normalisations []string          `json:"normalisations"`
 	Vectors        []vector          `json:"vectors"`

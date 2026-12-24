@@ -45,12 +45,11 @@ func TestARepeatedJoinAfterARefusedRegistrationIsNotRefusedAsStrayState(t *testi
 	}
 }
 
-// TestARepeatedJoinByAnotherKeyAfterACutJoinIsStillRefused: [BUG-0971 review: the vouch for a cut
-// join is held to the key the first attempt saw, so another machine on the same address, which
-// holds the old log but has a key this leader never saw, is not vouched for]. The joiner is cut at
-// its registration, restarted on its own Raft directory with a fresh key, and the join repeated
-// with the new key id: the refusal of a node that holds state and has no row must stand (it names no cluster after
-// the restart, so the text is the sibling refusal's).
+// TestARepeatedJoinByAnotherKeyAfterACutJoinIsStillRefused: [BUG-0971: the vouch for a cut join is held to the
+// key the first attempt saw, so another machine on the same address, which holds the old log but has a key this
+// leader never saw, is not vouched for]. The joiner is cut at its registration, restarted on its own Raft
+// directory with a fresh key, and the join repeated with the new key id: the refusal of a node that holds state
+// and has no row must stand (it names no cluster after the restart, so the text is the sibling refusal's).
 func TestARepeatedJoinByAnotherKeyAfterACutJoinIsStillRefused(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Late: 1, Voters: 3, NoDetection: true})
 	c.AwaitConverged(30 * time.Second)

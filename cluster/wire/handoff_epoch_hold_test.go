@@ -8,11 +8,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The tests below are BUG-0926's second round: the verifier's attacks on the first fix. A hold
-// that waits for the copy that ordered an epoch its owner missed must survive a further epoch
-// committed before it ends, a node whose own hold is open must not answer for the pair as a
-// ready copy, and a new owner's catch-up must not call the pair current while a live copy is
-// silent.
+// The tests below are BUG-0926's: attacks on its first fix. A hold that waits for the copy
+// that ordered an epoch its owner missed must survive a further epoch committed before it
+// ends, a node whose own hold is open must not answer for the pair as a ready copy, and a new
+// owner's catch-up must not call the pair current while a live copy is silent.
 
 // bug0926SixthEpoch is epoch 6 over A, B, C at RF 2 with B in bState and C in cState: a commit
 // that leaves the pair's copy set (A, C) as it was, so only a hold that remembers what it was

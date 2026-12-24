@@ -3,13 +3,13 @@ package cluster
 import "sync"
 
 // BumpApplier holds the published schema_version of each database on this node and publishes
-// a committed bump the way conv 20 step 6 says: pair by pair, holding that pair's lock.
+// a committed bump pair by pair, holding that pair's lock.
 //
 // Two numbers exist for a database on a node: the committed one in the applied ClusterState
 // and the published one here, which the fence, the declaration cache tags and the fetch
 // discard rule read. A bump moves the first at once and the second in Apply.
 //
-// Rule 11: one 8-byte word per database, nothing per bucket, no goroutine and no timer.
+// Cost: one 8-byte word per database, nothing per bucket, no goroutine and no timer.
 type BumpApplier struct {
 	cells sync.Map // database id -> *publishedCell
 }
@@ -68,8 +68,10 @@ func (b *BumpApplier) Apply(dbID uint64, to int64, pairs *PairSet) {
 				continue
 			}
 			fresh = true
-			cycled[slot] = true
+			// Only a pair that was held counts as cycled: one dropped since the listing was
+			// published under no lock, and a writer may have re-created it having read the old word.
 			if pairs.WithHeld(slot, dbID, func(*Pair) { publish() }) {
+				cycled[slot] = true
 				published = true
 			}
 		}

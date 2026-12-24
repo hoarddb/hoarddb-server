@@ -16,8 +16,8 @@ import (
 
 // vouchedState is a ring store's sync marker as this process knows it, and what it counted.
 // A store opened by OpenBadgerKV has on false and none of it is used. mu is taken only around
-// the marker's comparison and write, never around a Badger call (store-vouched-cut-build.md §6,
-// trap 2): the slot's choice, its sequence, its write and its fdatasync all run under it.
+// the marker's comparison and write, never around a Badger call: the slot's choice, its
+// sequence, its write and its fdatasync all run under it.
 type vouchedState struct {
 	on bool
 	mu sync.Mutex
@@ -25,9 +25,9 @@ type vouchedState struct {
 	version, floor uint64
 	// file is the marker file, open for its in-place advances; slot is the slot holding the
 	// marker on disk and sequence its sequence: the next advance writes the other slot at
-	// sequence+1, whatever this process wrote before (review R-2 item 4). logFilesSynced is the
-	// count of Badger's log files (DB.LogFilesCreated) the last directory fsync covered; 0 at
-	// open, so the files Open created are fsynced at the first advance. All guarded by mu.
+	// sequence+1, whatever this process wrote before. logFilesSynced is the count of Badger's
+	// log files (DB.LogFilesCreated) the last directory fsync covered; 0 at open, so the files
+	// Open created are fsynced at the first advance. All guarded by mu.
 	file           *os.File
 	slot           int
 	sequence       uint64
@@ -35,7 +35,7 @@ type vouchedState struct {
 	// floorAtOpen is the floor read at open (1 at first start).
 	floorAtOpen uint64
 	report      VouchedOpenReport
-	// floorSource samples the log floor (§3.6); nil until the node sets it.
+	// floorSource samples the log floor; nil until the node sets it.
 	floorSource atomic.Pointer[func() uint64]
 	// logBarrier makes the node's log durable through every entry a commit in this store depends on;
 	// nil until the node sets it (SetLogBarrier). Buffered durability: a commit may be applied before
@@ -57,17 +57,16 @@ type VouchedOpenReport struct {
 }
 
 // beforeVouchedBadgerOpen, when set, runs in OpenVouchedBadgerKV immediately before badger.Open:
-// the seam that shows the marker is on disk before Badger creates a file (T8).
+// the seam that shows the marker is on disk before Badger creates a file.
 var beforeVouchedBadgerOpen func(dir string)
 
-// OpenVouchedBadgerKV opens a ring node's store at dir with the vouched cut
-// (store-vouched-cut-spec.md §3.5): the marker is read and a damaged or foreign one refused
-// before anything changes; today's three guards run in today's order; a first start creates
-// the directory and the marker before Badger creates a file; a store with data files and no
-// marker is refused (VouchedMarkerMissingError) before anything changes: this build writes the
-// marker before Badger creates a file, so only an earlier build's store, or one whose marker was
-// deleted, is in that state; the node adds the advice for what it is (ringDirAdvice). Every later successful sync advances
-// the marker (syncAndVouch). The store opens without a key; OpenVouchedBadgerKVChecked takes one.
+// OpenVouchedBadgerKV opens a ring node's store at dir with the vouched cut: the marker is read and a damaged
+// or foreign one refused before anything changes; today's three guards run in today's order; a first start
+// creates the directory and the marker before Badger creates a file; a store with data files and no marker is
+// refused (VouchedMarkerMissingError) before anything changes: this build writes the marker before Badger
+// creates a file, so only an earlier build's store, or one whose marker was deleted, is in that state; the node
+// adds the advice for what it is (ringDirAdvice). Every later successful sync advances the marker
+// (syncAndVouch). The store opens without a key; OpenVouchedBadgerKVChecked takes one.
 func OpenVouchedBadgerKV(dir string, tuning BadgerTuning) (*BadgerKV, error) {
 	return OpenVouchedBadgerKVChecked(dir, tuning, nil, nil)
 }
@@ -76,14 +75,13 @@ func OpenVouchedBadgerKV(dir string, tuning BadgerTuning) (*BadgerKV, error) {
 // whether a store with no data file (with or without a marker) may start. The check runs before
 // anything is written, so a refusal leaves the directory as it was and the next open asks again: a
 // store the check refused never gets a marker that would let a later start through. The ring node
-// refuses a first start when its Raft or its log shows an earlier life (review R-1).
+// refuses a first start when its Raft or its log shows an earlier life.
 //
-// key, when it is not nil, returns Badger's master key, which seals the store (ring encryption at
-// rest spec §8); a nil function or a nil key opens it in plaintext. It is called after the
-// marker's refusals and beforeFirstStart, and before the marker or Badger writes a file, but before
-// the file guards, which need the key to tell a sealed table from a plaintext one: a store those
-// guards refuse has already been asked for its key. Such a store holds data files
-// (StoreHasDataFiles), so a key function must never create a key for one; the server's ring load
+// key, when it is not nil, returns Badger's master key, which seals the store; a nil function or a nil key
+// opens it in plaintext. It is called after the marker's refusals and beforeFirstStart, and before the
+// marker or Badger writes a file, but before the file guards, which need the key to tell a sealed table
+// from a plaintext one: a store those guards refuse has already been asked for its key. Such a store holds
+// data files (StoreHasDataFiles), so a key function must never create a key for one; the server's ring load
 // refuses a store with data files and no key file before the node opens. The marker itself stays plaintext:
 // it holds the vouched version and the log floor, two counters, and no document data.
 func OpenVouchedBadgerKVChecked(dir string, tuning BadgerTuning, key func() ([]byte, error), beforeFirstStart func() error) (*BadgerKV, error) {
@@ -103,7 +101,7 @@ func OpenVouchedBadgerKVChecked(dir string, tuning BadgerTuning, key func() ([]b
 		return nil, &VouchedMarkerMissingError{Dir: dir}
 	}
 	// Asked whenever the store holds no data file, marker or not: a marker with no data file beside it
-	// is not a state a store that opened once reaches (review R2 F-5).
+	// is not a state a store that opened once reaches.
 	if !hasData && beforeFirstStart != nil {
 		if err := beforeFirstStart(); err != nil {
 			return nil, err
@@ -120,7 +118,7 @@ func OpenVouchedBadgerKVChecked(dir string, tuning BadgerTuning, key func() ([]b
 		return nil, err
 	}
 	// A marker that vouches nothing: every commit is above it and the node replays it from its
-	// log, so a table the MANIFEST does not name is set aside whatever it holds (review R-3).
+	// log, so a table the MANIFEST does not name is set aside whatever it holds.
 	if err := guardStoreBeforeOpen(dir, opts, tuning, found && marker.version == 0); err != nil {
 		return nil, withoutRepairAdvice(err)
 	}
@@ -167,11 +165,11 @@ func OpenVouchedBadgerKVChecked(dir string, tuning BadgerTuning, key func() ([]b
 }
 
 // warnOneWholeSlot says that the open uses the one whole slot of the marker and why that can
-// lose data (review of S-3, F-4). A kill or power cut during an advance tears the slot being
-// written and leaves the other, and the node replays from its log what the torn advance vouched;
-// nothing is lost. Media damage to the newer slot reads exactly the same, and then the open cuts
-// at the older slot's version and discards acknowledged commits above it that the log does not
-// hold (seeded data has no log record). The open cannot tell the two apart, so it says so.
+// lose data. A kill or power cut during an advance tears the slot being written and leaves the
+// other, and the node replays from its log what the torn advance vouched; nothing is lost. Media
+// damage to the newer slot reads exactly the same, and then the open cuts at the older slot's
+// version and discards acknowledged commits above it that the log does not hold (seeded data has
+// no log record). The open cannot tell the two apart, so it says so.
 func warnOneWholeSlot(dir string, file vouchedFile) {
 	slog.Warn(fmt.Sprintf("the store's sync marker %s has one whole slot: slot %d is whole (sequence %d, version %d, "+
 		"log floor %d) and slot %d is not (%s), so the store opens at version %d. A process kill or a power cut during "+
@@ -206,7 +204,7 @@ func hasStoreDataFiles(dir string) (bool, error) {
 // StoreHasDataFiles reports whether the store directory dir holds a Badger data file: MANIFEST, a
 // memtable log, a table or a value log. A store whose MANIFEST is gone but whose tables remain
 // holds data: the server's ring load reads it as a store, so it is judged by its key registry and
-// never treated as a store to create a key for (ring encryption at rest spec §5.3).
+// never treated as a store to create a key for.
 func StoreHasDataFiles(dir string) (bool, error) {
 	return hasStoreDataFiles(dir)
 }
@@ -222,9 +220,23 @@ func (kv *BadgerKV) VouchedFloor() uint64 {
 	return kv.vouched.floorAtOpen
 }
 
-// SetLogFloorSource sets the function every later sync samples the log floor from (§3.6).
-// Until it is set, a sync keeps the marker's current floor. Node.open sets it once the boot
-// hold is registered, never before (trap 5).
+// VouchedMarkerFloor returns the log floor of the sync marker as it is on disk now, and whether this store
+// keeps a marker at all. A successful Sync does not always write the marker: when another sync wrote one at
+// a higher version first, this one returns nil and the floor on disk is the other's, sampled when that sync
+// started. A caller that removes log below a sequence therefore reads the floor here after its sync, and
+// does not take the sync's nil as proof that the marker reached it.
+func (kv *BadgerKV) VouchedMarkerFloor() (floor uint64, vouched bool) {
+	if !kv.vouched.on {
+		return 0, false
+	}
+	kv.vouched.mu.Lock()
+	defer kv.vouched.mu.Unlock()
+	return kv.vouched.floor, true
+}
+
+// SetLogFloorSource sets the function every later sync samples the log floor from. Until it
+// is set, a sync keeps the marker's current floor. Node.open sets it once the boot hold is
+// registered, never before.
 func (kv *BadgerKV) SetLogFloorSource(f func() uint64) {
 	kv.vouched.floorSource.Store(&f)
 }
@@ -253,9 +265,9 @@ func (kv *BadgerKV) VouchedCounts() (syncs, advances uint64, markerWrite time.Du
 }
 
 // syncAndVouch is the one path to Badger's sync for BadgerKV.Sync and Commit(true), the six
-// steps of §3.3 in order: sample the floor; sync, reading the version first (DB.SyncVouched);
-// on an error poison; read the poison again; advance the marker when the version is above
-// it, or equal with a higher floor; report. The callers wrap the error as they do today.
+// steps in order: sample the floor; sync, reading the version first (DB.SyncVouched); on an
+// error poison; read the poison again; advance the marker when the version is above it, or
+// equal with a higher floor; report. The callers wrap the error as they do today.
 func (kv *BadgerKV) syncAndVouch() error {
 	var floor uint64
 	sampled := false
@@ -268,9 +280,9 @@ func (kv *BadgerKV) syncAndVouch() error {
 	if err != nil {
 		return kv.poisonSync(err)
 	}
-	// Read after the version, never before (review R-2): Badger counts a log or value-log file
-	// before it writes a commit to it, and publishes a commit's version after writing it, so every
-	// file that holds a commit at or below version is in this count.
+	// Read after the version, never before: Badger counts a log or value-log file before it writes
+	// a commit to it, and publishes a commit's version after writing it, so every file that holds
+	// a commit at or below version is in this count.
 	logFiles := kv.db.LogFilesCreated()
 	if poison := kv.syncPoison.Load(); poison != nil {
 		return poison
@@ -290,28 +302,28 @@ func (kv *BadgerKV) syncAndVouch() error {
 	}
 	kv.vouched.mu.Lock()
 	defer kv.vouched.mu.Unlock()
-	// Read once more under the mutex (review of S-3, F-2): while this sync waited for it, another
-	// one's marker advance or Badger sync may have failed and poisoned the store; a poison stored
-	// before this read stops this advance. A failure not yet recorded is not seen, and this sync
-	// still writes its own marker, in two windows (owner, 2026-11-20: documented, not closed): the
-	// other sync's DB.SyncVouched has returned its error and it has not yet reached poisonSync; or
-	// the kernel has not yet reported the failure to either sync (the case DB.SyncVouched's own
-	// comment names). Outside them this is safe: the marker vouches only what this sync's own
-	// Badger sync reported durable before it (I-1), it is one whole slot and its own fdatasync
-	// (I-4, I-6), and the store is poisoned, so no sync that starts later writes one. Inside the
-	// kernel window this sync's own success may be the failed one's unreported error, and the
-	// marker may vouch writes that are not on disk; closing it needs every advance to wait for
-	// the syncs in flight, which serialises them.
+	// Read once more under the mutex: while this sync waited for it, another one's marker advance
+	// or Badger sync may have failed and poisoned the store; a poison stored before this read
+	// stops this advance. A failure not yet recorded is not seen, and this sync still writes its
+	// own marker, in two windows (documented, not closed): the other sync's DB.SyncVouched has
+	// returned its error and it has not yet reached poisonSync; or the kernel has not yet
+	// reported the failure to either sync (the case DB.SyncVouched's own comment names). Outside
+	// them this is safe: the marker vouches only what this sync's own Badger sync reported
+	// durable before it, it is one whole slot and its own fdatasync, and the store is poisoned,
+	// so no sync that starts later writes one. Inside the kernel window this sync's own success
+	// may be the failed one's unreported error, and the marker may vouch writes that are not on
+	// disk; closing it needs every advance to wait for the syncs in flight, which serialises
+	// them.
 	if poison := kv.syncPoison.Load(); poison != nil {
 		return poison
 	}
 	kv.vouched.syncs.Add(1)
-	// Never below the marker's floor (review of S-3, F-1). A concurrent sync can sample a higher
-	// floor after this one sampled and write it first with a lower version; written as sampled, the
-	// newer slot would carry a lower floor than the older, which the open reads as damage. Raising
-	// it is sound: a floor bounds the cursors of the first-cursor records whose commit is above its
-	// version (§3.6), and every record above this version is above that lower one, so the marker's
-	// floor bounds them too. A floor too high would skip owed records; this one is not.
+	// Never below the marker's floor. A concurrent sync can sample a higher floor after this one
+	// sampled and write it first with a lower version; written as sampled, the newer slot would
+	// carry a lower floor than the older, which the open reads as damage. Raising it is sound: a
+	// floor bounds the cursors of the first-cursor records whose commit is above its version, and
+	// every record above this version is above that lower one, so the marker's floor bounds them
+	// too. A floor too high would skip owed records; this one is not.
 	if !sampled || floor < kv.vouched.floor {
 		floor = kv.vouched.floor
 	}
@@ -329,14 +341,14 @@ func (kv *BadgerKV) syncAndVouch() error {
 // and its time. In order: the directory guard, without its interval (a write through the open
 // descriptor would go on working in a directory removed or replaced under the node); the store
 // directory's fsync, only when Badger created a log file since the last one, so every log that
-// holds a vouched commit has a durable entry before the marker vouches it (I-1); then the slot that
-// does not hold the marker on disk, written whole at its offset, and one fdatasync of the file,
-// whose size never changes; only then is the marker taken as advanced (I-4). Any failure is the
-// caller's to poison, and no sync that starts after the poison writes the marker again: a later
-// fsync can succeed without the failed write having reached the disk (C1's failed-fsync
-// reasoning). A sync already past the poison check may still write its own marker (syncAndVouch
-// names the two windows). A torn or failed slot leaves the other
-// slot, the marker before this advance, which is what the open then uses (I-6).
+// holds a vouched commit has a durable entry before the marker vouches it; then the slot that does
+// not hold the marker on disk, written whole at its offset, and one fdatasync of the file, whose
+// size never changes; only then is the marker taken as advanced. Any failure is the caller's to
+// poison, and no sync that starts after the poison writes the marker again: a later fsync can
+// succeed without the failed write having reached the disk (C1's failed-fsync reasoning). A sync
+// already past the poison check may still write its own marker (syncAndVouch names the two
+// windows). A torn or failed slot leaves the other slot, the marker before this advance, which is
+// what the open then uses.
 func (kv *BadgerKV) advanceMarker(m vouchedMarker, logFiles uint64) error {
 	start := time.Now()
 	err := kv.writeNextSlot(m, logFiles)

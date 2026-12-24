@@ -33,10 +33,9 @@ func newTestServer(t *testing.T) *Server {
 	return newTestServerWith(t, nil)
 }
 
-// newClusterTestServer is newTestServer on a cluster-mode node (cluster-always-on spec 7.3,
-// step A3): every node is a one-member cluster, so a test that only needs the core server still
-// builds it through the cluster path. Nothing listens: the service is built and never started, as
-// newTestServer's callers expect.
+// newClusterTestServer is newTestServer on a cluster-mode node: every node is a one-member
+// cluster, so a test that only needs the core server still builds it through the cluster path.
+// Nothing listens: the service is built and never started, as newTestServer's callers expect.
 func newClusterTestServer(t *testing.T) *Server {
 	t.Helper()
 	return newClusterTestServerWith(t, nil)
@@ -75,8 +74,7 @@ func newClusterTestServerWith(t *testing.T, edit func(*config.Config)) *Server {
 // loopback ports reserveNodePorts holds. The ports are always replaced, because the default
 // config's are fixed (4433 and 7433) and two tests on them collide. It returns the reservation,
 // which stays bound until the service closes it: a caller that starts a service hands the listeners
-// over right after NewService (qs.driverListener, qs.internodeListener = ports.driver,
-// ports.internode), and a caller that only builds one leaves them to t.Cleanup.
+// over right after NewService (qs.driverListener = ports.driver), and a caller that only builds one leaves them to t.Cleanup.
 func enableClusterForTest(tb testing.TB, cfg *config.Config) *testNodePorts {
 	tb.Helper()
 	ports := reserveNodePorts(tb)
@@ -1205,9 +1203,8 @@ func TestBucketStatsReturnsACountError(t *testing.T) {
 // resolved a bucket and lost the race to a drop must not write into the key
 // range the drop handed to the reclaimer. The single-document update checks
 // the bucket's closed flag after taking its lock; the multi-document one did
-// not. Since CG-12 both take the bucket through lockBucket, so the bucket is
-// closed in the window between the resolve and the lock, which is where a
-// drop lands.
+// not. Both take the bucket through lockBucket, so the bucket is closed in
+// the window between the resolve and the lock, which is where a drop lands.
 func TestMultiUpdateOnAClosedBucketIsRefused(t *testing.T) {
 	s := newClusterTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
@@ -1234,11 +1231,9 @@ func TestMultiUpdateOnAClosedBucketIsRefused(t *testing.T) {
 }
 
 // renameShapes are the overlapping $rename sets and two that never
-// overlapped. Part 1 applied the pairs in source-name order, so every copy
-// reached one document; part 2 (typed-fields spec §4.9.2, OC-3) refuses an
-// overlapping set before any operator runs, so an overlapping shape is refused
-// on every run, its want is the stored document unchanged, and every copy and
-// every replay refuses alike.
+// overlapped. An overlapping set is refused before any operator runs, so it
+// is refused on every run, its want is the stored document unchanged, and
+// every copy and every replay refuses alike.
 var renameShapes = []struct {
 	name    string
 	stored  map[string]interface{}
@@ -1285,9 +1280,9 @@ var renameShapes = []struct {
 // TestApplyUpdateOperatorsRenameIsDeterministic: The owner, every
 // replica and every replay of the log re-run the operators on their own copy,
 // so a $rename whose pairs overlap must give one answer however Go happens to
-// order the map: since part 2 that answer is the refusal, on every run. Before
-// part 1 each overlapping shape gave two documents in 400 runs (the false-pass
-// probability is below 2^-399 per shape).
+// order the map: the refusal, on every run. Before the fix each overlapping
+// shape gave two documents in 400 runs (the false-pass probability is below
+// 2^-399 per shape).
 func TestApplyUpdateOperatorsRenameIsDeterministic(t *testing.T) {
 	const runs = 400
 	for _, shape := range renameShapes {
@@ -1363,8 +1358,7 @@ func TestUpdateDottedKeyIsNotALiteralTopLevelField(t *testing.T) {
 // sources and targets overlap — a target that is another pair's source, a
 // shared target, a pair inside itself — is refused before any operator runs,
 // with a message naming the pairs, and the document is unchanged. The refusal
-// depends only on the request, so every copy and every replay refuses alike
-// (criterion as amended 2026-10-03; typed-fields build SA-3).
+// depends only on the request, so every copy and every replay refuses alike.
 func TestUpdateRefusesOverlappingRenames(t *testing.T) {
 	for _, shape := range renameOverlapShapes {
 		s := newClusterTestServer(t)
@@ -1468,10 +1462,10 @@ func TestNowMarkerStoresTheCurrentTime(t *testing.T) {
 // TestEmptyStringIdIsRefusedOrDocumented is BUG-0153: an _id_ present as an
 // empty string used to be folded into "absent" and silently replaced by a
 // generated key, so a loader whose key column was sometimes empty grew a
-// fresh random key on every re-run. The owner's ruling of 2026-10-18 chose
-// refusal: an _id_ must be a non-empty string, or be omitted for a generated
-// one. Every document write path that reads an _id_ refuses it before
-// anything is stored, and the cluster's door refuses it before the log.
+// fresh random key on every re-run. An _id_ must be a non-empty string, or be
+// omitted for a generated one. Every document write path that reads an _id_
+// refuses it before anything is stored, and the cluster's door refuses it
+// before the log.
 func TestEmptyStringIdIsRefusedOrDocumented(t *testing.T) {
 	const wantFix = "non-empty string"
 

@@ -13,8 +13,8 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// TestLeftOutPlacesAreCapped is T11: an entry names at most leftOutPlaceCap places and counts
-// the rest, so the list is O(kinds x 100) whatever the bucket count.
+// TestLeftOutPlacesAreCapped: an entry names at most leftOutPlaceCap places and counts the
+// rest, so the list is O(kinds x 100) whatever the bucket count.
 func TestLeftOutPlacesAreCapped(t *testing.T) {
 	var list leftOutList
 	for index := range 1500 {
@@ -38,8 +38,8 @@ func TestLeftOutPlacesAreCapped(t *testing.T) {
 	}
 }
 
-// leftOutStub is a ring of one database with the buckets each A2 test needs: a queue bucket,
-// a hash bucket, a bucket that is being dropped, and a blob field beside a queue.
+// leftOutStub is a ring of one database with the buckets each left-out test needs: a queue
+// bucket, a hash bucket, a bucket that is being dropped, and a blob field beside a queue.
 func leftOutStub(t *testing.T) *dumpStub {
 	t.Helper()
 	body, err := bson.Marshal(bson.D{{Key: dumpBucketIDField, Value: "u1"}, {Key: "Name", Value: "Ada"}})
@@ -210,9 +210,9 @@ func TestDumpSaysNothingWasLeftOut(t *testing.T) {
 	}
 }
 
-// TestDumpPrintsNoBlobLine inverts 1.1's blob warning: no ring request writes a blob payload
-// (T8), so nothing of a blob field is left out, no line says otherwise, the bucket record's
-// unsupported list is empty and the field is never listed.
+// TestDumpPrintsNoBlobLine inverts 1.1's blob warning: no ring request writes a blob
+// payload, so nothing of a blob field is left out, no line says otherwise, the bucket
+// record's unsupported list is empty and the field is never listed.
 func TestDumpPrintsNoBlobLine(t *testing.T) {
 	stub := leftOutStub(t)
 	outPath := filepath.Join(t.TempDir(), "files.hoarddump")

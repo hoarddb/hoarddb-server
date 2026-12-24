@@ -38,7 +38,7 @@ func TestUnattendedFirstStartNeedsARootPassword(t *testing.T) {
 // TestAFirstStartPrintsNoClusterTokenAndWritesNone: this release has no cluster
 // token (members trust each other by pinned keys), so a first start says nothing
 // about one and writes no cluster.token, on a terminal or off one, with encryption
-// at rest or without. It is a one-node cluster (A3-cmd), so its users live in the cluster and no
+// at rest or without. It is a one-node cluster, so its users live in the cluster and no
 // users.json appears.
 func TestAFirstStartPrintsNoClusterTokenAndWritesNone(t *testing.T) {
 	for _, tc := range []struct {
@@ -68,7 +68,7 @@ func TestAFirstStartPrintsNoClusterTokenAndWritesNone(t *testing.T) {
 			if _, statErr := os.Stat(filepath.Join(cfg.Storage.DataDir, "cluster.token")); !os.IsNotExist(statErr) {
 				t.Errorf("the first start wrote cluster.token (stat: %v), and nothing reads it", statErr)
 			}
-			// Users live in the cluster (A3-cmd), so a cluster-mode first start writes no
+			// Users live in the cluster, so a cluster-mode first start writes no
 			// users.json whatever it does with the root password.
 			if _, statErr := os.Stat(server.UsersFilePath(cfg.Storage.DataDir)); !os.IsNotExist(statErr) {
 				t.Errorf("the first start wrote users.json (stat: %v), and a cluster member keeps no user file", statErr)

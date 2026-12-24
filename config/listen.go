@@ -78,12 +78,6 @@ func (c *Config) validateClusterReachability() error {
        to accept drivers from other machines as well, set HOARDDB_TCP_LISTEN=0.0.0.0:7433`,
 			c.Server.Listen, origin, remoteSeed, c.Server.Listen)
 	}
-	if c.TCP.InternodeListen != "" && ListensOnLoopbackOnly(c.TCP.InternodeListen) {
-		return fmt.Errorf(`the internode listener is %s (loopback only) but the seed %s is on another machine
-       peers dial the internode port, so no other machine can reach this node
-       set HOARDDB_TCP_INTERNODE_LISTEN to an address other nodes can reach (for example 0.0.0.0:4434), or unset it to derive it from HOARDDB_LISTEN`,
-			c.TCP.InternodeListen, remoteSeed)
-	}
 	return nil
 }
 
@@ -135,7 +129,6 @@ func (c *Config) ReachableBinds() []string {
 	}{
 		{peerKey, peer, true},
 		{"tcp.listen", c.TCP.Listen, true},
-		{"tcp.internode_listen", c.TCP.InternodeListen, c.TCP.InternodeListen != ""},
 		{"metrics.listen", c.Metrics.Listen, c.Metrics.Enabled},
 	} {
 		if bind.active && !ListensOnLoopbackOnly(bind.address) {

@@ -20,10 +20,9 @@ import (
 // CommandVersion is the first byte of every command payload.
 const CommandVersion byte = 0x01
 
-// The Raft command kinds (conventions section 13), a different number space
-// from the transport message kinds. 0x04 and 0x08 to 0x0A are withdrawn, 0x11 to 0x16 are the user
-// commands (fsm_users.go) and 0x17 to 0x1F are unassigned; an unknown kind is refused
-// INVALID_ARGUMENT.
+// The Raft command kinds, a different number space from the transport message kinds. 0x04 and 0x08
+// to 0x0A are withdrawn, 0x11 to 0x16 are the user commands (fsm_users.go) and 0x17 to 0x1F are
+// unassigned; an unknown kind is refused INVALID_ARGUMENT.
 const (
 	CommandBootstrap      byte = 0x01
 	CommandSetMemberState byte = 0x02
@@ -36,8 +35,8 @@ const (
 	CommandRetire         byte = 0x0D
 	CommandBumpSchema     byte = 0x0E
 	CommandSetVoters      byte = 0x0F
-	// CommandSetClusterVersion moves the committed cluster version (SET_CLUSTER_VERSION,
-	// cluster-version spec 4.3). Nothing in this release proposes it: finalize is a later step.
+	// CommandSetClusterVersion moves the committed cluster version (SET_CLUSTER_VERSION).
+	// Nothing in this release proposes it: finalize is a later step.
 	CommandSetClusterVersion byte = 0x10
 	// 0x11 to 0x16 are the user commands, in fsm_users.go.
 )
@@ -341,7 +340,7 @@ func (f *commandFields) finish() error {
 	}
 	slices.Sort(unread)
 	// Not "remove it": the field may have been applied by every member that reads it, so an
-	// operator who obeyed would send the cluster another body (section 6.1, text 3).
+	// operator who obeyed would send the cluster another body.
 	return commandRefusal(CodeInvalidArgument, "%s carries the field %q, which this build does not read. If another member runs a newer build, start this node on that build; do not remove the field, the cluster may already have applied it", f.where, unread[0])
 }
 
@@ -398,9 +397,9 @@ func (f *commandFields) nonEmpty(key string) (string, error) {
 
 // clone copies every slice but the user table, the request list and the ledger, so a command that
 // fails half way leaves the original untouched. Users and UserRequests are shared: they are
-// replaced whole by a user applier, which builds new slices and never writes into the shared ones
-// (ring user store spec 4.1, F9), so a non-user command costs nothing per user. The ledger is
-// shared the same way: appendLedger appends to a copy.
+// replaced whole by a user applier, which builds new slices and never writes into the shared
+// ones, so a non-user command costs nothing per user. The ledger is shared the same way:
+// appendLedger appends to a copy.
 func (s ClusterState) clone() ClusterState {
 	next := s
 	next.Voters = slices.Clone(s.Voters)
@@ -455,8 +454,8 @@ func (s *ClusterState) ApplyCommand(cmd Command) (Result, error) {
 // (nil: all are read) and that runs the cluster versions levels.Min to levels.Max. hide is the
 // one seam the tests use to stand in for an older build in the same process; production passes
 // nil. levels is the node's declared range: the cluster versions BOOTSTRAP and SET_CLUSTER_VERSION
-// are judged against it, the one build-dependent input of an applier (cluster-version spec 4.3),
-// passed in so the appliers still read only the state, the command and their arguments.
+// are judged against it, the one build-dependent input of an applier, passed in so the appliers
+// still read only the state, the command and their arguments.
 func (s *ClusterState) applyCommandWith(cmd Command, hide func(field string) bool, levels StateRange) (Result, error) {
 	return s.applyCommandObserving(cmd, hide, nil, levels)
 }
@@ -518,15 +517,53 @@ func stateMovedRefusal(stateSeq int64, baseSeq uint64) error {
 	}))
 }
 
-// stampJoinedEpoch records the epoch at which a member first entered the
-// ranking.
+// stampJoinedEpoch records the epoch at which a member first entered the ranking, and from the
+// change of its rank in ringProjection stamps the two committed member epochs that
+// FeatureHoldFacts gates: down_since_epoch when it enters the down rank (cleared whenever it is
+// not down), and live_since_epoch when it becomes an owner candidate again. Below the feature's
+// level both stay 0.
 func (s *ClusterState) stampJoinedEpoch(before []ringEntry) {
+	rankBefore := func(id string) uint8 {
+		for _, b := range before {
+			if b.id == id {
+				return b.rank
+			}
+		}
+		return 0
+	}
+	stampSince := s.ClusterVersion >= FeatureHoldFacts.Level
+	ranked := make(map[string]uint8, len(s.Members))
 	for _, e := range ringProjection(*s) {
-		if slices.ContainsFunc(before, func(b ringEntry) bool { return b.id == e.id }) {
+		i, ok := s.memberIndex(e.id)
+		if !ok {
 			continue
 		}
-		if i, ok := s.memberIndex(e.id); ok {
+		ranked[e.id] = e.rank
+		prev := rankBefore(e.id)
+		if prev == 0 {
 			s.Members[i].JoinedEpoch = s.Epoch
+		}
+		if !stampSince {
+			continue
+		}
+		if e.rank == 1 {
+			if prev != 1 {
+				s.Members[i].DownSinceEpoch = s.Epoch
+			}
+		} else {
+			s.Members[i].DownSinceEpoch = 0
+		}
+		if e.rank == 2 && prev != 2 {
+			s.Members[i].LiveSinceEpoch = s.Epoch
+		}
+	}
+	if !stampSince {
+		return
+	}
+	for i := range s.Members {
+		m := &s.Members[i]
+		if _, inRing := ranked[m.ID]; !inRing || m.State != MemberDown {
+			m.DownSinceEpoch = 0
 		}
 	}
 }
@@ -593,7 +630,7 @@ func conflict(format string, args ...any) error {
 	return commandRefusal(CodeConflict, format, args...)
 }
 
-// defaultSettings are the committed timing defaults of conventions section 11.
+// defaultSettings are the committed timing defaults.
 var defaultSettings = Settings{
 	StaleReads: false, HeartbeatMs: 100, StepDownMs: 2000, FailoverMs: 5000,
 	DeadMs: 600000, ProbeIntervalMs: 1000, ProbeTimeoutMs: 500, ProbeFailures: 3,
@@ -642,11 +679,11 @@ func (s *ClusterState) applyBootstrap(f *commandFields, levels StateRange) error
 		return commandRefusal(CodeClusterMismatch, "this cluster is already bootstrapped (state_seq %d): a second bootstrap would mint a second cluster. Start the node with 'join <node>@<addr of a node in this cluster>' instead", s.StateSeq)
 	}
 	// The version comes from the body, never from the build: every node that replays this entry
-	// must reach the same state, whatever it runs. A node that cannot run it stops (check 3 of
-	// cluster-version spec 4.4). Only the upper bound: the version only rises, so a BOOTSTRAP below
-	// this build's Min is history a later SET_CLUSTER_VERSION has moved past (a joiner replaying
-	// the log, a restart replaying its own); the lower bound is judged only by a holder of the
-	// committed version (cluster-version spec 4.4), never on what this node replays.
+	// must reach the same state, whatever it runs. A node that cannot run it stops. Only the upper
+	// bound: the version only rises, so a BOOTSTRAP below this build's Min is history a later
+	// SET_CLUSTER_VERSION has moved past (a joiner replaying the log, a restart replaying its own);
+	// the lower bound is judged only by a holder of the committed version, never on what this node
+	// replays.
 	if version > levels.Max {
 		return &ClusterVersionError{Version: version, Range: levels, Bootstrapped: true}
 	}
@@ -771,6 +808,7 @@ func (s *ClusterState) applySetMemberState(f *commandFields) error {
 		}
 		s.appendLedger(entry)
 		m.Incarnation, m.PublicKey = incarnation, key
+		m.DownSinceEpoch, m.LiveSinceEpoch = 0, 0
 		m.JoinedStateSeq = s.StateSeq + 1
 	}
 	if to == MemberRemoved {
@@ -821,7 +859,7 @@ func (s *ClusterState) applyRegisterMember(f *commandFields) error {
 	}
 	// The joiner's range, as its identity reply said it: a join judged at one cluster version can
 	// commit after a finalize moved it, and a member that cannot run the version it is registered
-	// at would never activate and would block every later finalize (cluster-version spec 4.2).
+	// at would never activate and would block every later finalize.
 	minLevel, err := f.levelField("min_level")
 	if err != nil {
 		return err
@@ -880,6 +918,7 @@ func (s *ClusterState) applyRegisterMember(f *commandFields) error {
 	case incarnation > m.Incarnation && (m.State == MemberDead || m.State == MemberRemoved):
 		// A return after stage 2, or after a removal: a reused identity holds nothing.
 		m.Incarnation, m.DataAddr, m.ClientAddr, m.Witness, m.State, m.PublicKey = incarnation, addr, clientAddr, witness, MemberJoining, key
+		m.DownSinceEpoch, m.LiveSinceEpoch = 0, 0
 		m.JoinedStateSeq = s.StateSeq + 1
 		s.clearSeedBits(id)
 		s.appendLedger(entry)
@@ -903,9 +942,9 @@ func (f *commandFields) levelField(key string) (uint8, error) {
 	return uint8(level), nil
 }
 
-// joinVersionRefused is text F8 of cluster-version spec 7.4: a join judged at one cluster version
-// whose registration met another, because a finalize committed between the identity ask and the
-// registration. Nothing is registered.
+// joinVersionRefused: a join judged at one cluster version whose registration met another,
+// because a finalize committed between the identity ask and the registration. Nothing is
+// registered.
 func joinVersionRefused(id, addr string, version, minLevel, maxLevel uint8) error {
 	upgrade := fmt.Sprintf("a build whose state_range includes %d", version)
 	if release := ReleaseOf(version); release != "" {
@@ -915,11 +954,11 @@ func joinVersionRefused(id, addr string, version, minLevel, maxLevel uint8) erro
 		id, addr, version, id, minLevel, maxLevel, id, upgrade, id, addr)
 }
 
-// applySetClusterVersion is SET_CLUSTER_VERSION (cluster-version spec 4.3). Refusals 1, 2, 4 and
-// 5 read only the state and the command, and the state an entry meets at apply is the state its
-// dry run met (a stamp that is not state_seq is STATE_MOVED before any of them runs), so they
-// fire only in a dry run and never stop a node. Refusal 3 reads levels, the node's own range, and
-// is the one meant to fire at apply: a node that cannot run the new version stops.
+// applySetClusterVersion is SET_CLUSTER_VERSION. Refusals 1, 2, 4 and 5 read only the state and
+// the command, and the state an entry meets at apply is the state its dry run met (a stamp that
+// is not state_seq is STATE_MOVED before any of them runs), so they fire only in a dry run and
+// never stop a node. Refusal 3 reads levels, the node's own range, and is the one meant to fire
+// at apply: a node that cannot run the new version stops.
 func (s *ClusterState) applySetClusterVersion(f *commandFields, levels StateRange) error {
 	from, err := f.levelField("from")
 	if err != nil {
@@ -978,6 +1017,12 @@ func (s *ClusterState) applySetClusterVersion(f *commandFields, levels StateRang
 		return conflict("the members changed since finalize checked them (%s)", changed)
 	}
 	s.ClusterVersion = to
+	if from < FeatureHoldFacts.Level && to >= FeatureHoldFacts.Level {
+		for i := range s.Members {
+			s.Members[i].DownSinceEpoch = s.Epoch
+			s.Members[i].LiveSinceEpoch = s.Epoch
+		}
+	}
 	return nil
 }
 
@@ -997,16 +1042,8 @@ func membersChanged(committed, listed []Member) string {
 	return ""
 }
 
-// MemoryRFRefusal is the create-time and alter-time refusal of a memory database with more than one copy (memory spec section 2.1). M2-2 deletes it.
+// MemoryRFRefusal is the create-time and alter-time refusal of a memory database with more than one copy.
 const MemoryRFRefusal = "`storage: memory` keeps one copy in this build. Create it with `{ replication_factor: 1, storage: memory }`, or create it on disk with the copies you want."
-
-// MemoryStorageRefusal is the refusal of a create database with `storage: memory` while the in-memory
-// store is not built: the database would be kept on disk and so would not be lost on restart as its
-// name says. Servers, the ring client and the CLI refuse with this one text; the state machine still
-// applies the storage byte of a row already written, so a cluster that holds one keeps opening.
-func MemoryStorageRefusal(database string) string {
-	return "storage: memory is not available yet: this build keeps every database on disk, so a memory database would not be lost on restart as its name says. Create it with storage: disk (the default): create database " + database
-}
 
 func (s *ClusterState) applyCreateDatabase(f *commandFields) error {
 	name, err := f.nonEmpty("name")
@@ -1062,9 +1099,9 @@ func (s *ClusterState) applyCreateDatabase(f *commandFields) error {
 	if storage == StorageMemory && rf > 1 {
 		return commandRefusal(CodeInvalidArgument, "%s", MemoryRFRefusal)
 	}
-	// RF above 1 needs at least 3 voters (decisions section 4): two copies across two
-	// voters lose quorum when either stops, so the factor would claim copies the cluster
-	// cannot keep. The data-member bound below is the other half of the same rule.
+	// RF above 1 needs at least 3 voters: two copies across two voters lose quorum when
+	// either stops, so the factor would claim copies the cluster cannot keep. The
+	// data-member bound below is the other half of the same rule.
 	if rf > 1 && len(s.Voters) < 3 {
 		return commandRefusal(CodeRFUnsupported, "%s", CodeRFUnsupported.Text(CondRFUnsupportedCreateVoters, map[string]string{
 			"rf": strconv.Itoa(int(rf)), "v": strconv.Itoa(len(s.Voters)), "db": name,
@@ -1126,6 +1163,10 @@ func databaseNamePolicy(name string) error {
 		return nil
 	case violation.Rule == namepolicy.RuleReserved:
 		return commandRefusal(CodeReservedName, "database name %s is reserved for internal use (the auth master key lives there). Run 'create database <name>' with another name", echoClipped(name))
+	case violation.Rule == namepolicy.RuleWildcard:
+		// Refused when the command is proposed (cluster/wire). Applying must stay as it was for an entry an
+		// older build already committed, so every node's catalog ends the same.
+		return nil
 	case violation.Rule == namepolicy.RuleTooLong:
 		return commandRefusal(CodeInvalidArgument, "database name %s is %d bytes and the limit is %d. Run 'create database <name>' with a shorter name", echoClipped(name), len(name), namepolicy.MaxBytes)
 	}

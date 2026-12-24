@@ -1,6 +1,7 @@
 package wire
 
-// BUG-0972 part A: guards found by the build review (a copy with frames in flight, several copies, the kept refused flag, the reset under -race).
+// BUG-0972: guards (a copy with frames in flight, several copies, the kept refused flag, the reset under
+// -race).
 
 import (
 	"context"
@@ -9,7 +10,7 @@ import (
 	"time"
 )
 
-// R1: refused survives the move, so a reset copy's applied ack below acked is taken as the
+// Refused survives the move, so a reset copy's applied ack below acked is taken as the
 // reset and the copy is not counted at its stale position.
 func TestOwnershipMoveR1_RefusedCopyIsNotOvercountedAfterOwnershipCameBack(t *testing.T) {
 	owner := newU32Node(t, "owner", nil)
@@ -36,7 +37,7 @@ func TestOwnershipMoveR1_RefusedCopyIsNotOvercountedAfterOwnershipCameBack(t *te
 	}
 }
 
-// R2: a healthy copy mid-flight at the move gets duplicates after the return; it applies
+// A healthy copy mid-flight at the move gets duplicates after the return; it applies
 // nothing twice and ends at the owner's last record.
 func TestOwnershipMoveR2_HealthyCopyMidFlightTakesTheResendAsDuplicates(t *testing.T) {
 	owner := newU32Node(t, "owner", nil)
@@ -89,7 +90,7 @@ func TestOwnershipMoveR2_HealthyCopyMidFlightTakesTheResendAsDuplicates(t *testi
 	}
 }
 
-// R3: after the return, a lost ack must still time out and re-ship (ackBy must be cleared so
+// After the return, a lost ack must still time out and re-ship (ackBy must be cleared so
 // armAckLocked re-enters the awaiting set).
 func TestOwnershipMoveR3_LostAckAfterTheReturnTimesOut(t *testing.T) {
 	var elapsed atomic.Int64
@@ -129,7 +130,7 @@ func TestOwnershipMoveR3_LostAckAfterTheReturnTimesOut(t *testing.T) {
 	}
 }
 
-// R4: two copies; both must be shipped to after the return (a reset of only some peers strands the rest).
+// Two copies; both must be shipped to after the return (a reset of only some peers strands the rest).
 func TestOwnershipMoveR4_EveryCopyIsShippedAfterTheReturn(t *testing.T) {
 	var elapsed atomic.Int64
 	base := time.Unix(1_700_000_000, 0)
@@ -167,7 +168,7 @@ func TestOwnershipMoveR4_EveryCopyIsShippedAfterTheReturn(t *testing.T) {
 	}
 }
 
-// R6: ownership flips while acks arrive on another goroutine; -race must stay clean (a reset
+// Ownership flips while acks arrive on another goroutine; -race must stay clean (a reset
 // outside r.mu races with OnWriteAck and the lanes).
 func TestOwnershipMoveR6_OwnershipFlipsWhileAcksArrive(t *testing.T) {
 	var owner atomic.Value

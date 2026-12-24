@@ -42,17 +42,16 @@ func commitMember(t *testing.T, r *Raft, id string, state MemberState) {
 
 var admissionChannels = []byte{transport.HandshakeChannelRaft, transport.HandshakeChannelData, transport.HandshakeChannelControl, transport.HandshakeChannelSeed}
 
-// TestADeadMemberIsRefusedWhereItServesAndStillVotes: [admission spec S1, the one new mechanism: a
-// member whose committed row is dead, presenting the incarnation the row holds (so the incarnation
-// check passes it), is refused on the data, control and seed channels, and the refusal names the
-// node, its state and the replace-node statement at its committed address. A member that is down
-// is still admitted: it returns by itself]. Red while AdmitPeer looks up the row and never reads
-// its state.
+// TestADeadMemberIsRefusedWhereItServesAndStillVotes: [the one new mechanism: a member whose
+// committed row is dead, presenting the incarnation the row holds (so the incarnation check passes
+// it), is refused on the data, control and seed channels, and the refusal names the node, its
+// state and the replace-node statement at its committed address. A member that is down is still
+// admitted: it returns by itself]. Red while AdmitPeer looks up the row and never reads its state.
 //
 // The Raft channel admits the dead member, and must: its row is dead but it is still a voter until
 // a removal takes it out of the configuration, and the leader counts its acknowledgements. Refused
 // there, it could acknowledge an entry yet never be elected, and a cluster whose leader then stops
-// has no member that can win (review finding F1; the cluster-level proof is the harness test
+// has no member that can win (the cluster-level proof is the harness test
 // TestADeadVoterThatRunsStillLetsTheClusterElect). Red while the dead refusal ignores the channel.
 func TestADeadMemberIsRefusedWhereItServesAndStillVotes(t *testing.T) {
 	r := pinnedRaft(t)
@@ -76,7 +75,7 @@ func TestADeadMemberIsRefusedWhereItServesAndStillVotes(t *testing.T) {
 		if err == nil {
 			t.Fatalf("the %s channel admitted n2, whose committed row is dead, at its unchanged incarnation", transport.Channel(channel))
 		}
-		for _, want := range []string{"refused n2: it is dead and must be re-admitted", "'replace-node n2 --with n2@n2:1'", "empty ring directory"} {
+		for _, want := range []string{"refused n2: it is dead and must be re-admitted", "'replace-node n2 --with n2@n2:1 --key-id <key id>'", "empty ring directory"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the %s refusal lacks %q: %v", transport.Channel(channel), want, err)
 			}
@@ -84,12 +83,12 @@ func TestADeadMemberIsRefusedWhereItServesAndStillVotes(t *testing.T) {
 	}
 }
 
-// TestTheDeadRefusalJudgesOnlyARowTheLookupFound: [GUARD admission build doc trap 3: the state is
-// read only from the row the member lookup found. A node that is not a member, whose id sorts onto
-// a dead member's position in the table, is told to join, not to replace the dead member; and a
-// joiner that has applied no cluster state still takes its leader on the Raft channel, which is how
-// its admission completes]. Guard-only: green before the dead refusal existed. BREAK: read the
-// state at the lookup's index before checking that the lookup found the id.
+// TestTheDeadRefusalJudgesOnlyARowTheLookupFound: [GUARD: the state is read only from the row the
+// member lookup found. A node that is not a member, whose id sorts onto a dead member's position in
+// the table, is told to join, not to replace the dead member; and a joiner that has applied no
+// cluster state still takes its leader on the Raft channel, which is how its admission completes].
+// Guard-only: green before the dead refusal existed. BREAK: read the state at the lookup's index
+// before checking that the lookup found the id.
 func TestTheDeadRefusalJudgesOnlyARowTheLookupFound(t *testing.T) {
 	r := pinnedRaft(t)
 	commitMember(t, r, "n2", MemberDead)
@@ -98,7 +97,7 @@ func TestTheDeadRefusalJudgesOnlyARowTheLookupFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("a node that is not a member was admitted")
 	}
-	if !strings.Contains(err.Error(), "refused n1x: it is not a member of this cluster") || !strings.Contains(err.Error(), "'join n1x@<host:port>'") || strings.Contains(err.Error(), "dead") {
+	if !strings.Contains(err.Error(), "refused n1x: it is not a member of this cluster") || !strings.Contains(err.Error(), "'join n1x@<host:port> --key-id <key id>'") || strings.Contains(err.Error(), "dead") {
 		t.Fatalf("a node that is not a member was judged by the dead row beside its id: %v", err)
 	}
 
@@ -117,11 +116,11 @@ func TestTheDeadRefusalJudgesOnlyARowTheLookupFound(t *testing.T) {
 	}
 }
 
-// TestTheDeadRefusalIsLoggedOnceAMinutePerMember: [admission review finding F5: a dead member that
-// still runs redials the data and control channels for as long as it is up, and each dial is
-// refused. The refusing node's log is where its operator reads the replace-node statement, so the
-// refusal is a WARN there, once a minute per member and not once per connection; the dials between
-// are DEBUG]. Red while the channel servers close a refused connection and log nothing.
+// TestTheDeadRefusalIsLoggedOnceAMinutePerMember: [a dead member that still runs redials the data
+// and control channels for as long as it is up, and each dial is refused. The refusing node's log
+// is where its operator reads the replace-node statement, so the refusal is a WARN there, once a
+// minute per member and not once per connection; the dials between are DEBUG]. Red while the
+// channel servers close a refused connection and log nothing.
 func TestTheDeadRefusalIsLoggedOnceAMinutePerMember(t *testing.T) {
 	logs := &lockedLog{}
 	cfg := quickRaft(t, t.TempDir(), "n1")
@@ -143,7 +142,7 @@ func TestTheDeadRefusalIsLoggedOnceAMinutePerMember(t *testing.T) {
 	if got := strings.Count(logs.String(), line); got != 1 {
 		t.Fatalf("%d WARN lines for ten refused dials in 50 seconds, want 1:\n%s", got, logs.String())
 	}
-	if !strings.Contains(logs.String(), "'replace-node n2 --with n2@n2:1'") {
+	if !strings.Contains(logs.String(), "'replace-node n2 --with n2@n2:1 --key-id <key id>'") {
 		t.Fatalf("the WARN line does not carry the statement that brings n2 back:\n%s", logs.String())
 	}
 	clock = clock.Add(time.Minute)
@@ -155,11 +154,11 @@ func TestTheDeadRefusalIsLoggedOnceAMinutePerMember(t *testing.T) {
 	}
 }
 
-// TestAPeerIsVerifiedFromCommittedStateNotConfig: [admission spec S2a: the handshake's key source
-// is the committed row. A key added by a commit is accepted with nothing reopened; the node's
-// configuration is not believed once it holds state, neither for a member (whose configured key
-// differs) nor for a node no row names; and when the row goes, or returns under another key, the
-// next connection under the old key is refused]. Red while AdmitPeer reads the configured keys.
+// TestAPeerIsVerifiedFromCommittedStateNotConfig: [the handshake's key source is the committed
+// row. A key added by a commit is accepted with nothing reopened; the node's configuration is not
+// believed once it holds state, neither for a member (whose configured key differs) nor for a
+// node no row names; and when the row goes, or returns under another key, the next connection
+// under the old key is refused]. Red while AdmitPeer reads the configured keys.
 func TestAPeerIsVerifiedFromCommittedStateNotConfig(t *testing.T) {
 	cfg := quickRaft(t, t.TempDir(), "n1")
 	cfg.VerifyKeys = true

@@ -10,12 +10,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestAlterDatabaseDurabilityOnTheAdminWire is T7b: checkRingAdmin accepts durability on
-// alter_database exclusive of rf, a request that names neither or both gets the text of R6 or R5, the
-// reply of a durability alter carries durability and synced_nodes after copies_total, and an alter of
-// the replication factor is the document every earlier build sent.
-// Against: durability refused as a stray member, both members accepted, neither accepted, a reply that
-// drops synced_nodes, and an rf alter that grows a member.
+// TestAlterDatabaseDurabilityOnTheAdminWire: checkRingAdmin accepts durability on alter_database
+// exclusive of rf, a request that names neither or both gets the text that says so, the reply of a
+// durability alter carries durability and synced_nodes after copies_total, and an alter of the
+// replication factor is the document every earlier build sent. Against: durability refused as a stray
+// member, both members accepted, neither accepted, a reply that drops synced_nodes, and an rf alter
+// that grows a member.
 func TestAlterDatabaseDurabilityOnTheAdminWire(t *testing.T) {
 	two := int32(2)
 	asked, err := EncodeRingAdmin(RingAdminRequest{Cmd: AdminAlterDatabase, Database: "log", Durability: "durable"})
@@ -85,10 +85,9 @@ func TestAlterDatabaseDurabilityOnTheAdminWire(t *testing.T) {
 	}
 }
 
-// TestSyncDatabaseIsCanonical is T19's request half: sync_database {database: "load"} is the 47 bytes
-// of spec section 2, a request that names any other member is refused, and the reply is cmd,
-// database_id and synced_nodes.
-// Against: a different member order, an extra member accepted, a reply without the node count.
+// TestSyncDatabaseIsCanonical: sync_database {database: "load"} is the 47 bytes, a request that names
+// any other member is refused, and the reply is cmd, database_id and synced_nodes. Against: a
+// different member order, an extra member accepted, a reply without the node count.
 func TestSyncDatabaseIsCanonical(t *testing.T) {
 	const want = "2f000000" + "02" + "636d6400" + "0e000000" + "73796e635f646174616261736500" + "02" + "646174616261736500" + "05000000" + "6c6f616400" + "00"
 	raw, err := EncodeRingAdmin(RingAdminRequest{Cmd: AdminSyncDatabase, Database: "load"})

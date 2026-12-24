@@ -17,8 +17,8 @@ import (
 )
 
 // dumpFileRecords splits a dump file's bytes into its records by the int32 length
-// each BSON record starts with. It is test-local because the streaming reader of F3
-// does not exist yet, and a test of the writer must not depend on it.
+// each BSON record starts with. It is test-local because a test of the writer must
+// not depend on it.
 func dumpFileRecords(t *testing.T, fileBytes []byte) []bson.Raw {
 	t.Helper()
 	if !bytes.HasPrefix(fileBytes, []byte(dumpMagic)) {
@@ -54,8 +54,8 @@ func dumpTestHeader() *dumpHeader {
 	}
 }
 
-// TestWriterRefusesAnExistingFinalFile pins rule 10: a final name is never
-// overwritten, and the refusal names the file without its directory.
+// TestWriterRefusesAnExistingFinalFile: a final name is never overwritten,
+// and the refusal names the file without its directory.
 func TestWriterRefusesAnExistingFinalFile(t *testing.T) {
 	dir := t.TempDir()
 	finalPath := filepath.Join(dir, "app.hoarddump")

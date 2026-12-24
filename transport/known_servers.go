@@ -37,7 +37,7 @@ import (
 //     and never a wrong key. A Replace is never seen partly written.
 
 // DefaultDriverPort is the port a server address without one means: the
-// TCP driver port (trust.md section 6). The canonical form writes it out.
+// TCP driver port. The canonical form writes it out.
 const DefaultDriverPort = 7433
 
 // knownServersLockWaitDefault is how long a save waits for the lock before it
@@ -330,7 +330,7 @@ func sweepStaleTemporaryFiles(path string) error {
 	return nil
 }
 
-// ---- the canonical host form (trust.md section 4.1) ------------------------
+// ---- the canonical host form ------------------------
 
 // CanonicalServerAddress returns the one form of a server address that
 // known_servers records and looks up: a registered name lowercased with one
@@ -473,7 +473,7 @@ func isHostNameText(text string) bool {
 	return true
 }
 
-// ---- the line grammar (trust.md section 4.2) -------------------------------
+// ---- the line grammar -------------------------------
 
 // knownServersLine is one line of the file. host is the canonical address
 // of an entry line and empty for a comment, a blank line or a malformed one.
@@ -549,7 +549,7 @@ func knownServersEntries(lines []knownServersLine, path string) (map[string]ed25
 	return entries, nil
 }
 
-// ---- file safety (trust.md section 4.3) ------------------------------------
+// ---- file safety ------------------------------------
 
 // TrustPathFacts describes the known_servers file or the directory holding
 // it, as TrustPathRefusal judges them. For the directory, the facts are those
@@ -710,7 +710,7 @@ func checkKnownServersFileInfo(path string, info fs.FileInfo) error {
 	return TrustPathRefusal(facts)
 }
 
-// ---- saving (trust.md section 4.4) -----------------------------------------
+// ---- saving -----------------------------------------
 
 // lockKnownServers takes the exclusive lock on path's sibling lock file,
 // waiting at most knownServersLockWait. The wait is a blocking flock queued in

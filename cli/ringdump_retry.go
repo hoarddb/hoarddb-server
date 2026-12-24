@@ -10,8 +10,8 @@ import (
 )
 
 // ringDumpPageTries is how many times a dump asks for one data page in all when the ring
-// refuses it because a slot moved or the reader's view is stale: the first call and the retries
-// (section 3.5, "A membership change during a dump").
+// refuses it because a slot moved or the reader's view is stale: the first call and the
+// retries.
 const ringDumpPageTries = 5
 
 // ringDumpPageRetryWait is how long a dump waits between two attempts at a refused page: one
@@ -25,11 +25,15 @@ var ringDumpPageRetryWait = 6 * time.Second
 // for the same cursor.
 //
 // This is the only retry a dump makes, and it is a retry of a call that returned nothing:
-// an entity already written to the file is never read again (section 3.2 item 7). Any
-// other error is returned at once and untouched - a permission refusal, a lost document or
-// a broken connection is not a membership change, and asking again would only repeat it.
+// an entity already written to the file is never read again. Any other error is returned at
+// once and untouched - a permission refusal, a lost document or a broken connection is not a
+// membership change, and asking again would only repeat it.
 func (r *ringDumpRun) retryMovedPage(what string, call func() error) error {
 	for attempt := 1; ; attempt++ {
+		// A keepalive learns of an ended snapshot before the reads reach that node.
+		if err := r.session.endedError(); err != nil {
+			return err
+		}
 		err := call()
 		if err == nil {
 			return nil

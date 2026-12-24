@@ -24,9 +24,9 @@ const (
 const (
 	// dumpStorePageSize is how many elements one StoreList page asks for: the ceiling
 	// ring.Bucket.StoreList accepts, so a field costs as few round trips as the
-	// server allows (section 3.2 item 5).
+	// server allows.
 	dumpStorePageSize = 1000
-	// dumpChunkElements is the most elements one elems record carries (section 3.1).
+	// dumpChunkElements is the most elements one elems record carries.
 	dumpChunkElements = 1000
 	// dumpChunkBytes is the soft byte cap of one elems chunk: half the node's default
 	// document size, derived from the config constant so a changed default moves it. It is
@@ -36,10 +36,10 @@ const (
 
 // noteBucketStores is what is said once per bucket, not once per entity: a bucket with a
 // queue field puts its name under the queue-messages entry, whose messages under a lease and
-// dead-lettered are in no list reply (spec 3.2). It is called as the bucket's entity pass
-// starts, right after the bucket record is written, so a bucket with no entity is named too.
-// A blobStore field says nothing: no blob payload can exist on the ring (spec 4.5, T8 in
-// cluster/wire), so nothing of it is left out.
+// dead-lettered are in no list reply. It is called as the bucket's entity pass starts, right
+// after the bucket record is written, so a bucket with no entity is named too. A blobStore
+// field says nothing: no blob payload can exist on the ring (a test in cluster/wire pins
+// that), so nothing of it is left out.
 func (r *ringDumpRun) noteBucketStores(database, bucket string, declaration ring.BucketInfo) {
 	for _, field := range declaration.Fields {
 		if field.Type == dumpFifoStoreWord || field.Type == dumpLifoStoreWord {
@@ -55,17 +55,12 @@ func (r *ringDumpRun) noteBucketStores(database, bucket string, declaration ring
 }
 
 // dumpStoreFields writes the elems records of one entity: its non-blob store fields in
-// declared order, each read once (section 3.2 item 5, section 3.3). A blobStore field is
-// skipped without a call: the ring takes only count on one, so it holds no payload to list.
+// declared order, each read once. A blobStore field is skipped without a call: the ring
+// takes only count on one, so it holds no payload to list.
 func (r *ringDumpRun) dumpStoreFields(entity dumpEntityRecord) error {
 	for _, field := range entity.declaration.Fields {
 		if !ringStoreType(field.Type) || field.Type == dumpBlobStoreWord {
 			continue
-		}
-		if r.flags.settleQueues && (field.Type == dumpFifoStoreWord || field.Type == dumpLifoStoreWord) {
-			if err := r.settleField(entity, field); err != nil {
-				return err
-			}
 		}
 		if err := r.dumpStoreField(entity, field); err != nil {
 			return err
@@ -97,7 +92,7 @@ func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ring.FieldIn
 	for {
 		var page ring.ElementPage
 		// The closure captures the request, so a retried page is asked for with the same
-		// cursor (section 3.5).
+		// cursor.
 		call := func() error {
 			answered, err := r.source.StoreList(entity.ctx, entity.database, entity.bucket, entity.id, field.Name, dumpStorePageSize, cursor)
 			if err != nil {
@@ -107,10 +102,13 @@ func (r *ringDumpRun) dumpStoreField(entity dumpEntityRecord, field ring.FieldIn
 			return nil
 		}
 		err := r.retryMovedPage(pageWhat, call)
+		if r.bucketOutsideSnapshot(err) {
+			return fmt.Errorf("listing field %q of %s.%s id %q: %w", field.Name, entity.database, entity.bucket, terminalSafeText(entity.id), errBucketNotInSnapshot)
+		}
 		if documentIsGone(err) {
 			// The document was deleted after its List page: the dump keeps the doc record it
-			// wrote (a document deleted after the dump passed is still in, section 3.6) and
-			// has no store to read. What was already read of this field is still written.
+			// wrote (a document deleted after the dump passed is still in) and has no store
+			// to read. What was already read of this field is still written.
 			return flush()
 		}
 		if bucketLeftDuringTheDump(err, false) {
@@ -177,7 +175,7 @@ func checkStorePage(kind string, page ring.ElementPage) error {
 
 // writeElemsChunk writes one elems record and counts its elements. The keys and priorities
 // members are present only for the kinds that have them, so the record's member set is the
-// one section 3.1's row lists for that store type.
+// one the row lists for that store type.
 func (r *ringDumpRun) writeElemsChunk(entity dumpEntityRecord, field ring.FieldInfo, seq int32, chunk *dumpElemsChunk) error {
 	record := &dumpElems{
 		T:     dumpKindElems,
@@ -214,7 +212,7 @@ type dumpElemsChunk struct {
 // full reports whether an element of next bytes starts a new chunk: at 1000 elements a
 // chunk is full, and a chunk that holds something is full when the next element would take
 // it past the byte cap. An empty chunk is never full, so the first element always goes in
-// however large (section 3.1).
+// however large.
 func (c *dumpElemsChunk) full(next int) bool {
 	if len(c.els) >= dumpChunkElements {
 		return true

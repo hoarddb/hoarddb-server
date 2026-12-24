@@ -2,14 +2,13 @@ package server
 
 import "fmt"
 
-// lockBucket is every writer's preamble (catalog-gc spec §5.3 "Writes", §5.4
-// class W): resolve the name to its record under a db.mu read hold, run
-// afterResolveHook in the window a drop can land in, take the record's lock,
-// and refuse a bucket a drop closed meanwhile — or whose slot a create of
-// another name has since been given, which the epoch tells — with the same
-// not-found answer a missing name gets. A writer that wrote to a closed
-// bucket would put keys into a range the reclaimer owns; one that wrote
-// through a recycled record would write to another bucket.
+// lockBucket is every writer's preamble: resolve the name to its record under
+// a db.mu read hold, run afterResolveHook in the window a drop can land in,
+// take the record's lock, and refuse a bucket a drop closed meanwhile — or
+// whose slot a create of another name has since been given, which the epoch
+// tells — with the same not-found answer a missing name gets. A writer that
+// wrote to a closed bucket would put keys into a range the reclaimer owns;
+// one that wrote through a recycled record would write to another bucket.
 //
 // It refuses a bucket whose id is still 0 under the lock the same way: its
 // create failed, leaving the record it claimed, or has not taken the lock
@@ -19,7 +18,7 @@ import "fmt"
 // The handle, and its engine, are built under the record's lock, not before
 // it: a declare that lands between the lookup and the lock changes the
 // declaration the engine's index manager is built from, and an engine built
-// before it would index this write under the old one (spec N-8).
+// before it would index this write under the old one.
 //
 // On success the caller holds the record's lock and calls unlock when its
 // apply is done. The lock order is the house one: db.mu is released before

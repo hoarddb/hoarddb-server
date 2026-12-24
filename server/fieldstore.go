@@ -15,14 +15,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The field-store verbs (nested buckets; spec §4.3, §10.2). A field
-// write is an ordinary write to its parent bucket: it takes the bucket's
-// mutex, runs inside the bucket's Apply with the bucket's failed-apply carry,
-// and is placed, replicated, fenced and replayed as the bucket's writes are.
-// No lock of its own exists (spec §4.7). A field read is a read of the
-// bucket's snapshot, like any other.
+// The field-store verbs (nested buckets). A field write is an ordinary write
+// to its parent bucket: it takes the bucket's mutex, runs inside the bucket's
+// Apply with the bucket's failed-apply carry, and is placed, replicated,
+// fenced and replayed as the bucket's writes are. No lock of its own exists.
+// A field read is a read of the bucket's snapshot, like any other.
 
-// The verbs, by the words spec §10.3's messages use.
+// The verbs, by the words the messages use.
 const (
 	fieldVerbPush   = "push"
 	fieldVerbPop    = "pop"
@@ -42,11 +41,12 @@ var orderedFieldVerbs = map[string]bool{fieldVerbPush: true, fieldVerbPop: true,
 var keyedFieldVerbs = map[string]bool{fieldVerbPut: true, fieldVerbGet: true, fieldVerbDelete: true}
 
 // Field-store list bounds: a page is at most maxFieldListLimit elements and
-// at most what fits in one response frame.
+// at most what fits in one response frame, less 64 KiB for the BSON wrapping
+// of the response and the frame header.
 const (
 	defaultFieldListLimit = 100
 	maxFieldListLimit     = 1000
-	maxFieldListBytes     = maxDumpDocumentBytes
+	maxFieldListBytes     = transport.MaxFrameLength - 64*1024
 )
 
 // resolvedField is one addressed store instance: the declaration and the
@@ -185,7 +185,7 @@ func pathElementRemainder(engine store.FieldEngine, element interface{}) ([]byte
 	}
 }
 
-// wrongVerbErr is spec §10.3's wrong-verb refusal.
+// wrongVerbErr is the wrong-verb refusal.
 func wrongVerbErr(req FieldRequest, declaration *storeFieldSet, verb, field string, engine store.FieldEngine, ordered bool) error {
 	takes, family := "push, pop and peek", "put, get and delete, which are for hashStore, btreeStore and blobStore"
 	if !ordered {
@@ -198,8 +198,8 @@ func wrongVerbErr(req FieldRequest, declaration *storeFieldSet, verb, field stri
 		req.Bucket, declaredEngines(declaration))
 }
 
-// declaredEngines lists a bucket's L2 store fields as spec §10.3 prints them:
-// "Comments (fifo), Photos (blob)".
+// declaredEngines lists a bucket's L2 store fields as "Comments (fifo),
+// Photos (blob)".
 func declaredEngines(declaration *storeFieldSet) string {
 	return declaredEnginesAt(declaration, 0)
 }
@@ -240,9 +240,9 @@ func parentDocumentKey(b *inMemoryBucket, documentKey string) ([]byte, error) {
 }
 
 // requireParent refuses an operation on a document that does not exist:
-// a missing parent is not an empty store (spec §4.3). A write checks inside
-// its Apply operation, so the check and the write read one snapshot under the
-// bucket lock; a check outside would race the parent's delete cascade.
+// a missing parent is not an empty store. A write checks inside its Apply
+// operation, so the check and the write read one snapshot under the bucket
+// lock; a check outside would race the parent's delete cascade.
 func requireParent(snap storage.KVSnapshot, b *inMemoryBucket, req FieldRequest, field resolvedField, action string) error {
 	documentKey, err := parentDocumentKey(b, req.Key)
 	if err != nil {
@@ -541,7 +541,7 @@ func (s *Server) FieldPutCtx(ctx context.Context, req FieldRequest) (*FieldRespo
 			return store.FieldPut(w, field.ref, req.Element, encoded)
 		}
 		// The payload is durable under its final name before the batch that
-		// names it commits (shared-storage spec §3.5).
+		// names it commits.
 		blob, err := store.PrepareFieldBlob(s.blobRoot(), field.ref, s.blobKeys, req.Content, req.Data)
 		if err != nil {
 			return err
@@ -779,9 +779,9 @@ func cascadeTooLargeDetail(bucket *inMemoryBucket, req DeleteRequest) (counted, 
 	return strings.Join(counts, ", "), emptyWith
 }
 
-// cascadeTooLargeMessage is S-3's refusal of a document delete whose store
-// fields hold too many elements to delete in one batch, naming each
-// non-empty field and its count, and the way out.
+// cascadeTooLargeMessage is the refusal of a document delete whose store
+// fields hold too many elements to delete in one batch, naming each non-empty
+// field and its count, and the way out.
 func cascadeTooLargeMessage(bucket *inMemoryBucket, req DeleteRequest) string {
 	counted, emptyWith := cascadeTooLargeDetail(bucket, req)
 	return fmt.Sprintf("Document %q in bucket %q was not deleted: its store fields hold too many elements to delete in one step (%s). "+
@@ -789,8 +789,8 @@ func cascadeTooLargeMessage(bucket *inMemoryBucket, req DeleteRequest) string {
 }
 
 // expirySkippedMessage is what a TTL expiry answers, and the sweeper logs,
-// for a document S-3 would refuse to delete: it has expired and it stays,
-// whole, until its store fields fit one batch.
+// for a document whose delete would be refused so: it has expired and it
+// stays, whole, until its store fields fit one batch.
 func expirySkippedMessage(bucket *inMemoryBucket, req DeleteRequest) string {
 	counted, emptyWith := cascadeTooLargeDetail(bucket, req)
 	return fmt.Sprintf("Document %q in bucket %q of database %q has expired and was not deleted: its store fields hold too many elements to delete in one step (%s). "+
@@ -823,8 +823,8 @@ func storeFieldInfos(b *inMemoryBucket) []StoreFieldInfo {
 
 // storeStatsOf counts each declared store's elements over every document by
 // one walk of the bucket's field-store range in snap, skipping instance
-// states (Q10: a scan per call, on demand; a maintained counter would widen
-// the state document every engine and replay share). O(the bucket's field
+// states (a scan per call, on demand; a maintained counter would widen the
+// state document every engine and replay share). O(the bucket's field
 // elements), which is why only describe pays it.
 func storeStatsOf(b *inMemoryBucket, snap storage.KVSnapshot) ([]StoreStats, error) {
 	declared := b.storeFields().stores
@@ -902,8 +902,8 @@ func (s *Server) unlinkCascadedPayloads(req DeleteRequest, payloads []string) er
 }
 
 // deleteFailureMessage is DeleteCtx's Success:false message for a hash or
-// btree document: S-3's refusal when the delete cascade is too large for one
-// batch, and the delete's own failure otherwise.
+// btree document: the cascade refusal when the delete cascade is too large
+// for one batch, and the delete's own failure otherwise.
 func deleteFailureMessage(bucket *inMemoryBucket, req DeleteRequest, err error) string {
 	if errors.Is(err, storage.ErrBatchTooLarge) {
 		return cascadeTooLargeMessage(bucket, req)

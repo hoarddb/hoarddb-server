@@ -25,17 +25,18 @@ var (
 		"T10 (TestStoreReopensAsAPrefix): the first round's seed, 0 for one from the clock; round r runs seed+r, so "+
 			"a failing round reruns alone with its own seed and -vouched-prefix-rounds=1")
 	vouchedPrefixRounds = flag.Int("vouched-prefix-rounds", 200, "T10: the number of rounds")
-	// The sealed T10 runs fewer rounds by default: each round costs what a plaintext round does
-	// plus the cipher, and the full suite already runs the 200 plaintext rounds. A full sealed run
-	// passes -vouched-prefix-encrypted-rounds=200 (the build report records one).
+	// The sealed form of the property test runs fewer rounds by default: each round costs what a
+	// plaintext round does plus the cipher, and the full suite already runs the 200 plaintext
+	// rounds. A full sealed run passes -vouched-prefix-encrypted-rounds=200.
 	vouchedPrefixEncryptedRounds = flag.Int("vouched-prefix-encrypted-rounds", 40,
 		"T10 with a key (TestAnEncryptedStoreReopensAsAPrefixOrIsRefusedAtItsFirstFlush): the number of rounds; "+
 			"the seed is -vouched-prefix-seed's")
 )
 
-// prefixTuning gives T10 the smallest memtables Badger opens with its 1 MiB value threshold
-// (7 MiB; the threshold must stay under the batch bound, 15 % of the memtable): a round's fill
-// commits rotate them a few times and the flusher turns the rotated ones into tables.
+// prefixTuning gives the property test the smallest memtables Badger opens with its 1 MiB
+// value threshold (7 MiB; the threshold must stay under the batch bound, 15 % of the
+// memtable): a round's fill commits rotate them a few times and the flusher turns the rotated
+// ones into tables.
 var prefixTuning = BadgerTuning{MemTableMB: 7}
 
 const (
@@ -49,14 +50,14 @@ const (
 	prefixLargeValue = 1<<20 + 4096
 )
 
-// TestStoreReopensAsAPrefix is T10 (I-1): random commits, syncs, rotations and flushes on small
-// memtables; an image of a killed process built from copies taken at quiet instants, each
-// memtable log at its bytes at the last completed sync or later and cut at a page boundary, each
-// value-log file at its bytes at its last msync (a store sync's, a flush's or a rotation's) or
-// later, cut likewise, the tables and the MANIFEST as of the kill instant, and the marker's real
-// bytes as of any completed sync. The reopened store must equal the model of the commits through
-// C = max(V, T): every commit at or below C, nothing above it. Then more commits, a second image
-// and a second reopen: a commit the first cut discarded never comes back.
+// TestStoreReopensAsAPrefix: random commits, syncs, rotations and flushes on small memtables; an
+// image of a killed process built from copies taken at quiet instants, each memtable log at its
+// bytes at the last completed sync or later and cut at a page boundary, each value-log file at
+// its bytes at its last msync (a store sync's, a flush's or a rotation's) or later, cut
+// likewise, the tables and the MANIFEST as of the kill instant, and the marker's real bytes as
+// of any completed sync. The reopened store must equal the model of the commits through C =
+// max(V, T): every commit at or below C, nothing above it. Then more commits, a second image and
+// a second reopen: a commit the first cut discarded never comes back.
 //
 // The seed fixes the operations, not the flusher's timing, so a rerun of a failing round
 // repeats its operations and may place its rotations and flushes elsewhere.
@@ -66,29 +67,30 @@ func TestStoreReopensAsAPrefix(t *testing.T) {
 		// Each mutation of the card needs its case at least once in a full run, or a green run
 		// says nothing about it. Only the cases a full run reaches every time are gated.
 		isTrue(t, reach.discarded > 0, "SCENARIO NOT REACHED: no round's cut discarded a commit")
-		// Not gated: a cut that reaches two logs or more is hit 0 to 5 times in 200 rounds (C1 review R1:
-		// 0 on one VM, 71/5/19 on another), so a gate on it failed about one full run in several. The
-		// case is built on purpose, with a held flusher, by TestACutThatReachesThreeLogsKeepsOnlyTheVouchedCommit;
-		// the count stays in the log line above.
+		// Not gated: a cut that reaches two logs or more is hit 0 to 5 times in 200 rounds (0 on one VM, 71/5/19
+		// on another), so a gate on it failed about one full run in several. The case is built on purpose, with a
+		// held flusher, by TestACutThatReachesThreeLogsKeepsOnlyTheVouchedCommit; the count stays in the log line
+		// above.
 		isTrue(t, reach.truncatedLogKept > 0, "SCENARIO NOT REACHED: no second image kept a log the first cut truncated")
 	}
 }
 
-// TestAnEncryptedStoreReopensAsAPrefixOrIsRefusedAtItsFirstFlush: [GUARD T10 on a store sealed
-// under the test key: every image either reopens as the prefix through C = max(V, T), exactly as
-// in plaintext, or, when it is the image of a crash during the store's very first flush, is
-// refused with the first-flush refusal and changes nothing, never repaired; every round's first
-// store is sealed; red when the key is not passed through the vouched open: the first store's key
-// registry then opens with an empty key, and a first-flush image is set aside instead of refused].
-// Ring encryption at rest spec §7 and §9.1 step 5. The rounds are -vouched-prefix-encrypted-rounds
-// (40 by default; the build report records a 200-round run).
+// TestAnEncryptedStoreReopensAsAPrefixOrIsRefusedAtItsFirstFlush: [GUARD the property test on a
+// store sealed under the test key: every image either reopens as the prefix through C = max(V, T),
+// exactly as in plaintext, or, when it is the image of a crash during the store's very first
+// flush, is refused with the first-flush refusal and changes nothing, never repaired; every
+// round's first store is sealed; red when the key is not passed through the vouched open: the
+// first store's key registry then opens with an empty key, and a first-flush image is set aside
+// instead of refused]. The rounds are
+// -vouched-prefix-encrypted-rounds (40 by default).
 func TestAnEncryptedStoreReopensAsAPrefixOrIsRefusedAtItsFirstFlush(t *testing.T) {
 	withVouchedTestKey(t)
 	reach := runPrefixRounds(t, *vouchedPrefixEncryptedRounds, true)
 	t.Logf("T10 with a key: %d rounds refused at a first flush", reach.refusedAtFirstFlush)
 }
 
-// runPrefixRounds runs T10's rounds; encrypted says the stores are sealed (withVouchedTestKey).
+// runPrefixRounds runs the property test's rounds; encrypted says the stores are sealed
+// (withVouchedTestKey).
 func runPrefixRounds(t *testing.T, rounds int, encrypted bool) prefixReach {
 	base := *vouchedPrefixSeed
 	if base == 0 {
@@ -245,11 +247,12 @@ type prefixLife struct {
 	// durable is the run's record of the value-log msyncs.
 	durable *valueLogDurability
 	// pins, while the life is pinning, are iterators that each hold a reference on the memtables
-	// that existed when it was made: the state in which T10 found BUG-0858 (a reader holding a
-	// flushed memtable). Under the fix the flush removes the log whatever readers hold, so the
-	// pins must change nothing; they stay beside the holds (review F4) so that a regression of
-	// "the log goes whatever references the memtable has" shows here too. An iterator pins only
-	// the memtables of its making, so a new one is taken after every fill commit.
+	// that existed when it was made: the state in which the property test found BUG-0858 (a
+	// reader holding a flushed memtable). Under the fix the flush removes the log whatever
+	// readers hold, so the pins must change nothing; they stay beside the holds so that a
+	// regression of "the log goes whatever references the memtable has" shows here too. An
+	// iterator pins only the memtables of its making, so a new one is taken after every fill
+	// commit.
 	pinning bool
 	pins    []*badger.Iterator
 	pinTxns []*badger.Txn
@@ -715,11 +718,11 @@ type prefixImage struct {
 // later page may or may not have reached the disk), and a log created after s may be missing
 // altogether (its directory entry was never made durable); each value-log file is cut the same
 // way, at or above the end of what s or a later msync before x made durable (a flush's, since
-// BUG-0827's slice 2, or a rotation's); every other file is x's.
+// BUG-0827's fix, or a rotation's); every other file is x's.
 //
-// Before slice 2 a flush did not sync the value log, and this test took the value log whole when
-// a table was flushed after s, so as not to build that known hole (T3b). Now a table flushed
-// after s, with the value log cut down to its last msync, is the case slice 2 closes.
+// Before that fix a flush did not sync the value log, and this test took the value log whole
+// when a table was flushed after s, so as not to build that known hole. Now a table flushed
+// after s, with the value log cut down to its last msync, is the case the fix closes.
 func buildPrefixImage(t *testing.T, rng *rand.Rand, l *prefixLife) prefixImage {
 	t.Helper()
 	x := l.x

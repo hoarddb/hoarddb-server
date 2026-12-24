@@ -15,10 +15,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// This file is the codec of RING_ADMIN (entry-ring-admin-wire.md): BSON commands that
-// create, describe and list databases and buckets, and their reply. Both directions are strict
-// like ringlist.go: the size is checked before the document is read, and a body is accepted
-// only if it re-encodes to the same bytes.
+// This file is the codec of RING_ADMIN: BSON commands that create, describe and list databases
+// and buckets, and their reply. Both directions are strict like ringlist.go: the size is
+// checked before the document is read, and a body is accepted only if it re-encodes to the
+// same bytes.
 
 // The cmd values of a RING_ADMIN request.
 const (
@@ -26,9 +26,9 @@ const (
 	AdminCreateDatabase = "create_database"
 	// AdminCreateBucket creates a bucket in a database.
 	AdminCreateBucket = "create_bucket"
-	// AdminAlterBucket adds and drops fields of a bucket (conventions 20).
+	// AdminAlterBucket adds and drops fields of a bucket.
 	AdminAlterBucket = "alter_bucket"
-	// AdminDropBucket drops a bucket and its documents (conventions 21).
+	// AdminDropBucket drops a bucket and its documents.
 	AdminDropBucket = "drop_bucket"
 	// AdminDescribeBucket returns a bucket's declaration in force.
 	AdminDescribeBucket = "describe_bucket"
@@ -45,6 +45,13 @@ const (
 	AdminSyncDatabase = "sync_database"
 	// AdminAlterDatabase raises a database's replication factor, or makes a buffered database durable.
 	AdminAlterDatabase = "alter_database"
+	// AdminDumpOpen opens a dump snapshot session on every ranked data member, optionally naming
+	// the databases it scopes.
+	AdminDumpOpen = "dump_open"
+	// AdminDumpKeepalive touches an open dump snapshot session on every ranked data member.
+	AdminDumpKeepalive = "dump_keepalive"
+	// AdminDumpClose closes an open dump snapshot session on every ranked data member.
+	AdminDumpClose = "dump_close"
 )
 
 const (
@@ -65,15 +72,15 @@ const (
 	ringMaxAdminState = 32
 )
 
-// adminScalarWords are the canonical scalar words of typed-fields-spec 3.1.
+// adminScalarWords are the canonical scalar words.
 var adminScalarWords = []string{"string", "int32", "int", "double", "decimal", "number", "bool", "datetime", "bsontimestamp",
 	"binary", "uuid", "objectid", "object", "array", "regex", "null", "any"}
 
-// adminStoreWords are the store words of conventions 17, spelled exactly.
+// adminStoreWords are the store words, spelled exactly.
 var adminStoreWords = []string{"fifoStore", "lifoStore", "hashStore", "btreeStore", "heapStore", "blobStore"}
 
-// adminSynonyms are the words typed-fields-spec 3.1 accepts besides the canonical one. The
-// catalog records one spelling, so the wire refuses them and names the canonical word.
+// adminSynonyms are the words accepted besides the canonical one. The catalog records one
+// spelling, so the wire refuses them and names the canonical word.
 var adminSynonyms = map[string]string{
 	"integer": "int", "int64": "int", "float": "double", "boolean": "bool", "date": "datetime", "timestamp": "datetime",
 }
@@ -144,6 +151,12 @@ type RingAdminRequest struct {
 	Limit *int32
 	// Cursor is the opaque resume point of the previous page of the same listing.
 	Cursor []byte
+	// Snapshot is the 16-byte dump session id of dump_keepalive and dump_close. It is nil for
+	// every other command.
+	Snapshot []byte
+	// Databases names the databases a dump_open scopes its snapshots to; nil means every database
+	// at e0, and it holds 1 to 256 unique names when present. It is nil for every other command.
+	Databases []string
 	// NodeID, DataAddr and Witness are the members of the membership commands: join takes all
 	// three, replace_node takes NodeID and DataAddr, the rest take NodeID only. They are zero
 	// for every other command.
@@ -161,9 +174,22 @@ type RingAdminRequest struct {
 	User *RingUserRequest
 	// To is the cluster version a finalize moves to (1 to 255); zero for every other command.
 	To int32
+	// StaleReads is the value alter_cluster sets stale_reads to (its set document); nil for every other
+	// command.
+	StaleReads *bool
 }
 
-// The wire documents. Member order is the spec's table and is the canonical layout.
+type adminDumpOpenDoc struct {
+	Cmd       string   `bson:"cmd"`
+	Databases []string `bson:"databases,omitempty"`
+}
+
+type adminDumpSnapshotDoc struct {
+	Cmd      string `bson:"cmd"`
+	Snapshot []byte `bson:"snapshot"`
+}
+
+// The wire documents. Member order is the table and is the canonical layout.
 type adminCreateDatabaseDoc struct {
 	Cmd  string `bson:"cmd"`
 	Name string `bson:"name"`
@@ -266,17 +292,17 @@ type adminShowDatabasesDoc struct {
 func AdminCommands() []string {
 	return []string{AdminCreateDatabase, AdminCreateBucket, AdminAlterBucket, AdminDropBucket, AdminDescribeBucket,
 		AdminShowBuckets, AdminShowDatabases, AdminDescribeDatabase, AdminDescribeNode, AdminAlterDatabase,
-		AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget, AdminUpgradeStatus, AdminFinalize,
+		AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget, AdminUpgradeStatus, AdminFinalize, AdminAlterCluster,
 		AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode,
 		AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminShowUsers, AdminDescribeUser,
-		AdminSyncDatabase}
+		AdminSyncDatabase, AdminDumpOpen, AdminDumpKeepalive, AdminDumpClose}
 }
 
 // adminCommands lists the cmd values, for the refusal that names them.
 const adminCommands = AdminCreateDatabase + ", " + AdminCreateBucket + ", " + AdminAlterBucket + ", " + AdminDropBucket + ", " + AdminDescribeBucket + ", " + AdminShowBuckets +
-	", " + AdminShowDatabases + ", " + AdminDescribeDatabase + ", " + AdminDescribeNode + ", " + AdminAlterDatabase + ", " + AdminSeedingStatus + ", " + AdminSeedingRetry + ", " + AdminSeedingForget + ", " + AdminUpgradeStatus + ", " + AdminFinalize +
+	", " + AdminShowDatabases + ", " + AdminDescribeDatabase + ", " + AdminDescribeNode + ", " + AdminAlterDatabase + ", " + AdminSeedingStatus + ", " + AdminSeedingRetry + ", " + AdminSeedingForget + ", " + AdminUpgradeStatus + ", " + AdminFinalize + ", " + AdminAlterCluster +
 	", " + AdminJoin + ", " + AdminPromote + ", " + AdminLeave + ", " + AdminRemoveNode + ", " + AdminReplaceNode +
-	", " + AdminCreateUser + ", " + AdminAlterUser + ", " + AdminDropUser + ", " + AdminGrantRole + ", " + AdminRevokeRole + ", " + AdminShowUsers + ", " + AdminDescribeUser + " or " + AdminSyncDatabase
+	", " + AdminCreateUser + ", " + AdminAlterUser + ", " + AdminDropUser + ", " + AdminGrantRole + ", " + AdminRevokeRole + ", " + AdminShowUsers + ", " + AdminDescribeUser + ", " + AdminSyncDatabase + ", " + AdminDumpOpen + ", " + AdminDumpKeepalive + " or " + AdminDumpClose
 
 // checkAdminName refuses a name that is empty, over 1021 bytes, not UTF-8 or holding a
 // control character. member is the request member that carried it.
@@ -414,8 +440,9 @@ func adminStray(req RingAdminRequest, takes string) error {
 		"fields": req.Fields != nil, "aggregates": len(req.Aggregates) > 0, "limit": req.Limit != nil, "cursor": len(req.Cursor) != 0,
 		"expire_field": req.ExpireField != "", "expire_paths": req.ExpirePaths != nil, "drop_expire": req.DropExpire,
 		"add": req.Add != nil, "drop": req.Drop != nil, "expect_bucket_id": req.ExpectBucketID != 0, "slot": req.Slot != nil, "anyway": req.Anyway, "to": req.To != 0, "confirm": req.Confirm != "",
+		"snapshot": req.Snapshot != nil, "databases": req.Databases != nil, "set": req.StaleReads != nil,
 	}
-	for _, member := range []string{"database", "name", "bucket", "rf", "storage", "durability", "fields", "aggregates", "add", "drop", "expire_field", "expire_paths", "drop_expire", "slot", "anyway", "to", "limit", "cursor", "expect_bucket_id", "confirm"} {
+	for _, member := range []string{"database", "name", "bucket", "rf", "storage", "durability", "fields", "aggregates", "add", "drop", "expire_field", "expire_paths", "drop_expire", "slot", "anyway", "to", "limit", "cursor", "expect_bucket_id", "confirm", "snapshot", "databases", "set"} {
 		if set[member] && adminExpireMemberOf(req.Cmd, member) {
 			continue // create_bucket and alter_bucket take these; their own checks name which
 		}
@@ -582,12 +609,40 @@ func checkRingAdmin(req RingAdminRequest) error {
 			return err
 		}
 		return checkAdminName(req.Cmd, "database", req.Database)
+	case AdminDumpOpen:
+		if err := adminStray(req, "databases"); err != nil {
+			return err
+		}
+		if req.Databases != nil {
+			if len(req.Databases) == 0 || len(req.Databases) > 256 {
+				return ringRefusal("dump_open: databases holds %d names and a dump names 1 to 256 databases, or leaves databases out for every database. Send 1 to 256 names, or remove databases", len(req.Databases))
+			}
+			seen := make(map[string]bool, len(req.Databases))
+			for _, name := range req.Databases {
+				if err := checkAdminName(req.Cmd, "databases", name); err != nil {
+					return err
+				}
+				if seen[name] {
+					return ringRefusal("dump_open: databases names %q twice; each database may be named once. Remove the repeat", name)
+				}
+				seen[name] = true
+			}
+		}
+	case AdminDumpKeepalive, AdminDumpClose:
+		if err := adminStray(req, "snapshot"); err != nil {
+			return err
+		}
+		if len(req.Snapshot) != 16 {
+			return ringRefusal("%s: snapshot is %d bytes and a dump session id is 16 bytes. Send the 16-byte snapshot that dump_open answered", req.Cmd, len(req.Snapshot))
+		}
 	case AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode:
 		return checkMembershipRequest(req)
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
 		return checkSeedingRequest(req)
 	case AdminUpgradeStatus, AdminFinalize:
 		return checkUpgradeRequest(req)
+	case AdminAlterCluster:
+		return checkAlterClusterRequest(req)
 	case AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminShowUsers, AdminDescribeUser:
 		return checkUserRequest(req)
 	default:
@@ -638,6 +693,10 @@ func adminDocOf(req RingAdminRequest) any {
 		return adminAlterDatabaseDoc{Cmd: req.Cmd, Database: req.Database, RF: req.RF, Durability: req.Durability}
 	case AdminSyncDatabase:
 		return adminSyncDatabaseDoc{Cmd: req.Cmd, Database: req.Database}
+	case AdminDumpOpen:
+		return adminDumpOpenDoc{Cmd: req.Cmd, Databases: req.Databases}
+	case AdminDumpKeepalive, AdminDumpClose:
+		return adminDumpSnapshotDoc{Cmd: req.Cmd, Snapshot: req.Snapshot}
 	case AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode:
 		return membershipDocOf(req)
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
@@ -646,6 +705,8 @@ func adminDocOf(req RingAdminRequest) any {
 		return adminNodeRequestDoc{Cmd: req.Cmd}
 	case AdminFinalize:
 		return adminFinalizeDoc{Cmd: req.Cmd, To: req.To}
+	case AdminAlterCluster:
+		return adminAlterClusterDoc{Cmd: req.Cmd, Set: adminClusterSetDoc{StaleReads: *req.StaleReads}}
 	}
 	return adminShowDoc{Cmd: req.Cmd, Database: req.Database, Limit: req.Limit, Cursor: req.Cursor}
 }
@@ -799,6 +860,18 @@ func unpackAdmin(cmd string, raw []byte) (RingAdminRequest, error) {
 			return bad(err)
 		}
 		return RingAdminRequest{Cmd: cmd, Database: doc.Database}, nil
+	case AdminDumpOpen:
+		var doc adminDumpOpenDoc
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			return bad(err)
+		}
+		return RingAdminRequest{Cmd: cmd, Databases: doc.Databases}, nil
+	case AdminDumpKeepalive, AdminDumpClose:
+		var doc adminDumpSnapshotDoc
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			return bad(err)
+		}
+		return RingAdminRequest{Cmd: cmd, Snapshot: doc.Snapshot}, nil
 	case AdminDescribeNode:
 		members, err := bson.Raw(raw).Elements()
 		if err != nil {
@@ -816,6 +889,8 @@ func unpackAdmin(cmd string, raw []byte) (RingAdminRequest, error) {
 		return unpackSeedingRequest(cmd, raw)
 	case AdminUpgradeStatus, AdminFinalize:
 		return unpackUpgradeRequest(cmd, raw)
+	case AdminAlterCluster:
+		return unpackAlterClusterRequest(raw)
 	case AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminShowUsers, AdminDescribeUser:
 		return unpackUserRequest(cmd, raw)
 	}
@@ -920,6 +995,17 @@ type RingAdminReply struct {
 	Upgrade *RingAdminUpgrade
 	// Users answers the seven user commands and is nil for every other command.
 	Users *RingAdminUsers
+	// Settings answers alter_cluster and is nil for every other command.
+	Settings *RingAdminSettings
+	// Snapshot, SnapshotEpoch, Nodes, ExpiresMs and IdleMs answer the dump snapshot commands:
+	// dump_open carries all five (Snapshot is the 16-byte session id, SnapshotEpoch e0, Nodes the
+	// members pinned, ExpiresMs the smallest remaining maximum age, IdleMs the smallest idle drop);
+	// dump_keepalive carries Nodes and ExpiresMs; dump_close carries Nodes (the pins closed).
+	Snapshot      []byte
+	SnapshotEpoch int64
+	Nodes         int32
+	ExpiresMs     int64
+	IdleMs        int32
 }
 
 // RingAdminDatabase is one database of a show_databases page.
@@ -964,6 +1050,26 @@ type adminSyncDatabaseReplyDoc struct {
 	Cmd         string `bson:"cmd"`
 	DatabaseID  int64  `bson:"database_id"`
 	SyncedNodes int32  `bson:"synced_nodes"`
+}
+
+type adminDumpOpenReplyDoc struct {
+	Cmd           string `bson:"cmd"`
+	Snapshot      []byte `bson:"snapshot"`
+	SnapshotEpoch int64  `bson:"snapshot_epoch"`
+	Nodes         int32  `bson:"nodes"`
+	ExpiresMs     int64  `bson:"expires_ms"`
+	IdleMs        int32  `bson:"idle_ms"`
+}
+
+type adminDumpKeepaliveReplyDoc struct {
+	Cmd       string `bson:"cmd"`
+	Nodes     int32  `bson:"nodes"`
+	ExpiresMs int64  `bson:"expires_ms"`
+}
+
+type adminDumpCloseReplyDoc struct {
+	Cmd   string `bson:"cmd"`
+	Nodes int32  `bson:"nodes"`
 }
 
 type adminReplyFieldDoc struct {
@@ -1054,6 +1160,17 @@ func checkAdminState(state string) error {
 }
 
 func checkRingAdminReply(reply RingAdminReply) error {
+	switch reply.Cmd {
+	case AdminDumpOpen:
+		return checkDumpOpenReply(reply)
+	case AdminDumpKeepalive:
+		return checkDumpKeepaliveReply(reply)
+	case AdminDumpClose:
+		return checkDumpCloseReply(reply)
+	}
+	if len(reply.Snapshot) != 0 || reply.SnapshotEpoch != 0 || reply.Nodes != 0 || reply.ExpiresMs != 0 || reply.IdleMs != 0 {
+		return ringRefusal("a %s reply holds no snapshot, snapshot_epoch, nodes, expires_ms or idle_ms, which only the dump snapshot commands answer with", reply.Cmd)
+	}
 	zeroBucket := reply.BucketID == 0 && reply.State == "" && reply.DeclVersion == 0 && reply.SchemaVersionSeen == 0 && reply.Fields == nil && reply.Aggregates == nil
 	zeroList := reply.Buckets == nil && !reply.More && len(reply.Cursor) == 0
 	zeroDatabase := reply.DatabaseID == 0 && reply.RF == 0 && reply.Storage == "" && reply.Durability == "" && reply.MemoryBytes == 0 && reply.MemoryCapBytes == 0
@@ -1079,11 +1196,17 @@ func checkRingAdminReply(reply RingAdminReply) error {
 	if reply.Users != nil && !isUserCmd(reply.Cmd) {
 		return ringRefusal("a %s reply holds no user member, which only the user commands answer with", reply.Cmd)
 	}
+	if reply.Settings != nil && reply.Cmd != AdminAlterCluster {
+		return ringRefusal("a %s reply holds no settings member, which only an alter_cluster reply answers with", reply.Cmd)
+	}
 	switch reply.Cmd {
 	case AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminShowUsers, AdminDescribeUser:
 		return checkUserReply(reply, reply.Node == nil && reply.Membership == nil && reply.Seeding == nil && zeroBucket && zeroList && zeroDatabase && zeroDatabaseList)
 	case AdminUpgradeStatus:
 		return checkUpgradeReply(reply, reply.Node == nil && reply.Membership == nil && reply.Seeding == nil && reply.Users == nil && zeroBucket && zeroList && zeroDatabase && zeroDatabaseList)
+	case AdminAlterCluster:
+		return checkAlterClusterReply(reply, reply.Node == nil && reply.Membership == nil && reply.Seeding == nil && reply.Users == nil && reply.Upgrade == nil &&
+			reply.WasRF == 0 && reply.CopiesReady == 0 && reply.CopiesTotal == 0 && reply.SyncedNodes == 0 && zeroBucket && zeroList && zeroDatabase && zeroDatabaseList)
 	case AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode, AdminFinalize:
 		return checkMembershipReply(reply, reply.Node == nil && reply.Seeding == nil && zeroBucket && zeroList && zeroDatabase && zeroDatabaseList)
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
@@ -1212,6 +1335,58 @@ func checkRingAdminReply(reply RingAdminReply) error {
 	return nil
 }
 
+// ringAdminReplyOnlyDump reports whether reply sets nothing but the dump snapshot members.
+func ringAdminReplyOnlyDump(reply RingAdminReply) bool {
+	return reply.DatabaseID == 0 && reply.RF == 0 && reply.WasRF == 0 && reply.CopiesReady == 0 && reply.CopiesTotal == 0 &&
+		reply.SyncedNodes == 0 && reply.Storage == "" && reply.Durability == "" && reply.MemoryBytes == 0 && reply.MemoryCapBytes == 0 &&
+		reply.BucketID == 0 && reply.State == "" && reply.DeclVersion == 0 && reply.SchemaVersionSeen == 0 && reply.Fields == nil &&
+		reply.ExpireField == "" && reply.ExpireStores == nil && reply.ExpirePending == 0 && !reply.ExpirePendingMore && reply.Aggregates == nil &&
+		reply.Buckets == nil && !reply.More && len(reply.Cursor) == 0 && reply.Name == "" && reply.Databases == nil &&
+		reply.Membership == nil && reply.Node == nil && reply.Seeding == nil && reply.Upgrade == nil && reply.Users == nil
+}
+
+func checkDumpOpenReply(reply RingAdminReply) error {
+	if !ringAdminReplyOnlyDump(reply) {
+		return ringRefusal("a dump_open reply is snapshot, snapshot_epoch, nodes, expires_ms and idle_ms, and nothing else")
+	}
+	if len(reply.Snapshot) != 16 {
+		return ringRefusal("a dump_open reply has a snapshot of %d bytes and a dump session id is 16 bytes", len(reply.Snapshot))
+	}
+	if reply.SnapshotEpoch < 0 {
+		return ringRefusal("a dump_open reply has snapshot_epoch %d and an epoch is 0 or more", reply.SnapshotEpoch)
+	}
+	if reply.Nodes < 1 {
+		return ringRefusal("a dump_open reply has nodes %d and at least 1 member is pinned", reply.Nodes)
+	}
+	if reply.ExpiresMs < 0 {
+		return ringRefusal("a dump_open reply has expires_ms %d and it is 0 or more", reply.ExpiresMs)
+	}
+	if reply.IdleMs <= 0 {
+		return ringRefusal("a dump_open reply has idle_ms %d and it is 1 or more", reply.IdleMs)
+	}
+	return nil
+}
+
+func checkDumpKeepaliveReply(reply RingAdminReply) error {
+	if !ringAdminReplyOnlyDump(reply) || len(reply.Snapshot) != 0 || reply.SnapshotEpoch != 0 || reply.IdleMs != 0 {
+		return ringRefusal("a dump_keepalive reply is nodes and expires_ms, and nothing else")
+	}
+	if reply.Nodes < 1 || reply.ExpiresMs < 0 {
+		return ringRefusal("a dump_keepalive reply has nodes %d and expires_ms %d: nodes is 1 or more and expires_ms is 0 or more", reply.Nodes, reply.ExpiresMs)
+	}
+	return nil
+}
+
+func checkDumpCloseReply(reply RingAdminReply) error {
+	if !ringAdminReplyOnlyDump(reply) || len(reply.Snapshot) != 0 || reply.SnapshotEpoch != 0 || reply.ExpiresMs != 0 || reply.IdleMs != 0 {
+		return ringRefusal("a dump_close reply is nodes, and nothing else")
+	}
+	if reply.Nodes < 0 {
+		return ringRefusal("a dump_close reply has nodes %d and it is 0 or more", reply.Nodes)
+	}
+	return nil
+}
+
 // Storage words of the admin wire: the values a create_database request may carry and a
 // create_database or describe_database reply always carries.
 const (
@@ -1261,7 +1436,7 @@ func checkAdminListed(buckets []RingAdminListed) error {
 	return nil
 }
 
-// maxAdminFieldTable is the entry cap of a field table including _id_ (conventions 19).
+// maxAdminFieldTable is the entry cap of a field table including _id_.
 const maxAdminFieldTable = maxUserFields + 1
 
 func adminReplyDocOf(reply RingAdminReply) any {
@@ -1272,6 +1447,8 @@ func adminReplyDocOf(reply RingAdminReply) any {
 		return adminNodeReplyDocOf(reply)
 	case AdminUpgradeStatus:
 		return upgradeReplyDocOf(reply.Upgrade)
+	case AdminAlterCluster:
+		return alterClusterReplyDocOf(reply.Settings)
 	case AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode, AdminFinalize:
 		return adminMemberReplyDoc{Cmd: reply.Cmd, Epoch: reply.Membership.Epoch, StateSeq: reply.Membership.StateSeq, Result: reply.Membership.Result}
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
@@ -1281,6 +1458,12 @@ func adminReplyDocOf(reply RingAdminReply) any {
 			Durability: reply.Durability, SyncedNodes: reply.SyncedNodes}
 	case AdminSyncDatabase:
 		return adminSyncDatabaseReplyDoc{Cmd: reply.Cmd, DatabaseID: reply.DatabaseID, SyncedNodes: reply.SyncedNodes}
+	case AdminDumpOpen:
+		return adminDumpOpenReplyDoc{Cmd: reply.Cmd, Snapshot: reply.Snapshot, SnapshotEpoch: reply.SnapshotEpoch, Nodes: reply.Nodes, ExpiresMs: reply.ExpiresMs, IdleMs: reply.IdleMs}
+	case AdminDumpKeepalive:
+		return adminDumpKeepaliveReplyDoc{Cmd: reply.Cmd, Nodes: reply.Nodes, ExpiresMs: reply.ExpiresMs}
+	case AdminDumpClose:
+		return adminDumpCloseReplyDoc{Cmd: reply.Cmd, Nodes: reply.Nodes}
 	case AdminCreateDatabase:
 		return adminDatabaseReplyDoc{Cmd: reply.Cmd, DatabaseID: reply.DatabaseID, RF: reply.RF, Storage: reply.Storage, Durability: reply.Durability}
 	case AdminCreateBucket, AdminAlterBucket, AdminDescribeBucket:
@@ -1401,6 +1584,8 @@ func unpackAdminReply(cmd string, raw []byte) (RingAdminReply, error) {
 		return unpackUserReply(cmd, raw)
 	case AdminUpgradeStatus:
 		return unpackUpgradeReply(raw)
+	case AdminAlterCluster:
+		return unpackAlterClusterReply(raw)
 	case AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode, AdminFinalize:
 		return unpackMembershipReply(cmd, raw)
 	case AdminSeedingStatus, AdminSeedingRetry, AdminSeedingForget:
@@ -1438,6 +1623,24 @@ func unpackAdminReply(cmd string, raw []byte) (RingAdminReply, error) {
 			return bad(err)
 		}
 		return RingAdminReply{Cmd: cmd, DatabaseID: doc.DatabaseID, SyncedNodes: doc.SyncedNodes}, nil
+	case AdminDumpOpen:
+		var doc adminDumpOpenReplyDoc
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			return bad(err)
+		}
+		return RingAdminReply{Cmd: cmd, Snapshot: doc.Snapshot, SnapshotEpoch: doc.SnapshotEpoch, Nodes: doc.Nodes, ExpiresMs: doc.ExpiresMs, IdleMs: doc.IdleMs}, nil
+	case AdminDumpKeepalive:
+		var doc adminDumpKeepaliveReplyDoc
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			return bad(err)
+		}
+		return RingAdminReply{Cmd: cmd, Nodes: doc.Nodes, ExpiresMs: doc.ExpiresMs}, nil
+	case AdminDumpClose:
+		var doc adminDumpCloseReplyDoc
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			return bad(err)
+		}
+		return RingAdminReply{Cmd: cmd, Nodes: doc.Nodes}, nil
 	case AdminCreateDatabase:
 		var doc adminDatabaseReplyDoc
 		if err := bson.Unmarshal(raw, &doc); err != nil {

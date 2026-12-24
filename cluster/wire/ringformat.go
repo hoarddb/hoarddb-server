@@ -8,21 +8,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The ring directory's format marker (storage-format spec §5.1): one line in
-// <data_dir>/ring/FORMAT, written durably before the first Badger or log write and read
-// first at every open. A directory that holds a store and no marker is format 1 by
-// definition. The first release (1.1) wrote format 9 and 1.2 format 14; 1.3 reads formats 15 and 16 (a 1.2 directory is
-// a RingFormatV12Refusal), and a 1.1 directory was taken
-// across to 1.2 with dump and restore. From 1.2 on, a build reads the format of every level in the
-// state range it declares (RU-1 rule M1), marks a fresh directory with the format of its lowest
-// level (M3), and raises the marker when the cluster version it applies rises (M4, raiseRingFormat),
-// so a directory of the release before opens in place. The format moves with every state level
-// (TestEveryStateLevelBumpBumpsTheRingFormat).
+// The ring directory's format marker: one line in <data_dir>/ring/FORMAT, written durably before the first
+// Badger or log write and read first at every open. A directory that holds a store and no marker is format 1 by
+// definition. The first release (1.1) wrote format 9 and 1.2 format 14; 1.3 reads formats 15 and 16 (a 1.2
+// directory is a RingFormatV12Refusal), and a 1.1 directory was taken across to 1.2 with dump and restore. From
+// 1.2 on, a build reads the format of every level in the state range it declares, marks a fresh directory with
+// the format of its lowest level, and raises the marker when the cluster version it applies rises
+// (raiseRingFormat), so a directory of the release before opens in place. The format moves with every state
+// level (TestEveryStateLevelBumpBumpsTheRingFormat).
 const (
 	ringFormat       = 16
 	ringFormatFile   = "FORMAT"
@@ -30,13 +29,13 @@ const (
 	ringFormatLine   = ringFormatPrefix + "16\n"
 )
 
-// ringFormatOfLevel is the ring FORMAT number of each state level (contract appendix A, step 3).
-// The level numbering restarted at 1 in the first release (1.1), which moved the format from the
-// development builds' 8 to 9 without a level bump, so that the marker refuses their directories.
-// Until the "not loaded while ClusterVersion() < Min" hold exists (cluster-version spec 4.4, step
-// 3c, RU-2), ensureRingFormat is the only thing that stops a build loading a directory written
-// below its range, so every StateLevel bump comes with a ringFormat bump and a row here, in the
-// same commit (TestEveryStateLevelBumpBumpsTheRingFormat). A row is never edited.
+// ringFormatOfLevel is the ring FORMAT number of each state level. The level numbering restarted
+// at 1 in the first release (1.1), which moved the format from the development builds' 8 to 9
+// without a level bump, so that the marker refuses their directories. Until the "not loaded
+// while ClusterVersion() < Min" hold exists, ensureRingFormat is the only thing that stops a
+// build loading a directory written below its range, so every StateLevel bump comes with a
+// ringFormat bump and a row here, in the same commit
+// (TestEveryStateLevelBumpBumpsTheRingFormat). A row is never edited.
 var ringFormatOfLevel = map[uint8]int{
 	1: 9,
 	2: 10,
@@ -48,6 +47,13 @@ var ringFormatOfLevel = map[uint8]int{
 	8: 16,
 }
 
+// holdsLogFormat2 reports whether the log must still write segment headers that release 1.3 reads:
+// until the directory's marker is at the format of the level that brought checksummed ones, a member
+// can go back to 1.3, and once it is, 1.3 refuses the directory anyway.
+func (s *formatState) holdsLogFormat2() bool {
+	return s.at < ringFormatOfLevel[cluster.FeatureCheckedLogHeader.Level]
+}
+
 // RingFormatOfLevel returns the ring format the build's table records for level, and whether it
 // has a row. The harness reads it to give a stand-in for a later build a format for each level the
 // build does not know.
@@ -56,11 +62,11 @@ func RingFormatOfLevel(level uint8) (int, bool) {
 	return format, ok
 }
 
-// readableRingFormats is the formats a node that declares levels opens (RU-1 rule M1): the format
-// of every level from Min to Max, interior levels included, because a finalize may stop at any
-// level in the range and the node must open the FORMAT its own raise wrote. rows is the build's
-// table with any test override on top. A declared level with no row is an error naming it; a
-// zero range, which only a test declares, reads the build's own format.
+// readableRingFormats is the formats a node that declares levels opens: the format of every level
+// from Min to Max, interior levels included, because a finalize may stop at any level in the
+// range and the node must open the FORMAT its own raise wrote. rows is the build's table with any
+// test override on top. A declared level with no row is an error naming it; a zero range, which
+// only a test declares, reads the build's own format.
 func readableRingFormats(levels cluster.StateRange, rows map[uint8]int) ([]int, error) {
 	if levels == (cluster.StateRange{}) {
 		return []int{ringFormat}, nil
@@ -79,11 +85,11 @@ func readableRingFormats(levels cluster.StateRange, rows map[uint8]int) ([]int, 
 	return formats, nil
 }
 
-// RingFormatRefusal is why OpenNode refused a ring directory of another format (R3). Nothing
-// in the directory was read past the marker, changed or deleted. No other build was released,
-// so the text names none: it says which format this release reads and what the open found,
-// then the fix for the node's kind. A single node starts on an empty ring directory; a cluster
-// member is given the member advice and is never told to move its directory aside (BUG-0870).
+// RingFormatRefusal is why OpenNode refused a ring directory of another format. Nothing in the
+// directory was read past the marker, changed or deleted. No other build was released, so the
+// text names none: it says which format this release reads and what the open found, then the
+// fix for the node's kind. A single node starts on an empty ring directory; a cluster member
+// is given the member advice and is never told to move its directory aside (BUG-0870).
 type RingFormatRefusal struct {
 	// Dir is the ring directory.
 	Dir string
@@ -97,8 +103,8 @@ type RingFormatRefusal struct {
 	reads []int
 }
 
-// Error implements error with spec §5.4's R3 text. A node that reads one format names it, as every
-// build before RU-1 did; one that reads several names the range.
+// Error implements error with the refusal's text. A node that reads one format names it; one
+// that reads several names the range.
 func (r *RingFormatRefusal) Error() string {
 	advice := singleNodeEmptyRingAdvice(r.Dir)
 	if r.Member {
@@ -154,12 +160,11 @@ func (r *RingFormatV12Refusal) Error() string {
 const v12Level uint8 = 6
 
 // RingFormatBehindRefusal is why OpenNode refused a directory whose FORMAT is a format of the
-// rolling line (1.2's or later) below the format of the lowest level this node declares (RU-1
-// 2.3). No local file judges the lower bound: the directory may be a
-// member that was down while the cluster was finalized past it, which the cluster's entries bring
-// up on the build that wrote it. So the text says to keep the directory and start that release on
-// it once; it never gives the empty-directory or replace-node advice, which would abandon the data
-// of a database kept at one copy.
+// rolling line (1.2's or later) below the format of the lowest level this node declares. No local
+// file judges the lower bound: the directory may be a member that was down while the cluster was
+// finalized past it, which the cluster's entries bring up on the build that wrote it. So the text
+// says to keep the directory and start that release on it once; it never gives the empty-directory
+// or replace-node advice, which would abandon the data of a database kept at one copy.
 type RingFormatBehindRefusal struct {
 	// Dir is the ring directory.
 	Dir string
@@ -198,7 +203,7 @@ type ringFormatRule struct {
 	min uint8
 }
 
-// newRingFormatRule is the rule of a node declaring levels with rows (RU-1 M1, M3).
+// newRingFormatRule is the rule of a node declaring levels with rows.
 func newRingFormatRule(levels cluster.StateRange, rows map[uint8]int) (ringFormatRule, error) {
 	reads, err := readableRingFormats(levels, rows)
 	if err != nil {
@@ -229,16 +234,15 @@ func ringFormatLineOf(format int) string {
 }
 
 // RefuseFinalizedRingDir is the start's first look at the ring directory, before the server opens
-// its node store or writes anything under the data directory (rolling-upgrades contract G8). It
-// reads files only. A directory whose cluster version is above this build's is refused with the
-// cluster version's text (4.4), unless its FORMAT marker names an older or unreadable format: that
-// directory keeps OpenNode's format refusal, which decides everything else
+// its node store or writes anything under the data directory. It reads files only. A directory
+// whose cluster version is above this build's is refused with the cluster version's text (4.4),
+// unless its FORMAT marker names an older or unreadable format: that directory keeps OpenNode's
+// format refusal, which decides everything else
 // (TestAFormat8DirectoryIsRefusedForItsFormatWhateverClusterVersionItHolds), and the start reaches
 // it as before. The one exception is a 1.2 marker, refused here: a 1.2 directory's start used to
 // read a format-1 users file first, whose advice was to start again on the same directory, which
-// the ring then refused (BUG-1056). A directory that does not exist, or holds no
-// marker, is judged by the cluster version alone. The start runs the build's own range, so the
-// rule is the build's.
+// the ring then refused (BUG-1056). A directory that does not exist, or holds no marker, is judged
+// by the cluster version alone. The start runs the build's own range, so the rule is the build's.
 func RefuseFinalizedRingDir(dir string) error {
 	return refuseFinalizedRingDirFor(dir, cluster.BuildStateRange(), ringFormatOfLevel)
 }
@@ -279,11 +283,13 @@ func refuseFinalizedRingDirFor(dir string, levels cluster.StateRange, rows map[u
 // formatState is what the FSM's raise knows of the FORMAT marker. at is the number the marker held
 // at the open and, after that, the number of the last write that returned success: never a number
 // re-read from the file, because after a write whose rename landed and whose directory sync failed
-// the file may already name the new format while the write is not durable (review F5). Touched by
-// OpenNode before the Raft starts and then on the FSM goroutine only.
+// the file may already name the new format while the write is not durable. Touched by OpenNode
+// before the Raft starts and then on the FSM goroutine only.
 type formatState struct {
 	at   int
 	rows map[uint8]int
+	// live mirrors at for a metrics scrape, which reads off the FSM goroutine.
+	live atomic.Int64
 }
 
 // writeFormatFile writes the FORMAT marker for the raise: storage.WriteFileDurably (temporary file,
@@ -291,10 +297,10 @@ type formatState struct {
 var writeFormatFile = storage.WriteFileDurably
 
 // raiseRingFormat raises the FORMAT marker in dir to the format of version when that is above the
-// format the directory holds (RU-1 M4): FORMAT is f(max(V, Min)) and never moves down. It is the
-// node's RaftConfig.RaiseFormat, called after CLUSTER_VERSION is durable and before the version is
-// published (M5). state.at moves only after a successful durable write, so a failed one is retried
-// at the next applied entry. A version with no row is an error; OpenNode refuses a declared level
+// format the directory holds: FORMAT is f(max(V, Min)) and never moves down. It is the node's
+// RaftConfig.RaiseFormat, called after CLUSTER_VERSION is durable and before the version is
+// published. state.at moves only after a successful durable write, so a failed one is retried at
+// the next applied entry. A version with no row is an error; OpenNode refuses a declared level
 // with no row and the apply refuses a version above Max, so no version in range reaches it.
 func raiseRingFormat(dir string, state *formatState, version uint8) error {
 	target, ok := state.rows[version]
@@ -309,6 +315,7 @@ func raiseRingFormat(dir string, state *formatState, version uint8) error {
 		return fmt.Errorf("raising the ring format marker %s to format %d: %w", marker, target, err)
 	}
 	state.at = target
+	state.live.Store(int64(target))
 	return nil
 }
 
@@ -318,10 +325,10 @@ var beforeStoreOpen func(dir string)
 
 // ensureRingFormat is the open's first act: it reads the marker and refuses a directory of a format
 // rule does not read, or an unreadable one, and writes the marker into a fresh one. It returns the
-// format the directory is in. The table is spec §5.1: no marker beside a badger/ or wal/ with
-// content is format 1; no marker and no store is fresh (a raft/ or an incarnation record alone is
-// fresh too, since this slice leaves the Raft state's format alone) and is marked f(Min) (RU-1 M3);
-// the marker's own line decides the rest, and a marker is never rewritten here (M2).
+// format the directory is in. The table: no marker beside a badger/ or wal/ with content is format
+// 1; no marker and no store is fresh (a raft/ or an incarnation record alone is fresh too, since
+// this slice leaves the Raft state's format alone) and is marked f(Min); the marker's own line
+// decides the rest, and a marker is never rewritten here.
 func ensureRingFormat(dir string, rule ringFormatRule) (int, error) {
 	marker := filepath.Join(dir, ringFormatFile)
 	raw, err := os.ReadFile(marker)

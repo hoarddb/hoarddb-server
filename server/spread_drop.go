@@ -10,13 +10,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The drop of a spread collection (document placement spread MVP note, section
-// 2.3, B4.3 to B4.5), and the refusals of the declaration changes after create.
+// The drop of a spread collection, and the refusals of the declaration changes
+// after create.
 //
 // Order, under the router gate taken exclusively (spread_gate.go):
 //
 //  1. `dropping: true` in the born set, at majority, confirmed by a quorum of
-//     the template's declared factor (R2). From then on every operation at this
+//     the template's declared factor. From then on every operation at this
 //     router or a later one is refused with the retry line.
 //  2. Every part at 1 or 2 in the born set is dropped through its owner, an
 //     ordinary logged drop with its record. A part its owner does not hold
@@ -24,17 +24,17 @@ import (
 //  3. The template is dropped, sent to every member (Cluster.addressing).
 //
 // The template's drop is sent only after every part answered dropped or not
-// found, and nothing before it removes or rewrites the born set (S4-1): a later
-// build that seals the born set destroys the collection's key in the template's
-// drop, so a drop that stops at 2 must leave the born set readable for the
-// resume. A drop refused partway leaves the collection `dropping`, unreadable
-// and unwritable as a whole, and a second drop resumes at 2.
+// found, and nothing before it removes or rewrites the born set: a later build
+// that seals the born set destroys the collection's key in the template's drop,
+// so a drop that stops at 2 must leave the born set readable for the resume. A
+// drop refused partway leaves the collection `dropping`, unreadable and
+// unwritable as a whole, and a second drop resumes at 2.
 //
 // A release after a migration (Cluster.releaseOutsideSet -> Server.DeleteBucket,
 // no drop entry in the context) never comes through here: it is a node deleting
 // its own copy, not a client's drop of the name, so it neither marks nor drops
-// the parts (S4-2). The drop of a part carries no template-level stamp (S4-3):
-// only the template's payload is stamped, in Cluster.stampDropIncarnation.
+// the parts. The drop of a part carries no template-level stamp: only the
+// template's payload is stamped, in Cluster.stampDropIncarnation.
 //
 // Cost: O(parts created) <= K = 256 logged drops and one mark, in the
 // collection's own time; nothing per bucket of the node, no goroutine, no file
@@ -107,7 +107,6 @@ func (r *spreadRouter) dropCollection(ctx context.Context, entry ReplEntry, wc W
 	if err != nil {
 		return ReplResponse{}, err
 	}
-	r.endRunningDump()
 	internal := routerInternalContext(ctx, r.t.key)
 	// A collection with no born set was never written to: it has no part and
 	// nothing to hide, and the gate keeps a first write out until the template
@@ -214,22 +213,10 @@ func (r *spreadRouter) dropRetryError(cause error) error {
 		r.t.name, r.t.database, r.t.name, r.t.database)}
 }
 
-// endRunningDump ends the collection's running dump at this router: its parts
-// are about to go.
-func (r *spreadRouter) endRunningDump() {
-	running := r.s.spreadDumps.get(r.t.key)
-	if running == nil {
-		return
-	}
-	running.mu.Lock()
-	defer running.mu.Unlock()
-	r.endDump(running)
-}
-
-// declineDDL answers a declaration change after create (section 2.4): refused
-// with the way to do it, except a declare of store fields the collection
-// already has, which is an identity as it is on a whole bucket (and is what a
-// restore of a dump with store fields does to an existing bucket).
+// declineDDL answers a declaration change after create: refused with the way
+// to do it, except a declare of store fields the collection already has,
+// which is an identity as it is on a whole bucket (and is what a restore of a
+// dump with store fields does to an existing bucket).
 func (r *spreadRouter) declineDDL(entry ReplEntry) (ReplResponse, error) {
 	op := transport.Opcode(entry.Op)
 	if op == transport.OpDeclareStoreFields {

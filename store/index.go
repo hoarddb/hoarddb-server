@@ -10,12 +10,12 @@ import (
 )
 
 // SecondaryIndex is one index on the node's shared store: an entry is the key
-// [s][id][0x03][index id : 2][encoded key][doc id] with an empty value
-// (shared-storage spec §3.6), the key encoded by EncodeKey over the index's
-// fields (§3.8). The bucket's id is in every key, so two buckets indexing the same
-// field name never share an entry — the collision the per-bucket layout's
-// "idx:<field>:" key had no way to avoid once instances are shared (CR-11).
-// It opens nothing: its writes go into the caller's batch, with the document.
+// [s][id][0x03][index id : 2][encoded key][doc id] with an empty value, the key
+// encoded by EncodeKey over the index's fields. The bucket's id is in every key,
+// so two buckets indexing the same field name never share an entry — the collision
+// the per-bucket layout's "idx:<field>:" key had no way to avoid once instances
+// are shared. It opens nothing: its writes go into the caller's batch, with the
+// document.
 type SecondaryIndex struct {
 	kv     storage.KV
 	prefix []byte
@@ -70,7 +70,7 @@ func (s *SecondaryIndex) Remove(b storage.KVBatch, encodedValue, docID []byte) e
 // bound is prefix‖tag, and the upper is the smaller of the end of
 // prefix‖upperInclusive and prefix‖tag+1, so the walk never leaves its
 // type's bracket — a scan up to a date bound collects no null, boolean or
-// number (spec §6.2.1).
+// number.
 func (s *SecondaryIndex) ScanBracket(tag byte, upperInclusive []byte, visit func(docKey []byte) error) error {
 	lower := s.makePrefix([]byte{tag})
 	upper := prefixEnd(s.makePrefix(upperInclusive))

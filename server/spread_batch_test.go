@@ -12,13 +12,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests for step 5 of the spread MVP (document placement spread MVP note, rev
-// 2.1, section 5 row 5): a BATCH addressed to a spread collection. A BATCH
-// carries seven verbs (batchCarried): a store field's push, put, delete, get,
-// len and peek, and the update of one key. Every one names a document, so
-// every item is routed by its id; the note's "key-less items fanned out" has
-// no item to apply to (nothing a BATCH carries scans), and a test below keeps
-// that so.
+// Tests of BATCH addressed to a spread collection. A BATCH carries seven
+// verbs (batchCarried): a store field's push, put, delete, get, len and peek,
+// and the update of one key. Every one names a document, so every item is
+// routed by its id; the note's "key-less items fanned out" has no item to
+// apply to (nothing a BATCH carries scans), and a test below keeps that so.
 
 // batchTarget is a collection a differential test sends the same BATCH to:
 // whole or spread, named by a pair of equal-length names so an answer's text

@@ -15,15 +15,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// replace-node on the leader (BUG-0870 design section 5.2: same address
-// only; refused when the node held the only copy of some pairs unless the operator accepts the
-// loss). A member that lost its ring directory is started again with its key, id and address; the
-// BUG-0870 guard holds it out of Raft and its peers commit it down. replace-node then gives it its
-// identity back: one SET_MEMBER_STATE{joining, its new incarnation, clear_bits, expect_state} that
-// the FSM already knows (a newer incarnation from down or dead to joining), the Raft re-entry
-// (out of the configuration and back as a nonvoter, so the leader counts it from nothing), the
-// admit bit on a second identity ask, and the rest of a join: the voter slot, and its activation
-// once it holds the pairs it owns, which it pulls from the other copies like any joiner.
+// replace-node on the leader (BUG-0870: same address only; refused when the node held the only
+// copy of some pairs unless the operator accepts the loss). A member that lost its ring directory
+// is started again with its key, id and address; the BUG-0870 guard holds it out of Raft and its
+// peers commit it down. replace-node then gives it its identity back: one
+// SET_MEMBER_STATE{joining, its new incarnation, clear_bits, expect_state} that the FSM already
+// knows (a newer incarnation from down or dead to joining), the Raft re-entry (out of the
+// configuration and back as a nonvoter, so the leader counts it from nothing), the admit bit on a
+// second identity ask, and the rest of a join: the voter slot, and its activation once it holds
+// the pairs it owns, which it pulls from the other copies like any joiner.
 //
 // Cost: no state per bucket or store, no goroutine, no metric beyond the aggregate
 // statement counter's replace_node outcomes. Per statement: one scan of the committed seed bitmaps
@@ -98,12 +98,12 @@ func (n *Node) replaceOnLeader(ctx context.Context, id, addr, keyID string, acce
 	return n.noteLoss(id, sole, outcome, err)
 }
 
-// resumeReplace is a replace-node repeated for a row that is already joining (design section 5.2
-// step 8): the node restarted while it seeded, or the statement before was cut after its commit.
-// Nothing new is committed. A node that holds Raft state is in the cluster's Raft group and pulling,
-// so the join is finished from the row; a node that holds none never took the leader's traffic (it
-// is held by the guard), so it is re-entered and admitted first. The same path finishes a joining
-// row a join left, which is the same work.
+// resumeReplace is a replace-node repeated for a row that is already joining: the node restarted
+// while it seeded, or the statement before was cut after its commit. Nothing new is committed. A
+// node that holds Raft state is in the cluster's Raft group and pulling, so the join is finished
+// from the row; a node that holds none never took the leader's traffic (it is held by the guard), so
+// it is re-entered and admitted first. The same path finishes a joining row a join left, which is
+// the same work.
 func (n *Node) resumeReplace(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
 	identity, err := n.askIdentity(ctx, id, addr, identityAsk{registered: true, joining: true})
 	if err != nil {
@@ -113,12 +113,12 @@ func (n *Node) resumeReplace(ctx context.Context, id, addr string, acceptLoss bo
 		return n.finishReplace(ctx, id, addr, acceptLoss)
 	}
 	// A node held with no Raft state may have reported pairs before it lost its ring directory
-	// again; those bits name copies it no longer has, so they are cleared before it is admitted
-	// (review B-3). The row moves to the incarnation of the process that answered (a restarted node
-	// runs newer than its row), so a seed report of the life the clear ended is refused by the state
-	// machine, by the relay and at the handshake. The key is the committed one: the ask above was made
-	// under it. A process that is not newer than the row (the same one, or a clock stepped back) is no
-	// new life, and only the bits are cleared.
+	// again; those bits name copies it no longer has, so they are cleared before it is admitted. The
+	// row moves to the incarnation of the process that answered (a restarted node runs newer than its
+	// row), so a seed report of the life the clear ended is refused by the state machine, by the relay
+	// and at the handshake. The key is the committed one: the ask above was made under it. A process
+	// that is not newer than the row (the same one, or a clock stepped back) is no new life, and only
+	// the bits are cleared.
 	sole, err := n.gatedCommit(ctx, id, addr, acceptLoss, func(state cluster.ClusterState) []byte {
 		row, _ := reconcileMember(state, id)
 		if identity.Incarnation <= row.Incarnation {
@@ -144,10 +144,10 @@ func clearJoiningBody(id string) []byte {
 	return bsoncore.BuildDocument(nil, elems)
 }
 
-// gatedCommit runs the R4 gate on the state as it is now and commits body (a clear of id's bits)
-// stamped at that state's state_seq, so a member that went down or reported between the count and
-// the commit makes the commit STATE_MOVED instead of letting a stale count stand (narrow review
-// B-1); STATE_MOVED is counted and stamped again, a bounded number of times.
+// gatedCommit runs the loss gate on the state as it is now and commits body (a clear of id's
+// bits) stamped at that state's state_seq, so a member that went down or reported between the
+// count and the commit makes the commit STATE_MOVED instead of letting a stale count stand;
+// STATE_MOVED is counted and stamped again, a bounded number of times.
 //
 // body builds the command for the state it is stamped against: a signature in it names that
 // state's ledger position.
@@ -165,7 +165,7 @@ func (n *Node) gatedCommit(ctx context.Context, id, addr string, acceptLoss bool
 	if err != nil {
 		var refusal *cluster.Error
 		if errors.As(err, &refusal) && refusal.Code == cluster.CodeInvalidArgument {
-			return soleCopies{}, err // R4
+			return soleCopies{}, err // the loss gate
 		}
 		return soleCopies{}, fmt.Errorf("replacing %s: %w", id, err)
 	}
@@ -173,7 +173,7 @@ func (n *Node) gatedCommit(ctx context.Context, id, addr string, acceptLoss bool
 }
 
 // finishReplace is the rest of a join for the replaced node, run again while the seed reporters'
-// concurrent commits answer STATE_MOVED (review B-6), then the statement's line.
+// concurrent commits answer STATE_MOVED, then the statement's line.
 func (n *Node) finishReplace(ctx context.Context, id, addr string, acceptLoss bool) (MembershipOutcome, error) {
 	var state cluster.ClusterState
 	var row cluster.Member
@@ -243,11 +243,11 @@ func (s soleCopies) inDatabases() string {
 // by placement, ranked as if it were active so a dead id's pairs are found too (its id ranks as it
 // always did), and every pair whose committed SEEDED bit id holds. A pair is not counted when an
 // active or joining member other than id has its committed bit: that member reported a copy it
-// serves or is seeding into. A bit nobody has committed yet (the reporters batch them, review B-1)
-// is no copy, and neither is a down member's (it may never come back) or a dead one's (review B-3):
-// replace-node then refuses, and the operator brings the other member back first, waits for the
-// reports and retries, or accepts the loss. Clearing id's bits leaves such a pair with no holder,
-// and its next owner makes it ready and empty (design section 4.2).
+// serves or is seeding into. A bit nobody has committed yet (the reporters batch them) is no copy,
+// and neither is a down member's (it may never come back) or a dead one's: replace-node then
+// refuses, and the operator brings the other member back first, waits for the reports and retries,
+// or accepts the loss. Clearing id's bits leaves such a pair with no holder, and its next owner
+// makes it ready and empty.
 func soleCopiesOf(state cluster.ClusterState, id string) soleCopies {
 	rows := newSeedBitRows(state)
 	var holders []string
@@ -287,7 +287,7 @@ func soleCopiesOf(state cluster.ClusterState, id string) soleCopies {
 
 // ---- texts (rule 3: the thing, then the statement that fixes it) ----------------------------
 
-// replaceNotDown is R2.
+// replaceNotDown is the refusal of a member that is not down.
 func replaceNotDown(id, addr string, state cluster.MemberState, epoch int64) error {
 	return filled(cluster.CodeConflict,
 		"node <node> is <state> at epoch <e>, and replace-node gives the identity of a node that is down or dead to a new process. Nothing was changed. "+
@@ -295,7 +295,7 @@ func replaceNotDown(id, addr string, state cluster.MemberState, epoch int64) err
 		"<node>", id, "<state>", state.String(), "<e>", strconv.FormatInt(epoch, 10), "<addr>", addr)
 }
 
-// replaceOtherAddress is R3: this release replaces a node at its own committed address only.
+// replaceOtherAddress: this release replaces a node at its own committed address only.
 func replaceOtherAddress(id, typed, committed string) error {
 	return filled(cluster.CodeInvalidArgument,
 		"cannot replace <node> at <typed>: this release replaces a node at its own address, <addr>. Nothing was changed. "+
@@ -303,7 +303,7 @@ func replaceOtherAddress(id, typed, committed string) error {
 		"<node>", id, "<typed>", typed, "<addr>", committed)
 }
 
-// replaceWouldLoseCopies is R4, the owner's refusal by default (design section 9 Q1).
+// replaceWouldLoseCopies is the loss gate's refusal, the default.
 func replaceWouldLoseCopies(id, addr string, sole soleCopies) error {
 	where := fmt.Sprintf(`database "%s" (replication factor %d)`, sole.database, sole.rf)
 	if sole.databases > 1 {
@@ -316,8 +316,8 @@ func replaceWouldLoseCopies(id, addr string, sole soleCopies) error {
 		"<node>", id, "<addr>", addr, "<n>", strconv.Itoa(sole.pairs), "<where>", where)
 }
 
-// replaceHoldsState is R5: the node answering at the address did not lose its data. Its code and
-// text are the conventions catalog's REPLACE_TARGET_HAS_DATA, the one source (review B-4).
+// replaceHoldsState: the node answering at the address did not lose its data. Its code and text
+// are the registered REPLACE_TARGET_HAS_DATA, the one source.
 func replaceHoldsState(id, addr string) error {
 	return &cluster.Error{Code: cluster.CodeReplaceTargetHasData, Message: cluster.CodeReplaceTargetHasData.Text(cluster.CondReplaceTargetHasData, map[string]string{"node": id, "addr": addr})}
 }
@@ -346,7 +346,7 @@ func replaceStaleIncarnation(id, addr string, got, committed int64) error {
 // replaceAskFailed is an identity ask refused before anything was committed. A refusal that says
 // who the node is (another key, another cluster, another build) keeps its own text; one that never
 // reached the node says how to start it for a replace; its cause is not repeated, because the
-// join-worded text of the ask (I5) carries a join's fix.
+// join-worded text of the ask carries a join's fix.
 func replaceAskFailed(id, addr string, err error) error {
 	var refusal *cluster.Error
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeUnavailable {
@@ -361,7 +361,7 @@ func replaceAskFailed(id, addr string, err error) error {
 
 // replaceUnfinished is a failure after the commit: the row is joining and a repeat finishes it.
 // When the statement accepted a loss its bits are cleared, and the repeat's gate counts those pairs
-// again, so the advice repeats --accept-loss (narrow review B-3).
+// again, so the advice repeats --accept-loss.
 func replaceUnfinished(id, addr, step string, acceptLoss bool, err error) error {
 	template := "replace-node <node>: <node> is committed joining, and <step> did not finish (<cause>). " +
 		"Run 'replace-node <node> --with <node>@<addr>' again to finish it"
@@ -377,7 +377,7 @@ const stateMovedRetries = 5
 
 // retryStateMoved runs step until it succeeds, fails with anything but STATE_MOVED, or has run
 // stateMovedRetries times: the rest of a join commits against the state it read while the seed
-// reporters commit concurrently (review B-6).
+// reporters commit concurrently.
 func retryStateMoved(step func() error) error {
 	var err error
 	for attempt := range stateMovedRetries {
@@ -391,8 +391,8 @@ func retryStateMoved(step func() error) error {
 	return err
 }
 
-// replaceLossGate is R4, asked before any commit that clears id's bits: the first replace and a
-// repeat that clears a held joining node's bits (re-review F-1). Without accept_loss a sole copy is
+// replaceLossGate is the loss gate, asked before any commit that clears id's bits: the first
+// replace and a repeat that clears a held joining node's bits. Without accept_loss a sole copy is
 // refused; with it the loss is returned so the statement names and logs it.
 func replaceLossGate(state cluster.ClusterState, id, addr string, acceptLoss bool) (soleCopies, error) {
 	sole := soleCopiesOf(state, id)
@@ -402,7 +402,7 @@ func replaceLossGate(state cluster.ClusterState, id, addr string, acceptLoss boo
 	return sole, nil
 }
 
-// noteLoss logs an accepted loss on the leader and appends it to the statement's line (review B-2).
+// noteLoss logs an accepted loss on the leader and appends it to the statement's line.
 func (n *Node) noteLoss(id string, sole soleCopies, outcome MembershipOutcome, err error) (MembershipOutcome, error) {
 	if sole.pairs == 0 || err != nil {
 		return outcome, err

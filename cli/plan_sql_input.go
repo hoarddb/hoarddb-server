@@ -13,14 +13,14 @@ import (
 )
 
 // planSQLHeadBytes is how much of a file decides whether it is SQL and which
-// dialect (spec section 2).
+// dialect.
 const planSQLHeadBytes = 64 * 1024
 
 // planSQLDumpFixes name the commands that make a schema file, in the words of
 // the refusals that need them.
 const planSQLDumpFixes = "'mysqldump --no-data <db> > schema.sql' or 'pg_dump --schema-only <db> > schema.sql'"
 
-// planCountsCommands are printed by --help: R14 points there.
+// planCountsCommands are printed by --help, and a refusal points there.
 const planCountsCommands = `Row counts for --counts, one command for your database:
   mysql -B -N -e "SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema = DATABASE()" <db> > counts.tsv
   psql -At -F $'\t' -c "SELECT relname, n_live_tup FROM pg_stat_user_tables" <db> > counts.tsv

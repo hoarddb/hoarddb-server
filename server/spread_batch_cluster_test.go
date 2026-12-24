@@ -7,9 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Step 5 tests on a cluster: the doors, the failures and the log of a spread
-// BATCH (spread MVP note, rev 2.1, section 5 row 5; the encryption addendum's
-// S5-1).
+// Tests on a cluster: the doors, the failures and the log of a spread BATCH.
 
 // answerError decodes a BATCH item's ERROR answer.
 func batchItemRefusal(t testing.TB, answer BatchAnswer, what string) ErrorResponse {

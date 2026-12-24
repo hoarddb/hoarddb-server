@@ -17,10 +17,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// The two-slot cycle a reviewer's probe found in the deferred-pair gate (finding F1), built
-// from that probe. Section 5 of the deferred pair gate spec says waits
-// through another pair end; the probe constructed one that, through a membership change,
-// closes into a cycle the local declaration read does not break:
+// A two-slot cycle in the deferred-pair gate. Waits through another pair end; this is one that,
+// through a membership change, closes into a cycle the local declaration read does not break:
 //
 //   - bucket One declares in slot T, which moves to the joiner; the joiner pulled T before One
 //     existed. A document of One lives in slot S, which does not move;
@@ -33,8 +31,8 @@ import (
 // the joiner's handoff of T needs T's old copies, which the gate makes answer an error; T's old
 // copies need Two's declaration from S's owner, whose store is below it and whose replay is
 // stuck before it. Neither declaration is in the pair that needs it, so the local read does not
-// apply. The run was first seen to stand still at the review's tip, before BUG-0834's promotion
-// rule (a new owner also asks the holders that left the copy set) was merged.
+// apply. The run was first seen to stand still before BUG-0834's promotion rule (a new owner
+// also asks the holders that left the copy set) was merged.
 
 // cycleRun is one run of the construction, with what was acknowledged on each side.
 type cycleRun struct {
@@ -347,9 +345,8 @@ func (r *cycleRun) report() {
 }
 
 // TestATwoSlotCycleThroughAMembershipChangeEnds is the cycle with the gate: it passes when S and
-// T are released and serve every acknowledged push within the window (the spec's H1 window,
-// 120 s by default), and fails with CYCLE STANDSTILL otherwise. A failure is the review's F1
-// standing on this build, a finding for the owner, not a flake.
+// T are released and serve every acknowledged push within the window (120 s by default), and
+// fails with CYCLE STANDSTILL otherwise. A failure is a real standstill, not a flake.
 func TestATwoSlotCycleThroughAMembershipChangeEnds(t *testing.T) {
 	if os.Getenv("HOARDDB_HARNESS_H1") == "" {
 		t.Skip("the deferred-pair gate's two-slot cycle (3 to 8 minutes); set HOARDDB_HARNESS_H1=1")

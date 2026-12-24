@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,16 +15,13 @@ import (
 	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
-// These tests are C2's acceptance on the dev host: the dump reads the ring through
-// github.com/hoarddb/hoarddb-go/ring, so every place it decides what a refusal means reads a
-// *ring.Error and a ringwire.Code instead of ringclient's, the retry set covers a stale view,
-// the run is bracketed on the committed view's ownership inputs and never the state sequence, and every client of the
-// run shares one Login. Each test injects the driver's error where the old client's was, and
-// states the user-visible behaviour the code must keep. They fail on the build before C2, where
-// every classifier matches *ring.Error and a driver refusal is treated as an error the
-// ring did not answer.
+// These tests need no live server: the dump reads the ring through github.com/hoarddb/hoarddb-go/ring, so every
+// place it decides what a refusal means reads a *ring.Error and a ringwire.Code instead of ringclient's, the
+// retry set covers a stale view, the run is bracketed on the committed view's ownership inputs and never the
+// state sequence, and every client of the run shares one Login. Each test injects the driver's error where the
+// old client's was, and states the user-visible behaviour the code must keep.
 //
-// The names all start with TestC2 so the fast gate is one command (section 4 of the note):
+// The names all start with TestC2 so the fast gate is one command:
 //
 //	go test ./cli -count=1 -run '^(TestC2|TestOnlyListedFilesImportRingclient)'
 
@@ -45,7 +41,7 @@ func TestC2TheDumpNamesADriverRefusal(t *testing.T) {
 
 	// Every admin call the dump makes is answered by ring/admin.go:Client.adminWithID, which
 	// wraps the refusal ("describe_bucket: BUCKET_DROPPING: ..."). A classifier that asserts the
-	// type on the error itself reads that as "the ring did not answer" (M7).
+	// type on the error itself reads that as "the ring did not answer".
 	t.Run("a refusal the driver wrapped", func(t *testing.T) {
 		wrapped := fmt.Errorf("describe_bucket: %w", &ring.Error{Code: ringwire.CodeBucketDropping,
 			Message: "bucket 7 in database 2 is being dropped or was dropped: retry in a moment"})
@@ -125,7 +121,8 @@ func TestC2APageRefusedNotOwnerOrStaleEpochIsRetried(t *testing.T) {
 
 // TestC2ADocumentDeletedAfterItsListPageIsStillIn: a NOT_FOUND on a store page is the document
 // deleted after its List entry, not a bucket that left. The doc record it already had stays in
-// the file, its store is not read, and the run completes (ringdump_stores.go:documentIsGone).
+// the file, its store is not read, and the run completes (ringdump_stores.go:documentIsGone). It can
+// only happen below version 8, where the dump reads without a snapshot: a snapshot does not change.
 func TestC2ADocumentDeletedAfterItsListPageIsStillIn(t *testing.T) {
 	body := func(t *testing.T, id string) bson.Raw {
 		t.Helper()
@@ -136,7 +133,8 @@ func TestC2ADocumentDeletedAfterItsListPageIsStillIn(t *testing.T) {
 		return bson.Raw(raw)
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		clusterVersion: belowDumpSnapshotVersion,
+		databasePages:  dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
 		bucketPages: map[string][]ring.BucketPage{
 			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}}, 500),
 		},
@@ -230,7 +228,7 @@ func TestC2ADocumentTooLargeForOneFrameIsRefusedWithItsFix(t *testing.T) {
 	for _, want := range []string{
 		`Document "d1" of app.Docs cannot be read in one frame`,
 		// The get's refusal does not carry the size structurally, so the line quotes the
-		// server's message: a build that leaves this site on the old type loses it (M8).
+		// server's message: a build that leaves this site on the old type loses it.
 		"The server said: document app.Docs[d1] is 17825792 bytes, and one frame holds less.",
 		"Shrink or delete that document, then dump again",
 	} {
@@ -320,9 +318,9 @@ func TestC2ABucketDroppedDuringTheRunIsLeftOut(t *testing.T) {
 	}
 }
 
-// TestC2AWrappedAdminRefusalIsReadAsOne is M7's guard at the two admin describe sites that no
-// other C2 test reaches: --bucket names a bucket the server no longer holds, and resolveLinks
-// reads a link target the session may not describe. ring/admin.go:Client.adminWithID wraps both
+// TestC2AWrappedAdminRefusalIsReadAsOne guards the two admin describe sites that no other test
+// here reaches: --bucket names a bucket the server no longer holds, and resolveLinks reads a
+// link target the session may not describe. ring/admin.go:Client.adminWithID wraps both
 // refusals, so a classifier that type-asserts the error itself reads them as "the ring did not
 // answer" and ends the run instead of naming the fix (or leaving the dead link out).
 func TestC2AWrappedAdminRefusalIsReadAsOne(t *testing.T) {
@@ -373,9 +371,9 @@ func TestC2AWrappedAdminRefusalIsReadAsOne(t *testing.T) {
 // member a run could not reach or log in to. Through the driver the cause is a driver text ("ring:
 // connecting to …") with Go-API advice, which must not reach a dump's stderr: the driver's
 // prefixes are stripped, driverConnectText words a pin mismatch, and driverAdviceText names the
-// flag (AGENTS.md: an error names the fix).
+// flag (an error names the fix).
 func TestC2AMemberTheDumpCannotReachIsWordedForTheCLI(t *testing.T) {
-	dial := ringMemberDial{options: ring.Options{Insecure: true}, notice: io.Discard, verb: "dump"}
+	dial := ringMemberDial{options: ring.Options{Insecure: true}, verb: "dump"}
 
 	t.Run("a dial that never landed", func(t *testing.T) {
 		err := memberDialRefusal(dial, "node-b", "192.0.2.9:7433", errors.New(
@@ -413,7 +411,7 @@ func TestC2AMemberTheDumpCannotReachIsWordedForTheCLI(t *testing.T) {
 		pinned := "SHA256:7d3c1a94b26be85f5b0b7c2ee2b0a11c53c1dcd3c0a30b8e7dd1a4b6a8f0c9d2"
 		presented := "SHA256:9a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f"
 		mismatch := &trust.MismatchError{Address: "192.0.2.9:7433", Pinned: pinned, Pins: []string{pinned}, Presented: presented}
-		pinnedDial := ringMemberDial{options: ring.Options{}, notice: io.Discard, verb: "dump"}
+		pinnedDial := ringMemberDial{options: ring.Options{}, verb: "dump"}
 		err := memberDialRefusal(pinnedDial, "node-b", "192.0.2.9:7433",
 			fmt.Errorf("ring: connecting to 192.0.2.9:7433: %w", mismatch))
 		failed := ringFailure(err)
@@ -459,15 +457,15 @@ func TestC2ThePageRetryWaitOutlastsTheDriversViewRefresh(t *testing.T) {
 	}
 }
 
-// TestC2TheEndOfRunCheckComparesTheOwnershipInputs is M6's fix, as the owner corrected it on
-// 2026-12-05: the end-of-run check compares the inputs a slot's owner is a function of, and
-// never the state sequence. cluster/table.go:SlotTable.Owner reads the ranking of the member
-// ids at their states (a down name keeps its rank and is skipped; active and leaving names are
-// candidates) and the database's replication factor, and nothing else;
-// cluster/fsm.go:ringProjection moves the epoch exactly when that ranking changes. The state
-// sequence moves on every committed command, so bracketing it aborts a dump over a bucket
-// created while it ran, and a member state the topology published without an epoch move would
-// not be caught by the epoch alone. Each subtest feeds two committed views to the seam.
+// TestC2TheEndOfRunCheckComparesTheOwnershipInputs: the end-of-run check compares the inputs
+// a slot's owner is a function of, and never the state sequence.
+// cluster/table.go:SlotTable.Owner reads the ranking of the member ids at their states (a down
+// name keeps its rank and is skipped; active and leaving names are candidates) and the
+// database's replication factor, and nothing else; cluster/fsm.go:ringProjection moves the
+// epoch exactly when that ranking changes. The state sequence moves on every committed
+// command, so bracketing it aborts a dump over a bucket created while it ran, and a member
+// state the topology published without an epoch move would not be caught by the epoch alone.
+// Each subtest feeds two committed views to the seam.
 func TestC2TheEndOfRunCheckComparesTheOwnershipInputs(t *testing.T) {
 	quiet := func() *ring.Topology {
 		return &ring.Topology{
@@ -489,9 +487,9 @@ func TestC2TheEndOfRunCheckComparesTheOwnershipInputs(t *testing.T) {
 		}
 	})
 
-	// The review's M6 case: a state the topology says changed while the epoch did not. A server
-	// that moved a slot's owner this way would leave the run able to read one slot twice or not
-	// at all; the check must refuse it whatever the state sequence did.
+	// A state the topology says changed while the epoch did not. A server that moved a slot's
+	// owner this way would leave the run able to read one slot twice or not at all; the check
+	// must refuse it whatever the state sequence did.
 	t.Run("a member state moved inside one epoch", func(t *testing.T) {
 		moved := quiet()
 		moved.Members[1].State = "down"

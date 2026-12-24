@@ -9,18 +9,18 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The document read cache (read-cache spec §2, §3, §5): one per node, off unless a budget is
-// set. It holds documents as the store walk found them, never reply bytes, and stays equal to
-// the store through the commit observer (storage.CommitObserver), which it implements.
+// The document read cache: one per node, off unless a budget is set. It holds documents as
+// the store walk found them, never reply bytes, and stays equal to the store through the
+// commit observer (storage.CommitObserver), which it implements.
 const (
 	// docCacheShards is fixed at every budget, so the share of fills a commit refuses does not
-	// depend on the budget (spec §5, F-7).
+	// depend on the budget.
 	docCacheShards = 64
 	// docCacheEntryCap is the largest entry cached, in buffer bytes, at every budget.
 	docCacheEntryCap = 32 << 10
 	// docCacheEntryOverhead is charged per entry on top of its buffer: the entry struct, its
 	// map slot and list links. BenchmarkDocCacheEntryCost measured 128.8 B over 10^5 entries
-	// (232 B of heap against a 103 B buffer), so the spec's 128 stands.
+	// (232 B of heap against a 103 B buffer), so 128 stands.
 	docCacheEntryOverhead = 128
 )
 
@@ -159,7 +159,7 @@ type docCacheShard struct {
 	budget  int64
 }
 
-// docCacheCounters back the node-wide cache series (spec §6).
+// docCacheCounters back the node-wide cache series.
 type docCacheCounters struct {
 	hits, misses, fillsRefused, invalidations, downgrades, evictions atomic.Uint64
 	bytes, entries                                                   atomic.Int64

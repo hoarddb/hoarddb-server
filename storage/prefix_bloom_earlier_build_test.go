@@ -15,13 +15,13 @@ import (
 const tablesBeforePrefixBloom = "testdata/tables-before-prefix-bloom"
 
 // TestTablesOfAnEarlierBuildAreNeverSkipped reads tables that an earlier build wrote, where
-// T4 (TestUnmarkedTableIsNeverSkipped) builds its unmarked tables with today's builder and no
+// TestUnmarkedTableIsNeverSkipped builds its unmarked tables with today's builder and no
 // rules. Their index has no bloom_prefix_rules field at all, so this is the test that the
 // field reads as "no rule" from bytes this code did not write: every candidate table is
 // counted as unmarked and none is skipped, for a prefix the tables hold and for one they do
 // not, and the second table's field and element, which sit there without the document's
-// header, are read.
-// Against: reading a rule mark out of an index that has none; skipping a table with no mark.
+// header, are read. Against: reading a rule mark out of an index that has none; skipping a
+// table with no mark.
 func TestTablesOfAnEarlierBuildAreNeverSkipped(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"MANIFEST", "000001.sst", "000002.sst"} {

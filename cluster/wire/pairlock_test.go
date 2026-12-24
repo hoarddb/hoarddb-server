@@ -627,7 +627,7 @@ func (fx *fixture) secondWriteSeesTheEpochMove(back bool) {
 // is pending at e. The epoch reads e+1 once, at the read the plan stage makes after the section read it, and
 // is e again at the section's re-check: only a plan stage that reads it a second time sees the move, assigns
 // (e+1, 1) with a PrevEnd below the pending position, and the re-check, which sees e, does not catch it.
-// The write must assign (e, 2) with no opener (review MAJ-2; fails with the mutation in a scratch copy).
+// The write must assign (e, 2) with no opener (fails with the mutation in a scratch copy).
 func TestTheOverlapAndTheAssignmentReadOneEpoch(t *testing.T) {
 	fx := newFixture(t)
 	release := fx.pairLockHold(t)
@@ -797,9 +797,9 @@ func (a *admittingAdvancer) AdvanceLocked(pair *cluster.Pair, slot uint16, db ui
 	return a.LocalAdvancer.AdvanceLocked(pair, slot, db, step)
 }
 
-// TestTheSecondSectionAppliesWhatTheFirstAdmitted: [FAIL-FIRST, review MAJ-1]. A pipelined write is
-// admitted by its first section; whatever the advancer would now say to an unadmitted step, the second
-// section applies it and answers applied, with no apply failure and no replay fence.
+// TestTheSecondSectionAppliesWhatTheFirstAdmitted: [FAIL-FIRST]. A pipelined write is admitted by its
+// first section; whatever the advancer would now say to an unadmitted step, the second section applies
+// it and answers applied, with no apply failure and no replay fence.
 func TestTheSecondSectionAppliesWhatTheFirstAdmitted(t *testing.T) {
 	fx := newFixture(t)
 	advancer := &admittingAdvancer{LocalAdvancer: NewLocalAdvancer(fx.pairs, fx.kv)}
@@ -834,16 +834,17 @@ func (l *recoveryScanLog) OpenCursor(from uint64) (storage.WALCursor, error) {
 	return l.LogReader.OpenCursor(from)
 }
 
-// TestARowNineRecoversThePairOnce: [FAIL-FIRST, review MAJ-3]. A row 9 answers up to pipelineCap writers
-// of one pair with an apply failure, and every one of them asks the node to recover the pair. The node
-// scans the log tail once for all of them, and each caller still gets the scan's result; a later failure,
-// after that scan ended, scans again.
+// TestARowNineRecoversThePairOnce: [FAIL-FIRST]. A row 9 answers up to pipelineCap writers of one pair
+// with an apply failure, and every one of them asks the node to recover the pair. The node scans the log
+// tail once for all of them, and each caller still gets the scan's result; a later failure, after that
+// scan ended, scans again.
 func TestARowNineRecoversThePairOnce(t *testing.T) {
 	fx := newFixture(t)
 	fx.mustAnswer(t, fx.writeOne(testSlot, "d1", 1)) // the log has a tail to scan
 	log := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	node := &Node{
-		kv:    fx.kv.BadgerKV,
+		kv: fx.kv.BadgerKV, stores: NewStoreSet(fx.kv.BadgerKV, nil),
+		wal:   fx.wal.WAL,
 		pairs: fx.pairs,
 		own:   NewPairOwnership(fx.pairs),
 		tail:  NewTailScanner(log, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
@@ -878,15 +879,15 @@ func TestARowNineRecoversThePairOnce(t *testing.T) {
 	}
 }
 
-// TestAClosedLogIsNotRecoveredByTheNodeSender: [FAIL-FIRST, review min-2]. A write whose flush found the
-// log closed fences the pair, as every failed flush does; the node is closing, so the sender does not scan
-// the closed log's tail for it, and the client's error is the closed log's, not a joined replay failure.
+// TestAClosedLogIsNotRecoveredByTheNodeSender: [FAIL-FIRST]. A write whose flush found the log closed
+// fences the pair, as every failed flush does; the node is closing, so the sender does not scan the closed
+// log's tail for it, and the client's error is the closed log's, not a joined replay failure.
 func TestAClosedLogIsNotRecoveredByTheNodeSender(t *testing.T) {
 	fx := newFixture(t)
 	log := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	close(log.release)
 	node := &Node{
-		kv: fx.kv.BadgerKV, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
+		kv: fx.kv.BadgerKV, stores: NewStoreSet(fx.kv.BadgerKV, nil), wal: fx.wal.WAL, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
 		tail: NewTailScanner(log, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
 	}
 	override := func(seq uint64) (bool, error) {
@@ -905,10 +906,10 @@ func TestAClosedLogIsNotRecoveredByTheNodeSender(t *testing.T) {
 	}
 }
 
-// TestSameRequestIDOnAnotherDocumentWhilePendingIsRefused: [FAIL-FIRST for the dedupe key, review min-5].
-// A write that reuses a pending request's id for a different document shares no document key with it, so
-// only the dedupe key makes it wait for the original's dedupe entry; it is then refused as a reused request
-// id and appends nothing. Without the key it is appended as a new position.
+// TestSameRequestIDOnAnotherDocumentWhilePendingIsRefused: [FAIL-FIRST]. A write that reuses a pending
+// request's id for a different document shares no document key with it, so only the dedupe key makes it
+// wait for the original's dedupe entry; it is then refused as a reused request id and appends nothing.
+// Without the key it is appended as a new position.
 func TestSameRequestIDOnAnotherDocumentWhilePendingIsRefused(t *testing.T) {
 	fx := newFixture(t)
 	fx.w = NewWriter(WriterConfig{
@@ -935,10 +936,10 @@ func TestSameRequestIDOnAnotherDocumentWhilePendingIsRefused(t *testing.T) {
 	}
 }
 
-// TestTheWriteAfterAFailedFlushIsAppliedNotAnApplyFailure: [FAIL-FIRST, flash F1]. The failure mark of a
-// pipeline ends when its list empties; a flush failure that popped the last entry then marked it failed
-// again, so the first write after the pair's replay was enqueued, never filled, and answered with an apply
-// failure. After the replay the next write is applied.
+// TestTheWriteAfterAFailedFlushIsAppliedNotAnApplyFailure: [FAIL-FIRST]. The failure mark of a pipeline
+// ends when its list empties; a flush failure that popped the last entry then marked it failed again, so
+// the first write after the pair's replay was enqueued, never filled, and answered with an apply failure.
+// After the replay the next write is applied.
 func TestTheWriteAfterAFailedFlushIsAppliedNotAnApplyFailure(t *testing.T) {
 	fx := newFixture(t)
 	errFlush := errors.New("the flush failed")
@@ -967,9 +968,9 @@ func TestTheWriteAfterAFailedFlushIsAppliedNotAnApplyFailure(t *testing.T) {
 	}
 }
 
-// TestTwoFailedFlushesLeaveNoStaleFailureMark: [FAIL-FIRST for the empty-list case of flash F1]. Two pending
-// writers' flushes both fail; the second to reach its section finds the list already emptied by the first's.
-// It must not mark the empty list failed, or the first write after the replay is answered with an apply failure.
+// TestTwoFailedFlushesLeaveNoStaleFailureMark: [FAIL-FIRST]. Two pending writers' flushes both fail; the second
+// to reach its section finds the list already emptied by the first's. It must not mark the empty list failed,
+// or the first write after the replay is answered with an apply failure.
 func TestTwoFailedFlushesLeaveNoStaleFailureMark(t *testing.T) {
 	fx := newFixture(t)
 	gates := map[uint64]chan struct{}{1: make(chan struct{}), 2: make(chan struct{})}
@@ -1008,10 +1009,10 @@ func TestTwoFailedFlushesLeaveNoStaleFailureMark(t *testing.T) {
 	}
 }
 
-// TestBumpCycleWaitsForPendingWrites (T5): [GUARD: a bump publishes while a write is pending]. The schema
-// bump's publication cycles the pair's lock with WithHeld, which drains first: with a write appended and its
-// flush blocked, Apply does not return, and when it does the write is applied, so a writer either commits
-// before the publication or sees the new version at check 4.
+// TestBumpCycleWaitsForPendingWrites: [GUARD: a bump publishes while a write is pending]. The schema bump's
+// publication cycles the pair's lock with WithHeld, which drains first: with a write appended and its flush
+// blocked, Apply does not return, and when it does the write is applied, so a writer either commits before
+// the publication or sees the new version at check 4.
 func TestBumpCycleWaitsForPendingWrites(t *testing.T) {
 	fx := newFixture(t)
 	release := fx.pairLockHold(t)
@@ -1046,11 +1047,11 @@ func TestBumpCycleWaitsForPendingWrites(t *testing.T) {
 	}
 }
 
-// TestARotatedEntryIsNotAppliedBeyondTheSyncedSequence (T16b): [GUARD: apply on the failed flush's own
-// cursor]. Three entries are appended; entry 1 is durable and the log's synced sequence stays at 1 (what
-// it reports after a rotation flushed an older segment and the active file's flush then failed), and the
-// flush of the highest fails. Only entry 1 is applied; 2 and 3 are not, and both writers are told the flush
-// failed. The log's own rotation is not exercised: the synced sequence is the test's floor.
+// TestARotatedEntryIsNotAppliedBeyondTheSyncedSequence: [GUARD: apply on the failed flush's own cursor].
+// Three entries are appended; entry 1 is durable and the log's synced sequence stays at 1 (what it reports
+// after a rotation flushed an older segment and the active file's flush then failed), and the flush of the
+// highest fails. Only entry 1 is applied; 2 and 3 are not, and both writers are told the flush failed. The
+// log's own rotation is not exercised: the synced sequence is the test's floor.
 func TestARotatedEntryIsNotAppliedBeyondTheSyncedSequence(t *testing.T) {
 	fx := newFixture(t)
 	errFlush := errors.New("the flush failed")
@@ -1117,8 +1118,9 @@ func TestASnapshotUnderABlockedFlushAnswersTheAppliedPosition(t *testing.T) {
 	fx.mustAnswer(t, first)
 }
 
-// TestARowNineRecoveryCoversTheWritesOfALaterGroupCommit: [FAIL-FIRST, re-review B1]. Entry 1 fails its apply; entry 2 is in a later group commit.
-// Entry 2 is answered durable with an apply failure and must be applied by the pair's recovery.
+// TestARowNineRecoveryCoversTheWritesOfALaterGroupCommit: [FAIL-FIRST]. Entry 1 fails its apply; entry 2 is in
+// a later group commit. Entry 2 is answered durable with an apply failure and must be applied by the pair's
+// recovery.
 func TestARowNineRecoveryCoversTheWritesOfALaterGroupCommit(t *testing.T) {
 	fx := newFixture(t)
 	gates := []chan struct{}{make(chan struct{}), make(chan struct{})}
@@ -1137,7 +1139,7 @@ func TestARowNineRecoveryCoversTheWritesOfALaterGroupCommit(t *testing.T) {
 	})
 	log := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	node := &Node{
-		kv: fx.kv.BadgerKV, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
+		kv: fx.kv.BadgerKV, stores: NewStoreSet(fx.kv.BadgerKV, nil), wal: fx.wal.WAL, pairs: fx.pairs, writer: fx.w, own: NewPairOwnership(fx.pairs),
 		tail: NewTailScanner(log, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
 	}
 	send := func(id string, n uint64) <-chan pairLockResult {
@@ -1198,10 +1200,9 @@ func TestARowNineRecoveryCoversTheWritesOfALaterGroupCommit(t *testing.T) {
 	}
 }
 
-// TestARecordlessPairNeverHasTwoPendingEntries: [FAIL-FIRST, re-review M1]. The write that creates a pair's
-// record cannot be replayed if its apply fails (a replay stages nothing for a pair with no record), so
-// nothing may be appended behind it until it has applied: a second write to another document waits for
-// the first to drain.
+// TestARecordlessPairNeverHasTwoPendingEntries: [FAIL-FIRST]. The write that creates a pair's record cannot
+// be replayed if its apply fails (a replay stages nothing for a pair with no record), so nothing may be
+// appended behind it until it has applied: a second write to another document waits for the first to drain.
 func TestARecordlessPairNeverHasTwoPendingEntries(t *testing.T) {
 	fx := newFixture(t)
 	advancer := &admittingAdvancer{LocalAdvancer: NewLocalAdvancer(fx.pairs, fx.kv), recordless: true}
@@ -1227,9 +1228,9 @@ func TestARecordlessPairNeverHasTwoPendingEntries(t *testing.T) {
 	}
 }
 
-// TestAPanickingRecoveryDoesNotWedgeThePair: [FAIL-FIRST, flash M1]. A recovery that panics is re-raised to its
-// own caller, but its flight must end: a later recovery of the pair runs instead of waiting for ever, and a
-// caller already waiting on the flight is released with an error.
+// TestAPanickingRecoveryDoesNotWedgeThePair: [FAIL-FIRST]. A recovery that panics is re-raised to its own
+// caller, but its flight must end: a later recovery of the pair runs instead of waiting for ever, and a caller
+// already waiting on the flight is released with an error.
 func TestAPanickingRecoveryDoesNotWedgeThePair(t *testing.T) {
 	var flights pairFlights
 	key := pairKey{testSlot, testDB}
@@ -1272,9 +1273,9 @@ func TestAPanickingRecoveryDoesNotWedgeThePair(t *testing.T) {
 	}
 }
 
-// TestAJoinerLeavesWhenItsContextEnds: [FAIL-FIRST, flash M2]. A caller waiting on another writer's recovery
-// answers when its own context ends, with an error, and does not disturb the flight, which still finishes
-// for its leader.
+// TestAJoinerLeavesWhenItsContextEnds: [FAIL-FIRST]. A caller waiting on another writer's recovery answers
+// when its own context ends, with an error, and does not disturb the flight, which still finishes for its
+// leader.
 func TestAJoinerLeavesWhenItsContextEnds(t *testing.T) {
 	var flights pairFlights
 	key := pairKey{testSlot, testDB}
@@ -1359,10 +1360,10 @@ func (a *failOnceAdvancer) AdvanceLocked(pair *cluster.Pair, slot uint16, db uin
 	return a.LocalAdvancer.AdvanceLocked(pair, slot, db, step)
 }
 
-// TestAFailureDuringARecoveryIsCoveredByItsScan: [GUARD: no drain at the top of the flight, flash B1]. A refused
-// append starts a recovery while d2 is pending; d2's flush then lands and its apply fails (row 9) while the
-// recovery is still running, and its writer joins the flight. The recovery drains first, so d2 pops before the
-// scan's end is read, the scan covers it, and d2 is applied by the same recovery.
+// TestAFailureDuringARecoveryIsCoveredByItsScan: [GUARD: no drain at the top of the flight]. A refused append
+// starts a recovery while d2 is pending; d2's flush then lands and its apply fails (row 9) while the recovery
+// is still running, and its writer joins the flight. The recovery drains first, so d2 pops before the scan's
+// end is read, the scan covers it, and d2 is applied by the same recovery.
 func TestAFailureDuringARecoveryIsCoveredByItsScan(t *testing.T) {
 	fx := newFixture(t)
 	advancer := &failOnceAdvancer{LocalAdvancer: NewLocalAdvancer(fx.pairs, fx.kv)}
@@ -1392,7 +1393,7 @@ func TestAFailureDuringARecoveryIsCoveredByItsScan(t *testing.T) {
 
 	scanLog := &recoveryScanLog{LogReader: fx.wal, release: make(chan struct{})}
 	node := &Node{
-		kv: fx.kv.BadgerKV, pairs: fx.pairs, writer: fx.w,
+		kv: fx.kv.BadgerKV, stores: NewStoreSet(fx.kv.BadgerKV, nil), wal: fx.wal.WAL, pairs: fx.pairs, writer: fx.w,
 		own:  NewPairOwnership(fx.pairs),
 		tail: NewTailScanner(scanLog, fx.w, func(slot uint16, db uint64) cluster.Position { return fx.pairs.Snapshot(slot, db).AppliedPos }),
 	}

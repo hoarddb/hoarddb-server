@@ -86,7 +86,7 @@ func ringSelfChangeNotice(name, action string) string {
 // userStatement runs a user or role statement on the session's own connection. Every refusal
 // is the server's text and code (ringFailure); the CLI adds only its own checks of the password.
 // Each run draws a fresh request id, and nothing here retries: a statement run again reads its
-// fences again (ring-user-store.md 4.3, "The CLI does not retry").
+// fences again.
 func (s *RingSession) userStatement(ctx context.Context, st Statement) (RingOutput, error) {
 	var users RingUsers = s.api
 	name := ringText(st, "user")

@@ -11,8 +11,8 @@ import (
 
 // scanOverTheWire sends req as an OpScan frame through dispatch and returns
 // the decoded page, or the error frame's code and message when the server
-// refused it. T-25 is about what a client sees, so it goes through the frame
-// and not through Server.ScanCtx.
+// refused it. These tests are about what a client sees, so they go through
+// the frame and not through Server.ScanCtx.
 func scanOverTheWire(t *testing.T, s *Server, req ScanRequest) (page ScanResponse, refused *ErrorResponse) {
 	t.Helper()
 	payload, err := bson.Marshal(req)
@@ -69,9 +69,9 @@ func seedCommentsBucket(t *testing.T) *Server {
 	return s
 }
 
-// TestPageAcrossDropAndRecreateFails is T-25(a): page two, carrying page
-// one's bucket id, is refused with ErrBucketNotFound's wire code and the
-// spec's sentence when the bucket was dropped and re-created between them.
+// TestPageAcrossDropAndRecreateFails: page two, carrying page one's bucket
+// id, is refused with ErrBucketNotFound's wire code and the sentence when the
+// bucket was dropped and re-created between them.
 func TestPageAcrossDropAndRecreateFails(t *testing.T) {
 	s := seedCommentsBucket(t)
 	first, refused := scanOverTheWire(t, s, ScanRequest{Database: "app", Bucket: "comments", Limit: 2})
@@ -116,9 +116,9 @@ func TestPageAfterDropWithoutRecreateFails(t *testing.T) {
 	}
 }
 
-// TestScanWithoutExpectationIsUnchanged is T-25(c), the compatibility half:
-// a client that never heard of expect_bucket_id is served the new bucket's
-// rows, exactly as before, and the response now names the new bucket.
+// TestScanWithoutExpectationIsUnchanged, the compatibility half: a client
+// that never heard of expect_bucket_id is served the new bucket's rows,
+// exactly as before, and the response now names the new bucket.
 func TestScanWithoutExpectationIsUnchanged(t *testing.T) {
 	s := seedCommentsBucket(t)
 	first, refused := scanOverTheWire(t, s, ScanRequest{Database: "app", Bucket: "comments", Limit: 2})

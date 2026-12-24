@@ -21,7 +21,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// The steps a drop reports to its crash seam, in order (conv 21).
+// The steps a drop reports to its crash seam, in order.
 const (
 	u42Marker      = "marker"
 	u42Reverse     = "reverse"
@@ -303,7 +303,7 @@ func TestDeclarationDeletedBeforeReverseDocument(t *testing.T) {
 		t.Fatal("the reverse-index document is gone although the run died before deleting it")
 	}
 	// The retry cannot tell its own orphan from another bucket's reservation, so it answers
-	// NOT_FOUND and touches no reverse document (conv 21 step 5).
+	// NOT_FOUND and touches no reverse document.
 	err := crashed.run()
 	u30iCode(t, err, cluster.CodeNotFound)
 	if !crashed.reverseFound() {
@@ -542,8 +542,10 @@ func TestADroppingBucketRefusesReadsAndWrites(t *testing.T) {
 	u30iCode(t, err, cluster.CodeBucketDropping)
 	_, err = rig.node.CreateBucket(ctx, u30iDB, "User", Field{Name: "Name", Type: "string"})
 	u30iCode(t, err, cluster.CodeBucketExists)
-	if err == nil || !strings.Contains(err.Error(), "dropping") {
-		t.Fatalf("the create refusal does not name the state: %v", err)
+	for _, want := range []string{`bucket "User"`, `already exists in database "app"`, "show buckets in app", "describe bucket User in app"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("the create refusal %v lacks %q", err, want)
+		}
 	}
 	if decl, found := rig.declaration(); !found || decl.State != machine.StateDropping {
 		t.Fatalf("declaration %+v (found %v), want dropping", decl, found)

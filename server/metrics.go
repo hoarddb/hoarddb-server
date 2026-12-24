@@ -29,9 +29,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// requestFaultsRecoveredHelp is the help text both series of
-// hoarddb_request_faults_recovered_total share, as the registry requires.
-const requestFaultsRecoveredHelp = "Request handler faults the server recovered from, by port (driver or internode): the request failed, its connection was closed and the process kept serving. Any non-zero value is a server bug; the error-level log line names the fault id and carries the stack."
+// requestFaultsRecoveredHelp is the help text of
+// hoarddb_request_faults_recovered_total.
+const requestFaultsRecoveredHelp = "Request handler faults the server recovered from, by port (driver): the request failed, its connection was closed and the process kept serving. Any non-zero value is a server bug; the error-level log line names the fault id and carries the stack."
 
 // Prometheus metric descriptors, registered once at init.
 var (
@@ -114,12 +114,12 @@ var (
 		Help: "Seconds the writes counted by hoarddb_write_pipeline_drains_total spent waiting.",
 	})
 
-	// The buffered-durability series (buffered-durability spec 3.6): node-wide, no label, nothing per
-	// database or bucket, O(1) work per event. flushes counts the flusher's fsyncs, flush failures every
-	// failed flush it, a barrier or a stop reported, capped the writes that waited for their own fsync
-	// because the oldest acknowledged-unsynced write was a second old, and barrier fsyncs the barriers
-	// (store marker, memtable flush, position answer, seed cut) that had to fsync. The gauge is the age
-	// of the oldest write acknowledged and not yet on disk, 0 when none.
+	// The buffered-durability series: node-wide, no label, nothing per database or bucket, O(1) work per
+	// event. flushes counts the flusher's fsyncs, flush failures every failed flush it, a barrier or a
+	// stop reported, capped the writes that waited for their own fsync because the oldest
+	// acknowledged-unsynced write was a second old, and barrier fsyncs the barriers (store marker,
+	// memtable flush, position answer, seed cut) that had to fsync. The gauge is the age of the oldest
+	// write acknowledged and not yet on disk, 0 when none.
 	bufferedFlushesTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "hoarddb_ring_wal_buffered_flushes_total",
 		Help: "Log fsyncs made by this node's buffered-durability flusher.",
@@ -162,16 +162,15 @@ var (
 		Help: "This node's user store version.",
 	})
 
-	// Failed applies (shared-storage spec §4.4 rule 5, §11 Q23 and Q24). Both
-	// are node-wide: a series per bucket is cardinality that 10^6 buckets
-	// cannot afford, and the log line names the bucket.
+	// Failed applies. Both are node-wide: a series per bucket is cardinality that
+	// 10^6 buckets cannot afford, and the log line names the bucket.
 	applyFailuresOwed = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "hoarddb_apply_failures_owed",
 		Help: "Writes whose store apply failed on this node and which replay still owes; each holds WAL retention until the next restart.",
 	})
 	// replicaDivergences counts entries this node refused although their
-	// owner applied them (replication dispatch 10, R8-E). One node-wide
-	// series; the bucket and the sender are in the ERROR and the 'v' record.
+	// owner applied them. One node-wide series; the bucket and the sender are in
+	// the ERROR and the 'v' record.
 	replicaDivergences = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "hoarddb_replica_divergences_total",
 		Help: "Entries this replica refused although their owner applied them; each stops replication from that owner to this node until 'migrate' repairs the bucket.",
@@ -208,10 +207,9 @@ var (
 		Name: "hoarddb_index_orphan_skips_total",
 		Help: "Index entries search skipped because the document they name does not exist; never repaired on the read path.",
 	})
-	// The two typed-field counters (typed-fields spec §9.5) are node-wide and
-	// unlabelled: each counts once per write, on the apply that answers the
-	// client, never on a replica or in replay (answersClient). The hourly warn
-	// line names the buckets.
+	// The two typed-field counters are node-wide and unlabelled: each counts once
+	// per write, on the apply that answers the client, never on a replica or in
+	// replay (answersClient). The hourly warn line names the buckets.
 	fieldTypeRefusals = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "hoarddb_field_type_refusals_total",
 		Help: "Writes refused because a value did not match its bucket's declared field types (field_types: strict).",
@@ -229,11 +227,10 @@ var (
 		Help: "Failed writes replay could not apply without diverging from the replicas; each leaves this node's copy of its bucket different from theirs.",
 	})
 
-	// The reclaimer (shared-storage spec §5.2.8 answer 2): aggregates only,
-	// with no label. A series per dropped bucket is cardinality a million
-	// buckets cannot afford; one bucket's progress is its reclaim record's
-	// keys_deleted and files_unlinked. The two gauges are set by each lap from
-	// what it walked, never by a scan at start.
+	// The reclaimer: aggregates only, with no label. A series per dropped bucket
+	// is cardinality a million buckets cannot afford; one bucket's progress is
+	// its reclaim record's keys_deleted and files_unlinked. The two gauges are
+	// set by each lap from what it walked, never by a scan at start.
 	reclaimPendingRecords = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "hoarddb_reclaim_pending_records",
 		Help: "Reclaim records of dropped buckets whose space is still being reclaimed, as of the reclaimer's last lap.",
@@ -255,32 +252,23 @@ var (
 		Help: "Age of the oldest pending reclaim record, as of the reclaimer's last lap; 0 when none is pending. Past a day the server warns.",
 	})
 
-	// The frame-length guard's counter (query-pipelining spec §3.3). The count
-	// lives in transport, which cannot import this package, so the metric
-	// reads it rather than being incremented.
+	// The frame-length guard's counter. The count lives in transport, which
+	// cannot import this package, so the metric reads it rather than being
+	// incremented.
 	responseFrameTooLarge = prometheus.NewCounterFunc(prometheus.CounterOpts{
 		Name: "hoarddb_response_frame_too_large_total",
 		Help: "Responses replaced by RESULT_TOO_LARGE because they exceeded the 32 MiB frame limit; any non-zero value is a server bug.",
 	}, func() float64 { return float64(transport.OversizedResponses()) })
 
 	// Request handler faults recovered at the request boundary, one series
-	// per port and none per bucket or opcode: the log line carries the
+	// for the client port and none per bucket or opcode: the log line carries the
 	// opcode, the fault id and the stack. The counts live in transport.
 	requestFaultsRecoveredDriver = prometheus.NewCounterFunc(prometheus.CounterOpts{
 		Name:        "hoarddb_request_faults_recovered_total",
 		Help:        requestFaultsRecoveredHelp,
 		ConstLabels: prometheus.Labels{"port": "driver"},
 	}, func() float64 {
-		driver, _ := transport.RecoveredFaults()
-		return float64(driver)
-	})
-	requestFaultsRecoveredInternode = prometheus.NewCounterFunc(prometheus.CounterOpts{
-		Name:        "hoarddb_request_faults_recovered_total",
-		Help:        requestFaultsRecoveredHelp,
-		ConstLabels: prometheus.Labels{"port": "internode"},
-	}, func() float64 {
-		_, internode := transport.RecoveredFaults()
-		return float64(internode)
+		return float64(transport.RecoveredFaults())
 	})
 
 	// Reads that reached a damaged block of the node store. The
@@ -291,19 +279,19 @@ var (
 		Help: "Reads, by key or by walk, that reached a block of the node store that failed its checksum or could not be read; any non-zero value means a store file is damaged and the node needs restoring from a replica or a backup.",
 	}, func() float64 { return float64(storage.DamagedReads()) })
 
-	// Queries refused by their result budget (query-pipelining spec §3.2). The
-	// method label takes the five query names, passed as constants rather
-	// than Opcode.String(), which names one of them UNKNOWN.
+	// Queries refused by their result budget. The method label takes the five
+	// query names, passed as constants rather than Opcode.String(), which names
+	// one of them UNKNOWN.
 	queryResultTooLarge = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hoarddb_query_result_too_large_total",
 		Help: "Queries refused with RESULT_TOO_LARGE because what they had to hold outgrew HOARDDB_QUERY_MAX_RESULT_BYTES.",
 	}, []string{"method"})
 
-	// The delivery counters of claim, ack, release, extend and the return step
-	// (claim-ack-spec 11.1). Node aggregates, never labelled by database or
-	// bucket (TestNoDeliveryMetricHasABucketLabel): the paced log line and the
-	// bucket's own answers name the bucket. Counted once, on the apply that
-	// answers the client (answeringApply).
+	// The delivery counters of claim, ack, release, extend and the return step.
+	// Node aggregates, never labelled by database or bucket
+	// (TestNoDeliveryMetricHasABucketLabel): the paced log line and the bucket's
+	// own answers name the bucket. Counted once, on the apply that answers the
+	// client (answeringApply).
 	queueClaims = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "hoarddb_queue_claims_total",
 		Help: "Claims this node answered, empty ones included.",
@@ -345,9 +333,8 @@ var (
 		Help: "Claims the bucket's owner answered empty without logging them: nothing to take and no lease to return.",
 	})
 
-	// Query admission (query-pipelining spec §3.1, §3.1.1). Node aggregates:
-	// the two pools' held slots, and one wait histogram labelled by pool
-	// (build doc SA-11).
+	// Query admission. Node aggregates: the two pools' held slots, and one wait
+	// histogram labelled by pool.
 	queryExecuteInFlight = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "hoarddb_query_in_flight",
 		Help: "Queries holding an execution slot: executing, or waiting for their answer's write.",
@@ -361,16 +348,15 @@ var (
 		Help:    "How long a query waited for a slot, by pool: execute (running it) or forward (holding its forwarded result).",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"pool"})
-	// Queries abandoned because their client went away (query-pipelining
-	// spec §3.4): one node-wide series.
+	// Queries abandoned because their client went away: one node-wide series.
 	queryCancelled = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "hoarddb_query_cancelled_total",
 		Help: "Queries stopped, while waiting for a slot or while walking, because the connection that asked for them was gone.",
 	})
 
-	// Internode requests in flight (query-pipelining spec §3.6, build doc
-	// step 8), labelled by peer node ID and lane: O(peers) series, never
-	// per bucket. A peer's series are removed when the peer is closed.
+	// Internode requests in flight, labelled by peer node ID and lane: O(peers)
+	// series, never per bucket. A peer's series are removed when the peer is
+	// closed.
 	internodeInFlight = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "hoarddb_internode_in_flight",
 		Help: "Requests this node has in flight to a peer, by lane: control (replication, membership) or request (forwarded client traffic, migration).",
@@ -432,7 +418,6 @@ func init() {
 		reclaimOldestPendingSeconds,
 		responseFrameTooLarge,
 		requestFaultsRecoveredDriver,
-		requestFaultsRecoveredInternode,
 		storeDamagedReads,
 		queryResultTooLarge,
 		queueClaims,
@@ -595,6 +580,12 @@ func metricsGatherer(server *Server) prometheus.Gatherer {
 	}
 	if server.seedMetrics != nil {
 		gatherers = append(gatherers, server.seedMetrics)
+	}
+	if server.ringStateMetrics != nil {
+		gatherers = append(gatherers, server.ringStateMetrics)
+	}
+	if server.transportMetrics != nil {
+		gatherers = append(gatherers, server.transportMetrics)
 	}
 	if server.documentCacheMetrics != nil {
 		gatherers = append(gatherers, server.documentCacheMetrics)

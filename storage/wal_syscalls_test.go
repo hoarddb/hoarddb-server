@@ -162,7 +162,7 @@ func (r *walSyscallRecorder) seen() []string {
 // TestWALSyscallTableRecordsOrder: a recording table sees the group-commit flush
 // of an append and then Close's fsync of the same segment, in that order. It is
 // the recorder every later order test reuses, so it also pins that the flush and
-// the fsync are separate table entries (the flush becomes fdatasync in S7).
+// the fsync are separate table entries (the flush may be fdatasync).
 func TestWALSyscallTableRecordsOrder(t *testing.T) {
 	w, err := OpenWAL(t.TempDir(), nil)
 	if err != nil {

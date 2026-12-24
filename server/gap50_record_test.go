@@ -15,11 +15,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 )
 
-// The stored credential record of a cluster member (cluster-always-on spec 7.3, step A3): the
-// cluster command carries the client's salt, a mask nonce the proposing node draws, and StoredKey
-// and ServerKey each masked under the cluster's password key; the committed row is what a login is
-// checked against. The one-voter users.json half of these tests went with the users.json store and
-// the auth.token.key keyring, which A4 deletes (spec 7.5).
+// The stored credential record of a cluster member: the cluster command carries the client's salt,
+// a mask nonce the proposing node draws, and StoredKey and ServerKey each masked under the
+// cluster's password key; the committed row is what a login is checked against.
 
 const gap50Password = "correct-horse-battery-staple"
 
@@ -83,9 +81,9 @@ func requireClusterFieldUnmasks(t *testing.T, key clusterpepper.Key, label strin
 	}
 }
 
-// TestStoredKeysAreMaskedUnderPepper (M13): the record's key fields are not StoredKey and
-// ServerKey; the right cluster key unmasks them to the keys the password derives, and another
-// cluster's key gives another mask. Both producers a member runs are covered: a user command's
+// TestStoredKeysAreMaskedUnderPepper: the record's key fields are not StoredKey and ServerKey;
+// the right cluster key unmasks them to the keys the password derives, and another cluster's
+// key gives another mask. Both producers a member runs are covered: a user command's
 // credential and the root task's first-administrator credential.
 func TestStoredKeysAreMaskedUnderPepper(t *testing.T) {
 	binding, node, _ := scriptedBinding(t, nil)
@@ -148,8 +146,8 @@ func nonceOf(t *testing.T, raw []byte) [authscram.MaskNonceLen]byte {
 	return nonce
 }
 
-// TestAlterPasswordRotatesSalt (M15) on a one-member cluster: a USER_ALTER that sets a credential
-// with the row's own salt is refused, so a password change always takes a fresh salt
+// TestAlterPasswordRotatesSalt on a one-member cluster: a USER_ALTER that sets a credential with
+// the row's own salt is refused, so a password change always takes a fresh salt
 // (cluster.ClusterState.refuseSaltInUse); an alter with a fresh one installs it, the new password
 // logs in and the old one does not.
 func TestAlterPasswordRotatesSalt(t *testing.T) {
@@ -192,10 +190,10 @@ func TestAlterPasswordRotatesSalt(t *testing.T) {
 	}
 }
 
-// TestMaskNonceDrawnByTheMaskingNode (M21, review change R1): one credential masked twice by the
-// proposing node — the same salt, the same keys — stores different nonces and different masked
-// fields, so a copy of the store holding the old row learns nothing from the new one; and a mask
-// nonce a client sends is refused on the admin wire.
+// TestMaskNonceDrawnByTheMaskingNode: one credential masked twice by the proposing node — the
+// same salt, the same keys — stores different nonces and different masked fields, so a copy of
+// the store holding the old row learns nothing from the new one; and a mask nonce a client sends
+// is refused on the admin wire.
 func TestMaskNonceDrawnByTheMaskingNode(t *testing.T) {
 	binding, node, _ := scriptedBinding(t, nil)
 	wireCredential, err := ringCredential("dave-password-1", DefaultArgon2Params())
@@ -225,10 +223,10 @@ func TestMaskNonceDrawnByTheMaskingNode(t *testing.T) {
 	}
 }
 
-// TestServerSideDeriversStayInsideTheWindow (M28): a server-side deriver never writes a record at
-// a work factor or salt length a client refuses to derive at, and derives at exactly the clients'
-// constants (final review F2); deriveServerSide refuses a work factor outside the window. The
-// cluster root credential is the server-side deriver a cluster member runs.
+// TestServerSideDeriversStayInsideTheWindow: a server-side deriver never writes a record at a
+// work factor or salt length a client refuses to derive at, and derives at exactly the clients'
+// constants; deriveServerSide refuses a work factor outside the window. The cluster root
+// credential is the server-side deriver a cluster member runs.
 func TestServerSideDeriversStayInsideTheWindow(t *testing.T) {
 	am := pepperMemberManager(t)
 	root, err := am.newClusterRoot("root", gap50Password, "HOARDDB_ROOT_PASSWORD")
@@ -249,10 +247,10 @@ func TestServerSideDeriversStayInsideTheWindow(t *testing.T) {
 	}
 }
 
-// TestRootSeedTakesDerivationSlot (§3.3, gap-note error E3): the cluster root credential takes a
-// slot of the derivation gate, so it waits behind logins rather than adding an Argon2 beside them;
-// with every slot held it is refused after the gate's timeout and derives nothing. The one-voter
-// seeding half of this test went with SeedRootUser (A4, spec 7.5).
+// TestRootSeedTakesDerivationSlot: the cluster root credential takes a slot of the derivation
+// gate, so it waits behind logins rather than adding an Argon2 beside them; with every slot held
+// it is refused after the gate's timeout and derives nothing. The one-voter seeding half of this
+// test went with SeedRootUser.
 func TestRootSeedTakesDerivationSlot(t *testing.T) {
 	am := NewAuthManager(AuthOptions{MaxDerivations: 1, DerivationTimeout: 20 * time.Millisecond}, discardLogger())
 	if !am.acquireDerivation() {
@@ -267,8 +265,8 @@ func TestRootSeedTakesDerivationSlot(t *testing.T) {
 	}
 }
 
-// TestPasswordLoginChecksTheStoredKey is the login of §12: the exchange derives server-side and
-// checks the result against the unmasked StoredKey of the row, so the tree stays usable on the new
+// TestPasswordLoginChecksTheStoredKey is the login: the exchange derives server-side and checks
+// the result against the unmasked StoredKey of the row, so the tree stays usable on the new
 // record. A row masked under another cluster's key does not log in.
 func TestPasswordLoginChecksTheStoredKey(t *testing.T) {
 	am := pepperMemberManager(t)

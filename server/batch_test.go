@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The batch-request spec's door and protocol tests (§9 T-1 to T-18) on a node
-// that does not route. The social layout is the bench's hu layout: one bucket
-// per user, User_<id>, holding that user's document and its stores.
+// The batch-request spec's door and protocol tests on a node that does not
+// route. The social layout is the bench's hu layout: one bucket per user,
+// User_<id>, holding that user's document and its stores.
 
 const batchTestDB = "social"
 
@@ -154,9 +154,9 @@ func feedLen(t testing.TB, s *Server, u int, field string) int64 {
 	return resp.Len
 }
 
-// TestBatchRefusesShape is T-1: every refusal of §3.2 and §3.4, each with its
-// text and code, write_outcome only when a write is present, and nothing
-// stored (every addressed field unchanged).
+// TestBatchRefusesShape: every refusal, each with its text and code,
+// write_outcome only when a write is present, and nothing stored (every
+// addressed field unchanged).
 func TestBatchRefusesShape(t *testing.T) {
 	s := newSocialServer(t, 3)
 	push := func(u int) BatchItem { return pushItem(t, u, "Feed", map[string]interface{}{"n": u}) }
@@ -254,9 +254,9 @@ func TestBatchSplitAdviceIsComputed(t *testing.T) {
 	}
 }
 
-// TestBatchAuthorizesEveryItem is T-2: a reader's batch of nine gets and one
-// push is refused whole, and a writer on database A cannot push to B by
-// putting the push after one to A. Nothing is applied in either case.
+// TestBatchAuthorizesEveryItem: a reader's batch of nine gets and one push is
+// refused whole, and a writer on database A cannot push to B by putting the
+// push after one to A. Nothing is applied in either case.
 func TestBatchAuthorizesEveryItem(t *testing.T) {
 	s := newSocialServer(t, 2)
 	seedOtherDatabase(t, s)
@@ -309,8 +309,8 @@ func seedOtherDatabase(t *testing.T, s *Server) {
 	}
 }
 
-// TestBatchItemGatesMatchLoneRequest is T-3: an item's gate refuses the batch
-// with the lone request's text and code, and an update is held to this node's
+// TestBatchItemGatesMatchLoneRequest: an item's gate refuses the batch with
+// the lone request's text and code, and an update is held to this node's
 // document limit, never the client's.
 func TestBatchItemGatesMatchLoneRequest(t *testing.T) {
 	s := newSocialServer(t, 2)
@@ -350,8 +350,8 @@ func TestBatchItemGatesMatchLoneRequest(t *testing.T) {
 	}
 }
 
-// TestBatchDepthMeasuredPerItem is T-4: an item payload at exactly its lone
-// depth limit passes inside a batch; one level deeper is refused.
+// TestBatchDepthMeasuredPerItem: an item payload at exactly its lone depth
+// limit passes inside a batch; one level deeper is refused.
 func TestBatchDepthMeasuredPerItem(t *testing.T) {
 	s := newSocialServer(t, 1)
 	nested := func(depth int) map[string]interface{} {
@@ -381,9 +381,9 @@ func TestBatchDepthMeasuredPerItem(t *testing.T) {
 }
 
 // TestBatchItemIsValidatedNotOnlyMeasured holds the BATCH door to the
-// boundary every lone frame meets (build step 7b): an item is validated, not
-// only measured for depth. A boolean byte of 2 nests no deeper than 1, so a
-// depth check alone lets it through; Validate refuses it, at the item gate
+// boundary every lone frame meets: an item is validated, not only measured
+// for depth. A boolean byte of 2 nests no deeper than 1, so a depth check
+// alone lets it through; Validate refuses it, at the item gate
 // (admitBatchItems) and at the envelope, naming the item.
 func TestBatchItemIsValidatedNotOnlyMeasured(t *testing.T) {
 	s := newSocialServer(t, 1)
@@ -414,9 +414,9 @@ func TestBatchItemIsValidatedNotOnlyMeasured(t *testing.T) {
 	}
 }
 
-// TestBatchPartialFailure is T-7: item 2's bucket is missing, so it is
-// refused not_applied with the 'show buckets' fix while items 1 and 3 apply;
-// an update of a missing key answers the verb's own success false.
+// TestBatchPartialFailure: item 2's bucket is missing, so it is refused
+// not_applied with the 'show buckets' fix while items 1 and 3 apply; an
+// update of a missing key answers the verb's own success false.
 func TestBatchPartialFailure(t *testing.T) {
 	s := newSocialServer(t, 3)
 	missing := FieldRequest{Database: batchTestDB, Bucket: "User_404", Key: "404", Field: "Feed", Data: map[string]interface{}{"n": 1}}
@@ -451,9 +451,9 @@ func TestBatchPartialFailure(t *testing.T) {
 	}
 }
 
-// TestBatchSameBucketOrder is T-8: 50 pushes to one fifo field in one batch,
-// item 1 held at the apply hook until item 2 has had time to start, come back
-// in batch order.
+// TestBatchSameBucketOrder: 50 pushes to one fifo field in one batch, item 1
+// held at the apply hook until item 2 has had time to start, come back in
+// batch order.
 func TestBatchSameBucketOrder(t *testing.T) {
 	s := newSocialServer(t, 1)
 	release := make(chan struct{})
@@ -501,7 +501,7 @@ func assertFeedOrder(t *testing.T, s *Server, u, want int) {
 	}
 }
 
-// TestBatchSameBucketOrderUnheld is T-8's unheld run, for -race -count=20.
+// TestBatchSameBucketOrderUnheld is the unheld run, for -race -count=20.
 func TestBatchSameBucketOrderUnheld(t *testing.T) {
 	s := newSocialServer(t, 1)
 	items := make([]BatchItem, 0, 50)
@@ -512,9 +512,9 @@ func TestBatchSameBucketOrderUnheld(t *testing.T) {
 	assertFeedOrder(t, s, 1, 50)
 }
 
-// TestBatchReadSeesEarlierWrite is T-9 on one node: a put then a get of the
-// same element; the get has not answered while the put is held, and then
-// finds the element.
+// TestBatchReadSeesEarlierWrite, on one node: a put then a get of the same
+// element; the get has not answered while the put is held, and then finds the
+// element.
 func TestBatchReadSeesEarlierWrite(t *testing.T) {
 	s := newSocialServer(t, 1)
 	release := make(chan struct{})
@@ -549,8 +549,8 @@ func TestBatchReadSeesEarlierWrite(t *testing.T) {
 	}
 }
 
-// TestBatchChainStopsAfterFailure is T-14: items 1 to 3 name bucket X and item
-// 4 bucket Y; item 2 is an update of a missing key. Item 1 applies, item 2
+// TestBatchChainStopsAfterFailure: items 1 to 3 name bucket X and item 4
+// bucket Y; item 2 is an update of a missing key. Item 1 applies, item 2
 // answers success false, item 3 is not run and names item 2, item 4 applies.
 func TestBatchChainStopsAfterFailure(t *testing.T) {
 	s := newSocialServer(t, 2)
@@ -579,8 +579,8 @@ func TestBatchChainStopsAfterFailure(t *testing.T) {
 	}
 }
 
-// TestBatchReplyShapesMatchLoneReplies is T-6: for each carried verb, the
-// answer's payload is the lone reply's, ids and times aside.
+// TestBatchReplyShapesMatchLoneReplies: for each carried verb, the answer's
+// payload is the lone reply's, ids and times aside.
 func TestBatchReplyShapesMatchLoneReplies(t *testing.T) {
 	batched := newSocialServer(t, 1)
 	lone := newSocialServer(t, 1)

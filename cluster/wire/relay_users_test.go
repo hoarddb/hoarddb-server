@@ -81,10 +81,9 @@ func TestEveryUserKindIsRelayable(t *testing.T) {
 	}
 }
 
-// TestUserKindsAreRelayedOnlyFromNonWitnessMembers (spec 6.1 step 4): the leader admits a relayed
-// user command from a committed data member, joining included, and refuses it from a witness and
-// from an id that is no member, before anything is appended. Break: drop the witness check in
-// relayAuthority; red.
+// TestUserKindsAreRelayedOnlyFromNonWitnessMembers: the leader admits a relayed user command from
+// a committed data member, joining included, and refuses it from a witness and from an id that is
+// no member, before anything is appended. Break: drop the witness check in relayAuthority; red.
 func TestUserKindsAreRelayedOnlyFromNonWitnessMembers(t *testing.T) {
 	ut := newUsersRaftTest(t)
 	ctx := context.Background()
@@ -109,10 +108,10 @@ func TestUserKindsAreRelayedOnlyFromNonWitnessMembers(t *testing.T) {
 	}
 }
 
-// TestCommittedEffectReportsAUserCommandDoneFromTheRequestList (spec 6.1 step 6, B1, B5, B14): a
-// proposer that lost track of an attempt reads it as done when its request id is in the list,
-// even after the row was dropped (a create) and for USER_BOOTSTRAP, and never for a request the
-// list does not hold. Break: read the effect from the row instead of the list; red.
+// TestCommittedEffectReportsAUserCommandDoneFromTheRequestList: a proposer that lost track of an
+// attempt reads it as done when its request id is in the list, even after the row was dropped (a
+// create) and for USER_BOOTSTRAP, and never for a request the list does not hold. Break: read
+// the effect from the row instead of the list; red.
 func TestCommittedEffectReportsAUserCommandDoneFromTheRequestList(t *testing.T) {
 	ut := newUsersRaftTest(t)
 	bootstrapRequest := ut.raft.Users().Requests[0].ID
@@ -136,11 +135,10 @@ func TestCommittedEffectReportsAUserCommandDoneFromTheRequestList(t *testing.T) 
 	}
 }
 
-// TestUserKindsAreRelayedOnlyFromLiveMembers (review R2, spec 6.1 step 4 and the pepper rule of
-// 5.3): who asked (by, by_seq) is the sender's claim, so the sender must be a member the cluster
-// still counts: joining, active or down. A dead or leaving member, and a member removed while its
-// control connection stays open (serveRelay does not re-admit), is refused before anything is
-// appended. Break: drop the state check; red.
+// TestUserKindsAreRelayedOnlyFromLiveMembers: who asked (by, by_seq) is the sender's claim, so
+// the sender must be a member the cluster still counts: joining, active or down. A dead or
+// leaving member, and a member removed while its control connection stays open (serveRelay does
+// not re-admit), is refused before anything is appended. Break: drop the state check; red.
 func TestUserKindsAreRelayedOnlyFromLiveMembers(t *testing.T) {
 	ut := newUsersRaftTest(t)
 	ctx := context.Background()
@@ -172,9 +170,9 @@ func TestUserKindsAreRelayedOnlyFromLiveMembers(t *testing.T) {
 	}
 }
 
-// TestTheFollowerReadsUsersWithoutCloningTheState (spec 6.3, B16): the user table a node's
-// follower reads after every commit comes through a narrow accessor that copies nothing, not
-// the whole-state clone of State(). Break: read through Raft.State(); red (allocations).
+// TestTheFollowerReadsUsersWithoutCloningTheState: the user table a node's follower reads
+// after every commit comes through a narrow accessor that copies nothing, not the
+// whole-state clone of State(). Break: read through Raft.State(); red (allocations).
 func TestTheFollowerReadsUsersWithoutCloningTheState(t *testing.T) {
 	ut := newUsersRaftTest(t)
 	ut.propose(cluster.CommandUserCreate, ut.createBody("ada").Encode())

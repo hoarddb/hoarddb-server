@@ -7,9 +7,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Seeding slice S4, step B1: the node's seed byte rate paces the pull that receives the bytes
-// (the entry ring seeding completion spec §4). The pull runs on a virtual clock, so a wait
-// costs no real time.
+// The node's seed byte rate paces the pull that receives the bytes. The pull runs on a
+// virtual clock, so a wait costs no real time.
 
 // s4PaceRate is the byte rate of the pacing tests: slow enough that a chunk of three entries
 // costs a couple of seconds on the virtual clock, far under the idle period.

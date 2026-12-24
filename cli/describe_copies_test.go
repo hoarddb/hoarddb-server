@@ -7,9 +7,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
-// What `describe bucket` says of a bucket's copies (bucket-replication-rev8-spec
-// §12.2; the G4 to G7 build doc step 10): the owner's count, who is in the
-// set, why the count is missing, and a member's own pending copy.
+// What `describe bucket` says of a bucket's copies: the owner's count, who is in
+// the set, why the count is missing, and a member's own pending copy.
 
 func TestDescribeBucketSaysWhatTheOwnerKnowsOfItsCopies(t *testing.T) {
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)

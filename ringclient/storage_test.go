@@ -1,16 +1,15 @@
 package ringclient
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestCreateDatabaseWithStorageMemoryIsRefusedByTheClient: the client refuses storage memory with the
-// rule 3 sentence before it sends anything, and a disk word still goes out and comes back.
-func TestCreateDatabaseWithStorageMemoryIsRefusedByTheClient(t *testing.T) {
+// TestCreateMemoryDatabaseIsSentByTheClient: the client sends storage memory like any other word, and a disk word
+// still goes out and comes back. [GUARD the client refusal this replaces]
+func TestCreateMemoryDatabaseIsSentByTheClient(t *testing.T) {
 	sent := 0
 	server := startFakeServer(t, func(conn *fakeConn, frame *transport.Frame) {
 		request, err := wire.DecodeRingAdmin(frame.Payload)
@@ -26,14 +25,13 @@ func TestCreateDatabaseWithStorageMemoryIsRefusedByTheClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = client.Close() }()
-	_, err = client.CreateDatabaseWithStorage(testContext(t), "cache", 1, "memory")
-	var coded *Error
-	const want = "storage: memory is not available yet: this build keeps every database on disk, so a memory database would not be lost on restart as its name says. Create it with storage: disk (the default): create database cache"
-	if !errors.As(err, &coded) || coded.Message != want {
-		t.Fatalf("memory create err = %v, want %q", err, want)
+	asked, err := client.CreateDatabaseWithStorage(testContext(t), "cache", 1, "memory")
+	if err != nil {
+		t.Fatalf("a memory create must be sent, got %v", err)
 	}
-	if sent != 0 {
-		t.Fatalf("the refused create reached the server %d times", sent)
+	if sent != 1 || asked.Storage != "disk" {
+		// The fake server answers disk whatever was asked: what matters here is that the request went out.
+		t.Fatalf("sent %d requests and got %+v, want the one request sent and the server's own answer returned", sent, asked)
 	}
 	info, err := client.CreateDatabaseWithStorage(testContext(t), "cache", 1, "disk")
 	if err != nil || info != (DatabaseInfo{ID: 7, RF: 1, Storage: "disk"}) {

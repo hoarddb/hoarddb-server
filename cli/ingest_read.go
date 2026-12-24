@@ -25,10 +25,8 @@ const (
 	formatJSONL inputFormat = "jsonl"
 )
 
-// ingestMaxDocumentBytes is the largest single document ingest sends. It is
-// server/dump.go:maxDumpDocumentBytes (frame limit less 64 KiB of envelope),
-// which is unexported; the value is the same by construction and is checked
-// against the frame limit here so a change to either is visible in review.
+// ingestMaxDocumentBytes is the largest single document ingest sends: the
+// frame limit less 64 KiB of envelope.
 const ingestMaxDocumentBytes = transport.MaxFrameLength - 64*1024
 
 // readerStart says where in the input a reader begins, so a resumed run reports
@@ -317,10 +315,10 @@ func (r *jsonlReader) readLine() (line []byte, length int64, oversize bool, err 
 // decodeJSONLine turns one line into a BSON document, or returns a sentence
 // saying why it cannot. The sentence never quotes the line.
 //
-// bson.UnmarshalExtJSON stops after the first JSON value and reports success
-// (characterisation C8), and it accepts a repeated key silently, so the line is
-// first walked as a token stream: exactly one object, no text after it, no
-// repeated key at any depth (ingest-spec.md §4.3, F-4).
+// bson.UnmarshalExtJSON stops after the first JSON value and reports success,
+// and it accepts a repeated key silently, so the line is first walked as a
+// token stream: exactly one object, no text after it, no repeated key at any
+// depth.
 func decodeJSONLine(line []byte) (bson.Raw, string) {
 	if reason := checkSingleJSONObject(line); reason != "" {
 		return nil, reason

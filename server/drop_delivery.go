@@ -13,9 +13,8 @@ import (
 // name can be re-created at another one before a replica that was down comes
 // back. Three call sites once decided this separately (the owner's live
 // delivery, catch-up's filter, retention's bookkeeping) and disagreed exactly
-// there (verifier D-1). deliverySet is the one function the two that remain
-// call: retention no longer keeps drops of its own, because its bound is every
-// member's cursor (spec §19.3.9).
+// there. deliverySet is the one function the two that remain call: retention no
+// longer keeps drops of its own, because its bound is every member's cursor.
 //
 //	create        the factor the create declares, else the node default
 //	drop          previous_factor, stamped by the owner before it logs the drop

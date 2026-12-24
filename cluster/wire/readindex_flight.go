@@ -12,13 +12,13 @@ import (
 // it started: a login that arrives while a round runs waits for the next one, because the running
 // round's quorum may have been confirmed before the change that login must see was acknowledged.
 //
-// A round belongs to no login (final review F3): it runs on its own goroutine under
-// context.WithoutCancel of the starter's context, bounded by readIndexAttempt, which lies inside
-// the login catch-up bound (server.loginCatchUpBound, 3 s). Every waiter, the starter included,
-// waits on its own context and the round's end, so a client that hangs up mid-round fails no other
-// login and never cancels the call on the control connection, whose cancellation drops it.
+// A round belongs to no login: it runs on its own goroutine under context.WithoutCancel of the
+// starter's context, bounded by readIndexAttempt, which lies inside the login catch-up bound
+// (server.loginCatchUpBound, 3 s). Every waiter, the starter included, waits on its own context
+// and the round's end, so a client that hangs up mid-round fails no other login and never cancels
+// the call on the control connection, whose cancellation drops it.
 //
-// Rule 11: one flight per node, nothing per bucket; at most one ask, and one goroutine, in flight.
+// Cost: one flight per node, nothing per bucket; at most one ask, and one goroutine, in flight.
 type readIndexFlight struct {
 	mu sync.Mutex
 	// started counts the rounds started so far; a round's gen is the count at its start.

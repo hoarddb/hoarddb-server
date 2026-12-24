@@ -2,11 +2,11 @@ package server
 
 import "sync"
 
-// fieldTypeSet is the interned set of typed-field declarations (catalog-gc
-// build doc, the 2026-10-05 note on CG-13): every bucket that declares the
-// same typed fields shares one holder, named by a small id that its record
-// carries (bucketRec.typesID). 10^6 buckets of one entity's schema hold
-// one declaration and a million four-byte ids, not a million table entries.
+// fieldTypeSet is the interned set of typed-field declarations: every bucket
+// that declares the same typed fields shares one holder, named by a small id
+// that its record carries (bucketRec.typesID). 10^6 buckets of one entity's
+// schema hold one declaration and a million four-byte ids, not a million
+// table entries.
 //
 // It is memory only. The catalog entry still records each bucket's
 // declaration (no on-disk change); the set is rebuilt as the catalog loads,

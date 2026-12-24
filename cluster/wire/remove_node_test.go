@@ -14,9 +14,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// The remove-node acceptance tests of the wire package (the remove-node decisions note, section 9):
-// the state-only gate of the statement, its one line, the members count, the facts line and the
-// codec. The leader's sequence is the harness's (cluster/harness/remove_node_test.go).
+// The remove-node acceptance tests of the wire package (the remove-node decisions note): the
+// state-only gate of the statement, its one line, the members count, the facts line and the codec.
+// The leader's sequence is the harness's (cluster/harness/remove_node_test.go).
 
 // removeFixture is the committed state of a cluster: ids[0] bootstraps, every other id is
 // registered and active, the first voters-1 of the rest vote (so ids[0..voters-1] vote), and
@@ -70,7 +70,7 @@ func removeRefused(t *testing.T, err error, code cluster.Code, words ...string) 
 	}
 }
 
-// TestRemoveNodeRefusesAnUnknownMember: [D4: a name that is no member is NOT_FOUND and points at
+// TestRemoveNodeRefusesAnUnknownMember: [a name that is no member is NOT_FOUND and points at
 // 'nodes', as the legacy codes of the MembershipOps contract say]. BREAK: treat it as removed.
 func TestRemoveNodeRefusesAnUnknownMember(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3"}, 3, 2, removeAllBits)
@@ -78,7 +78,7 @@ func TestRemoveNodeRefusesAnUnknownMember(t *testing.T) {
 	removeRefused(t, err, cluster.CodeNotFound, "node n9 is not a member", "Nothing was changed", "Run 'nodes'")
 }
 
-// TestRemoveNodeRefusesAMemberThatIsNotDownOrDead: [D4: active, joining and leaving members are
+// TestRemoveNodeRefusesAMemberThatIsNotDownOrDead: [active, joining and leaving members are
 // refused CONFLICT naming the state and the fix: stop the node, wait for 'nodes' to show it down,
 // run the statement again; the state is read from the committed row]. BREAK: drop the state check
 // (an active member is removed).
@@ -91,9 +91,9 @@ func TestRemoveNodeRefusesAMemberThatIsNotDownOrDead(t *testing.T) {
 	}
 }
 
-// TestRemoveNodeRefusesWhileAnotherMemberIsJoining: [D6: one membership change at a time while
-// data moves: a join or a replace-node in progress (a joining member) refuses the removal, naming
-// the joiner and 'status seeding']. BREAK: skip the joining check.
+// TestRemoveNodeRefusesWhileAnotherMemberIsJoining: [one membership change at a time while data
+// moves: a join or a replace-node in progress (a joining member) refuses the removal, naming the
+// joiner and 'status seeding']. BREAK: skip the joining check.
 func TestRemoveNodeRefusesWhileAnotherMemberIsJoining(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4", "n5"}, 3, 2, removeAllBits)
 	setState(t, &st, "n4", "down")
@@ -103,8 +103,8 @@ func TestRemoveNodeRefusesWhileAnotherMemberIsJoining(t *testing.T) {
 	removeRefused(t, err, cluster.CodeInvalidArgument, "cannot remove n4", "n5 is joining", "one membership change", "Nothing was changed", "'status seeding'", "'remove-node n4'")
 }
 
-// TestRemoveNodeRefusesWhileCopiesAreStillBeingMade: [D6: a factor raise (or the re-replication of
-// an earlier failure) in progress, seen as a copy that lacks its bit while another remaining member
+// TestRemoveNodeRefusesWhileCopiesAreStillBeingMade: [a factor raise (or the re-replication of an
+// earlier failure) in progress, seen as a copy that lacks its bit while another remaining member
 // holds the pair, refuses the removal naming the database and 'describe database']. A pair the
 // removed member alone holds is not copying: it is the loss gate's. BREAK: count the removed member
 // as the source, or never look at copies.
@@ -120,10 +120,10 @@ func TestRemoveNodeRefusesWhileCopiesAreStillBeingMade(t *testing.T) {
 	removeRefused(t, err, cluster.CodeInvalidArgument, "cannot remove n4", `database "app" is still copying`, "Nothing was changed", "'describe database app'", "'remove-node n4'")
 }
 
-// TestRemoveNodeCallsAPairOnlyTheRemovedMemberHoldsALossNotCopying: [D6c and D8: a copy that lacks
-// its bit has no source when the only holder is the member being removed, so the refusal is the
-// loss's and not "still copying", which would send the operator to wait for a copy that can never
-// be made]. BREAK: count the removed member as a source.
+// TestRemoveNodeCallsAPairOnlyTheRemovedMemberHoldsALossNotCopying: [a copy that lacks its bit has
+// no source when the only holder is the member being removed, so the refusal is the loss's and not
+// "still copying", which would send the operator to wait for a copy that can never be made].
+// BREAK: count the removed member as a source.
 func TestRemoveNodeCallsAPairOnlyTheRemovedMemberHoldsALossNotCopying(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 2, removeBitsOnly("n4"))
 	setState(t, &st, "n4", "down")
@@ -134,10 +134,10 @@ func TestRemoveNodeCallsAPairOnlyTheRemovedMemberHoldsALossNotCopying(t *testing
 	}
 }
 
-// TestRemoveNodeCountsADownHolderAsNoCopy: [D8, D13: a pair whose other copy sits on a down
-// member is a loss without the flag, because a down member cannot serve a copy, and it is not
-// "copying" either (a down member is no source); with the flag the line says no active member
-// held it, not that only the removed member did]. BREAK: count a down member as a holder.
+// TestRemoveNodeCountsADownHolderAsNoCopy: [a pair whose other copy sits on a down member is
+// a loss without the flag, because a down member cannot serve a copy, and it is not "copying"
+// either (a down member is no source); with the flag the line says no active member held it,
+// not that only the removed member did]. BREAK: count a down member as a holder.
 func TestRemoveNodeCountsADownHolderAsNoCopy(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 2, func(id string) []byte {
 		if id == "n3" || id == "n4" {
@@ -154,9 +154,9 @@ func TestRemoveNodeCountsADownHolderAsNoCopy(t *testing.T) {
 	}
 }
 
-// TestTheLeaseCountsNoRemovedMember: [D10 and F8: the member count of the lease configuration,
-// which the supervisor rebuilds at every state, leaves out removed rows, because the count decides
-// whether a lease is needed at all (one member leases itself)]. BREAK: len(state.Members).
+// TestTheLeaseCountsNoRemovedMember: [the member count of the lease configuration, which the
+// supervisor rebuilds at every state, leaves out removed rows, because the count decides whether a
+// lease is needed at all (one member leases itself)]. BREAK: len(state.Members).
 func TestTheLeaseCountsNoRemovedMember(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 2, removeAllBits)
 	setState(t, &st, "n4", "down")
@@ -166,7 +166,7 @@ func TestTheLeaseCountsNoRemovedMember(t *testing.T) {
 	}
 }
 
-// TestRemoveNodeRefusesToLeaveFewerThanThreeVotersAtAFactorOfTwo: [D7: removing a voter that leaves
+// TestRemoveNodeRefusesToLeaveFewerThanThreeVotersAtAFactorOfTwo: [removing a voter that leaves
 // fewer than 3 while any database keeps 2 or more copies is refused, naming the count, the
 // database, and the statement that keeps the voter ('replace-node'); the verb does not wait for a
 // slot it cannot free]. BREAK: drop the check, or count the removed voter as still there.
@@ -178,10 +178,10 @@ func TestRemoveNodeRefusesToLeaveFewerThanThreeVotersAtAFactorOfTwo(t *testing.T
 		"Nothing was changed", "'replace-node n3 --with n3@n3:1 --key-id <key id>'")
 }
 
-// TestRemoveNodeAllowsAVoterWhileEveryDatabaseKeepsOneCopyOrTheMarginHolds: [D7: the rule is "fewer
-// than 3 voters while a database is at factor 2 or more": at factor 1 a voter may go (its loss
-// gate is separate, and here every pair has another holder), and with five voters one may go at
-// factor 2]. BREAK: refuse whenever fewer than 3 voters would remain, whatever the factors.
+// TestRemoveNodeAllowsAVoterWhileEveryDatabaseKeepsOneCopyOrTheMarginHolds: [the rule is "fewer
+// than 3 voters while a database is at factor 2 or more": at factor 1 a voter may go (its loss gate
+// is separate, and here every pair has another holder), and with five voters one may go at factor
+// 2]. BREAK: refuse whenever fewer than 3 voters would remain, whatever the factors.
 func TestRemoveNodeAllowsAVoterWhileEveryDatabaseKeepsOneCopyOrTheMarginHolds(t *testing.T) {
 	one := removeFixture(t, []string{"n1", "n2", "n3"}, 3, 1, removeAllBits)
 	setState(t, &one, "n3", "down")
@@ -195,11 +195,10 @@ func TestRemoveNodeAllowsAVoterWhileEveryDatabaseKeepsOneCopyOrTheMarginHolds(t 
 	}
 }
 
-// TestRemoveNodeRefusesTheOnlyHolderOfAPairUnlessTheLossIsAccepted: [D8: a member that alone
-// holds pairs (here every pair of a factor-1 database) is refused naming the count, the database,
-// the factor, the two ways forward and the exact statement with the flag; with accept_loss the
-// gate lets it through and reports the loss it accepted]. BREAK: drop the check, or ignore the
-// flag.
+// TestRemoveNodeRefusesTheOnlyHolderOfAPairUnlessTheLossIsAccepted: [a member that alone holds
+// pairs (here every pair of a factor-1 database) is refused naming the count, the database, the
+// factor, the two ways forward and the exact statement with the flag; with accept_loss the gate
+// lets it through and reports the loss it accepted]. BREAK: drop the check, or ignore the flag.
 func TestRemoveNodeRefusesTheOnlyHolderOfAPairUnlessTheLossIsAccepted(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 1, removeBitsOnly("n4"))
 	setState(t, &st, "n4", "down")
@@ -212,9 +211,9 @@ func TestRemoveNodeRefusesTheOnlyHolderOfAPairUnlessTheLossIsAccepted(t *testing
 	}
 }
 
-// TestRemoveNodeNeedsNoFlagWhenAnotherMemberHoldsEveryPair: [D8: a down member whose pairs every
-// other copy also holds loses nothing, so the statement needs no flag, and the gate reports none]. BREAK:
-// treat every removal as a loss.
+// TestRemoveNodeNeedsNoFlagWhenAnotherMemberHoldsEveryPair: [a down member whose pairs every other copy
+// also holds loses nothing, so the statement needs no flag, and the gate reports none]. BREAK: treat
+// every removal as a loss.
 func TestRemoveNodeNeedsNoFlagWhenAnotherMemberHoldsEveryPair(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 2, removeAllBits)
 	setState(t, &st, "n4", "down")
@@ -224,7 +223,7 @@ func TestRemoveNodeNeedsNoFlagWhenAnotherMemberHoldsEveryPair(t *testing.T) {
 	}
 }
 
-// TestRemoveNodeLineSaysWhatWasRemovedAndWhatNeedsCopying: [D13: the statement's one line names the
+// TestRemoveNodeLineSaysWhatWasRemovedAndWhatNeedsCopying: [the statement's one line names the
 // member and what it was, the epoch, the copying that follows and 'status seeding'; an accepted
 // loss adds the count and the database]. BREAK: print a line with no epoch, or drop the loss.
 func TestRemoveNodeLineSaysWhatWasRemovedAndWhatNeedsCopying(t *testing.T) {
@@ -244,7 +243,7 @@ func TestRemoveNodeLineSaysWhatWasRemovedAndWhatNeedsCopying(t *testing.T) {
 	}
 }
 
-// TestDescribeNodeCountsNoRemovedMember: [D10: the members count of describe_node and of 'status'
+// TestDescribeNodeCountsNoRemovedMember: [the members count of describe_node and of 'status'
 // leaves out a removed row, which is a record and not a member]. BREAK: count every row.
 func TestDescribeNodeCountsNoRemovedMember(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 2, removeAllBits)
@@ -256,7 +255,7 @@ func TestDescribeNodeCountsNoRemovedMember(t *testing.T) {
 	}
 }
 
-// TestTheFactsOfADownMemberOfferRemoveNodeWhereTheGateWouldAllowIt: [D11: the health line names
+// TestTheFactsOfADownMemberOfferRemoveNodeWhereTheGateWouldAllowIt: [the health line names
 // 'remove-node <node>' for a down or dead member only when the statement would not be refused for
 // the voter margin; with three voters at factor 2 it names replace-node alone, with five voters, or
 // at factor 1, it offers both, and a removed member is offered neither]. BREAK: offer it always, or
@@ -282,7 +281,7 @@ func TestTheFactsOfADownMemberOfferRemoveNodeWhereTheGateWouldAllowIt(t *testing
 	}
 }
 
-// TestARemoveNodeRequestCarriesAcceptLossAndOnlyReplaceAndRemoveTakeIt: [D2: remove_node takes
+// TestARemoveNodeRequestCarriesAcceptLossAndOnlyReplaceAndRemoveTakeIt: [remove_node takes
 // node_id and an optional accept_loss written only when true, and round trips; replace_node keeps
 // it; join, promote and leave still refuse it, and accept_loss written false is refused as for
 // replace_node]. BREAK: leave the check as it is, or let every command take it.
@@ -320,18 +319,18 @@ func TestARemoveNodeRequestCarriesAcceptLossAndOnlyReplaceAndRemoveTakeIt(t *tes
 	}
 }
 
-// TestRemoveUnfinishedNamesWhatWasDoneAndTheRepeat: [D3 step 4: when the vote was taken and the
-// row could not be committed for a reason that leaves the member as it was, the answer says the
-// vote was taken, the cause, and the exact statement to run again]. BREAK: answer "Nothing was
-// changed" when something was.
+// TestRemoveUnfinishedNamesWhatWasDoneAndTheRepeat: [when the vote was taken and the row could
+// not be committed for a reason that leaves the member as it was, the answer says the vote was
+// taken, the cause, and the exact statement to run again]. BREAK: answer "Nothing was changed"
+// when something was.
 func TestRemoveUnfinishedNamesWhatWasDoneAndTheRepeat(t *testing.T) {
 	cause := removeWouldLoseCopies("n4", soleCopies{pairs: 3, databases: 1, database: "app", rf: 1})
 	err := removeUnfinished("n4", cause)
 	removeRefused(t, err, cluster.CodeUnavailable, "remove-node n4 took n4 out of the vote and could not finish", "would leave 3 pairs", "Run 'remove-node n4' again")
 }
 
-// TestPutBackWordsAVoteGivenBack: [D3 step 4: a refusal that said nothing was changed is reworded
-// when the vote was taken and returned, so the operator is not told a half-truth].
+// TestPutBackWordsAVoteGivenBack: [a refusal that said nothing was changed is reworded when the
+// vote was taken and returned, so the operator is not told a half-truth].
 func TestPutBackWordsAVoteGivenBack(t *testing.T) {
 	st := removeFixture(t, []string{"n1", "n2", "n3", "n4"}, 3, 2, removeAllBits)
 	_, refusal := removeGate(st, "n4", false)

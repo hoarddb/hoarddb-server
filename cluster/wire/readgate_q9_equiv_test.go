@@ -25,10 +25,10 @@ const (
 	q9CauseRetiring     = "this node's copy is retiring"
 )
 
-// q9PerSlotMask is AdmitMask's body as it is before Q9 (the v1.3-plan record row S1),
-// copied here on purpose: Q9 admits one owned range at a time, and this copy keeps
-// answering per slot, so the guard below still has a reference after Q9 lands.
-// slot is the first slot the mask refuses, meaningful only when err is not nil.
+// q9PerSlotMask is AdmitMask's body as it was before it admitted ranges, copied here
+// on purpose: AdmitMask admits one owned range at a time, and this copy keeps
+// answering per slot, so the guard below still has a reference. slot is the first
+// slot the mask refuses, meaningful only when err is not nil.
 func q9PerSlotMask(g *ReadGate, db, bucketID uint64, mask *cluster.SlotMask) (uint16, error) {
 	for slot := uint16(0); slot < storage.SlotCount; slot++ {
 		if !mask.Has(slot) {
@@ -258,9 +258,9 @@ func assertEveryHoldCauseHasACase(t *testing.T, cases []q9Case) {
 	}
 }
 
-// TestAdmitMaskMatchesThePerSlotLoop guards Q9 (S1): after AdmitMask admits one owned
-// range at a time, a scan must still get the refusal the per-slot loop gives, for the
-// same first slot, whatever state the pairs of its mask are in.
+// TestAdmitMaskMatchesThePerSlotLoop: when AdmitMask admits one owned range at a
+// time, a scan must still get the refusal the per-slot loop gives, for the same first
+// slot, whatever state the pairs of its mask are in.
 func TestAdmitMaskMatchesThePerSlotLoop(t *testing.T) {
 	cases := []q9Case{
 		{
@@ -561,8 +561,9 @@ func TestAdmitMaskMatchesThePerSlotLoop(t *testing.T) {
 	}
 }
 
-// BenchmarkAdmitMaskFullMask is the scan Q9 (S1) exists to make cheaper: a node that owns
-// every slot admits a mask of all 8,192, which is 8,192 Admit calls per op before Q9.
+// BenchmarkAdmitMaskFullMask is the scan that range admission makes cheaper: a node
+// that owns every slot admits a mask of all 8,192, which is 8,192 Admit calls per op
+// one slot at a time.
 func BenchmarkAdmitMaskFullMask(b *testing.B) {
 	board := q9NewBoard(b, 1)
 	gate := board.gate(nil, nil)

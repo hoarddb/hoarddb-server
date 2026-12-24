@@ -60,7 +60,7 @@ func TestActivateOnLeaderTakesADownMember(t *testing.T) {
 }
 
 // TestActivateOnLeaderAnswersTheFactsForEveryOtherState: an ask for a member that is neither
-// joining nor down commits nothing and moves no state_seq (invariant I5).
+// joining nor down commits nothing and moves no state_seq.
 func TestActivateOnLeaderAnswersTheFactsForEveryOtherState(t *testing.T) {
 	for _, state := range []string{"active", "leaving", "dead"} {
 		t.Run(state, func(t *testing.T) {

@@ -36,7 +36,7 @@ func documentLimitServer(t *testing.T, limitBytes int) (*Server, transport.Reque
 	handler := NewHandler(s)
 	handlerSend(t, handler, transport.OpCreateDB, CreateDatabaseRequest{Name: "app"})
 	for name, kind := range map[string]BucketType{"docs": BucketTypeHash, "jobs": BucketTypeFIFO, "ranked": BucketTypeHeap} {
-		// docs is whole: its tests send multi-updates through the door, which a spread bucket refuses (build step 12c).
+		// docs is whole: its tests send multi-updates through the door, which a spread bucket refuses.
 		handlerSend(t, handler, transport.OpCreateBucket, CreateBucketRequest{Database: "app", Name: name, Type: kind,
 			Options: map[string]interface{}{"placement": "whole"}})
 	}
@@ -231,10 +231,9 @@ func TestMultiUpdateThatGrowsADocumentPastTheLimitIsRefusedWhole(t *testing.T) {
 }
 
 // A lowered limit is a limit on what enters, not on what is already stored
-// (cluster-settings spec §9.6, T-23; BUG-0224): a document left over it stays
-// readable, and an update that does not grow it is accepted even while the
-// result is still over, so it can be trimmed in steps. Growth is refused, and
-// a delete is accepted.
+// (BUG-0224): a document left over it stays readable, and an update that does
+// not grow it is accepted even while the result is still over, so it can be
+// trimmed in steps. Growth is refused, and a delete is accepted.
 func TestShrinkingUpdateOfAnOverLimitDocumentIsAccepted(t *testing.T) {
 	t.Run("single update", shrinkingSingleUpdateOfOverLimitDocuments)
 	t.Run("multi-update", shrinkingMultiUpdateOfOverLimitDocuments)
@@ -370,43 +369,5 @@ func TestDocumentWhoseKeyMakesItsReplicationFrameTooLargeIsRefused(t *testing.T)
 	message := wireRefusal(t, putLimitDocument(t, handler, strings.Repeat("k", 17<<20), docOfEncodedSize(1<<10)))
 	if !strings.Contains(message, "replicate") || !strings.Contains(message, "key") {
 		t.Errorf("a %d-byte refusal does not say the key cannot be replicated: %.200q", len(message), message)
-	}
-}
-
-func TestThirtyMiBDocumentRoundTripsThroughDumpAndRestore(t *testing.T) {
-	s, handler := documentLimitServer(t, config.MaxDocumentBytesCeiling)
-	if frame := putLimitDocument(t, handler, "thirty", docOfEncodedSize(config.MaxDocumentBytesCeiling)); frame.Opcode == transport.OpError {
-		t.Fatalf("a 30 MiB document was refused at a 30 MiB limit: %.300s", frame.Payload)
-	}
-
-	ctx := rootContext()
-	manifest, raw := dumpBucketRaw(t, s, ctx, "app", "docs", 1)
-	restoreBucketRaw(t, s, ctx, restoreRequestFromManifest(manifest, int64(len(raw)), true), raw, 1)
-
-	found, err := s.Find(FindRequest{Database: "app", Bucket: "docs", Key: "thirty"})
-	if err != nil || !found.Found {
-		t.Fatalf("Find after restore: %+v, %v", found, err)
-	}
-	if body, _ := bson.Raw(found.Data).Lookup("body").StringValueOK(); len(body) != config.MaxDocumentBytesCeiling-16 {
-		t.Errorf("restored body is %d bytes, want %d", len(body), config.MaxDocumentBytesCeiling-16)
-	}
-}
-
-// A restore is an ordinary write: a dump from a node with a higher limit is
-// refused, with the same text, by a node whose limit is lower.
-func TestRestoreIsHeldToTheNodesDocumentLimit(t *testing.T) {
-	source, sourceHandler := documentLimitServer(t, 0)
-	putLimitDocument(t, sourceHandler, "big", docOfEncodedSize(2<<20))
-	ctx := rootContext()
-	manifest, raw := dumpBucketRaw(t, source, ctx, "app", "docs", 1)
-
-	target, _ := documentLimitServer(t, 1<<20)
-	_, done, message := restoreBucketRaw(t, target, ctx, restoreRequestFromManifest(manifest, int64(len(raw)), true), raw, 1)
-	if done != nil {
-		message += done.Message
-	}
-	t.Logf("restore answered %q, done=%+v", message, done)
-	if !strings.Contains(message, "storage.max_document_bytes") {
-		t.Errorf("restore refusal %q does not name the limit", message)
 	}
 }

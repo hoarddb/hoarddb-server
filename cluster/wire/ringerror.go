@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// maxRingErrorMessage bounds the message text (build SPEC-GAP U65-8): a
-	// message names a thing and a command, never a document.
+	// maxRingErrorMessage bounds the message text: a message names a thing and a
+	// command, never a document.
 	maxRingErrorMessage = 1 << 16
 	// maxRingErrorPayload is the message plus headroom for the code and the
 	// largest detail (two 256-byte strings and a few integers).
@@ -38,9 +38,9 @@ func ringWriteOutcomeKnown(word string) bool {
 }
 
 // RingError is the BSON payload of an OpError: {code: int32, message: string,
-// detail?: document, write_outcome?: string} (entry-ring-client-wire.md section 3).
+// detail?: document, write_outcome?: string}.
 type RingError struct {
-	// Code is the ring code of conventions Errors.
+	// Code is the ring code of the protocol's Errors table.
 	Code cluster.Code
 	// Message is the same text on every surface; it names the fix.
 	Message string
@@ -55,7 +55,7 @@ type RingError struct {
 
 // The wire documents. Field order is queries Formats' order and is the canonical
 // byte layout. The note names the members, not their types; the integer widths
-// are build SPEC-GAP U65-7.
+// are this codec's.
 type (
 	ringErrorDoc struct {
 		Code    int32    `bson:"code"`

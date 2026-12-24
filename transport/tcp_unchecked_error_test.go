@@ -7,11 +7,10 @@ import (
 	"testing"
 )
 
-// TestAnUncheckedNonAuthFailRefusalIsNotCountedAsAFailedLogin (review M1): a handler may refuse an
-// AUTH with a plain ERROR frame (the server's replay gate does, UNAVAILABLE) and mark it
-// credential-unchecked; more such refusals than auth_max_fails must not lock the address out, and
-// a correct login after the handler opens succeeds. Break: ignore the mark for a non-AUTH_FAIL
-// opcode in serveAuthFrame.
+// TestAnUncheckedNonAuthFailRefusalIsNotCountedAsAFailedLogin: a handler may refuse an AUTH with a
+// plain ERROR frame (the server's replay gate does, UNAVAILABLE) and mark it credential-unchecked;
+// more such refusals than auth_max_fails must not lock the address out, and a correct login after
+// the handler opens succeeds. Break: ignore the mark for a non-AUTH_FAIL opcode in serveAuthFrame.
 func TestAnUncheckedNonAuthFailRefusalIsNotCountedAsAFailedLogin(t *testing.T) {
 	var shut atomic.Bool
 	shut.Store(true)

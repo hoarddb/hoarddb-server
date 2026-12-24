@@ -161,36 +161,9 @@ func roleThatSatisfies(action Action) string {
 }
 
 // TestAuthorizeDecisionsBySessionShape pins the shapes that bypass or change
-// the role matrix: a cluster member, an internode session that is not one, an
-// opcode with no rule at all, and an unreadable payload.
+// the role matrix: an opcode with no rule at all, and an unreadable payload.
 func TestAuthorizeDecisionsBySessionShape(t *testing.T) {
 	s := userTestServer(t)
-	frame := gateFrame(t, transport.OpPut)
-
-	member := gateSession(NodeUser)
-	member.Peer = true
-	// A member passes the gate for OpMigrate only; it forwards client
-	// writes inside OpReplPush, which is dispatched above the gate.
-	migrate := gateFrame(t, transport.OpMigrate)
-	if err := gateAuthorize(s, member, migrate); err != nil {
-		t.Errorf("a cluster member's OpMigrate was refused: %v", err)
-	}
-	if err := gateAuthorize(s, member, frame); !errors.Is(err, ErrPermissionDenied) {
-		t.Errorf("a cluster member's OpPut: got %v, want ErrPermissionDenied", err)
-	}
-
-	// On the internode listener and authenticated as anything but the node
-	// identity, a privileged opcode is refused whatever the account holds.
-	notMember := gateSession("alice", transport.ScopedGrant{Role: roleRoot, DB: "*"})
-	notMember.Peer = true
-	if err := gateAuthorize(s, notMember, frame); err == nil {
-		t.Error("an internode session that is not a cluster member was allowed a write")
-	}
-	// ActionNone opcodes are how such a session authenticates at all.
-	ping := transport.NewFrame(transport.OpPing, nil)
-	if err := gateAuthorize(s, notMember, ping); err != nil {
-		t.Errorf("an internode session was refused PING, which is ActionNone: %v", err)
-	}
 
 	root := gateSession("alice", transport.ScopedGrant{Role: roleRoot, DB: "*"})
 	unruled := transport.NewFrame(transport.Opcode(0xFE), nil)
@@ -210,8 +183,7 @@ func TestAuthorizeDecisionsBySessionShape(t *testing.T) {
 }
 
 // gateShapeRow is one decision row for a session shape the opcode/role table
-// cannot express: how the session came to hold an identity, which listener it
-// arrived on, or how it authenticated. want is a fragment of the denial.
+// cannot express: how the session came to hold an identity, or how it authenticated. want is a fragment of the denial.
 type gateShapeRow struct {
 	name    string
 	session func(t *testing.T) *transport.Session
@@ -222,15 +194,13 @@ type gateShapeRow struct {
 
 // TestAuthorizeDecisionsBySessionLifecycle pins the shapes that are about a
 // session rather than about a role: an authenticated connection that never set
-// an identity, the node identity on a client connection, a peer connection
-// with no identity, and an identity replaced
+// an identity, the node identity on a client connection, and an identity replaced
 // mid-session. Every row records today's decision.
 func TestAuthorizeDecisionsBySessionLifecycle(t *testing.T) {
 	s := userTestServer(t)
 	put := gateFrame(t, transport.OpPut)
 	get := gateFrame(t, transport.OpGet)
 	migrate := gateFrame(t, transport.OpMigrate)
-	ping := transport.NewFrame(transport.OpPing, nil)
 
 	// narrowedMidSession is a root session whose identity is replaced by a
 	// reader's before the gate sees it. The pre-narrow decision is asserted in
@@ -269,24 +239,6 @@ func TestAuthorizeDecisionsBySessionLifecycle(t *testing.T) {
 			session: func(t *testing.T) *transport.Session { return gateSession(NodeUser) },
 			frame:   put,
 			want:    `lacks "writer"`,
-		},
-		{
-			name:    "a peer connection with no identity is not a member: PUT",
-			session: func(t *testing.T) *transport.Session { return &transport.Session{Peer: true} },
-			frame:   put,
-			want:    "cluster members only",
-		},
-		{
-			name:    "a peer connection with no identity is not a member: MIGRATE",
-			session: func(t *testing.T) *transport.Session { return &transport.Session{Peer: true} },
-			frame:   migrate,
-			want:    "cluster members only",
-		},
-		{
-			name:    "a peer connection with no identity still reaches an ActionNone opcode",
-			session: func(t *testing.T) *transport.Session { return &transport.Session{Peer: true} },
-			frame:   ping,
-			allowed: true,
 		},
 		{
 			name:    "an identity narrowed mid-session is followed at once: the write is refused",

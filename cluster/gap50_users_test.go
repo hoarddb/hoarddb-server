@@ -9,11 +9,11 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// TestUserRowRoundTripsWithoutHashOrEpoch pins the stored record of challenge-response spec §3.1 in the replicated state:
-// a row carries algo "scram-argon2id", its salt, the 16-byte mask nonce the proposing node drew and
-// the masked StoredKey and ServerKey, and no hash. It travels through the state document and the
-// snapshot byte for byte; a row whose key or nonce has another length is refused on both sides.
-// The epoch field is gone with the tokens it revoked (§3.1, §3.4): neither the struct nor the row carries it.
+// TestUserRowRoundTripsWithoutHashOrEpoch pins the stored record in the replicated state: a row carries algo
+// "scram-argon2id", its salt, the 16-byte mask nonce the proposing node drew and the masked StoredKey and
+// ServerKey, and no hash. It travels through the state document and the snapshot byte for byte; a row whose key
+// or nonce has another length is refused on both sides. The epoch field is gone with the tokens it revoked:
+// neither the struct nor the row carries it.
 func TestUserRowRoundTripsWithoutHashOrEpoch(t *testing.T) {
 	st := userTestState()
 	raw, err := EncodeSnapshot(st)
@@ -80,9 +80,9 @@ func TestUserRowRoundTripsWithoutHashOrEpoch(t *testing.T) {
 	}
 }
 
-// TestUserCommandCarriesTheMaskNonce pins the command body of challenge-response spec §3.1: USER_CREATE,
-// USER_ALTER and USER_BOOTSTRAP carry the mask nonce the proposer drew, so every member's apply
-// writes the same row; a credential without it, or with a hash, is refused by its shape.
+// TestUserCommandCarriesTheMaskNonce pins the command body: USER_CREATE, USER_ALTER and USER_BOOTSTRAP
+// carry the mask nonce the proposer drew, so every member's apply writes the same row; a credential
+// without it, or with a hash, is refused by its shape.
 func TestUserCommandCarriesTheMaskNonce(t *testing.T) {
 	fx := newUserFixture(t)
 	body := fx.createBody("root", "ada")
@@ -106,9 +106,10 @@ func TestUserCommandCarriesTheMaskNonce(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserCreate, short.Encode()), CodeInvalidArgument, "mask_nonce")
 }
 
-// TestAlterPasswordRotatesSaltInTheCluster is the cluster half of TestAlterPasswordRotatesSalt
-// (M15): a USER_ALTER that sets a credential with the row's own salt is refused, so a password
-// change always takes a fresh salt and a client's old keys stop fitting.
+// TestAlterPasswordRotatesSaltInTheCluster is the cluster half of
+// TestAlterPasswordRotatesSalt: a USER_ALTER that sets a credential with the row's own salt is
+// refused, so a password change always takes a fresh salt and a client's old keys stop
+// fitting.
 func TestAlterPasswordRotatesSaltInTheCluster(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "ada")
@@ -119,9 +120,9 @@ func TestAlterPasswordRotatesSaltInTheCluster(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserAlter, alter.Encode()), CodeConflict, "salt")
 }
 
-// TestLevelSevenCarriesChallengeResponseLogins pins challenge-response spec §3.6: v1.3 has no path from v1.2, so no build
-// opens a directory below level 7, and level 7 keeps its row in the table. Level 8 is the next release's (the removal rules),
-// so the build declares the range 7 to 8.
+// TestLevelSevenCarriesChallengeResponseLogins: v1.3 has no path from v1.2, so no build opens a directory below
+// level 7, and level 7 keeps its row in the table. Level 8 is the next release's (the removal rules), so the
+// build declares the range 7 to 8.
 func TestLevelSevenCarriesChallengeResponseLogins(t *testing.T) {
 	if StateLevel != 8 {
 		t.Fatalf("StateLevel = %d, want 8 (level 7 is challenge-response logins; level 8 the removal rules)", StateLevel)

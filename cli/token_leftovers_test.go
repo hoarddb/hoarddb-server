@@ -9,12 +9,12 @@ import (
 )
 
 // TestNoClusterTokenSurfaceInCLIText: a start no longer mints or prints a
-// cluster token and a first start writes no cluster.token (commit 4e1bc202d;
-// with encryption at rest a start still seals, or refuses, a token file an
-// earlier build left), so the binary's help, its quick reference, every help
-// topic and tab completion must not offer a -token or --token flag, the
-// get-token and rotate-token verbs, or the HOARDDB_CLUSTER_TOKEN variable. A
-// user reading them would look for a token that does not exist.
+// cluster token and a first start writes no cluster.token (with encryption
+// at rest a start still seals, or refuses, a token file an earlier build
+// left), so the binary's help, its quick reference, every help topic and tab
+// completion must not offer a -token or --token flag, the get-token and
+// rotate-token verbs, or the HOARDDB_CLUSTER_TOKEN variable. A user reading
+// them would look for a token that does not exist.
 func TestNoClusterTokenSurfaceInCLIText(t *testing.T) {
 	forbidden := []string{"get-token", "rotate-token", "HOARDDB_CLUSTER_TOKEN"}
 

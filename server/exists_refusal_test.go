@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestExistsOnKeylessTypeIsRefused is BUG-0516 row 5: EXISTS on a fifo, lifo or
-// heap answered exists:false, which is an answer to a question the server never
+// TestExistsOnKeylessTypeIsRefused is BUG-0516: EXISTS on a fifo, lifo or heap
+// answered exists:false, which is an answer to a question the server never
 // asked; the refusal sentence Find carried was dropped by the handler. An empty
 // key was reported the same way.
 func TestExistsOnKeylessTypeIsRefused(t *testing.T) {

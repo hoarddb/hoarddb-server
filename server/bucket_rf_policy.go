@@ -9,10 +9,8 @@ import (
 // The refusal of a name over the length limit (name_limit.go) is asked from
 // here too, as createShapeRefusal: like the factor refusals it must be settled
 // before the create is logged, and this is the one place both the owner and a
-// node that does not route already ask. The file keeps its name so that
-// write_path.go, which calls bucketRFPrecheck, is not edited; a rename to
-// createPrecheck belongs after the join-freeze and create-beside-copy changes merge
-// (catalog GC build SA-5).
+// node that does not route already ask. The file keeps the name of its first
+// subject.
 //
 // Every refusal about a per-bucket replication factor lives in this file, and
 // every one is a question about the cluster's shape at the moment a create is
@@ -23,7 +21,7 @@ import (
 // handler: a handler runs on a replica applying the owner's entry and on a WAL
 // replay, both after the create committed, and a refusal there is either
 // acknowledged as if it were an apply (a replica) or turned into a bucket the
-// client was told was refused (a replay that has to be let through). Review F-3.
+// client was told was refused (a replay that has to be let through).
 
 // errCreateInputRefused is the cause of a create refused for input its caller
 // can fix: a name the server will not take, or a replication factor it cannot

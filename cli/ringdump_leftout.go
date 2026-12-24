@@ -7,14 +7,15 @@ import (
 	"sync"
 )
 
-// The what words of a left_out entry (the ring dump-complete spec section 3.2). A
-// restore repeats every entry, so nothing a dump knows it did not carry is silent.
+// The what words of a left_out entry. A restore repeats every entry, so nothing a
+// dump knows it did not carry is silent.
 const (
 	leftOutQueueMessages = "queue-messages"
 	leftOutQueueChanged  = "queue-changed"
 	leftOutDeadLink      = "dead-link"
 	leftOutUsers         = "users"
 	leftOutDroppedBucket = "dropped-bucket"
+	leftOutNotInSnapshot = "not-in-snapshot"
 )
 
 // leftOutPlaceCap is how many places one entry names; the rest are counted in where_more, so
@@ -37,15 +38,21 @@ const (
 	leftOutDroppedBucketFix = "If the drop was not meant, restore those buckets from an earlier dump."
 )
 
+// The not-in-snapshot entry: buckets the dump's snapshot does not hold under their present name.
+const (
+	leftOutNotInSnapshotWhy = "Buckets that were created, dropped, or dropped and created again after the dump took its snapshot have no documents, or only some, in this file (the warnings above name each)."
+	leftOutNotInSnapshotFix = "Dump again to have the buckets that exist now whole."
+)
+
 // The queue-changed entry: a settle loop met a field whose count fell or kept rising, which
-// means a consumer or a writer is running or elements expired (spec 4.1 steps 5 and 6).
+// means a consumer or a writer is running or elements expired.
 const (
 	leftOutQueueChangedWhy = "A queue field changed while the dump settled it (a consumer or writer is running, or elements expired), so messages that were under a lease may be missing from the fields named here."
 	leftOutQueueChangedFix = "Stop the consumers and writers of those fields, then dump again with --settle-queues."
 )
 
-// The dead-link entry: fields whose link points at a bucket that is gone (spec 4.3). Restore
-// creates them without the link, and says so once per field.
+// The dead-link entry: fields whose link points at a bucket that is gone. Restore creates
+// them without the link, and says so once per field.
 const (
 	leftOutDeadLinkWhy = "A field links to a bucket that no longer exists, or that this session may not see, so its link points at nothing; the field is in the file with its elements."
 	leftOutDeadLinkFix = "Restore creates each field without its link and prints a line for it; no stored element is lost."

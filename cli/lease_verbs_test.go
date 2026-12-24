@@ -39,7 +39,7 @@ const leaseIDText = "0b1c2d3e4f5061728394a5b6c7d8e9f001122334"
 // TestClaimOptionReaderRefusesUnknownKeysNamingClaim: a positional argument,
 // an unknown key and a wrong type are usage errors that name claim and its two
 // keys, never the one-key wording of peek and pop, and no frame is sent
-// (F-16: the shared reader hard-coded "has one option, limit").
+// (the shared reader hard-coded "has one option, limit").
 func TestClaimOptionReaderRefusesUnknownKeysNamingClaim(t *testing.T) {
 	cases := []struct {
 		arguments string
@@ -175,8 +175,8 @@ func TestLeaseOutOfBoundsRefusedInTheUsersSpelling(t *testing.T) {
 	}
 }
 
-// TestClaimOnAStoreFieldIsRefusedByName: a field store has no claim (D-15); the
-// CLI says so by name, points to pop, and sends nothing. The same holds for the
+// TestClaimOnAStoreFieldIsRefusedByName: a field store has no claim; the CLI
+// says so by name, points to pop, and sends nothing. The same holds for the
 // other lease verbs, which a field does not have either.
 func TestClaimOnAStoreFieldIsRefusedByName(t *testing.T) {
 	stub, c, _ := newLeaseStub(t, map[transport.Opcode]interface{}{})

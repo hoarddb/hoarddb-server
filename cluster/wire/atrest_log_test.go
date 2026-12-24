@@ -65,16 +65,11 @@ func requireSealedSegments(t *testing.T, ringDir string) {
 		t.Fatalf("no log segment under %s (%v)", filepath.Join(ringDir, "wal"), err)
 	}
 	for _, segment := range segments {
-		header := make([]byte, 24)
-		file, err := os.Open(segment)
+		contents, err := os.ReadFile(segment)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, readErr := file.ReadAt(header, 0)
-		if closeErr := file.Close(); readErr != nil || closeErr != nil {
-			t.Fatalf("reading %s: %v %v", segment, readErr, closeErr)
-		}
-		if !storage.IsSealedWALSegmentHeader(header) {
+		if !storage.IsSealedWALSegmentHeader(contents) {
 			t.Fatalf("%s is not sealed", segment)
 		}
 	}
@@ -85,8 +80,7 @@ func requireSealedSegments(t *testing.T, ringDir string) {
 // log passes the same reads] a single ring node with its keys and preallocated log segments
 // takes documents, whose records the write path appends unsynced and syncs as a group; the whole
 // log reads back through the cursor while the node runs and again after a restart, every segment
-// is sealed, and every document is read back after the restart (ring encryption at rest spec
-// §9.1 step 5).
+// is sealed, and every document is read back after the restart.
 func TestASealedPreallocatedRingLogReadsBackThroughTheCursor(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ring")
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

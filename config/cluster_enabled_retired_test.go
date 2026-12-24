@@ -17,9 +17,9 @@ func captureStderr(t *testing.T, fn func()) string {
 	return notices.String()
 }
 
-// TestClusterEnabledTrueInAFileIsAcceptedWithOneStderrLine (A4-2a): a configuration file from an
-// earlier release says cluster.enabled true; it still starts, and the start says once, on
-// stderr, that the line is gone and can be deleted.
+// TestClusterEnabledTrueInAFileIsAcceptedWithOneStderrLine: a configuration file from an earlier
+// release says cluster.enabled true; it still starts, and the start says once, on stderr, that
+// the line is gone and can be deleted.
 func TestClusterEnabledTrueInAFileIsAcceptedWithOneStderrLine(t *testing.T) {
 	clearClusterModeEnv(t)
 	path := writeYAML(t, "server:\n  node_id: node-a\ncluster:\n  enabled: true\n")
@@ -54,8 +54,8 @@ func TestClusterEnabledAbsentWritesNothingToStderr(t *testing.T) {
 	}
 }
 
-// TestClusterEnabledFalseInAFileIsRefusedWithTheFixText (A4-2b): false in a file is refused by
-// Load with the text that says every node is a member and what to remove.
+// TestClusterEnabledFalseInAFileIsRefusedWithTheFixText: false in a file is refused by Load
+// with the text that says every node is a member and what to remove.
 func TestClusterEnabledFalseInAFileIsRefusedWithTheFixText(t *testing.T) {
 	clearClusterModeEnv(t)
 	path := writeYAML(t, "server:\n  node_id: node-a\ncluster:\n  enabled: false\n")
@@ -71,8 +71,8 @@ func TestClusterEnabledFalseInAFileIsRefusedWithTheFixText(t *testing.T) {
 	}
 }
 
-// TestClusterEnabledInTheEnvironmentFollowsTheFileRule (A4-2c): HOARDDB_CLUSTER_ENABLED true
-// starts with one line naming the variable; false is refused with the same fix text.
+// TestClusterEnabledInTheEnvironmentFollowsTheFileRule: HOARDDB_CLUSTER_ENABLED true starts
+// with one line naming the variable; false is refused with the same fix text.
 func TestClusterEnabledInTheEnvironmentFollowsTheFileRule(t *testing.T) {
 	clearClusterModeEnv(t)
 	t.Setenv("HOARDDB_NODE_ID", "node-a")

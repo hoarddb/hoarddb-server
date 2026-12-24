@@ -9,11 +9,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The composite harness of the BUG-0980 note (section 6, the last row of R-1): a real Handoff on a
-// new owner, a real Replicator on each side, and a source log whose reads cost what they cost on the
-// J-4 VMs, scaled. handoff_herd_test.go wires Handoff to u33Catch, which marks a pair current
-// without a log, so it cannot show a slow read. Green here does not predict J-4: this link does not
-// serialise calls on one connection per peer (the note's section 3.2); J-4 is the only check of that.
+// The composite harness of BUG-0980: a real Handoff on a new owner, a real Replicator on each side,
+// and a source log whose reads cost what they cost on test VMs, scaled. handoff_herd_test.go wires
+// Handoff to u33Catch, which marks a pair current without a log, so it cannot show a slow read. Green
+// here does not predict a multi-host run: this link does not serialise calls on one connection per
+// peer.
 
 const (
 	compositePairs   = 64
@@ -35,9 +35,9 @@ func compositeAppend(t *testing.T, node *u32Node, slot uint16, pos cluster.Posit
 
 // TestAJoinersBehindPairsOpenOnALongLog: a new owner B holds 64 pairs, each two records behind its
 // copy A, whose log holds about 100,000 entries of other pairs and costs 5 us an entry to read. B's
-// Handoff gives each catch-up 250 ms inside a Tick. Before R-1 each answer read A's whole log,
+// Handoff gives each catch-up 250 ms inside a Tick. Before the fix each answer read A's whole log,
 // about 0.5 s, so no answer ever arrived in time and no pair opened in 20 s (the stall of BUG-0980);
-// with R-1 an answer reads back from the pair's tail and every pair opens.
+// now an answer reads back from the pair's tail and every pair opens.
 func TestAJoinersBehindPairsOpenOnALongLog(t *testing.T) {
 	state := u33State(1, 3, u33Active("A", "B"))
 	table := cluster.BuildTable(state)
@@ -58,8 +58,7 @@ func TestAJoinersBehindPairsOpenOnALongLog(t *testing.T) {
 	// pair's 1:3 and 1:4 near the end of the log.
 	// Segments of 1 MiB: an OpenCursor walks the headers of the segment it lands in, which on a
 	// 64 MiB segment costs 35 to 44 ms on the VMs and about 100 ms here under -race, and 64 of them
-	// at once would be the seek's cost, not the read's (R-1 step 2, the seek index, is about that
-	// one). The read is what this test measures.
+	// at once would be the seek's cost, not the read's. The read is what this test measures.
 	wal, err := storage.OpenWALWithOptions(t.TempDir(), nil, storage.WALOptions{SegmentBytes: 1 << 20})
 	if err != nil {
 		t.Fatalf("OpenWALWithOptions: %v", err)

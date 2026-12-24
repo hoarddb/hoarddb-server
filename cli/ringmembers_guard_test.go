@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,8 +15,7 @@ import (
 
 // TestTheEndOfRunCheckRefusesWhenAMemberWentDown: a member marked down moves the epoch, so a
 // run whose pages were read before the change cannot know each document was read once. The check
-// a dump makes before it completes its file must refuse with exit 8. (Written by the verifier of
-// the fix.)
+// a dump makes before it completes its file must refuse with exit 8.
 func TestTheEndOfRunCheckRefusesWhenAMemberWentDown(t *testing.T) {
 	nodes := startDumpCluster(t, dumpClusterOptions{advertise: true})
 	seedDumpCluster(t, nodes)
@@ -28,7 +26,7 @@ func TestTheEndOfRunCheckRefusesWhenAMemberWentDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = entry.Close() }()
-	set, err := openRingMembers(ctx, ringMemberDial{entry: entry, options: options, notice: io.Discard, verb: "dump"}, nil)
+	set, err := openRingMembers(ctx, ringMemberDial{entry: entry, options: options, verb: "dump"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

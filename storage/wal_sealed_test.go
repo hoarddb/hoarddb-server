@@ -195,7 +195,7 @@ func TestSealCounterRollsTheFile(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// The new segment carries its own 24-byte header, which is what makes it a
+	// The new segment carries its own header, which is what makes it a
 	// new file key rather than a continuation of the old one.
 	secondBytes, err := os.ReadFile(segmentFilePath(dir, 2))
 	if err != nil {
@@ -216,9 +216,9 @@ func TestSealCounterRollsTheFile(t *testing.T) {
 	readSealedWAL(t, dir, keys, 9)
 }
 
-// TestTruncateDoesNotDecrypt holds Truncate to N8: retention runs on every
-// node, including one that holds no key, and decrypting the whole log to
-// decide which files to delete is the thing this format exists to avoid.
+// TestTruncateDoesNotDecrypt: retention runs on every node, including one
+// that holds no key, and decrypting the whole log to decide which files to
+// delete is the thing this format exists to avoid.
 func TestTruncateDoesNotDecrypt(t *testing.T) {
 	dir := t.TempDir()
 	keys := newCountingWALKeySource(t)
@@ -267,8 +267,8 @@ func TestFirstSequenceReadsOneEntry(t *testing.T) {
 // segment is wholly sealed or wholly plaintext. A keyed open of a log written
 // before encryption leaves the old segment exactly as it is — still readable
 // for replay, still prunable by retention — and starts a new sealed one. Every
-// open starts a new segment (spec §3.4), so this is that rule in the case where
-// the key mode changed; TestReopenStartsANewSegmentAndKey is the same mode.
+// open starts a new segment, so this is that rule in the case where the key
+// mode changed; TestReopenStartsANewSegmentAndKey is the same mode.
 func TestLegacyPlaintextSegmentRotatesRatherThanAppends(t *testing.T) {
 	dir := t.TempDir()
 
@@ -414,12 +414,12 @@ func appendSealedEntries(t *testing.T, dir string, keys WALKeySource, entries []
 func sealedEntryOffsets(t *testing.T, segmentBytes []byte) []int64 {
 	t.Helper()
 
-	if len(segmentBytes) < walFileHeaderLen {
-		t.Fatalf("segment is %d bytes, shorter than the %d-byte sealed header", len(segmentBytes), walFileHeaderLen)
+	if len(segmentBytes) < WALSegmentHeaderLen {
+		t.Fatalf("segment is %d bytes, shorter than the %d-byte sealed header", len(segmentBytes), WALSegmentHeaderLen)
 	}
 	var offsets []int64
 	size := int64(len(segmentBytes))
-	for offset := int64(walFileHeaderLen); offset < size; {
+	for offset := int64(WALSegmentHeaderLen); offset < size; {
 		if size-offset < 8+walSeqFieldLen {
 			t.Fatalf("framing walk hit %d trailing bytes at offset %d", size-offset, offset)
 		}
@@ -435,7 +435,7 @@ func sealedEntryOffsets(t *testing.T, segmentBytes []byte) []int64 {
 // segment segmentBytes, in place, after a test changed its covered bytes.
 func repairSealedCRC(t *testing.T, segmentBytes []byte, offset int64) {
 	t.Helper()
-	format, err := parseWALv2Header(segmentBytes[:walFileHeaderLen])
+	format, err := parseWALv3Header(segmentBytes[:WALSegmentHeaderLen])
 	if err != nil {
 		t.Fatalf("parsing the segment header: %v", err)
 	}
@@ -452,19 +452,19 @@ var sealedTestEntries = []WALEntry{
 	{Bucket: "bucket2", Op: OpDelete, Key: []byte("k3"), Data: []byte{}},
 }
 
-// TestSealedWALFramingIsReadableWithoutAKey verifies that the 24-byte header
+// TestSealedWALFramingIsReadableWithoutAKey verifies that the header
 // and the sequence number in a sealed WAL entry can be read without decryption.
-// This tests the G1 guard: the sequence must be readable before the nonce.
+// This tests a guard: the sequence must be readable before the nonce.
 func TestSealedWALFramingIsReadableWithoutAKey(t *testing.T) {
 	dir := t.TempDir()
 	segmentBytes := appendSealedEntries(t, dir, newSealedTestKeySource(t), sealedTestEntries[:1])
 
 	// Everything below reads the file and nothing else. No key is in scope.
-	// The segment is format 2: its header is the WAL's own (spec §3.1), sealed
-	// in flag 0x02, with a non-zero generation.
-	fileHeader, err := parseWALv2Header(segmentBytes[:walFileHeaderLen])
+	// The segment is format 2: its header is the WAL's own, sealed in flag 0x02,
+	// with a non-zero generation.
+	fileHeader, err := parseWALv3Header(segmentBytes[:WALSegmentHeaderLen])
 	if err != nil {
-		t.Fatalf("the 24-byte segment header must parse without a key: %v", err)
+		t.Fatalf("the segment header must parse without a key: %v", err)
 	}
 	if !fileHeader.sealed {
 		t.Error("the header of a keyed segment does not say its entries are sealed")
@@ -476,14 +476,14 @@ func TestSealedWALFramingIsReadableWithoutAKey(t *testing.T) {
 		t.Error("header gen = 0, want the segment's generation")
 	}
 
-	word := binary.BigEndian.Uint64(segmentBytes[walFileHeaderLen : walFileHeaderLen+8])
+	word := binary.BigEndian.Uint64(segmentBytes[WALSegmentHeaderLen : WALSegmentHeaderLen+8])
 	onDiskLen := int64(uint32(word))
 	crc := uint32(word >> 32)
 
 	// The sequence sits between the length word and the nonce: readable before
 	// any byte that needs a key. Omit it from the framing and this offset holds
 	// the nonce instead, so the read below returns nonsense.
-	seqOffset := int64(walFileHeaderLen + 8)
+	seqOffset := int64(WALSegmentHeaderLen + 8)
 	seq := binary.BigEndian.Uint64(segmentBytes[seqOffset : seqOffset+walSeqFieldLen])
 	if seq != 1 {
 		t.Errorf("first entry's clear sequence = %d, want 1", seq)
@@ -492,7 +492,7 @@ func TestSealedWALFramingIsReadableWithoutAKey(t *testing.T) {
 	if onDiskLen < walSealedMinOnDisk {
 		t.Errorf("on-disk length %d is below the %d-byte minimum", onDiskLen, walSealedMinOnDisk)
 	}
-	wantSize := int64(walFileHeaderLen) + 8 + walSeqFieldLen + onDiskLen
+	wantSize := int64(WALSegmentHeaderLen) + 8 + walSeqFieldLen + onDiskLen
 	if int64(len(segmentBytes)) != wantSize {
 		t.Errorf("segment is %d bytes, want %d from the framing arithmetic", len(segmentBytes), wantSize)
 	}
@@ -524,10 +524,10 @@ func TestWALEntryAADBindsSequence(t *testing.T) {
 	// 2 the CRC covers the sequence, so without the repair the entry would read
 	// as a torn tail. Repaired, the framing checks out and only the AAD has
 	// moved.
-	seqOffset := int64(walFileHeaderLen + 8)
+	seqOffset := int64(WALSegmentHeaderLen + 8)
 	tampered := append([]byte(nil), segmentBytes...)
 	binary.BigEndian.PutUint64(tampered[seqOffset:seqOffset+walSeqFieldLen], 99)
-	repairSealedCRC(t, tampered, walFileHeaderLen)
+	repairSealedCRC(t, tampered, WALSegmentHeaderLen)
 	writeSegment(t, dir, tampered)
 
 	_, err := OpenWAL(dir, keys)
@@ -552,8 +552,8 @@ func TestWALEntryAADBindsOffset(t *testing.T) {
 	// as the end of the log before the AEAD), so the single thing that changed
 	// is its offset.
 	offsets := sealedEntryOffsets(t, segmentBytes)
-	copyOffset := int64(walFileHeaderLen)
-	tampered := append(append([]byte(nil), segmentBytes[:walFileHeaderLen]...), segmentBytes[offsets[1]:]...)
+	copyOffset := int64(WALSegmentHeaderLen)
+	tampered := append(append([]byte(nil), segmentBytes[:WALSegmentHeaderLen]...), segmentBytes[offsets[1]:]...)
 	writeSegment(t, dir, tampered)
 
 	_, err := OpenWAL(dir, keys)
@@ -567,8 +567,8 @@ func TestWALEntryAADBindsOffset(t *testing.T) {
 	}
 }
 
-// TestWALEpochSwapRefuses verifies that editing the epoch ID in the 24-byte
-// file header makes every entry's decryption fail (epoch is part of AAD).
+// TestWALEpochSwapRefuses verifies that editing the epoch ID in the
+// segment header makes every entry's decryption fail (epoch is part of AAD).
 func TestWALEpochSwapRefuses(t *testing.T) {
 	dir := t.TempDir()
 	// This key source hands back the same epoch key whatever epoch is asked
@@ -582,6 +582,8 @@ func TestWALEpochSwapRefuses(t *testing.T) {
 
 	tampered := append([]byte(nil), segmentBytes...)
 	binary.BigEndian.PutUint64(tampered[8:16], 2)
+	// Without its checksum the edit is header damage and no entry is tried.
+	tampered = withHeaderChecksum(tampered)
 	writeSegment(t, dir, tampered)
 
 	// The framing is untouched: a keyless walk still finds all three entries
@@ -773,15 +775,22 @@ func newSealedTestKeySource(t *testing.T) *mockWALKeySource {
 // fixtureRefPlaintextV2WALSegment is the plain segment format 2 holds for the
 // three entries of fixtureRefPlaintextWALSegment, with the generation fixed at
 // frozenWALGeneration: the 24-byte header (flags 0x01, epoch 0), then each
-// entry with its CRC32C taken over gen || body (spec §3.1, §3.2). It was
-// computed from the spec's layout by a separate CRC32C implementation, not
-// captured from the writer, and it is frozen: changing a byte is a change to an
-// on-disk format nodes have written.
+// entry with its CRC32C taken over gen || body. It was computed from the layout
+// by a separate CRC32C implementation, not captured from the writer, and it is
+// frozen: changing a byte is a change to an on-disk format nodes have written.
 var fixtureRefPlaintextV2WALSegment = mustDecodeHex(
 	"004844420204010000000000000000000123456789abcdef" +
 		"6e181a520000002b0000000000000001000000000b746573745f6275636b6574000000046b65793176616c7565315f64617461" +
 		"c08b59b2000000320000000000000002020000000b746573745f6275636b6574000000046b65793276616c7565325f646174615f6c6f6e676572" +
 		"1426acc3000000200000000000000003010000000b746573745f6275636b6574000000046b657933")
+
+// fixtureRefPlaintextV3WALSegment is the same log in segment format 3: flags
+// 0x04, segment number 1 and the CRC32C of the 28 bytes before it, then the
+// entries of format 2 unchanged. The header was computed from the layout by the
+// same separate CRC32C implementation, and it is frozen for the same reason.
+var fixtureRefPlaintextV3WALSegment = append(
+	mustDecodeHex("004844420204040000000000000000000123456789abcdef"+"00000001"+"f372b73a"),
+	fixtureRefPlaintextV2WALSegment[24:]...)
 
 // mustDecodeHex decodes a frozen hex literal; a bad literal is a bug in the
 // test file itself, found the first time the package's tests run.
@@ -793,35 +802,46 @@ func mustDecodeHex(literal string) []byte {
 	return decoded
 }
 
-// TestNilKeySourcePlainV2Fixture: with a nil key source the log writes exactly
-// the frozen v2 plain segment for the fixture's three entries, given the fixed
-// generation. It replaces TestNilKeySourceIsByteIdenticalToToday, whose v1
+// TestNilKeySourcePlainV2Fixture: with a nil key source the log writes
+// exactly the frozen plain segment for the fixture's three entries, given the
+// fixed generation: format 3, or format 2 while HoldFormat2 is set. It replaces TestNilKeySourceIsByteIdenticalToToday, whose v1
 // fixture TestWALReadsV1Segments now reads. Break by: any change to the
 // header layout, the flags, or what the CRC covers.
 func TestNilKeySourcePlainV2Fixture(t *testing.T) {
 	fixWALGeneration(t, frozenWALGeneration)
-	dir := t.TempDir()
-	w, err := OpenWAL(dir, nil)
-	if err != nil {
-		t.Fatalf("OpenWAL: %v", err)
-	}
 	for _, tc := range []struct {
-		op        byte
-		key, data string
-	}{{OpInsert, "key1", "value1_data"}, {OpUpdate, "key2", "value2_data_longer"}, {OpDelete, "key3", ""}} {
-		if _, err := w.Append("test_bucket", tc.op, []byte(tc.key), []byte(tc.data)); err != nil {
-			t.Fatalf("Append: %v", err)
-		}
-	}
-	if err := w.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	got, err := os.ReadFile(segmentFilePath(dir, 1))
-	if err != nil {
-		t.Fatalf("reading the segment: %v", err)
-	}
-	if !bytes.Equal(got, fixtureRefPlaintextV2WALSegment) {
-		t.Fatalf("the plain v2 segment differs from the frozen fixture\n got % x\nwant % x", got, fixtureRefPlaintextV2WALSegment)
+		name string
+		opts WALOptions
+		want []byte
+	}{
+		{"format 2", WALOptions{HoldFormat2: true}, fixtureRefPlaintextV2WALSegment},
+		{"format 3", WALOptions{}, fixtureRefPlaintextV3WALSegment},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			w, err := OpenWALWithOptions(dir, nil, tc.opts)
+			if err != nil {
+				t.Fatalf("OpenWALWithOptions: %v", err)
+			}
+			for _, entry := range []struct {
+				op        byte
+				key, data string
+			}{{OpInsert, "key1", "value1_data"}, {OpUpdate, "key2", "value2_data_longer"}, {OpDelete, "key3", ""}} {
+				if _, err := w.Append("test_bucket", entry.op, []byte(entry.key), []byte(entry.data)); err != nil {
+					t.Fatalf("Append: %v", err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			got, err := os.ReadFile(segmentFilePath(dir, 1))
+			if err != nil {
+				t.Fatalf("reading the segment: %v", err)
+			}
+			if !bytes.Equal(got, tc.want) {
+				t.Fatalf("the plain segment differs from the frozen fixture\n got % x\nwant % x", got, tc.want)
+			}
+		})
 	}
 }
 

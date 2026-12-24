@@ -11,11 +11,11 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// RU-3 acceptance tests in this package; each test names the mutation it must catch. They pin the
-// feature refusal, the vocabulary gate a node applies before it writes or applies an item above the
-// cluster version, and the two paths the gate sits on: the dry run of a proposal and the applier of
-// a committed entry. The levels are the build's own and the one below it, so the arithmetic does not
-// depend on the number the build is at.
+// Acceptance tests of the command vocabulary; each test names the mutation it must catch. They pin
+// the feature refusal, the vocabulary gate a node applies before it writes or applies an item above
+// the cluster version, and the two paths the gate sits on: the dry run of a proposal and the applier
+// of a committed entry. The levels are the build's own and the one below it, so the arithmetic does
+// not depend on the number the build is at.
 
 const (
 	// ru3Version is the cluster version the cluster's state is at in the tests that judge the item
@@ -66,11 +66,10 @@ func ru3State(t *testing.T, version uint8) ClusterState {
 	return st
 }
 
-// TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry pins the refusal text (the release-2
-// sentence of cluster-version spec 7.5, which quotes 'status upgrade' and 'finalize to <L>'), the code a caller classifies, and both ends of the rule: a
-// feature is carried by the level that introduces it, and a zero feature is carried by every
-// version. Against: comparing with >= (a feature is off at the level that carries it), and a
-// sentence that names no version to finalize to.
+// TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry pins the refusal text (which quotes 'status
+// upgrade' and 'finalize to <L>'), the code a caller classifies, and both ends of the rule: a feature is
+// carried by the level that introduces it, and a zero feature is carried by every version. Against: comparing
+// with >= (a feature is off at the level that carries it), and a sentence that names no version to finalize to.
 func TestRequireFeatureRefusesWhatTheClusterVersionDoesNotCarry(t *testing.T) {
 	next := Feature{Name: "declaring a bucket field of the next release", Level: ru3Next}
 	want := fmt.Sprintf("declaring a bucket field of the next release needs cluster version %d, and this cluster runs version %d, so it is off. "+

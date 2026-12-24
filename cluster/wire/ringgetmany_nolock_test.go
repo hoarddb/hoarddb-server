@@ -10,9 +10,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestGetManyTakesNoPairLock (spec section 10, test 12): a writer holds the pair of a key across a
-// blocked critical section; a frame over that key and over others is answered while the lock is
-// still held, because a read never takes it.
+// TestGetManyTakesNoPairLock: a writer holds the pair of a key across a blocked critical section;
+// a frame over that key and over others is answered while the lock is still held, because a read
+// never takes it.
 func TestGetManyTakesNoPairLock(t *testing.T) {
 	world := newGetManyWorld(t, u70AllowAll{})
 	held := getManyRead(t, world.near, "u0")
@@ -45,12 +45,12 @@ func TestGetManyTakesNoPairLock(t *testing.T) {
 	}
 }
 
-// TestGetManyHoldsNoPerBucketState (spec section 10, test 19, bucket density): a frame over 255
-// distinct buckets keeps nothing per bucket once it is answered. The node's bucket-id cache is
-// bounded and filled by lone reads too, so each bucket is admitted once through the lone path
-// first; then one frame over all 255 must leave well under one live object per bucket (an entry
-// kept per bucket, however small, is 255), the node-wide counters have no per-bucket series, and
-// no map or slice sits in them.
+// TestGetManyHoldsNoPerBucketState (bucket density): a frame over 255 distinct buckets keeps
+// nothing per bucket once it is answered. The node's bucket-id cache is bounded and filled by
+// lone reads too, so each bucket is admitted once through the lone path first; then one frame
+// over all 255 must leave well under one live object per bucket (an entry kept per bucket,
+// however small, is 255), the node-wide counters have no per-bucket series, and no map or slice
+// sits in them.
 func TestGetManyHoldsNoPerBucketState(t *testing.T) {
 	stats := reflect.TypeOf(GetManyStats{})
 	for i := range stats.NumField() {

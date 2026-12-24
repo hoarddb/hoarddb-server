@@ -1,10 +1,14 @@
-# Durability: buffered databases and `sync`
+# Durability: buffered and memory databases
 
 Every database is **durable** unless you say otherwise: hoardDB answers a write only after
-the write is on disk on as many copies as the replication factor asks for, so an answered
-write survives a power cut. A **buffered** database trades that for speed. It answers a
+the write is on disk on the node that owns the document, so an answered write survives a
+power cut. With two copies or more it also waits for a majority of the copies, and answers
+`applied_degraded` when they do not confirm in time
+([What an answered write promises](replication.md#what-an-answered-write-promises)). A **buffered** database trades that for speed. It answers a
 write as soon as the write is applied, and the node writes the log to disk in the
-background, within 100 ms and never more than about one second behind.
+background, within 100 ms and never more than about one second behind. A **memory**
+database keeps its documents only in the node's memory and loses them on a restart;
+[Memory databases](#memory-databases) shows how to create one and what it costs.
 
 Use a buffered database for a load you can run again: a first import, a restore, a nightly
 rebuild. Keep the default for data you cannot load again.
@@ -46,7 +50,7 @@ Durability:         buffered (a crash can lose up to about 1 s of answered write
 Buckets:            0
 ```
 
-`describe database` prints `Durability  durable` for every other database. The mode is
+`describe database` prints `Durability:         durable` for every other database. The mode is
 set when the database is created; making a durable database buffered is refused.
 
 ## Confirm what you wrote
@@ -79,12 +83,12 @@ they wrote, so a load that finishes is on disk.
 $ hoarddb restore app.hoarddump --db app --as app_fast --buffered
 ...
 Restored app.hoarddump: databases 1, buckets 1, entities 3, elements 0 in <time>.
-durable: confirmed on 1 nodes; database app_fast is now durable
+durable: confirmed on 1 node; database app_fast is now durable
 
 $ hoarddb ingest events.bson --into import.events --buffered
 ingest: events.bson → import.events — 100000 read, 100000 written in <time>
   created database import
-durable: confirmed on 1 nodes (database import stays buffered: when the last file is loaded run 'alter database import { durability: durable }')
+durable: confirmed on 1 node (database import stays buffered: when the last file is loaded run 'alter database import { durability: durable }')
 ```
 
 A restore ends by making each database durable. An ingest loads one file, so it leaves the
@@ -99,3 +103,46 @@ database that already holds buckets. Restore it again under a new name with `--a
 database whose buckets you dropped first, and run `alter database <name> { durability: durable }`
 on the database that was left buffered so its writes are confirmed. The report of a stopped
 restore names each such database.
+
+## Memory databases
+
+`create database cache { replication_factor: 1, storage: memory }` makes a database whose documents live
+in the node's memory and are never written to the log, so a write is answered without waiting for the
+disk. The buckets you declare in it are written to disk like any other, so after a restart the database
+and its buckets exist and are empty. The node logs one line per memory database when it starts, for example
+`database cache (storage: memory) restarted empty: 3 buckets, 0 documents`.
+
+```text
+[h]oardDB> create database cache { replication_factor: 1, storage: memory }
+OK  created database cache (replication factor 1, storage memory; the data is lost on restart, the buckets stay)
+Next: use cache
+Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)
+[h]oardDB> describe database cache
+DATABASE cache
+---
+Id:                       <id>
+Replication factor:       1
+Storage:                  memory
+Durability:               durable
+Memory store (this node): <used> bytes of <cap>, shared by every memory database on this node
+Buckets:                  0
+```
+
+`describe database` prints the `Storage` row as `memory` and adds a `Memory store (this node)`
+row with the bytes the node's memory store holds of its cap, shared by every memory database
+on that node. A dump carries a memory database like any other: the dump records
+`storage: memory`, and `hoarddb restore` recreates it in memory and loads its documents
+into memory.
+
+- **A restart empties it.** Every document, every store element and every index entry is gone. A retry
+  of a write that crosses a restart is applied again, because the record that it had been applied went too.
+- **One copy.** `replication_factor` above 1 is refused for a memory database.
+- **It has a cap.** The memory databases on a node hold at most `storage.memory_cap_mb` together, by default
+  a quarter of the node's memory. A write that would grow them past it is refused, and the refusal names the
+  setting. Deletes, reads and `create bucket` still work at the cap.
+- **It cannot be changed later.** To move data between disk and memory, create a new database and load the data into it.
+- **It is not buffered.** `durability: buffered` is refused for a memory database: a buffered database
+  is written to disk a little late, and a memory database is not written to disk at all.
+- **A cluster that holds one cannot add a data node.** A memory database keeps one copy by
+  definition, and a data node joins only while every database has two copies or more
+  ([Limitations](limitations.md#cluster)).

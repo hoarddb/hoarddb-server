@@ -24,8 +24,8 @@ old holders delete what they no longer own. Clients keep reading and writing dur
 
 **There is no cancel.** Once `join` has answered, the node stays `joining` until it has copied
 its pairs, and a node you abandon stays `joining`. Start only a node you mean to keep. A node
-can be stopped, not removed from the membership: this build runs no `leave` and no
-`remove-node`, so plan the cluster's size before you create data.
+can be stopped, not removed from the membership: the shell runs no `leave` and no
+`remove-node` yet, so plan the cluster's size before you create data.
 
 A member that lost its data comes back under its own id and at its own address (see
 [If a member lost its data](#if-a-member-lost-its-data)).
@@ -51,13 +51,7 @@ Until a member joins it, it takes only the leader's connection on the identity
 channel, and only with a trust ledger that names the leader's key. If the listen address is `0.0.0.0` or `[::]`, also set
 `HOARDDB_CLUSTER_ADVERTISE=192.0.2.4:4433`: the node refuses to start without it.
 
-Without `--cluster-identity`, a node that holds no cluster state accepts the first
-cluster that admits it, logs `this node joined cluster SHA256:... and is bound to it:
-it refuses any other cluster from now on`, and records the identity in the file
-`cluster.identity` in its ring directory (`<data dir>/ring/`). From then on it refuses
-any other cluster.
-
-**Without `--cluster-identity`, whoever reaches the new node's internode port first binds it.** Any process that can connect to that port and presents a self-consistent ledger of its own (one it minted itself) is accepted as the node's cluster, and the node then refuses your real cluster. On any network you do not fully control, start a joining node with `--cluster-identity`.
+On any network you do not fully control, start a joining node with `--cluster-identity`.
 
 ## 2. Read the new node's key id
 
@@ -153,9 +147,10 @@ serve.
 ## If a member's key changes
 
 Each node's key is its identity, and the cluster records it in the node's member
-row. A node started on a **fresh data directory** (or with `keys/server.key` moved
-away) generates a new key, and the other members refuse it: the cluster recorded the
-old one. Put `keys/server.key` and `keys/server.crt` back from a backup of that
+row. A node started on a **fresh data directory** (or with both `keys/server.key` and
+`keys/server.crt` moved away) generates a new key, and the other members refuse it: the
+cluster recorded the old one. A node that has run before and is missing only one of the
+two files does not start, and the error names the missing file. Put `keys/server.key` and `keys/server.crt` back from a backup of that
 node's data directory and restart it. Nothing else changes. Back these two files up
 when you create a node. A node that lost its whole data directory has also lost its
 data; [If a member lost its data](#if-a-member-lost-its-data) says how to bring it
@@ -188,7 +183,7 @@ steps use `node-c` at `192.0.2.3:4433`.
    row, and for a voter that had not finished joining it is refused with `... is a
    voter of this cluster and the node at <addr> holds no cluster state`.
 
-3. **Wait until `nodes` shows it down** (or dead) on any other member. Until then
+3. **Wait until `nodes` shows it down**, or no longer lists it, on any other member. Until then
    the cluster still counts it as active, and the statement is refused.
 
 4. **Run `replace-node` on any member**, with the node's own id and address and the
@@ -243,6 +238,17 @@ and the leader logs the same.
 [h]oardDB> replace-node node-c --with node-c@192.0.2.3:4433 --key-id SHA256:c3d14e71b0a83d56c2f19e8a7d3b6c05e4f1a2b9c8d7e6f5a4b3c2d1e0f9a8b7 --accept-loss
 ```
 
+While the replaced node is joining, another member answers for its pairs of a
+database with replication factor 1, and holds the only copy of what is written to
+them in that time. Once the replaced node is active it takes those writes over
+from that member. **If that member is down by then, those pairs are refused until
+it is back**, because serving them without it would lose the writes it
+acknowledged. Start that member again to end the wait. A member that stays down is
+declared dead 10 minutes after it went down (`dead_ms`); the pairs then open without
+what only it held, and the replaced node's log says so. If that member lost its
+data as well, replace it too with `replace-node ... --accept-loss`: the pairs open
+when the statement commits, and the writes that were only on it are lost.
+
 `replace-node` needs a leader, so a majority of the voters must be up. In a cluster
 of two voters, one lost node leaves no majority and the statement cannot run:
 restore that node's data (put the moved `ring` directory back and restart it) so
@@ -251,8 +257,20 @@ the cluster has a majority again before you replace any node.
 `replace-node` brings a node back at its own address only, and only a node that
 lost its data: a node that still holds its cluster state is refused (`holds
 cluster state, so it did not lose its data`), because restarting it as it is
-brings it back by itself. Do not move a running member's `ring` directory aside
-to repair it; stop the node first.
+brings it back by itself within 10 minutes. After that, see the next section. Do not
+move a running member's `ring` directory aside to repair it; stop the node first.
+
+### If a member was down for more than 10 minutes
+
+A member that stays down for 10 minutes is declared dead: `nodes` no longer lists it, and the
+other members take over its slots. Starting it again on its old directory does not bring it
+back. It refuses logins, and the other members log `refused node-c: it is dead and must be
+re-admitted`. Bring it back as a member that lost its data, with the steps above: stop it, move
+its `ring` directory aside, start it, and run `replace-node` with the `key_id` it prints. It
+pulls its data from the other copies.
+
+Keep the directory you moved aside. In a database with one copy, or when it was the only holder
+of a write, it is the only place that data is left, and no statement puts it back into the cluster.
 
 ## The cluster's password key
 
@@ -329,8 +347,8 @@ and `HOARDDB_TCP_LISTEN` to the address drivers use (add `HOARDDB_TCP_ADVERTISE`
 While it is the only member, it updates its own row and its place in the Raft configuration at that start and
 logs `was committed at 127.0.0.1:5433 and is now at 192.0.2.1:5433`; `nodes` shows the new address. Then run
 the `join` again. Once the cluster has a second member, a member keeps its address: start it at the address
-`nodes` shows, or run `replace-node <node> --with <node>@<new address>` from another member. A member that is
-not the only one and is started with another address logs a warning and keeps the committed one.
+`nodes` shows. A member that is not the only one and is started with another address logs a
+warning and keeps the committed one.
 
 A node that still has a seed list (`HOARDDB_SEED_NODES`) does not update its address, even when it is the only
 member left: it logs that it is the only member and keeps the committed address. Start it without the seed list so
@@ -354,8 +372,9 @@ a cluster that holds no data yet.
 | `node <node> is already a member at <existing>, so it cannot be joined again at <typed>` ... `took the name <node> from its host name` | A second machine took the same host name, so the same node id, as a member | On that machine set `HOARDDB_NODE_ID=<a unique name>`, restart it, and join it under that name |
 | `cannot join ...: it has bootstrapped a cluster of its own` | The new node started with no seeds and made its own cluster, or another node reached it before the join and left it a Raft term | Stop it, start it on a fresh data directory with `HOARDDB_SEED_NODES` naming this cluster |
 | `cannot join <node>@<addr>: it holds Raft state of this cluster but has no row in it` | The node is not a member, yet its data directory already holds Raft state this cluster does not vouch for: it may be left from a join that did not finish, or sent by a removed member. Nothing was changed | Stop it, move its data directory (`HOARDDB_DATA_DIR`) aside, start it on an empty one, then run `join <node>@<addr> --key-id <key id>` with the `key_id` on its new start-up line |
-| `cannot join node-d@...: node node-d runs build <build>, which supports cluster versions <a> to <b>, and this cluster runs version <V>` | The new node's build is not the cluster's: older, newer, or one from before the version check (`which sends no state version`) | Run `hoarddb-server -v` on a cluster member and on `node-d`, start `node-d` on the member's build (or the release the text names), then `join node-d@<addr>` again. Nothing was added |
+| `cannot join node-d@...: node node-d runs build <build>, which supports cluster versions <a> to <b>, and this cluster runs version <V>` | The new node's build is not the cluster's: older, more than one release newer, or one from before the version check (`which sends no state version`) | Run `hoarddb-server -v` on a cluster member and on `node-d`, start `node-d` on a build whose `state_range` includes the cluster's version (or the release the text names), then `join node-d@<addr> --key-id <key id>` again. Nothing was added |
 | `cannot join <node>@<addr>: <other> is still seeding, with <k> of its <n> pairs ready, and one join runs at a time while data moves` | Another node is still copying its pairs | Run `status seeding` on `<other>`, and when it is active run the `join` again |
+| `cannot join <node>@<addr>: memory database <memory> keeps one copy and cannot take a second one ...` | A memory database keeps one copy and cannot take a second, so the cluster cannot add a data node while it holds one. Nothing was changed | Dump the databases you keep, start the cluster with the nodes it needs, restore them there and leave the memory database out (`drop database` is not available yet) |
 | `cannot join <node>@<addr>: database "<db>" keeps one copy of each document (replication factor 1) ...` | A database with one copy cannot hand its only copy of a slot to a joining node, so every slot that moved would stop answering. Nothing was changed | Raise the database's copies first: `alter database <db> { replication_factor: 2 }` needs 3 voters (witnesses count) and a second data node, and the copies are made in the background. Then run the `join` again. With no second data node, form the cluster with at least 3 nodes and create its databases with `{ replication_factor: 2 }` |
 | `join <node>@<addr> needs --key-id: the key id <node> printed on its start-up line ...` | The statement has no `--key-id`. Nothing was changed | Run `join <node>@<addr> --key-id <key id>` with the `key_id` the new node printed (step 2) |
 | `cannot join <node>@<addr>: the node that answered there holds key <answered>, and the join names --key-id <keyid>` | The key id you typed is not the key the node at that address answered with. Nothing was changed | If `<answered>` is the `key_id` the node printed, run `join <node>@<addr> --key-id <answered>`; if it is not, another node answers at that address |
@@ -363,10 +382,11 @@ a cluster that holds no data yet.
 | `refused <member>: it asked node <node> to join cluster SHA256:..., and <node> is bound to cluster SHA256:... by ...` (the node refusing another cluster's join) | The node is bound to the cluster it first joined, or to the identity it was started with, and a member of another cluster tried to join it | Stop the node, move its data directory aside (keep it) and start it again on an empty one |
 | `node <node> was started with --cluster-identity SHA256:..., and ... binds it to cluster SHA256:...` (at start) | `--cluster-identity` (or `HOARDDB_CLUSTER_IDENTITY`, `cluster.identity`) differs from the identity the node is bound to or from its own log | Start it with the identity the message names as its own, or on an empty data directory to join the cluster you meant |
 | `... presented SHA256:..., but member "node-b" is pinned to SHA256:...: another member's key at this address is refused` | A member's key changed, or the address now belongs to another node | [If a member's key changes](#if-a-members-key-changes) |
-| `... is not available yet` (`leave`, `remove-node`) | This build runs neither statement | Start or stop nodes; `join`, `promote` and `replace-node` are available |
+| `... is not available yet` (`leave`, `remove-node`) | The shell runs neither statement | Start or stop nodes; `join`, `promote` and `replace-node` are available |
 | `node node-c is active at epoch <e>, and replace-node gives the identity of a node that is down or dead to a new process` | The cluster has not seen the node down yet, or it is still running | Stop it if it runs, wait until `nodes` shows it down, run `replace-node` again |
-| `cannot replace node-c at <typed>: this release replaces a node at its own address, <addr>` | You typed another address than the member's | Start the node at `<addr>` and run `replace-node node-c --with node-c@<addr>` |
-| `replace-node node-c would leave <n> pairs of database "<db>" ... with no copy` | The node held the only copy of those pairs | Put the moved `ring` directory back and restart the node, or accept the loss with `--accept-loss` |
+| `cannot replace node-c at <typed>: this release replaces a node at its own address, <addr>` | You typed another address than the member's | Start the node at `<addr>` and run `replace-node node-c --with node-c@<addr> --key-id <key id>` |
+| `replace-node node-c would leave <n> pairs of database "<db>" ... with no copy` | The node held the only copy of those pairs | Put the moved `ring` directory back and restart the node, or accept the loss with `replace-node node-c --with node-c@<addr> --key-id <key id> --accept-loss` |
+| `slot <n> of database "<db>" waits for <node>, which is down: <node> may have ordered writes on this slot while this node was away or catching up ...` | `<node>` went down before the node that answers had caught up with it, so it may hold the only copy of some writes. Nothing was written or returned | Start `<node>` again: the slot opens once it has answered. If its data is gone, run `replace-node <node> --with <node>@<addr> --key-id <key id>`, which gives up its copy. Otherwise the slot opens without it when the time in the text has passed ([Restart a node](replication.md#restart-a-node)) |
 | `cannot replace node-c: the node at <addr> holds cluster state, so it did not lose its data` | The node restarted on its own `ring` directory | Nothing to replace: it rejoins by itself; `nodes` shows it active again |
 | `cannot replace node-c: <addr> did not answer the identity request` | The node is not running, or not at that address | Start it as [If a member lost its data](#if-a-member-lost-its-data) step 2 says, retry |
 | `replace-node node-c: node-c is committed joining, and ... did not finish` | The statement was cut short after its first change | Run the same `replace-node` again: it finishes it |
@@ -376,10 +396,10 @@ a cluster that holds no data yet.
 
 Every node declares the cluster versions its build can run: `hoarddb-server -v` prints `state_level=<n> state_range=<min>-<max>`, and `status` prints the version the cluster runs as `Cluster version`. In this release every build prints `state_level=8 state_range=7-8`, so two nodes work together only when their ranges overlap. A node whose build cannot act at the cluster's version is refused:
 
-- **When you add it.** `join` stops before anything is registered, with `cannot join <node>@<addr>: node <node> runs build ..., and this cluster runs version <V> ...`. Start the new node on the build the cluster runs, or upgrade it to the release the line names, and run `join` again. Nothing was changed. A node on a **newer** build is refused too: a newer build cannot join an older cluster until the cluster is upgraded, so use the build the cluster runs or upgrade every member first.
+- **When you add it.** `join` stops before anything is registered, with `cannot join <node>@<addr>: node <node> runs build ..., and this cluster runs version <V> ...`. A node whose build can act at the cluster's version — including a build one release ahead, such as a 1.4 node joining a cluster still at 1.3's version 7 — is admitted; mixed builds are supported only during an upgrade. A node more than one release newer is refused: the refusal says it is more than one release newer, that a cluster moves one release at a time, and names the ways out — upgrade every member to the next release and finalize the cluster (`status upgrade`, `finalize to <n>`) until it runs the node's oldest version, or start the node on a build whose `state_range` includes the cluster's version (`hoarddb-server -v` prints it). Nothing was changed; then run `join` again.
 - **When a member comes back on another build.** Every member refuses its connections and logs `refused <channel> connection from node "<node>": it speaks state versions ...` once a minute. `status` lists it under `Refused peers`. Start the node on the cluster's build. A member whose own build is the older one logs `refused <channel> connection from node "<node>": it writes cluster version <w>, above the highest this build runs (<max>)` instead: the line says how to tell which side to fix. If `status` against `<node>` prints `Cluster version: <w>`, upgrade the refusing member; if the cluster still runs the refusing member's version, start `<node>` on a build whose `state_range` includes it. When a node closes the connection right after the handshake and says nothing, the members log `peer <node> closed the connection right after the handshake: it may run another build`.
 
-Do not run two builds in one cluster. Upgrading one node at a time is not available: upgrade every node to the same build. To see what each member can run, and to turn a new cluster version on once they all can, see [Upgrade a cluster and turn on a new version](cluster-upgrade.md).
+Mixed builds are supported only during an upgrade, and only between a release and the one before it: upgrade one node at a time (see [Compatibility and versions](compatibility.md#upgrading)). Do not run two builds side by side for any other reason. To see what each member can run, and to turn a new cluster version on once they all can, see [Upgrade a cluster and turn on a new version](cluster-upgrade.md).
 
 ## A node that stops itself: exit code 70
 

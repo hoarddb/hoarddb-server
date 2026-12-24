@@ -87,7 +87,7 @@ var u1Classes = map[string]RingClass{AdminCreateUser: RingClassCreateUser, Admin
 
 // TestRingUserCommandsAskOnceClassOnlyAndPassTheFrameRequestID: [GUARD each user command is
 // authorized once as its own class with no database, then reaches the UserAdmin method with the
-// frame's own 16-byte request id (ring-user-store.md 4.3), and the reply carries the outcome].
+// frame's own 16-byte request id, and the reply carries the outcome].
 func TestRingUserCommandsAskOnceClassOnlyAndPassTheFrameRequestID(t *testing.T) {
 	for _, req := range u1Requests() {
 		gate, admin := &c6Gate{}, &u1Admin{}
@@ -170,15 +170,5 @@ func TestRingUserAdminRefusalsReachTheCallerUnchanged(t *testing.T) {
 	refusal := u66Refusal(t, c6Serve(t, u70AllowAll{}, RingAdminRequest{Cmd: AdminDropUser, User: &RingUserRequest{Name: "adaa"}}, WithUserAdmin(admin)), cluster.CodeNotFound)
 	if refusal.Message != text {
 		t.Errorf("refusal %q", refusal.Message)
-	}
-}
-
-// TestAPeerSessionNeverReachesTheUserAdmin: [GUARD the server's authorizer refuses an internode
-// session, so a user command from a member never reaches the UserAdmin].
-func TestAPeerSessionNeverReachesTheUserAdmin(t *testing.T) {
-	admin := &u1Admin{}
-	u66Refusal(t, c6Serve(t, c6PeerGate{}, RingAdminRequest{Cmd: AdminShowUsers}, WithUserAdmin(admin)), cluster.CodePermissionDenied)
-	if len(admin.calls) != 0 {
-		t.Errorf("a peer session reached the admin: %q", admin.calls)
 	}
 }

@@ -430,7 +430,7 @@ func TestPreviousMemtableSizeReadsTheLogs(t *testing.T) {
 
 // TestAnUnresolvedMemtableIsRefused: storage has no memtable default of its
 // own, so a caller that forgets to resolve the size is refused rather than
-// given one silently (memtable-host-scaled-design.md §10 item 2).
+// given one silently.
 func TestAnUnresolvedMemtableIsRefused(t *testing.T) {
 	_, err := OpenBadgerKV(filepath.Join(t.TempDir(), "store"), BadgerTuning{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "memtable size") {

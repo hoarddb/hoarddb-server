@@ -12,7 +12,7 @@ import (
 // above a table that still holds the element, must be opened by a filtered list, or the
 // popped or deleted element comes back. The store's own writes cannot build that table (a pop
 // or delete also writes the store's state key under the same prefix in the same batch, which
-// is why the store package's T12 does not see this); a compaction that cuts its output
+// is why the store package's test does not see this); a compaction that cuts its output
 // between a store's elements and its state key can, so the tables are built here key by key.
 // Against: adding no prefix hash for a delete marker.
 func TestDeleteMarkerOnlyTableIsNotSkipped(t *testing.T) {

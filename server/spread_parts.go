@@ -10,12 +10,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The part scheme of a spread collection (document placement spread MVP note,
-// section 2). A spread collection is a template bucket plus up to
-// defaultSpreadParts part buckets, each an ordinary bucket named
-// collection ‖ 0x1F ‖ hex4(part). The separator is a control character, which
-// no client may put in a bucket name, so a part name can never collide with a
-// name a client chose.
+// The part scheme of a spread collection. A spread collection is a template
+// bucket plus up to defaultSpreadParts part buckets, each an ordinary bucket
+// named collection ‖ 0x1F ‖ hex4(part). The separator is a control character,
+// which no client may put in a bucket name, so a part name can never collide
+// with a name a client chose.
 const (
 	// partSeparator ends the collection's name in a part's name.
 	partSeparator = '\x1f'
@@ -29,8 +28,8 @@ const (
 )
 
 // errPreSpreadDataDirectory refuses to start on a data directory whose hash
-// buckets were made before spread collections (B6). Before v1.0 nothing is
-// retrofitted: the owner's rule is to start with a new data directory.
+// buckets were made before spread collections. Before v1.0 nothing is
+// retrofitted: start with a new data directory.
 var errPreSpreadDataDirectory = errors.New("this data directory holds buckets from before spread collections; start with a new data directory")
 
 // partName is the name of part p of collection.
@@ -82,9 +81,9 @@ func displayBucket(name string) string {
 
 // isPreSpreadEntry reports whether entry was written by a build before spread
 // collections: a hash bucket whose name is not a part's and that has no
-// placement (before step 12a), or is spread with no parts (12a alone). A whole
-// hash bucket, a spread template that records its parts, a part and a bucket
-// of any other type never match.
+// placement, or is spread with no parts. A whole hash bucket, a spread
+// template that records its parts, a part and a bucket of any other type never
+// match.
 func isPreSpreadEntry(entry catalogEntry) bool {
 	if entry.Type != BucketTypeHash || hasPartSeparator(entry.bucket) {
 		return false
@@ -118,13 +117,13 @@ func (s *Server) partFieldsOf(database, bucket string) (part int32, partOf uint6
 	return entry.Part, entry.PartOf, nil
 }
 
-// refuseClientPartName is B7's door: nil unless the client frame names a bucket
-// that holds the part separator, then NOT FOUND of the displayed name. The
-// common frame has no separator byte anywhere, so one vectorised scan of the
-// payload settles it and nothing is decoded; only a frame that holds the byte
-// (a binary value, say) is read for its bucket. A create that names a bucket
-// is refused for the same reason, so a client cannot make a part, and the
-// per-item check of a BATCH is the batch's (step 2).
+// refuseClientPartName guards the client's door: nil unless the client frame
+// names a bucket that holds the part separator, then NOT FOUND of the displayed
+// name. The common frame has no separator byte anywhere, so one vectorised scan
+// of the payload settles it and nothing is decoded; only a frame that holds the
+// byte (a binary value, say) is read for its bucket. A create that names a
+// bucket is refused for the same reason, so a client cannot make a part, and
+// the per-item check of a BATCH is the batch's (step 2).
 func refuseClientPartName(frame *transport.Frame) error {
 	if bytes.IndexByte(frame.Payload, partSeparator) < 0 {
 		return nil

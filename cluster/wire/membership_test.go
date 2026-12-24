@@ -37,7 +37,7 @@ func TestJoinRefusesALoopbackAddressWhenTheClusterHasARemoteMember(t *testing.T)
 
 // TestAJoinOwesWorkOnlyToAJoiningRow: promote, the witness's activation and the data joiner's
 // activation are owed by a joining row alone. An active member's repeat join must not take a voter
-// slot or commit anything (pi S1). [BREAK: joinStepsFor returns promote for every state]
+// slot or commit anything. [BREAK: joinStepsFor returns promote for every state]
 func TestAJoinOwesWorkOnlyToAJoiningRow(t *testing.T) {
 	if got := joinStepsFor(cluster.Member{State: cluster.MemberJoining}); got != (joinSteps{promote: true, activate: true}) {
 		t.Errorf("a joining data member owes %+v", got)
@@ -94,12 +94,11 @@ func TestJoinRefusesAZonedDataAddress(t *testing.T) {
 	}
 }
 
-// TestARoutableJoinerOfALoopbackVoterIsRefusedWithN1 (A1b-5, the check): a voter committed at an
-// address only its own machine can use could not be dialled back by a routable joiner, so the join
-// is refused before anything is changed, and the text names the founder, both addresses and the
-// keys to set. A voter that is routable, a joiner that is loopback and a loopback founder that has
-// only a non-voting loopback row are not refused.
-// [BREAK: checkJoinAddress returns nil for a routable joiner].
+// TestARoutableJoinerOfALoopbackVoterIsRefusedWithN1: a voter committed at an address only its own
+// machine can use could not be dialled back by a routable joiner, so the join is refused before
+// anything is changed, and the text names the founder, both addresses and the keys to set. A voter
+// that is routable, a joiner that is loopback and a loopback founder that has only a non-voting
+// loopback row are not refused. [BREAK: checkJoinAddress returns nil for a routable joiner].
 func TestARoutableJoinerOfALoopbackVoterIsRefusedWithN1(t *testing.T) {
 	founder := cluster.ClusterState{Members: []cluster.Member{{ID: "n1", DataAddr: "127.0.0.1:4433"}}, Voters: []string{"n1"}}
 	err := checkJoinAddress("n2", "192.0.2.7:4433", founder)

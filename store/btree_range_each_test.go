@@ -13,8 +13,7 @@ import (
 // TestBTreeRangeEachMatchesRange holds RangeEach to Range: over random bands
 // of both key types and limits 0, 1 and n, the callback walk visits exactly
 // Range's entries in the same order, and an error from the callback comes back
-// as itself, unwrapped, so a caller's message reaches the client unchanged
-// (query-pipelining spec §9 hazard 8).
+// as itself, unwrapped, so a caller's message reaches the client unchanged.
 func TestBTreeRangeEachMatchesRange(t *testing.T) {
 	const keysPerType = 60
 	bt := NewBTreeStore(kvfault.New(), 1, 1, 1, new(OwedApplies))

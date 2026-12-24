@@ -44,7 +44,8 @@ func TestAStalledPullThatACopyRedirectsReachesTheOwner(t *testing.T) {
 // TestAStalledPullRefusedAsNotAHolderMovesOnOneSource (BUG-0930): a NOT_HOLDER refusal whose
 // event the reconciler takes as stale (the pair holds no seeding record any more, so the machine
 // answers no restart) rotated the pull once in refused and once more in the note of its wait
-// when the pull was stalled: it skipped a source and counted two retries for one refusal.
+// when the pull was stalled: it skipped a source. The step is read off the rotation itself: the
+// retries counter counts a change of the chosen source, which a refusal alone does not make (BUG-1195).
 func TestAStalledPullRefusedAsNotAHolderMovesOnOneSource(t *testing.T) {
 	rig := newT3Rig(t, t3Options{seed: SeedOptions{Idle: time.Nanosecond}})
 	// A pair outside this node's copy set holds no seeding record: FeedSeed answers the refusal
@@ -66,9 +67,14 @@ func TestAStalledPullRefusedAsNotAHolderMovesOnOneSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, before := rig.puller.Counters()
+	rotationOf := func() int {
+		rig.puller.mu.Lock()
+		defer rig.puller.mu.Unlock()
+		return rig.puller.entries[key].rotation
+	}
+	before := rotationOf()
 	step := rig.puller.refused(key, "y", reply)
-	_, after := rig.puller.Counters()
+	after := rotationOf()
 	if step.after == 0 {
 		t.Fatalf("the refusal restarted the attempt (after 0); the test must reach the wait path")
 	}

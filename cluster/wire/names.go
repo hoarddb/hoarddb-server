@@ -36,6 +36,8 @@ func databaseNameRefusal(name string, storage []namepolicy.StorageDir) error {
 		return refuse(cluster.CodeInvalidArgument, "database name is empty. Run 'create database <name>' with a name of 1 to %d bytes", namepolicy.MaxBytes)
 	case namepolicy.RuleReserved:
 		return refuse(cluster.CodeReservedName, "database name %s is reserved for internal use (the auth master key lives there). Run 'create database <name>' with another name", echoName(name))
+	case namepolicy.RuleWildcard:
+		return refuse(cluster.CodeInvalidArgument, "%s", `a database cannot be named "*": in a grant, "*" means every database. Choose another name, for example 'create database app'`)
 	case namepolicy.RuleStorageDir:
 		return refuse(cluster.CodeReservedName, "%s", violation.Detail)
 	case namepolicy.RuleTooLong:

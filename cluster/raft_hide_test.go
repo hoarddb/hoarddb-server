@@ -37,13 +37,17 @@ func joinSecondHiding(t *testing.T, leader *Raft, hide func(string) bool) *Raft 
 
 func waitDiverged(t *testing.T, r *Raft) Divergence {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// The wait polls, so it returns as soon as the entry is applied. It is long because the
+	// gate runs the other packages beside this one (BUG-1261), and the state is printed so
+	// that a node that really is stuck can be told from a slow one.
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if d, ok := r.Divergence(); ok {
 			return d
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	t.Logf("the node's Raft state: %v", r.raft.Stats())
 	t.Fatal("the node never recorded a divergence")
 	return Divergence{}
 }
@@ -52,8 +56,8 @@ func waitDiverged(t *testing.T, r *Raft) Divergence {
 // build does not read storage (the hide hook), a leader that proposes CREATE_DATABASE with
 // storage: memory. The refused entry itself records the divergence (no second command), with
 // the reworded refusal as its reason; the follower's state is frozen and the leader's is not.
-// (The exit on Raft.Diverged() is F2's.) Red before F1: STATE_MOVED forever, no record. Break:
-// do not record the divergence in Apply.
+// (The exit on Raft.Diverged() is tested apart.) Before the fix: STATE_MOVED forever, no
+// record. Break: do not record the divergence in Apply.
 func TestAFollowerThatRefusesACommittedCommandFailsStopAtOnce(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	follower := joinSecondHiding(t, leader, hideStorage)
@@ -83,11 +87,11 @@ func TestAFollowerThatRefusesACommittedCommandFailsStopAtOnce(t *testing.T) {
 	}
 }
 
-// TestADivergedNodeElectedLeaderProposesNothingAndNoHealthyNodeExits is round-4 B1: the node that
-// recorded a divergence is made leader and asked to propose; every proposal is refused with
-// text 4, nothing is appended and the healthy node records no divergence. (The relay and
-// applyAsLeader paths are covered in cluster/wire by TestADivergedNodeProposesNothingOnAnyPath.)
-// Break: remove the diverged refusal in DryRun.
+// TestADivergedNodeElectedLeaderProposesNothingAndNoHealthyNodeExits: the node that recorded a
+// divergence is made leader and asked to propose; every proposal is refused with text 4, nothing
+// is appended and the healthy node records no divergence. (The relay and applyAsLeader paths are
+// covered in cluster/wire by TestADivergedNodeProposesNothingOnAnyPath.) Break: remove the
+// diverged refusal in DryRun.
 func TestADivergedNodeElectedLeaderProposesNothingAndNoHealthyNodeExits(t *testing.T) {
 	// The seat is the dialable address, so the diverged node can ask the healthy one for a vote.
 	cfg0 := quickRaft(t, t.TempDir(), "n1")
@@ -200,10 +204,9 @@ func TestAnyRefusalExceptStateMovedIsATrigger(t *testing.T) {
 	}
 }
 
-// TestALogWrittenBeforeTheDryRunFlagsTheNodeOnReplay is the flag half of test 10 (the exit and
-// text 1's start-fresh sentence are F2's): a log holding a committed CONFLICT (a restamped
-// stale CREATE_DATABASE id, as builds before the dry run commit) flags the node when it is
-// replayed after a restart. Break: classify CONFLICT as harmless.
+// TestALogWrittenBeforeTheDryRunFlagsTheNodeOnReplay: a log holding a committed CONFLICT (a
+// restamped stale CREATE_DATABASE id, as builds before the dry run commit) flags the node when
+// it is replayed after a restart. Break: classify CONFLICT as harmless.
 func TestALogWrittenBeforeTheDryRunFlagsTheNodeOnReplay(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))
@@ -225,10 +228,9 @@ func TestALogWrittenBeforeTheDryRunFlagsTheNodeOnReplay(t *testing.T) {
 	}
 }
 
-// TestARefusedLastEntryFlagsAMemberOnReplay is the flag half of test 12 (round-4 M3; serving
-// nothing before the exit is F2's): the refused entry is the last one in the log, with nothing
-// stamped above it, so the BaseSeq comparison cannot see it and only the refusal does. Break:
-// fire only on BaseSeq above StateSeq, as rev 2 and rev 3 did.
+// TestARefusedLastEntryFlagsAMemberOnReplay: the refused entry is the last one in the log,
+// with nothing stamped above it, so the BaseSeq comparison cannot see it and only the refusal
+// does. Break: fire only on BaseSeq above StateSeq, as rev 2 and rev 3 did.
 func TestARefusedLastEntryFlagsAMemberOnReplay(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))

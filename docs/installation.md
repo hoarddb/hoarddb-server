@@ -98,7 +98,7 @@ GOOS=linux GOARCH=arm64 go build -o hoarddb-server ./cmd/server
 GOOS=linux GOARCH=arm64 go build -o hoarddb ./cmd/cli
 ```
 
-The four release targets are `linux/amd64`, `linux/arm64`, `darwin/amd64` and
+The four build targets are `linux/amd64`, `linux/arm64`, `darwin/amd64` and
 `darwin/arm64`; `GOOS=darwin GOARCH=arm64` builds the macOS one the same way. It
 does not compile for native Windows (see above): use WSL2.
 
@@ -110,9 +110,8 @@ does not compile for native Windows (see above): use WSL2.
 
 With no configuration it creates `./data` in the working directory, generates a
 self-signed certificate, creates the root user (asking for its password twice on a
-terminal; only the hash is stored), and
-listens on `127.0.0.1:7433` for clients, `127.0.0.1:4433` for its peers and
-`127.0.0.1:4434` for node-to-node traffic. That is this machine only: nothing
+terminal; only a salted record that cannot log in by itself is stored), and
+listens on `127.0.0.1:7433` for clients and `127.0.0.1:4433` for its peers. That is this machine only: nothing
 on the network can reach it. To accept clients from other machines set
 `HOARDDB_TCP_LISTEN=0.0.0.0:7433`; to run a cluster across machines set
 `HOARDDB_LISTEN` to each node's own address ([Security](security.md#opening-a-node-to-other-machines)).
@@ -178,9 +177,9 @@ onwards applies unchanged. `docker stop hoarddb` stops the server and
 `docker rm hoarddb` removes the container; add `docker volume rm hoarddb-data` to
 delete the data as well.
 
-Only `7433`, the client port, needs publishing. The ports other nodes use (`4433`
-for the cluster listener, `4434` for the node-to-node port) stay unpublished unless a node outside your Docker network must reach this
-one; then publish the one you use on an address you choose.
+Only `7433`, the client port, needs publishing. The port other nodes use (`4433`,
+the cluster listener) stays unpublished unless a node outside your Docker network must reach this
+one; then publish it on an address you choose.
 
 **The image serves metrics, on every interface inside its own namespace.** A
 binary started with no arguments listens on `127.0.0.1:9433`, which a
@@ -207,7 +206,7 @@ then run `join node2@node2:4433 --key-id SHA256:<node2's key id>` and
 `join node3@node3:4433 --key-id SHA256:<node3's key id>` on `node1` to form it
 ([Configuration](configuration.md#cluster-mode)). It sets copies on the database, not with `HOARDDB_REPLICATION_FACTOR`, and follows the same rules. It publishes
 the client ports on `127.0.0.1` only (`7433`, `7434`, `7435`) and keeps the
-internode port on the compose network. It hands the root password to the nodes as
+cluster port on the compose network. It hands the root password to the nodes as
 a file (`HOARDDB_ROOT_PASSWORD_FILE`), not as an environment variable, so it does
 not show in `docker inspect`, and each node gets only its own private key. Set
 `HOARDDB_ROOT_PASSWORD` on the host before `docker compose up`. The compose
@@ -233,12 +232,11 @@ The example `docker-compose.yml` sets the same limit on each of its three nodes.
 - **Memory runs out before CPU does.** The server reads the container's memory
   limit at start and sizes itself from it: the Go runtime's soft limit (75% of
   it, logged as `go_memory_limit`; set `GOMEMLIMIT` to choose another), the
-  write buffer and the block cache ([Limits](limits.md#the-memtable)). A node
-  idles at about 200 MiB, half of which is the write-ahead log's mapped file.
-- **The floor.** A lone node got by on 384 MiB with four clients loading at
-  once, and a cluster member on 512 MiB. At 256 MiB, four clients loading at once got the
-  node killed by the kernel; at 192 MiB, one did. Use the floor to try hoardDB on a
-  small device, not for data you need.
+  write buffer and the block cache ([Limits](limits.md#the-memtable)). Give a
+  node enough memory for its data and write-ahead log.
+- **A smaller container is for trying hoardDB, not for data you need.** At too
+  small a limit the kernel kills the node while clients load it. Use a larger
+  limit for anything you mean to keep.
 - **Half a CPU works**, more slowly. The heavy work of a load is writing to disk.
 
 Signs a node has outgrown its size, in the order they usually show up:
@@ -251,23 +249,30 @@ Signs a node has outgrown its size, in the order they usually show up:
 - `docker inspect --format '{{.State.OOMKilled}}' hoarddb` prints `true`, or
   `docker ps -a` shows the container exited with code 137.
 
-Give it more memory first (2 GiB, then 4 GiB). The write buffer is chosen once,
-when a node's store is created, so only a new node given 3.5 GiB or more starts
-with a larger one ([Limits](limits.md#the-memtable)). Restart the container after changing its limit:
-the server reads the limit only when it starts.
+Give it more memory first (double it, then double it again). The write buffer is
+chosen once, when a node's store is created, so only a new node given a larger
+memory limit starts with a larger one ([Limits](limits.md#the-memtable)). Restart
+the container after changing its limit: the server reads the limit only when it
+starts.
 
 ## Upgrading
 
 Read [Compatibility and versions](compatibility.md) before you upgrade a
-node that holds data you care about. In short: back up the whole data
-directory first, stop and upgrade every node of a cluster together (upgrading one
-node at a time is not available), and do not expect to roll back
-by starting the old build on the new data. Once every node runs the new build, [Upgrade a cluster and turn on a new version](cluster-upgrade.md) turns its features on.
+node that holds data you care about. In short: back up the whole data directory
+first; upgrade one release at a time and one node at a time (the new build reads
+the previous release's data directory, and mixed builds are supported only during
+the upgrade), then turn the new version on with `status upgrade` and
+`finalize to <n>` ([Upgrade a cluster and turn on a new version](cluster-upgrade.md)).
+After the finalize there is no per-node rollback: the way back is the copy of every
+data directory taken before the upgrade, restored on every node. From 1.2 and 1.1
+there is no in-place upgrade; [Compatibility](compatibility.md#upgrading) gives the
+dump-and-restore path. A 1.3 node that ran without a cluster (every 1.3 node started with no
+settings) also [moves by a dump and a restore](backup-restore.md#move-a-node-that-ran-without-a-cluster).
 
 ## If it does not start
 
-- **`bind: address already in use`** — something else holds `7433` (or `4434`).
-  Stop it, or set `HOARDDB_TCP_LISTEN` to another address.
+- **`bind: address already in use`** — something else holds `7433` (or `4433`).
+  Stop it, or set `HOARDDB_TCP_LISTEN` (or `HOARDDB_LISTEN`) to another address.
 - **A client on another machine gets "connection refused"** — the server
   listens on `127.0.0.1` unless told otherwise. Set
   `HOARDDB_TCP_LISTEN=0.0.0.0:7433` (or one interface's address) and restart.
@@ -276,9 +281,11 @@ by starting the old build on the new data. Once every node runs the new build, [
   other machines but is still listening on loopback, so its peers could not reach
   it. Set `HOARDDB_LISTEN` to this node's own address, for example
   `192.0.2.1:4433`.
-- **The CLI says the server is not trusted** — it has never seen this server's
-  certificate and refuses to trust it without asking. Pass `-insecure` for a
-  local server, or see [Security](security.md).
+- **The CLI says the server is not trusted** — it refuses and prints
+  `The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), or run 'hoarddb fingerprint <data_dir>/keys/server.crt' on the server's host, or -insecure for a node you started yourself on this machine`.
+  Pass `-fingerprint` with the value the server printed, run
+  `hoarddb fingerprint <data_dir>/keys/server.crt` on the server's host, or pass
+  `-insecure` for a local server. See [Security](security.md).
 - **The CLI says no credentials** — it was given no user and password. Pass
   `-user admin -password` (a bare `-password` asks for it), or set
   `HOARDDB_ROOT_USER` and `HOARDDB_ROOT_PASSWORD`. The server does not keep the

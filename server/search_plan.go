@@ -25,8 +25,8 @@ var errSearchLimitReached = errors.New("search limit reached")
 // holds Limit results it looks for one further real match and stops there,
 // setting HasMore if it finds one; Total stays the number returned, because a
 // match count would mean fetching every candidate. The ids an index returns
-// stay outside the budget (R-4's stated exception): they are the index's
-// answer, not the query's result.
+// stay outside the budget: they are the index's answer, not the query's
+// result.
 func (s *Server) searchPlanned(ctx context.Context, req SearchRequest) (*SearchResponse, error) {
 	if len(req.Filter) == 0 {
 		return &SearchResponse{Message: "filter required"}, nil
@@ -107,8 +107,7 @@ func (r *searchResults) add(raw []byte) error {
 // searchByIndex resolves the documents under the plan's prefix and re-applies
 // every predicate of the filter to each — the ones the index covers too, with
 // the equality find uses — so an entry that disagrees with its document is
-// never an answer (spec §5.3). A document two entries name is
-// answered once.
+// never an answer. A document two entries name is answered once.
 func (s *Server) searchByIndex(bucket *inMemoryBucket, req SearchRequest, plan *store.SearchPlan, walk *queryWalk, collected *searchResults) error {
 	// A limit refusal belongs to the filter, not the data: answer it before
 	// the index or any document is read (BUG-0690).
@@ -206,9 +205,8 @@ func (s *Server) searchByScan(bucket *inMemoryBucket, req SearchRequest, walk *q
 
 // noteOrphanEntry counts an index entry whose document does not exist and
 // logs the first one per bucket per start, naming the index and the document
-// key — never the value (RD-10). It is not repaired here: a read path that
-// deleted what it could not resolve would race the writer about to resolve
-// it (spec §6.5).
+// key — never the value. It is not repaired here: a read path that deleted
+// what it could not resolve would race the writer about to resolve it.
 func (s *Server) noteOrphanEntry(req SearchRequest, index, key string) {
 	indexOrphanSkips.Inc()
 	if _, warned := s.orphanWarned.LoadOrStore(req.Database+"/"+req.Bucket, true); warned {

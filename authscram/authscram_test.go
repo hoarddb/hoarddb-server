@@ -36,7 +36,7 @@ const (
 	rfcServerFinal    = "v=" + rfcServerSig
 )
 
-// rfcKeys derives the RFC 7677 keys with PBKDF2 standing in for Argon2id (spec §2: the arithmetic is
+// rfcKeys derives the RFC 7677 keys with PBKDF2 standing in for Argon2id (the arithmetic is
 // separated from the derivation so this vector checks it).
 func rfcKeys(t *testing.T) ([authscram.KeyLen]byte, authscram.Keys) {
 	t.Helper()
@@ -60,7 +60,7 @@ func mustBase64(t *testing.T, text string) []byte {
 }
 
 // TestProofArithmeticMatchesRFC7677: ClientKey, StoredKey, ServerKey, ClientProof and ServerSignature
-// equal RFC 7677's values byte for byte, and each check accepts its own value (kills M14: a swapped
+// equal RFC 7677's values byte for byte, and each check accepts its own value (fails on a swapped
 // label, ClientSignature keyed with ClientKey, ClientProof built from StoredKey).
 func TestProofArithmeticMatchesRFC7677(t *testing.T) {
 	salted, keys := rfcKeys(t)
@@ -104,7 +104,7 @@ func TestProofArithmeticMatchesRFC7677(t *testing.T) {
 }
 
 // TestAuthMessageMatchesRFC7677: AuthMessage is client-first-bare, server-first and client-final-without-proof
-// joined by commas, from the bytes as given (kills M5: a part missing).
+// joined by commas, from the bytes as given (catches a part left out).
 func TestAuthMessageMatchesRFC7677(t *testing.T) {
 	got := authscram.AuthMessage([]byte(rfcClientFirst), []byte(rfcServerFirst), rfcCombinedNonce)
 	if string(got) != rfcAuthMessage {
@@ -133,7 +133,7 @@ func TestAuthMessageMatchesRFC7677(t *testing.T) {
 }
 
 // TestVerifyRefusesEmptyAndShortProof: any proof whose length is not 32 is false, and so is a 32-byte proof
-// with one bit wrong (kills M2 and M3).
+// with one bit wrong.
 func TestVerifyRefusesEmptyAndShortProof(t *testing.T) {
 	_, keys := rfcKeys(t)
 	authMessage := []byte(rfcAuthMessage)
@@ -173,7 +173,7 @@ func TestVerifyRefusesEmptyAndShortProof(t *testing.T) {
 }
 
 // TestVerifyComparesInConstantTime: the final comparison in Verify is subtle.ConstantTimeCompare, and
-// neither Verify nor CheckServerSignature compares secrets with bytes.Equal or == (an AST check; kills M1).
+// neither Verify nor CheckServerSignature compares secrets with bytes.Equal or == (an AST check).
 func TestVerifyComparesInConstantTime(t *testing.T) {
 	fileSet := token.NewFileSet()
 	parsed, err := parser.ParseFile(fileSet, "authscram.go", nil, 0)
@@ -286,7 +286,7 @@ func TestSaltedPasswordArgon2idKnownAnswers(t *testing.T) {
 }
 
 // TestDeriveRefusesParametersOutsideTheWindow: a work factor or salt outside the credential window is an error,
-// never a panic inside Argon2id or a gigabyte allocation (M18 at the library: every deriver stays inside it).
+// never a panic inside Argon2id or a gigabyte allocation (every deriver stays inside it).
 func TestDeriveRefusesParametersOutsideTheWindow(t *testing.T) {
 	salt16 := bytes.Repeat([]byte{7}, 16)
 	for _, refused := range []struct {
@@ -326,7 +326,7 @@ var (
 	testMaskedSalt = bytes.Repeat([]byte{0x3C}, 16)
 )
 
-// specMask is §3.2's formula written out, so the package is held to the text and not to itself.
+// specMask is the formula written out, so the package is held to the text and not to itself.
 func specMask(pepperKey []byte, label string, maskNonce [authscram.MaskNonceLen]byte, salt []byte) [authscram.KeyLen]byte {
 	mac := hmac.New(sha256.New, pepperKey)
 	mac.Write([]byte(label))
@@ -339,7 +339,7 @@ func specMask(pepperKey []byte, label string, maskNonce [authscram.MaskNonceLen]
 }
 
 // TestMaskMatchesTheSpecFormula: Mask is HMAC-SHA256(K, label || 0x00 || mask nonce || salt) for both labels,
-// and MaskKey is the key XOR that mask (kills M21: the nonce left out; M13: keys left unmasked).
+// and MaskKey is the key XOR that mask (catches the nonce left out, and keys left unmasked).
 func TestMaskMatchesTheSpecFormula(t *testing.T) {
 	_, keys := rfcKeys(t)
 	for _, label := range []string{authscram.LabelStoredKey, authscram.LabelServerKey} {
@@ -348,7 +348,7 @@ func TestMaskMatchesTheSpecFormula(t *testing.T) {
 			t.Fatalf("%s: %v", label, err)
 		}
 		if want := specMask(testPepperKey, label, testMaskNonce, testMaskedSalt); mask != want {
-			t.Errorf("%s: mask is %x, §3.2 gives %x", label, mask, want)
+			t.Errorf("%s: mask is %x, the definition gives %x", label, mask, want)
 		}
 		masked, err := authscram.MaskKey(testPepperKey, label, testMaskNonce, testMaskedSalt, keys.StoredKey)
 		if err != nil {
@@ -433,11 +433,11 @@ func TestMaskedKeysUnmaskOnlyUnderTheirPepper(t *testing.T) {
 	}
 }
 
-// TestMaskRefusesUnknownLabelAndEmptyKey: the mask takes only §3.2's two labels and a non-empty pepper key, so
-// a caller cannot mask under another domain or under an unset key by mistake.
+// TestMaskRefusesUnknownLabelAndEmptyKey: the mask takes only the two labels and a non-empty pepper key, so a
+// caller cannot mask under another domain or under an unset key by mistake.
 func TestMaskRefusesUnknownLabelAndEmptyKey(t *testing.T) {
 	if _, err := authscram.Mask(testPepperKey, "hoardDB scram-argon2id v1 client_key", testMaskNonce, testMaskedSalt); err == nil {
-		t.Error("Mask accepted a label §3.2 does not define")
+		t.Error("Mask accepted a label that is not defined")
 	}
 	if _, err := authscram.Mask(nil, authscram.LabelStoredKey, testMaskNonce, testMaskedSalt); err == nil {
 		t.Error("Mask accepted an empty pepper key")

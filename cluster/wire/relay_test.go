@@ -382,7 +382,7 @@ func TestARelayedAlterNeedsAVoterSenderAsACreateDoes(t *testing.T) {
 }
 
 // TestCommittedEffectOfAFinalizeIsTheClusterAtOrPastItsTarget: a finalize whose outcome is not known
-// is done when the committed version has reached its target, and not before (RU-4 D5).
+// is done when the committed version has reached its target, and not before.
 func TestCommittedEffectOfAFinalizeIsTheClusterAtOrPastItsTarget(t *testing.T) {
 	node, _ := u30iFresh(t)
 	version := node.raft.ClusterVersion()

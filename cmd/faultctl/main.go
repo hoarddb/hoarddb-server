@@ -1,5 +1,4 @@
-// Command faultctl drives a ring node from a client VM during the fault runs of
-// the ring fault plan section 4, and judges the result.
+// Command faultctl drives a ring node from a client VM during the ring's fault runs, and judges the result.
 //
 //	faultctl write  --addr HOST:PORT --db app --bucket Events --clients 4 --rate 50 --duration 60s --seed 7 > acks.csv
 //	faultctl read   --addr HOST:PORT --db app --bucket Events --ids acks.csv > obs.csv

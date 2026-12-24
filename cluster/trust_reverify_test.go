@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The re-verification proofs of concept of 2026-11-24, kept under their names.
+// Proofs of concept of attacks on the ledger, kept under their names.
 
 // TestReverifyRemovedVoterForkLocksOutTheLeader: [fail closed on conflict:
 // a removed voter forks the ledger from the prefix in which it still votes, re-keys n1 and pushes

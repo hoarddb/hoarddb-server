@@ -3,19 +3,42 @@ package main
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	hc "github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // The handbook's ring chapter is the only source a Node.js or Python driver
 // has, so its counts must be the committed vectors' counts. The coverage table
-// of 11.9 is parsed, not trusted: a row added to v1.json without the page
-// following it fails here (build doc slice X5, design section 2).
+// of 10.9 is parsed, not trusted: a row added to v1.json without the page
+// following it fails here.
 const handbookWirePath = "../../../clients/handbook/wire.md"
+
+// readHandbookPage reads one page of clients/handbook. Like committedVectors, it skips by name in
+// the published tree, which carries no handbook. A development tree without the handbook, or a
+// handbook without the page, fails.
+func readHandbookPage(t *testing.T, path string) string {
+	t.Helper()
+	page, err := os.ReadFile(path)
+	if err == nil {
+		return string(page)
+	}
+	if _, dirErr := os.Stat(filepath.Dir(path)); errors.Is(dirErr, fs.ErrNotExist) {
+		if _, markerErr := os.Stat(privateTreeMarker); errors.Is(markerErr, fs.ErrNotExist) {
+			t.Skipf("published server tree: clients/handbook is not part of it, so there is no %s to check", path)
+		}
+	}
+	t.Fatalf("reading the handbook %s: %v; a driver is built from this page", path, err)
+	return ""
+}
 
 // ringVectorGroup is the v1.json group that holds every ring row.
 const ringVectorGroup = "ring"
@@ -61,29 +84,26 @@ type ringVectorFile struct {
 
 func TestHandbookRingCoverageMatchesTheVectors(t *testing.T) {
 	committed := committedVectors(t)
-	page, err := os.ReadFile(handbookWirePath)
-	if err != nil {
-		t.Fatalf("reading the handbook %s: %v; a driver is built from this page", handbookWirePath, err)
-	}
-	chapter := handbookBlock(t, string(page), "## 11. Ring opcodes", "\n## ")
+	page := readHandbookPage(t, handbookWirePath)
+	chapter := handbookBlock(t, page, "## 10. Ring opcodes", "\n## ")
 	vectors := readRingVectorFile(t, committed)
 	checkRingChapterTitle(t, chapter)
 	checkRingClassTable(t, chapter, vectors)
 	checkRingCoverageTable(t, chapter, vectors)
 }
 
-// checkRingChapterTitle holds section 11 to the opcode range it covers:
+// checkRingChapterTitle holds section 10 to the opcode range it covers:
 // RING_GET_MANY is 0xE1, one past the 0xE0 the title used to stop at.
 func checkRingChapterTitle(t *testing.T, chapter string) {
 	t.Helper()
 	title, _, _ := strings.Cut(chapter, "\n")
-	rangeOf := regexp.MustCompile(`^## 11\. Ring opcodes \(0x([0-9A-F]{2}) to 0x([0-9A-F]{2})\)$`)
+	rangeOf := regexp.MustCompile(`^## 10\. Ring opcodes \(0x([0-9A-F]{2}) to 0x([0-9A-F]{2})\)$`)
 	match := rangeOf.FindStringSubmatch(strings.TrimSpace(title))
 	switch {
 	case match == nil:
-		t.Errorf("section 11 is titled %q; it must name the opcode range it covers, 0xDA to 0xE1", title)
+		t.Errorf("section 10 is titled %q; it must name the opcode range it covers, 0xDA to 0xE1", title)
 	case match[1] != "DA" || match[2] != "E1":
-		t.Errorf("section 11 says its opcodes run from 0x%s to 0x%s; the ring's run from 0xDA to 0xE1", match[1], match[2])
+		t.Errorf("section 10 says its opcodes run from 0x%s to 0x%s; the ring's run from 0xDA to 0xE1", match[1], match[2])
 	}
 }
 
@@ -93,7 +113,7 @@ func checkRingChapterTitle(t *testing.T, chapter string) {
 // proves is a form a driver implements from prose alone.
 func checkRingClassTable(t *testing.T, chapter string, vectors ringVectorFile) {
 	t.Helper()
-	keyed := handbookBlock(t, chapter, "### 11.3", "\n### ")
+	keyed := handbookBlock(t, chapter, "### 10.3", "\n### ")
 	documented := map[byte]bool{}
 	for _, cells := range markdownTableRows(keyed) {
 		if len(cells) == 0 || len(cells[0]) != 2 {
@@ -108,25 +128,25 @@ func checkRingClassTable(t *testing.T, chapter string, vectors ringVectorFile) {
 	exchangeClasses := keyedExchangeClasses(t, vectors)
 	for _, class := range exchangeClasses {
 		if !documented[class] {
-			t.Errorf("the class table of 11.3 has no row for 0x%02X, which a committed RING_KEYED exchange carries", class)
+			t.Errorf("the class table of 10.3 has no row for 0x%02X, which a committed RING_KEYED exchange carries", class)
 		}
 	}
 	for class := range documented {
 		if !slices.Contains(exchangeClasses, class) {
-			t.Errorf("the class table of 11.3 names 0x%02X and no committed RING_KEYED exchange carries it; the page tells a driver every class has a vector row", class)
+			t.Errorf("the class table of 10.3 names 0x%02X and no committed RING_KEYED exchange carries it; the page tells a driver every class has a vector row", class)
 		}
 	}
 }
 
-// checkRingCoverageTable compares every row of the 11.9 coverage table with the
+// checkRingCoverageTable compares every row of the 10.9 coverage table with the
 // counts taken from the vectors, and the total with the group's size.
 func checkRingCoverageTable(t *testing.T, chapter string, vectors ringVectorFile) {
 	t.Helper()
-	section := handbookBlock(t, chapter, "### 11.9", "\n### ")
+	section := handbookBlock(t, chapter, "### 10.9", "\n### ")
 	const marker = "**Vector coverage.**"
 	start := strings.Index(section, marker)
 	if start < 0 {
-		t.Fatalf("11.9 has no %s paragraph; the counts a driver reads must come from the file", marker)
+		t.Fatalf("10.9 has no %s paragraph; the counts a driver reads must come from the file", marker)
 	}
 	computed, computedTotal := ringVectorCountsOf(t, vectors)
 
@@ -152,7 +172,7 @@ func checkRingCoverageTable(t *testing.T, chapter string, vectors ringVectorFile
 			continue // the header and the separator name no opcode
 		}
 		if len(cells) != 4 {
-			t.Fatalf("a row of the 11.9 coverage table has %d cells, want 4: %q", len(cells), strings.Join(cells, " | "))
+			t.Fatalf("a row of the 10.9 coverage table has %d cells, want 4: %q", len(cells), strings.Join(cells, " | "))
 		}
 		count := parseRingVectorCount(t, cells[1:])
 		if isTotal {
@@ -165,7 +185,7 @@ func checkRingCoverageTable(t *testing.T, chapter string, vectors ringVectorFile
 	for opcode, want := range computed {
 		got, ok := documented[opcode]
 		if !ok {
-			t.Errorf("the coverage table of 11.9 has no row for %s, and the ring group holds %d rows that carry it", opcode, want.rows)
+			t.Errorf("the coverage table of 10.9 has no row for %s, and the ring group holds %d rows that carry it", opcode, want.rows)
 			continue
 		}
 		if got != want {
@@ -263,7 +283,7 @@ func keyedExchangeClasses(t *testing.T, vectors ringVectorFile) []byte {
 	return classes
 }
 
-// ringPrologueLengthForHandbook is the 20-byte client prologue of section 11.2,
+// ringPrologueLengthForHandbook is the 20-byte client prologue of the handbook's client-prologue part,
 // the offset of the class byte in a RING_KEYED payload.
 const ringPrologueLengthForHandbook = 20
 
@@ -338,4 +358,95 @@ func backtickedName(cell string) string {
 		return ""
 	}
 	return rest[:close]
+}
+
+// handbookOperationsPath is the handbook page that explains the operator's answers.
+const handbookOperationsPath = "../../../clients/handbook/operations.md"
+
+// TestHandbookNamesTheWaitingMembersOfDescribeNode: a driver learns describe_node's members from
+// this page, so its row must name every waiting member the committed vectors carry.
+func TestHandbookNamesTheWaitingMembersOfDescribeNode(t *testing.T) {
+	page := readHandbookPage(t, handbookOperationsPath)
+	var describe string
+	for line := range strings.Lines(page) {
+		if strings.HasPrefix(line, "| `describe_node` |") {
+			describe = line
+		}
+	}
+	if describe == "" {
+		t.Fatalf("%s has no describe_node row", handbookOperationsPath)
+	}
+	const name = "ring admin: describe a member that waits for two down members"
+	carried := 0
+	for _, row := range ringGroupVectors(t) {
+		if row.Name != name {
+			continue
+		}
+		for _, field := range row.Response.Fields {
+			if !strings.HasPrefix(field, "waiting") {
+				continue
+			}
+			carried++
+			member, element, nested := strings.Cut(field, "[].")
+			if nested && !regexp.MustCompile("`"+member+"`[^)]*\\b"+element+"\\b").MatchString(describe) {
+				t.Errorf("the describe_node row does not name %s inside %s", element, member)
+			}
+			if !strings.Contains(describe, "`"+member+"`") {
+				t.Errorf("the describe_node row does not name `%s`", member)
+			}
+		}
+	}
+	if carried == 0 {
+		t.Fatalf("vector %q carries no waiting member: the row has nothing to be held to", name)
+	}
+}
+
+// handbookSection is the text of one "### " section of the handbook's operations page, from its
+// heading to the next heading, with every run of white space as one space.
+func handbookSection(t *testing.T, heading string) string {
+	t.Helper()
+	page := readHandbookPage(t, handbookOperationsPath)
+	_, rest, found := strings.Cut(page, "\n### "+heading+"\n")
+	if !found {
+		t.Fatalf("%s has no section %q", handbookOperationsPath, heading)
+	}
+	section, _, _ := strings.Cut(rest, "\n##")
+	return strings.Join(strings.Fields(section), " ")
+}
+
+// TestHandbookDoesNotPromiseALossAtOnce: a slot whose last holder is down waits for it, so a write
+// only that holder has is refused and not gone. An operator told it is gone has no reason to start
+// the holder in time, which is what makes the loss real.
+func TestHandbookDoesNotPromiseALossAtOnce(t *testing.T) {
+	const degradedHeading = "When an `applied_degraded` write can be lost"
+	const appliedHeading = "When an `applied` write can be lost"
+	degraded, applied := handbookSection(t, degradedHeading), handbookSection(t, appliedHeading)
+
+	for _, former := range []string{
+		"It is lost when its only holder goes down and the other members take over the data it held before another copy has caught up",
+		"a write the first member held alone is gone",
+		"no copy holds the write, so reading it back then says whether it survived",
+	} {
+		if strings.Contains(degraded, former) {
+			t.Errorf("section %q still says %q: the slots now wait for that holder", degradedHeading, former)
+		}
+	}
+	if former := "and no other copy has the write yet. The other members then take over the data without it"; strings.Contains(applied, former) {
+		t.Errorf("section %q still says %q: a copy that was down or behind waits for the lost member", appliedHeading, former)
+	}
+
+	for _, named := range []struct{ text, why string }{
+		{"`UNAVAILABLE`", "the code of the refusal while the slots wait"},
+		{"10 minutes (`dead_ms`)", "how long the slots wait"},
+		{"`replace_node`", "the command that gives up the holder's copy"},
+		{"was up the whole time", "the case that has no wait: a copy that never went down but was slow"},
+		{"cluster version " + strconv.FormatInt(int64(hc.FeatureHoldFacts.Level), 10), "the version the wait starts at"},
+	} {
+		if !strings.Contains(degraded, named.text) {
+			t.Errorf("section %q does not name %s: %s", degradedHeading, named.text, named.why)
+		}
+	}
+	if !strings.Contains(applied, "was up the whole time") {
+		t.Errorf("section %q does not say which copy takes over without waiting", appliedHeading)
+	}
 }

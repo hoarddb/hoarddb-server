@@ -22,7 +22,7 @@ var errNothingStaged = errors.New("nothing was staged")
 var errOwedNotHeld = errors.New("the owed record's pair is not held here")
 
 // AdvanceTo is the pair record a step moves to: the position applied, the WAL cursor of
-// the record that holds it and the pair's ordinal once it counts (conv §12, §18).
+// the record that holds it and the pair's ordinal once it counts.
 type AdvanceTo struct {
 	Applied   cluster.Position
 	WALCursor uint64
@@ -48,7 +48,7 @@ type AdvanceStep struct {
 	Commit func(batch storage.KVBatch, sync bool) error
 	// Replay says the step is the boot replay of a log record (Writer.Replay sets it, nothing
 	// else does), not a live write or apply. A record-less pair is skipped on a replay and
-	// judged against the target set on a live step (seeding-completion plan §0.2).
+	// judged against the target set on a live step.
 	Replay bool
 	// Pos is the replayed record's position (Replay only): the advancer compares it with the pair's last
 	// appended position to find the record a row 9 left a record-less pair owing (BUG-0809).
@@ -56,21 +56,21 @@ type AdvanceStep struct {
 	// Admitted says the step applies a record that an earlier critical section admitted and appended:
 	// the second section of a pipelined owner write. The advancer does not judge the pair's copy set
 	// again, because the committed cluster state moves without the pair's lock and a refusal after the
-	// append would leave a durable position no replay applies (pair-lock spec I11, F8).
+	// append would leave a durable position no replay applies.
 	Admitted bool
 	// Ctx bounds any wait the advancer makes before the step runs (a pair busy in a
 	// reconcile pass's batch); nil waits on the background context.
 	Ctx context.Context
 	// Appended says, once Stage has returned, whether the step appended a record to the log. The
 	// advancer reads it on every exit to release the log-floor hold of a step that appended
-	// nothing (store-vouched-cut-build.md §2). A live step must set it; a nil Appended keeps the
-	// hold (the safe direction). A replay step registers no hold and may leave it nil.
+	// nothing. A live step must set it; a nil Appended keeps the hold (the safe direction). A
+	// replay step registers no hold and may leave it nil.
 	Appended func() bool
 }
 
 // PairAdvancer moves a pair's record in the same batch as the data it describes, as one
-// step under the pair's lock. Reconciler.ApplyAdvance of U44 is one; LocalAdvancer is the
-// one a node without a seed record per pair uses.
+// step under the pair's lock. Reconciler.ApplyAdvance is one; LocalAdvancer is the one a
+// node without a seed record per pair uses.
 type PairAdvancer interface {
 	// Advance runs step under the pair's lock and, when Stage and Commit both succeed,
 	// installs the position and ordinal it staged. The caller must not hold the pair's lock.
@@ -87,9 +87,9 @@ type LockedAdvancer interface {
 }
 
 // PipelineAdvancer is what the owner's RF 1 write path needs of its advancer to split a write in two
-// sections of the pair's lock around its WAL fsync (pair-lock-across-fsync spec 3.2): the checks that
-// precede the stage in Advance run in the first section as PrepareLocked, and the stage and commit run in
-// the second as AdvanceLocked. Both must be called with the pair's lock held, and neither waits.
+// sections of the pair's lock around its WAL fsync: the checks that precede the stage in Advance run in
+// the first section as PrepareLocked, and the stage and commit run in the second as AdvanceLocked. Both
+// must be called with the pair's lock held, and neither waits.
 type PipelineAdvancer interface {
 	LockedAdvancer
 	// PrepareLocked is the part of Advance before Stage: it returns ErrPairBusy for a pair a reconcile
@@ -97,8 +97,8 @@ type PipelineAdvancer interface {
 	// the pair may take no write now. recordless says the pair has no record yet, so the write it admits
 	// is the one whose apply creates it: nothing may be appended behind that write until it has applied,
 	// because a failure of that apply cannot be replayed (a replay stages nothing for a pair with no
-	// record). For a pair with no log cursor it registers the log-floor hold before the caller appends
-	// (store-vouched-cut-spec.md §3.6); held says this call added it. It changes nothing else.
+	// record). For a pair with no log cursor it registers the log-floor hold before the caller appends;
+	// held says this call added it. It changes nothing else.
 	PrepareLocked(pair *cluster.Pair, slot uint16, db uint64) (recordless, held bool, err error)
 	// AbandonLocked releases the hold a PrepareLocked of this write added, on an exit of the first
 	// section that appended nothing: the advancer's Stage never runs there, so Appended cannot.
@@ -163,8 +163,8 @@ func (a *LocalAdvancer) AbandonLocked(slot uint16, db uint64) {
 func (a *LocalAdvancer) advanceLocked(pair *cluster.Pair, slot uint16, db uint64, step AdvanceStep) error {
 	key := pairKey{slot, db}
 	// Registered before Stage appends: the record a pair with no cursor appends must sit at or
-	// above the floor until its commit returns (§3.6). A replay registers nothing; the boot hold
-	// covers it.
+	// above the floor until its commit returns. A replay registers nothing; the boot hold covers
+	// it.
 	added := false
 	if !step.Replay && pair.TailCursor == 0 {
 		added = a.floor.hold(key)
@@ -176,12 +176,20 @@ func (a *LocalAdvancer) advanceLocked(pair *cluster.Pair, slot uint16, db uint64
 		a.floor.releaseUnappended(key, added, step.Appended)
 		return err
 	}
+	if failAdvanceAfterStage != nil {
+		// The staging steps before the commit can fail; a step that appended nothing releases its hold.
+		if err := failAdvanceAfterStage(slot, db); err != nil {
+			a.floor.releaseUnappended(key, added, step.Appended)
+			return fmt.Errorf("staging the pair record of slot %d database %d: %w", slot, db, err)
+		}
+	}
 	var record [localPairRecordLen]byte
 	binary.BigEndian.PutUint64(record[0:], to.Applied.Epoch)
 	binary.BigEndian.PutUint64(record[8:], to.Applied.Seq)
 	binary.BigEndian.PutUint64(record[16:], to.WALCursor)
 	binary.BigEndian.PutUint64(record[24:], to.Ordinal)
 	if err := batch.Set(LocalPairRecordKey(slot, db), record[:]); err != nil {
+		a.floor.releaseUnappended(key, added, step.Appended)
 		return fmt.Errorf("staging the pair record of slot %d database %d: %w", slot, db, err)
 	}
 	if beforeAdvanceCommit != nil {
@@ -190,12 +198,16 @@ func (a *LocalAdvancer) advanceLocked(pair *cluster.Pair, slot uint16, db uint64
 	// A replay of a pair with no 32-byte record still applies it, so this record never needs
 	// the sync the Reconciler's created record does.
 	if err := step.Commit(batch, false); err != nil {
+		// A step that appended nothing (a memory database's user write) has no record the hold protects,
+		// and nothing else would release it; a logged step keeps its hold for the replay of its record.
+		a.floor.releaseUnappended(key, added, step.Appended)
 		return err
 	}
 	pair.AppliedPos, pair.Ordinal, pair.TailCursor = to.Applied, to.Ordinal, to.WALCursor
 	// The commit returned and the pair has a cursor: its record no longer needs the floor, and
-	// a replay releases a failed first write's hold here too.
-	if pair.TailCursor != 0 {
+	// a replay releases a failed first write's hold here too. A step that appended nothing (a memory
+	// database's user write) has no record the floor must protect, and its pair may never get a cursor.
+	if pair.TailCursor != 0 || (added && step.Appended != nil && !step.Appended()) {
 		a.floor.release(key)
 	}
 	return nil
@@ -204,16 +216,18 @@ func (a *LocalAdvancer) advanceLocked(pair *cluster.Pair, slot uint16, db uint64
 // LoadLocalPairRecords reads every 32-byte pair record into pairs at boot: the applied
 // position and, through CutOrdinal, the ordinal, before the pair's first lookup. It returns
 // the place a log-tail scan starts: the lowest non-zero WAL cursor of the 32-byte records
-// and of the ready seed records, or 1 when none holds one.
+// and of the ready seed records, or 1 when none holds one, and the highest non-zero cursor
+// it folded (0 when none), from the same pass. The highest is the boot witness's pair-record
+// term: a record's cursor above the log's end is passed over at boot.
 //
 // On a cluster node (onClusterNode) every 32-byte record is first rewritten as a ready seed
 // record at the same position, cursor and ordinal, in one synced batch, so that after this
 // call every pair of a cluster node has one record shape and advances through the
-// Reconciler (seeding-completion plan §0.2; SPEC-GAP T3-1 closed). A single node has no
-// Reconciler to read a seed record, so it keeps the 32-byte shape, which this loader is the
-// only reader of. A seeding record's cursor is the pull's, not the log's, and a retired
-// record's is stale, so neither is folded into the scan start.
-func LoadLocalPairRecords(kv storage.KV, pairs *cluster.PairSet, onClusterNode bool) (uint64, error) {
+// Reconciler. A single node has no Reconciler to read a seed record, so it keeps the 32-byte
+// shape, which this loader is the only reader of. A seeding record's cursor is the pull's,
+// not the log's, and a retired record's is stale, so neither is folded into the scan start
+// or the witness.
+func LoadLocalPairRecords(kv storage.KV, pairs *cluster.PairSet, onClusterNode bool) (uint64, uint64, error) {
 	snapshot := kv.NewSnapshot()
 	defer snapshot.Discard()
 	lower := storage.NodeKey(storage.NSSeedState)
@@ -222,26 +236,32 @@ func LoadLocalPairRecords(kv storage.KV, pairs *cluster.PairSet, onClusterNode b
 	rewrite := kv.NewBatch()
 	defer rewrite.Discard()
 	rewrites := 0
-	lowest := uint64(0)
+	lowest, highest := uint64(0), uint64(0)
 	fold := func(cursor uint64) {
-		if cursor != 0 && (lowest == 0 || cursor < lowest) {
+		if cursor == 0 {
+			return
+		}
+		if lowest == 0 || cursor < lowest {
 			lowest = cursor
+		}
+		if cursor > highest {
+			highest = cursor
 		}
 	}
 	for iter.Seek(lower); iter.Valid(); iter.Next() {
 		key := iter.Key()
 		if len(key) != len(lower)+10 {
-			return 0, fmt.Errorf("the seed-state namespace holds a key of %d bytes, want %d: the store is damaged", len(key), len(lower)+10)
+			return 0, 0, fmt.Errorf("the seed-state namespace holds a key of %d bytes, want %d: the store is damaged", len(key), len(lower)+10)
 		}
 		raw, err := iter.Value()
 		if err != nil {
-			return 0, fmt.Errorf("reading the pair record under key %x: %w", key, err)
+			return 0, 0, fmt.Errorf("reading the pair record under key %x: %w", key, err)
 		}
 		if len(raw) >= seedRecordFixedBytes {
 			// A seed record: the Reconciler loads it. Only its scan start is read here.
 			record, err := DecodeSeedRecord(raw)
 			if err != nil {
-				return 0, fmt.Errorf("reading the seed record under key %x: %w", key, err)
+				return 0, 0, fmt.Errorf("reading the seed record under key %x: %w", key, err)
 			}
 			if record.State == machine.SeedReady {
 				fold(record.WALCursor)
@@ -249,7 +269,7 @@ func LoadLocalPairRecords(kv storage.KV, pairs *cluster.PairSet, onClusterNode b
 			continue
 		}
 		if len(raw) != localPairRecordLen {
-			return 0, fmt.Errorf("the pair record under key %x has %d bytes, want %d", key, len(raw), localPairRecordLen)
+			return 0, 0, fmt.Errorf("the pair record under key %x has %d bytes, want %d", key, len(raw), localPairRecordLen)
 		}
 		slot := binary.BigEndian.Uint16(key[len(lower):])
 		db := binary.BigEndian.Uint64(key[len(lower)+2:])
@@ -268,23 +288,23 @@ func LoadLocalPairRecords(kv storage.KV, pairs *cluster.PairSet, onClusterNode b
 			seed.State, seed.Applied = machine.SeedReady, applied
 			encoded, err := EncodeSeedRecord(seed)
 			if err != nil {
-				return 0, fmt.Errorf("rewriting the pair record of slot %d database %d: %w", slot, db, err)
+				return 0, 0, fmt.Errorf("rewriting the pair record of slot %d database %d: %w", slot, db, err)
 			}
 			if err := rewrite.Set(append([]byte(nil), key...), encoded); err != nil {
-				return 0, fmt.Errorf("rewriting the pair record of slot %d database %d: %w", slot, db, err)
+				return 0, 0, fmt.Errorf("rewriting the pair record of slot %d database %d: %w", slot, db, err)
 			}
 			rewrites++
 		}
 	}
 	if err := iter.Err(); err != nil {
-		return 0, fmt.Errorf("reading the pair records: %w", err)
+		return 0, 0, fmt.Errorf("reading the pair records: %w", err)
 	}
 	if rewrites > 0 {
 		// Synced: the tail scan that follows trusts the record it reads, and a crash between
 		// the rewrite and the scan must find either shape, never a torn one.
 		if err := rewrite.Commit(true); err != nil {
-			return 0, fmt.Errorf("rewriting %d pair records as seed records: %w", rewrites, err)
+			return 0, 0, fmt.Errorf("rewriting %d pair records as seed records: %w", rewrites, err)
 		}
 	}
-	return max(lowest, 1), nil
+	return max(lowest, 1), highest, nil
 }

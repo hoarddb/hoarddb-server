@@ -17,7 +17,7 @@ import (
 
 // The warm tests run one set of operations against two single nodes, one with a document cache
 // and one without, and require every read to answer the same bytes. A stale entry shows as a
-// difference the cache-off node does not have (read-cache build doc, S4).
+// difference the cache-off node does not have.
 
 const warmBucket = "Warm"
 
@@ -203,7 +203,7 @@ func seedWarmDocument(t *testing.T, w *readCacheGoldenWorld, id string) {
 // write reaches a blob's state key and no row can be written for it. It stays declared so every
 // read of the matrix runs over a table that holds one.
 
-// warmWriteRows is one row per write class of spec §4 that reaches a document's keys.
+// warmWriteRows is one row per write class that reaches a document's keys.
 var warmWriteRows = []struct {
 	name string
 	// changes says the write alters at least one read shape of the document.

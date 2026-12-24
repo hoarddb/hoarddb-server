@@ -8,7 +8,7 @@ import (
 )
 
 // Phase is where a seeding attempt is in its fixed order: reset the range,
-// stream the snapshot, apply the buffered live writes, then sync (seeding §4).
+// stream the snapshot, apply the buffered live writes, then sync.
 type Phase uint8
 
 // The phases of a seeding attempt. PhaseNone is both "no attempt" and "the
@@ -20,7 +20,7 @@ const (
 	PhaseBuffer
 )
 
-// The record states of conv §12. Zero is "absent": the key does not exist.
+// The record states. Zero is "absent": the key does not exist.
 const (
 	SeedSeeding  uint8 = 1
 	SeedReady    uint8 = 2
@@ -33,12 +33,12 @@ type SeedConfig struct {
 	SyncBytes   int64  // replication.seed_sync_bytes
 	BufferBytes int64  // replication.seed_buffer_bytes
 	WindowBytes int64  // replication.seed_window_bytes
-	Epoch       uint64 // the committed epoch (conv §7): a seed payload from another epoch restarts
+	Epoch       uint64 // the committed epoch: a seed payload from another epoch restarts
 }
 
-// SeedRecord is the per-(slot, database) record of conv §12 plus the
-// in-memory buffer accounting of the running attempt. Persist the record after
-// every Apply; Buffered, BufferedBytes and Dirty are not persisted.
+// SeedRecord is the per-(slot, database) record plus the in-memory buffer
+// accounting of the running attempt. Persist the record after every Apply;
+// Buffered, BufferedBytes and Dirty are not persisted.
 type SeedRecord struct {
 	State         uint8 // 1 seeding, 2 ready, 3 retired, 4 retiring; 0 is absent
 	Phase         Phase
@@ -181,11 +181,11 @@ func seedNoChunkYet(s *SeedRecord) bool {
 
 // seedStaleCut is a registered attempt that registered in an older committed
 // epoch than the current one: the committed epoch moved mid-seed and the new
-// owner's history is not comparable (conv §7, S7). The cut itself may be in an
-// earlier epoch than the one it registered in: a quiet pair's cut is the last
-// position that exists, so only RegEpoch says when it was
-// taken. RegEpoch is runtime state; a record loaded from disk is stale until
-// the caller's resume registers it again.
+// owner's history is not comparable. The cut itself may be in an earlier epoch
+// than the one it registered in: a quiet pair's cut is the last position that
+// exists, so only RegEpoch says when it was taken. RegEpoch is runtime state;
+// a record loaded from disk is stale until the caller's resume registers it
+// again.
 func seedStaleCut(s *SeedRecord, cfg SeedConfig) bool {
 	return seedSeeding(s) && s.Phase != PhaseReset && s.RegEpoch != cfg.Epoch
 }
@@ -283,9 +283,9 @@ func seedRetire(s *SeedRecord) {
 	seedClearRun(s)
 }
 
-// seedRows is the whole decision table (build doc §4.5). A row marked "gap"
-// fills a case the brief's table is silent on, with the reading that never
-// lets a record become ready for a range it does not completely hold.
+// seedRows is the whole decision table. A row marked "gap" fills a case the
+// brief's table is silent on, with the reading that never lets a record
+// become ready for a range it does not completely hold.
 var seedRows = []seedRow{
 	// Events that only mean something inside an attempt.
 	{"attempt-event/not-seeding", // gap: stale on a record with no attempt
@@ -412,11 +412,11 @@ var seedRows = []seedRow{
 				s.Cursor = slices.Clone(ev.Cursor)
 			}
 			s.Dirty += ev.Bytes
-			s.Phase = PhaseBuffer // gap: the brief never says what ends the snapshot phase
+			s.Phase = PhaseBuffer // Nothing else says what ends the snapshot phase
 			// Synced on the same rule as any chunk, not always: a record reloaded in the buffer
 			// phase resumes as a snapshot on its cut (register/resume-same-cut), so a sync here
 			// would only save re-fetching the chunk after a crash, and the ready record's synced
-			// commit makes it durable anyway (seeding-speed-note.md).
+			// commit makes it durable anyway.
 			return SeedOutcome{ApplyChunk: true, Sync: s.Dirty >= cfg.SyncBytes}
 		}),
 
@@ -603,7 +603,7 @@ func matchingSeedRows(s *SeedRecord, ev SeedEvent, cfg SeedConfig) []string {
 // restart or a refusal leaves the record exactly as it was. SeedOutcome.Phase
 // is the record's phase after the event.
 //
-// CONTRACT (the table relies on all of this; U44 and U45 must keep it):
+// CONTRACT (the table relies on all of this; its callers must keep it):
 //
 //  1. The caller deletes the pair's range BEFORE it feeds RegisterAccepted,
 //     when an outcome says PhaseReset. RegisterAccepted is therefore the
@@ -627,8 +627,8 @@ func matchingSeedRows(s *SeedRecord, ev SeedEvent, cfg SeedConfig) []string {
 //     That sets RegEpoch again; until then every attempt event is stale and
 //     returns Restart=3.
 //  4. Restart=4 always means a fresh attempt with a reset. After RetireDeleted
-//     the record stays retired; only the caller removing the record (seeding §8)
-//     returns it to absent, and only then does AttemptWritten start a seed.
+//     the record stays retired; only the caller removing the record returns it
+//     to absent, and only then does AttemptWritten start a seed.
 //  5. SeedConfig.Epoch is the committed epoch. A cut, frame or drain target
 //     from a LATER epoch is Restart=3; an equal or earlier epoch proceeds,
 //     because a quiet pair's cut is its last position, which may belong to an

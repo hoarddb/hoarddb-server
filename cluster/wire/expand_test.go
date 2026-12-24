@@ -93,8 +93,8 @@ func TestExpandGroupsIdsByOwnerAndSendsOneReadPerDistinctId(t *testing.T) {
 	}
 }
 
-// TestExpandMarksMissingFarDocuments: [GUARD one deleted user does not fail the page; spec 3.2
-// step 1: a null or absent reference expands to nothing, a dangling non-empty id is marked missing].
+// TestExpandMarksMissingFarDocuments: [GUARD one deleted user does not fail the page: a null or
+// absent reference expands to nothing, a dangling non-empty id is marked missing].
 func TestExpandMarksMissingFarDocuments(t *testing.T) {
 	world := newExpandWorld(t, u70AllowAll{})
 	ids := [][]string{{"u1"}, {"ghost"}, {""}}

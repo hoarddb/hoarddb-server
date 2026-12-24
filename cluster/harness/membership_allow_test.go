@@ -23,7 +23,7 @@ func assertLocked(t *testing.T, err error, node string) {
 	}
 }
 
-// TestAllowMembershipFalseRefusesEveryStatement (M1): a locked node refuses all five statements,
+// TestAllowMembershipFalseRefusesEveryStatement: a locked node refuses all five statements,
 // first, with the key and the fix, and nothing changes.
 func TestAllowMembershipFalseRefusesEveryStatement(t *testing.T) {
 	c := joinCluster(t, 1, 1, func(o *harness.Options) { o.LockMembership = []string{"n1"} })
@@ -62,7 +62,7 @@ func lockedLeaderCluster(t *testing.T) *harness.Cluster {
 	return nil
 }
 
-// TestAllowMembershipIsCheckedOnTheLeaderToo (M1): a member whose key is true forwards to a leader
+// TestAllowMembershipIsCheckedOnTheLeaderToo: a member whose key is true forwards to a leader
 // whose key is false, and the leader refuses, naming itself. A forward cannot bypass the lock.
 // [BREAK: check the lock at the entry node only].
 func TestAllowMembershipIsCheckedOnTheLeaderToo(t *testing.T) {

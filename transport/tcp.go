@@ -1,10 +1,10 @@
 // Package transport — TCP driver listener.
 //
-// This file implements the server side of hoardDB's TCP+TLS transport
-// (the tcp-protocol-spec record): a listener for language drivers over
-// plain stdlib sockets. It reuses the exact frame codec (DecodeFrame/
-// WriteFrame) and the single shared auth gate (ServeFrame) so the driver
-// and internode listeners can never drift on the security model.
+// This file implements the server side of hoardDB's TCP+TLS transport: a
+// listener for language drivers over plain stdlib sockets. It reuses the
+// exact frame codec (DecodeFrame/ WriteFrame) and the single shared auth gate
+// (ServeFrame) so the driver and any other listener can never drift on the
+// security model.
 package transport
 
 import (
@@ -35,6 +35,9 @@ type TCPConfig struct {
 	// first byte of a frame before it is closed. Jittered ±10% per
 	// connection so an idle pool does not return as one handshake storm.
 	IdleTimeout time.Duration
+	// LoginDeadline is how long a driver-port connection may take from accept to a
+	// finished login before it is closed; zero takes 30 s. PING does not extend it.
+	LoginDeadline time.Duration
 	// FrameTimeout bounds one frame's header+body once it has started, so a
 	// client drip-feeding one byte at a time cannot hold a goroutine and TLS
 	// buffers open indefinitely.
@@ -51,12 +54,6 @@ type TCPConfig struct {
 	PipelineFrames int
 	// PipelineBytes bounds the read-ahead window in in-flight payload bytes.
 	PipelineBytes int
-	// PeerMode turns this listener into the internode port: connections
-	// draw the reserved peer budget at accept (never the client budget, so
-	// a driver flood cannot starve replication through this port) and
-	// node-to-node opcodes are served instead of refused by name. The
-	// driver listener keeps PeerMode false and keeps refusing them.
-	PeerMode bool
 }
 
 // SessionDeps carries the cross-cutting dependencies a serving connection
@@ -69,10 +66,10 @@ type SessionDeps struct {
 	// Context is cancelled at shutdown; connection loops and dispatches
 	// observe it to exit promptly.
 	Context context.Context
-	// Audit records an auth refusal of the per-IP ledger (spec 5.5) with the
-	// source IP and the result text for the audit entry, which says why it was
-	// refused: counted failures, or logins still being checked. Optional; nil
-	// skips the audit hook.
+	// Audit records an auth refusal of the per-IP ledger with the source IP and
+	// the result text for the audit entry, which says why it was refused: counted
+	// failures, or logins still being checked. Optional; nil skips the audit
+	// hook.
 	Audit func(ip string, result string)
 }
 
@@ -97,7 +94,7 @@ type TCPListener struct {
 	conns  map[net.Conn]struct{} // live connections, so Close can unblock them
 
 	// sessions maps an authenticated username to that user's live connections
-	// on this listener, so a drop or disable can close them (spec 8.8).
+	// on this listener, so a drop or disable can close them.
 	sessions *SessionRegistry
 
 	// afterAuthOK is a test seam, nil in production: it runs on the dispatch
@@ -121,11 +118,6 @@ type TCPListener struct {
 	// dispatch runs every connection's frame handlers on reused goroutines, so a handler
 	// does not regrow its stack on each request.
 	dispatch *dispatchPool
-
-	// unauthenticated is set on the internode listener only (PeerMode): the
-	// per-address share of the peer budget held by connections that have not
-	// authenticated.
-	unauthenticated *unauthenticatedPeers
 }
 
 // handshakeTimeout bounds the TLS handshake for accepted and refused
@@ -139,8 +131,8 @@ const handshakeTimeout = 10 * time.Second
 // close instead of the OVERLOADED message.
 const maxPendingRefusals = 64
 
-// keepAlivePeriod is the TCP keepalive backstop (spec 5.7: keepalive is a
-// backstop, not the liveness mechanism — heartbeats are).
+// keepAlivePeriod is the TCP keepalive backstop (keepalive is a backstop, not
+// the liveness mechanism — heartbeats are).
 const keepAlivePeriod = 60 * time.Second
 
 // ListenTCP starts the TCP driver listener: it accepts connections, applies
@@ -186,6 +178,9 @@ func ServeTCP(ln net.Listener, limiter *ConnLimiter, cfg TCPConfig, handler Requ
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = 5 * time.Minute
 	}
+	if cfg.LoginDeadline <= 0 {
+		cfg.LoginDeadline = 30 * time.Second
+	}
 	if cfg.FrameTimeout <= 0 {
 		cfg.FrameTimeout = 30 * time.Second
 	}
@@ -195,21 +190,6 @@ func ServeTCP(ln net.Listener, limiter *ConnLimiter, cfg TCPConfig, handler Requ
 	if cfg.PipelineBytes < 1 {
 		cfg.PipelineBytes = 1 << 20
 	}
-	// Internode profile: one migration chunk alone is 8 MiB
-	// (snapshotChunkSize), so the peer port starts at a window that keeps a
-	// chunk plus concurrent gossip/repl frames in flight, where the driver
-	// port's 1 MiB byte bound would clamp to one-at-a-time. Callers may
-	// raise it with explicit values, never below the frames a peer client
-	// keeps in flight on its fullest socket (a request socket). The byte
-	// bound does not follow the frame floor: worst-case read-ahead bytes per
-	// connection stay 32 MiB plus one frame however many frames are admitted.
-	if cfg.PeerMode && cfg.PipelineFrames < PeerPipelineFramesFloor {
-		cfg.PipelineFrames = PeerPipelineFramesFloor
-	}
-	if cfg.PeerMode && cfg.PipelineBytes < 32<<20 {
-		cfg.PipelineBytes = 32 << 20
-	}
-
 	ctx, cancel := context.WithCancel(deps.Context)
 	l := &TCPListener{
 		ln:       ln,
@@ -229,9 +209,6 @@ func ServeTCP(ln net.Listener, limiter *ConnLimiter, cfg TCPConfig, handler Requ
 	if cfg.AuthMaxFails > 0 {
 		l.authLim = newAuthAttemptLimiter(cfg.AuthMaxFails)
 	}
-	if cfg.PeerMode {
-		l.unauthenticated = newUnauthenticatedPeers(peerOrClientCap(limiter, true))
-	}
 
 	l.wg.Add(1)
 	go l.acceptLoop()
@@ -246,7 +223,7 @@ func (l *TCPListener) Addr() net.Addr {
 
 // CloseSessionsFor closes every live session for username on this listener
 // and returns how many it closed. The server installs it as the callback a
-// drop or disable uses (spec 8.8).
+// drop or disable uses.
 func (l *TCPListener) CloseSessionsFor(username string) int {
 	if l.sessions == nil {
 		return 0
@@ -282,8 +259,8 @@ func (l *TCPListener) SetBeforeRegistrationTestHook(hook func()) {
 }
 
 // refuseMessage is the OpError payload for a connection refused at the
-// global cap (spec 5.6): the cap, the current count, and retry guidance, so
-// a developer does not have to guess why the connection died.
+// global cap: the cap, the current count, and retry guidance, so a developer
+// does not have to guess why the connection died.
 func (l *TCPListener) refuseMessage(capValue, current int, envName string) string {
 	return fmt.Sprintf("server connection limit reached (%d, %s); retry shortly or raise the cap (currently %d connections)",
 		capValue, envName, current)
@@ -291,7 +268,7 @@ func (l *TCPListener) refuseMessage(capValue, current int, envName string) strin
 
 // noteRefusal records a refused connection and logs it rate-limited: one
 // line per interval, not one line per rejection, so overload is visible
-// without the log becoming the outage (spec 5.6).
+// without the log becoming the outage.
 func (l *TCPListener) noteRefusal(reason string) {
 	l.refuseMu.Lock()
 	l.refused++
@@ -346,50 +323,16 @@ func (l *TCPListener) acceptLoop() {
 			continue
 		}
 
-		// Acquire a budget slot before doing anything else. On the driver
-		// port that is a client slot, refused with a named OpError when the
-		// budget is full (an opaque close is indistinguishable from a TLS
-		// misconfiguration). On the internode port (PeerMode) the slot is
-		// the reserved peer budget: peers draw peer capacity only, so they
-		// are never refused because the client budget is full — that
-		// reservation is the whole point of the split.
-		acquire := l.limiter.AcquireClient
-		budgetName := "HOARDDB_MAX_CONNS"
-		refuseReason := "client budget full"
-		if l.cfg.PeerMode {
-			acquire = l.limiter.AcquirePeer
-			budgetName = "HOARDDB_MAX_PEER_CONNS"
-			refuseReason = "peer budget full"
-		}
-		release, ok := acquire()
+		// Acquire a client slot before doing anything else, refused with a
+		// named OpError when the budget is full (an opaque close is
+		// indistinguishable from a TLS misconfiguration).
+		release, ok := l.limiter.AcquireClient()
 		if !ok {
 			releaseAddress()
-			clients, peers := l.limiter.Counts()
-			current := clients
-			if l.cfg.PeerMode {
-				current = peers
-			}
-			l.noteRefusal(refuseReason)
-			l.refuseInBackground(raw, ErrOverloaded, l.refuseMessage(peerOrClientCap(l.limiter, l.cfg.PeerMode), current, budgetName))
+			clients, _ := l.limiter.Counts()
+			l.noteRefusal("client budget full")
+			l.refuseInBackground(raw, ErrOverloaded, l.refuseMessage(cap(l.limiter.clientSlots), clients, "HOARDDB_MAX_CONNS"))
 			continue
-		}
-
-		// On the internode port, one address's unauthenticated connections
-		// may hold only a share of the peer budget, so a party that never
-		// authenticates cannot take the slots a member's dial needs
-		//. Checked after the budget, so a full budget is still
-		// refused by its own name, and the slot is handed back at once.
-		releaseUnauthenticated := func() {}
-		if l.cfg.PeerMode {
-			admitted, ok := l.unauthenticated.admit(host)
-			if !ok {
-				release()
-				releaseAddress()
-				l.noteRefusal("unauthenticated share of the peer budget reached")
-				l.refuseInBackground(raw, ErrOverloaded, l.unauthenticated.refusal(host, peerOrClientCap(l.limiter, true)))
-				continue
-			}
-			releaseUnauthenticated = admitted
 		}
 
 		l.wg.Add(1)
@@ -397,8 +340,7 @@ func (l *TCPListener) acceptLoop() {
 			defer l.wg.Done()
 			defer releaseAddress()
 			defer release()
-			defer releaseUnauthenticated()
-			l.serveConn(raw, releaseUnauthenticated)
+			l.serveConn(raw)
 		}()
 	}
 }
@@ -412,6 +354,8 @@ func (l *TCPListener) admitAddress(host string) (release func(), ok bool) {
 	if capPerIP <= 0 {
 		return func() {}, true
 	}
+	// An IPv6 /64 is one host's whole range, so it counts as one address.
+	host = ledgerKey(host)
 	l.ipMu.Lock()
 	defer l.ipMu.Unlock()
 	if l.ipConns[host] >= capPerIP {
@@ -451,15 +395,6 @@ func (l *TCPListener) refuseInBackground(raw net.Conn, code ErrorCode, message s
 	}()
 }
 
-// peerOrClientCap returns the capacity of the budget a PeerMode (or
-// driver) acceptor drew from, for the refusal message.
-func peerOrClientCap(l *ConnLimiter, peerMode bool) int {
-	if peerMode {
-		return cap(l.peerSlots)
-	}
-	return cap(l.clientSlots)
-}
-
 // refuse completes the TLS handshake, writes one OpError frame naming the
 // reason, and closes. It runs in its own goroutine bounded by
 // handshakeTimeout so a client that never handshakes cannot stall the
@@ -472,6 +407,7 @@ func (l *TCPListener) refuse(raw net.Conn, code ErrorCode, message string) {
 	}
 	_ = tc.SetDeadline(time.Now().Add(handshakeTimeout))
 	if err := tc.HandshakeContext(l.ctx); err != nil {
+		driverHandshakeFailures.Add(1)
 		_ = raw.Close()
 		return
 	}
@@ -483,10 +419,8 @@ func (l *TCPListener) refuse(raw net.Conn, code ErrorCode, message string) {
 }
 
 // serveConn runs one accepted connection: handshake, ALPN gate, per-IP cap,
-// then the read-dispatch-write loop under the read-ahead window. On the
-// internode port, releaseUnauthenticated gives back the connection's place in
-// its address's unauthenticated share once it authenticates.
-func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
+// then the read-dispatch-write loop under the read-ahead window.
+func (l *TCPListener) serveConn(raw net.Conn) {
 	tc, ok := raw.(*tls.Conn)
 	if !ok {
 		_ = raw.Close()
@@ -508,12 +442,13 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 	defer func() { _ = tc.Close() }()
 
 	addr := tc.RemoteAddr().String()
-	// The idle timeout covers the gap *between* frames (spec 5.7). The jitter
-	// is drawn once, for the connection's life, so a pool that goes idle
-	// together does not come back together as one handshake spike (spec
-	// review R4).
+	// The idle timeout covers the gap *between* frames. The jitter is drawn once,
+	// for the connection's life, so a pool that goes idle together does not come
+	// back together as one handshake spike.
 	idleTimeout := jittered(l.cfg.IdleTimeout)
-	win := newWindow(l.cfg.PipelineFrames, l.cfg.PipelineBytes, tc, idleTimeout)
+	// Until a client logs in it may have one frame in flight: only the login frames are served,
+	// and the exchange is one question at a time.
+	win := newWindow(1, l.cfg.PipelineBytes, tc, idleTimeout)
 	defer win.close()
 
 	// A per-connection context, not l.ctx directly: the shutdown watcher
@@ -528,17 +463,18 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 	err := tc.HandshakeContext(hsCtx)
 	hsCancel()
 	if err != nil {
+		driverHandshakeFailures.Add(1)
 		l.logger.Debug("handshake failed", "addr", addr, "error", err)
 		_ = tc.Close()
 		return
 	}
 	addr = tc.RemoteAddr().String()
 
-	// ALPN version gate (spec 3.1): the negotiated identifier fixes
-	// the protocol version for the whole connection, and one we do not serve
-	// is refused by name before a single frame is read. Go's crypto/tls
-	// only fails the handshake when the client offered ALPN with zero
-	// overlap, so an ALPN-less client would otherwise slide through here.
+	// ALPN version gate: the negotiated identifier fixes the protocol version for
+	// the whole connection, and one we do not serve is refused by name before a
+	// single frame is read. Go's crypto/tls only fails the handshake when the
+	// client offered ALPN with zero overlap, so an ALPN-less client would
+	// otherwise slide through here.
 	if err := VerifyNegotiatedALPN(tc.ConnectionState().NegotiatedProtocol); err != nil {
 		l.logger.Warn("refusing connection: ALPN not served", "addr", addr, "error", err)
 		var we *WireError
@@ -566,39 +502,30 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 	sess := &Session{
 		Authenticated: false,
 		RemoteAddr:    addr,
-		Peer:          l.cfg.PeerMode,
 	}
 	// A user session is bound to its connection so a drop or disable can
-	// close it. Only the driver listener registers: peer sessions are
-	// node-to-node and authenticate as the node identity, not as a user
-	// (spec 8.8).
-	if !l.cfg.PeerMode {
-		defer l.sessions.Remove(sess)
-	}
-	// On the internode port a connection that has not authenticated by the
-	// deadline is closed and its peer slot freed. The timer is absolute:
-	// PING is answered before AUTH and re-arms the idle deadline, so the idle
-	// deadline alone let an unauthenticated connection live forever
-	//. Only a node can authenticate on this port
-	// (server/dispatch.go:handleAuth), so authenticated here means a member.
-	if l.cfg.PeerMode {
-		preAuthTimeout := peerPreAuthTimeout(l.cfg.IdleTimeout)
-		preAuthDeadline := time.AfterFunc(preAuthTimeout, func() {
-			if !sess.IsAuthenticated() {
-				l.logger.Info("closing internode connection: not authenticated within the pre-AUTH deadline",
-					"addr", addr, "deadline", preAuthTimeout)
-				connCancel()
-			}
-		})
-		defer preAuthDeadline.Stop()
-	}
+	// close it.
+	defer l.sessions.Remove(sess)
 	// The session travels in the connection context so the server's AUTH
-	// handler can set identity without transport importing server (spec 3.7).
+	// handler can set identity without transport importing server.
 	serveCtx := WithSession(connCtx, sess)
 
 	br := bufio.NewReader(tc)
 	var writeMu sync.Mutex
 	writes := &mutexWriter{w: tc, mu: &writeMu, frameTimeout: l.cfg.FrameTimeout}
+	loginDeadline := time.AfterFunc(l.cfg.LoginDeadline, func() {
+		if !sess.IsAuthenticated() {
+			l.logger.Info("closing connection: no login within the login deadline",
+				"addr", addr, "deadline", l.cfg.LoginDeadline)
+			// Best-effort: the client may be gone, and the close follows either way.
+			_ = WriteErrorResponse(writes, ErrNotAuthenticated,
+				fmt.Sprintf("this connection did not log in within %s and was closed. Log in first: send AUTH as the first frame, then reconnect and retry",
+					l.cfg.LoginDeadline),
+				[RequestIDLen]byte{})
+			connCancel()
+		}
+	})
+	defer loginDeadline.Stop()
 	var dispatches sync.WaitGroup
 	var fatalOnce sync.Once
 	// failed is closed by fatal once drainBy is set.
@@ -649,10 +576,10 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 	}()
 
 	// A read that fails because the client went away cancels the
-	// connection's work before the deferred drain waits for it (spec §3.4):
-	// the drain is then quick, because the walks stop. A read that fails
-	// because the server is closing the connection — shutdown, or a fatal
-	// handler error — keeps the drain first.
+	// connection's work before the deferred drain waits for it: the drain is then
+	// quick, because the walks stop. A read that fails because the server is
+	// closing the connection — shutdown, or a fatal handler error — keeps the
+	// drain first.
 	readEnded := func(err error) {
 		switch {
 		case l.ctx.Err() != nil:
@@ -675,6 +602,9 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 		// window is reserved, so the reader sees a client leave even when
 		// the window is full.
 		_ = tc.SetReadDeadline(time.Time{})
+		if sess.IsAuthenticated() {
+			win.setMaxFrames(l.cfg.PipelineFrames)
+		}
 		win.awaitNextFrame()
 		_, err := br.Peek(1)
 		win.frameStarted()
@@ -687,10 +617,10 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			return
 		}
 
-		// Read-ahead window (spec 6): if either bound is reached, the next
-		// frame is not read until a response completes, so the client's
-		// writes block on TCP backpressure. There is nothing to detect and
-		// nothing to punish for a client that read ahead further.
+		// Read-ahead window: if either bound is reached, the next frame is not read
+		// until a response completes, so the client's writes block on TCP
+		// backpressure. There is nothing to detect and nothing to punish for a client
+		// that read ahead further.
 		if !l.reserveReadSlot(tc, br, win, readEnded) {
 			return
 		}
@@ -724,11 +654,10 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			return
 		}
 
-		// Node-to-node opcodes are refused by name on the driver port (spec
-		// 7): a driver has no business sending them, and refusal keeps a
-		// driver bug debuggable instead of silent. The internode port exists
-		// for exactly those opcodes, so the refusal is skipped there.
-		if !l.cfg.PeerMode && isNodeToNodeOpcode(frame.Opcode) {
+		// Node-to-node opcodes are refused by name on the driver port: a driver has
+		// no business sending them, and refusal keeps a driver bug debuggable instead
+		// of silent.
+		if isNodeToNodeOpcode(frame.Opcode) {
 			l.logger.Warn("node-to-node opcode on TCP connection", "addr", addr, "opcode", frame.Opcode)
 			_ = WriteErrorResponse(writes, ErrInvalidArgument,
 				fmt.Sprintf("opcode %s is node-to-node traffic and is not served over TCP", frame.Opcode),
@@ -736,8 +665,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			return
 		}
 
-		// Auth attempt limiting (spec 5.5): refuse or delay before any auth
-		// work is done.
+		// Auth attempt limiting: refuse or delay before any auth work is done.
 		if isLoginFrame(frame.Opcode) && l.authLim != nil {
 			// The wait for logins in flight ends with the connection; the
 			// reader is the one waiting, so nothing else is read meanwhile.
@@ -765,7 +693,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 				}
 				// A rate-limit refusal carries RATE_LIMITED instead of a nil
 				// payload, so a driver backs off instead of treating it as a
-				// credential failure and retrying the password (spec 3.3c).
+				// credential failure and retrying the password.
 				payload, _ := bson.Marshal(struct {
 					Reason  uint8  `bson:"reason"`
 					Message string `bson:"message,omitempty"`
@@ -773,6 +701,7 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 					Reason:  uint8(AuthFailRateLimited),
 					Message: message,
 				})
+				countAuthFailure(AuthFailRateLimited)
 				_ = WriteFrame(writes, NewFrameWithID(OpAuthFail, frame.RequestID, payload))
 				return
 			}
@@ -879,8 +808,8 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 			}
 
 			// A successful AUTH binds this connection to its username so a
-			// later drop or disable can close it (spec 8.8).
-			if isLoginFrame(frame.Opcode) && sess.IsAuthenticated() && !l.cfg.PeerMode {
+			// later drop or disable can close it.
+			if isLoginFrame(frame.Opcode) && sess.IsAuthenticated() {
 				if hook := l.afterAuthOK.Load(); hook != nil {
 					(*hook)()
 				}
@@ -903,12 +832,6 @@ func (l *TCPListener) serveConn(raw net.Conn, releaseUnauthenticated func()) {
 						return
 					}
 				}
-			}
-			// A member's connection no longer counts against its address's
-			// unauthenticated share, so a host running several members
-			// keeps every pooled socket it has authenticated.
-			if isLoginFrame(frame.Opcode) && sess.IsAuthenticated() && l.cfg.PeerMode {
-				releaseUnauthenticated()
 			}
 		})
 	}
@@ -959,9 +882,9 @@ func (l *TCPListener) reserveReadSlot(tc *tls.Conn, br *bufio.Reader, win *windo
 
 // recordAuthOutcome settles the attempt the limiter reserved when it admitted
 // this AUTH, exactly once: a login leaves the count as it was, a failure turns
-// the reservation into a counted failure (spec 5.5), and a refusal that
-// checked no credential only releases it, because counting it would lock out
-// an IP that sent only correct passwords; serveAuthFrame classifies the frame.
+// the reservation into a counted failure, and a refusal that checked no
+// credential only releases it, because counting it would lock out an IP that
+// sent only correct passwords; serveAuthFrame classifies the frame.
 func (l *TCPListener) recordAuthOutcome(host, addr string, effect authLedgerEffect) {
 	if l.authLim == nil {
 		return
@@ -1027,8 +950,8 @@ func (m *mutexWriter) Write(p []byte) (int, error) {
 }
 
 // isNodeToNodeOpcode reports whether an opcode is reserved for internode
-// traffic (spec 7). The TCP listener refuses these by name: a driver has no
-// business sending them, and refusal keeps a driver bug debuggable.
+// traffic. The TCP listener refuses these by name: a driver has no business
+// sending them, and refusal keeps a driver bug debuggable.
 func isNodeToNodeOpcode(op Opcode) bool {
 	switch op {
 	case OpGossip, OpReplPush, OpReplAck, OpMigrateStart, OpMigrateData,
@@ -1041,16 +964,15 @@ func isNodeToNodeOpcode(op Opcode) bool {
 	}
 }
 
-// window is the read-ahead pipelining bound (spec 6). admit blocks the
-// reader before the next frame is read when either bound is reached; that
-// is what throttles a client that pipelines more than the window — the
-// server stops reading, TCP backpressure does the rest, and no error is
-// ever sent.
+// window is the read-ahead pipelining bound. admit blocks the reader before
+// the next frame is read when either bound is reached; that is what throttles
+// a client that pipelines more than the window — the server stops reading,
+// TCP backpressure does the rest, and no error is ever sent.
 //
 // The window also holds the reader's state, so that a response completing
-// can reach a reader that is waiting on the socket (query-pipelining spec
-// §3.4). Every read deadline it sets on conn is set under mu: a deadline set
-// outside it could land after, and undo, the one a completing response set.
+// can reach a reader that is waiting on the socket. Every read deadline it
+// sets on conn is set under mu: a deadline set outside it could land after,
+// and undo, the one a completing response set.
 type window struct {
 	mu        sync.Mutex
 	cond      *sync.Cond
@@ -1069,6 +991,17 @@ type window struct {
 	// deadline because responses were in flight: the response that leaves
 	// none in flight arms the idle deadline.
 	idleArmPending bool
+}
+
+// setMaxFrames sets the frame bound and wakes a reader waiting on the old one.
+func (w *window) setMaxFrames(frames int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.maxFrames == frames {
+		return
+	}
+	w.maxFrames = frames
+	w.cond.Broadcast()
 }
 
 func newWindow(maxFrames, maxBytes int, conn net.Conn, idleTimeout time.Duration) *window {
@@ -1243,7 +1176,7 @@ func drainedBy(dispatches *sync.WaitGroup, deadline time.Time) bool {
 }
 
 // jittered returns d jittered ±10%, so idle pools do not all return in one
-// handshake-and-auth spike (spec 5.7, review R4).
+// handshake-and-auth spike.
 func jittered(d time.Duration) time.Duration {
 	factor := 0.9 + 0.2*rand.Float64()
 	return time.Duration(float64(d) * factor)
@@ -1276,7 +1209,7 @@ func (l *TCPListener) Close() error {
 	return l.closeErr
 }
 
-// --- per-IP auth attempt limiting (spec 5.5) ---
+// --- per-IP auth attempt limiting ---
 
 // Auth-failure rate-limit constants. After authDelayStart consecutive
 // failures an IP's next attempt is delayed (exponentially up to
@@ -1470,8 +1403,15 @@ func (a *authAttemptLimiter) judge(rec *ipFailureRecord, now time.Time) (admissi
 		return authAdmission{}, true
 	}
 	admission.failures = rec.count
-	if rec.count >= authDelayStart {
-		admission.delay = authDelayBase << (rec.count - authDelayStart) // 1s, 2s, 4s, …
+	// Once an address has failed, attempts still in flight count toward the delay, so a burst
+	// doubles it as one-by-one attempts do. With no failure on the ledger they do not: a pool
+	// opening many correct logins at once is not slowed (BUG-0697).
+	pending := rec.count
+	if rec.count > 0 {
+		pending += rec.inflight
+	}
+	if pending >= authDelayStart {
+		admission.delay = authDelayBase << (pending - authDelayStart) // 1s, 2s, 4s, …
 		if admission.delay > authDelayCap {
 			admission.delay = authDelayCap
 		}
@@ -1555,4 +1495,15 @@ func (a *authAttemptLimiter) settle(host string, effect authLedgerEffect) int {
 		delete(a.failures, ip)
 	}
 	return failures
+}
+
+// remoteHost is the source address without its port, the unit the per-address
+// limits count. An address that does not split is used whole, as the per-IP
+// cap does.
+func remoteHost(addr net.Addr) string {
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return addr.String()
+	}
+	return host
 }

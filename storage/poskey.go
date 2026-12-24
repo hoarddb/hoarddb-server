@@ -6,7 +6,7 @@ import (
 )
 
 // PositionKeyLen is the size of a retained-log key: the slot, the database id,
-// the epoch and the seq (conv §9).
+// the epoch and the seq.
 const PositionKeyLen = 2 + 8 + 8 + 8
 
 // LogPosition is the epoch and seq a record was assigned in one (slot,
@@ -21,8 +21,8 @@ type LogPosition struct {
 // PositionKey returns the 26-byte key a record is appended under:
 // [slot:2][database id:8][epoch:8][seq:8], every field big-endian. The epoch is
 // part of the key because seq restarts at 1 in each epoch, so the bare seq
-// would name two different records (conv §9). Big-endian makes a bytewise
-// compare of two keys of one pair agree with position order.
+// would name two different records. Big-endian makes a bytewise compare of two
+// keys of one pair agree with position order.
 func PositionKey(slot uint16, db uint64, pos LogPosition) []byte {
 	key := make([]byte, 0, PositionKeyLen)
 	key = binary.BigEndian.AppendUint16(key, slot)

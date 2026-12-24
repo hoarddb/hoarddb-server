@@ -25,13 +25,12 @@ func oversizedResponseHandler(ctx context.Context, frame *Frame) (*Frame, error)
 	return authEchoHandler(ctx, frame)
 }
 
-// TestServeFrameRefusesAnOversizedResponse is the frame-length guard
-// (query-pipelining spec §3.3): a handler response whose frame body exceeds
-// MaxFrameLength is replaced by OpError RESULT_TOO_LARGE with the request's
-// ID, the connection stays usable for the next request, and the server-bug
-// counter rises by one. Without the guard the frame is written, the client's
-// DecodeFrame refuses its length, and the connection is lost with every
-// request on it.
+// TestServeFrameRefusesAnOversizedResponse is the frame-length guard: a
+// handler response whose frame body exceeds MaxFrameLength is replaced by
+// OpError RESULT_TOO_LARGE with the request's ID, the connection stays usable
+// for the next request, and the server-bug counter rises by one. Without the
+// guard the frame is written, the client's DecodeFrame refuses its length,
+// and the connection is lost with every request on it.
 func TestServeFrameRefusesAnOversizedResponse(t *testing.T) {
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{}), oversizedResponseHandler, nil)
 	conn := dialTestTCP(t, ln.Addr().String())
@@ -87,7 +86,7 @@ func TestServeFrameRefusesAnOversizedResponse(t *testing.T) {
 	}
 }
 
-// TestErrorCodeResultTooLargeName pins W-2's code and its name: 0x0E, after
+// TestErrorCodeResultTooLargeName pins the code and its name: 0x0E, after
 // OVERLOADED, is RESULT_TOO_LARGE.
 func TestErrorCodeResultTooLargeName(t *testing.T) {
 	if ErrResultTooLarge != 0x0E {
@@ -98,9 +97,9 @@ func TestErrorCodeResultTooLargeName(t *testing.T) {
 	}
 }
 
-// TestErrorCodeBatchTooLargeName pins BUG-0467 G11's code and its name: 0x11,
-// the next free number after FIELD_TYPE, is BATCH_TOO_LARGE. Drivers switch on
-// the number, so it must never move.
+// TestErrorCodeBatchTooLargeName pins BUG-0467's code and its name: 0x11, the
+// next free number after FIELD_TYPE, is BATCH_TOO_LARGE. Drivers switch on the
+// number, so it must never move.
 func TestErrorCodeBatchTooLargeName(t *testing.T) {
 	if ErrBatchTooLarge != 0x11 {
 		t.Fatalf("ErrBatchTooLarge = %#x, want 0x11", uint8(ErrBatchTooLarge))

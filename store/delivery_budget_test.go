@@ -118,11 +118,11 @@ func stopAtTheThird() (visit func([]byte) error, visited *int) {
 	}, &count
 }
 
-// TestTakeNStopShortKeepsWhatWasTaken (claim-ack-spec §4.9, OQ-S9): a visitor
-// that stops the walk with ErrStopShort at the third of five ends it before
-// that entry's take, keeps the two before it in one commit, and is neither an
-// error nor a lost cursor. The entries and the cursor that remain are a bucket
-// two pops have drawn from.
+// TestTakeNStopShortKeepsWhatWasTaken: a visitor that stops the walk with
+// ErrStopShort at the third of five ends it before that entry's take, keeps
+// the two before it in one commit, and is neither an error nor a lost cursor.
+// The entries and the cursor that remain are a bucket two pops have drawn
+// from.
 func TestTakeNStopShortKeepsWhatWasTaken(t *testing.T) {
 	for _, engine := range stopShortEngines() {
 		t.Run(engine.name, func(t *testing.T) {
@@ -192,10 +192,10 @@ func entryNumbersFromSubject(t *testing.T, subject popNSubject) []int {
 	return numbers
 }
 
-// TestClaimableConditions is the hard cap of claim-ack-spec §4.4 Edge 2: an
-// entry is claimable only when its whole delivery footprint, its 'e' key and
-// (on a heap) its id all fit. The footprints are built from the cap itself, so
-// a footprint that counted the value alone is wrong at the boundary.
+// TestClaimableConditions is the hard cap Edge 2: an entry is claimable only
+// when its whole delivery footprint, its 'e' key and (on a heap) its id all
+// fit. The footprints are built from the cap itself, so a footprint that
+// counted the value alone is wrong at the boundary.
 func TestClaimableConditions(t *testing.T) {
 	if maxClaimEntryBytes != 4_967_628 {
 		t.Fatalf("maxClaimEntryBytes is %d at the floor memtable, want 4,967,628", maxClaimEntryBytes)
@@ -252,7 +252,7 @@ func TestClaimEntryKeyLimitStaysAboveTheIDBound(t *testing.T) {
 // the real store, asserts deliveryKeyOverhead covers it, and shows that a
 // batch charged exactly the delivery budget commits while one charged well
 // over it does not. The budget's own factor of two is a separate argument and
-// needs no overhead (claim-ack-spec §4.4).
+// needs no overhead.
 func TestDeliveryChargeCommitsAtTheBudget(t *testing.T) {
 	kv, err := storage.OpenBadgerKV(t.TempDir(), storage.BadgerTuning{MemTableMB: config.MinMemtableMB}, nil)
 	if err != nil {

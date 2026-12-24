@@ -22,14 +22,16 @@ func (f *fakeSeedCounts) ReplicationStats() wire.ReplicationStats { return f.rep
 // seedingSeriesNames are the node-wide series this registry carries; no other name is
 // allowed. None of them has a label.
 var seedingSeriesNames = map[string]bool{
-	"hoarddb_node_slots_ready":        true,
-	"hoarddb_node_slots_seeding":      true,
-	"hoarddb_node_slots_retired":      true,
-	"hoarddb_node_seed_bytes_total":   true,
-	"hoarddb_node_seed_retries_total": true,
-	"hoarddb_ring_pairs_shipping":     true,
-	"hoarddb_ring_pairs_catching_up":  true,
-	"hoarddb_ring_pairs_behind":       true,
+	"hoarddb_node_slots_ready":                   true,
+	"hoarddb_node_slots_seeding":                 true,
+	"hoarddb_node_slots_retired":                 true,
+	"hoarddb_node_seed_bytes_total":              true,
+	"hoarddb_node_seed_retries_total":            true,
+	"hoarddb_ring_pairs_shipping":                true,
+	"hoarddb_ring_pairs_catching_up":             true,
+	"hoarddb_ring_pairs_behind":                  true,
+	"hoarddb_ring_pairs_waiting_for_down_member": true,
+	"hoarddb_ring_worst_catch_up_seconds":        true,
 }
 
 // TestStatusPrintsNoPerSlotSeries gathers the seeding registry while three
@@ -38,7 +40,7 @@ var seedingSeriesNames = map[string]bool{
 func TestStatusPrintsNoPerSlotSeries(t *testing.T) {
 	source := &fakeSeedCounts{
 		counts: wire.SeedCounts{Ready: 6324, Seeding: 3, Retired: 1, BytesTotal: 4096, RetriesTotal: 2},
-		repl:   wire.ReplicationStats{Shipping: 6324, CatchingUp: 3, Behind: 1},
+		repl:   wire.ReplicationStats{Shipping: 6324, CatchingUp: 3, Behind: 1, WaitingForDownMember: 2},
 	}
 	registry, err := newSeedingMetrics(source)
 	if err != nil {
@@ -92,22 +94,24 @@ func TestTheSeedingSeriesAreReadAtScrapeTime(t *testing.T) {
 // source on every scrape, carry no label at all, and follow the node's replication between
 // two scrapes of one registry instead of the values it was built with.
 func TestTheReplicationGaugesReadTheNodeAtScrape(t *testing.T) {
-	source := &fakeSeedCounts{repl: wire.ReplicationStats{Shipping: 12, CatchingUp: 2, Behind: 3}}
+	source := &fakeSeedCounts{repl: wire.ReplicationStats{Shipping: 12, CatchingUp: 2, Behind: 3, WaitingForDownMember: 4}}
 	registry, err := newSeedingMetrics(source)
 	if err != nil {
 		t.Fatalf("newSeedingMetrics: %v", err)
 	}
 	assertReplicationGauges(t, registry, map[string]float64{
-		"hoarddb_ring_pairs_shipping":    12,
-		"hoarddb_ring_pairs_catching_up": 2,
-		"hoarddb_ring_pairs_behind":      3,
+		"hoarddb_ring_pairs_shipping":                12,
+		"hoarddb_ring_pairs_catching_up":             2,
+		"hoarddb_ring_pairs_behind":                  3,
+		"hoarddb_ring_pairs_waiting_for_down_member": 4,
 	})
 
-	source.repl = wire.ReplicationStats{Shipping: 9, CatchingUp: 0, Behind: 0}
+	source.repl = wire.ReplicationStats{Shipping: 9, CatchingUp: 0, Behind: 0, WaitingForDownMember: 0}
 	assertReplicationGauges(t, registry, map[string]float64{
-		"hoarddb_ring_pairs_shipping":    9,
-		"hoarddb_ring_pairs_catching_up": 0,
-		"hoarddb_ring_pairs_behind":      0,
+		"hoarddb_ring_pairs_shipping":                9,
+		"hoarddb_ring_pairs_catching_up":             0,
+		"hoarddb_ring_pairs_behind":                  0,
+		"hoarddb_ring_pairs_waiting_for_down_member": 0,
 	})
 }
 
@@ -165,4 +169,15 @@ func seedingSeriesValue(t *testing.T, registry *prometheus.Registry, name string
 	}
 	t.Fatalf("series %q is not in the scrape", name)
 	return 0
+}
+
+// TestWorstCatchUpGaugeCarriesNoLabel: the oldest-catch-up gauge is one series per node, with no
+// label, and follows the node between scrapes.
+func TestWorstCatchUpGaugeCarriesNoLabel(t *testing.T) {
+	source := &fakeSeedCounts{repl: wire.ReplicationStats{CatchingUp: 1, WorstCatchUpSeconds: 42}}
+	registry, err := newSeedingMetrics(source)
+	if err != nil {
+		t.Fatalf("newSeedingMetrics: %v", err)
+	}
+	assertReplicationGauges(t, registry, map[string]float64{"hoarddb_ring_worst_catch_up_seconds": 42})
 }

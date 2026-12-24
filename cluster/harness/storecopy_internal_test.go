@@ -49,8 +49,7 @@ func TestCopyLiveStoreNeedsTheMarker(t *testing.T) {
 	}
 
 	// A marker the open would refuse (here 32 zero bytes, neither layout) is not a state a crash of
-	// this build leaves: the copy fails rather than hand the harness a store that will not start
-	// (store-vouched-cut review R-2 item 8).
+	// this build leaves: the copy fails rather than hand the harness a store that will not start.
 	if err := os.WriteFile(filepath.Join(source, liveStoreMarker), make([]byte, 32), 0o600); err != nil {
 		t.Fatalf("writing a marker of another layout: %v", err)
 	}

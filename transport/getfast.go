@@ -1,7 +1,6 @@
 // This file implements the compact GET_FAST payload encoding. The frame header
 // (version, length, opcode, request ID) is the standard 22-byte header; only the
 // payload is compact, because a point read has a small fixed field set.
-// See docs/read-path-optimization-spec.md, Optimization 3.
 package transport
 
 import (

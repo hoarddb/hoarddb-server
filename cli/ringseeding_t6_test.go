@@ -13,7 +13,7 @@ import (
 	ringwire "github.com/hoarddb/hoarddb-wire"
 )
 
-// The T6 tests cover the seeding statements: status seeding, seeding retry and seeding forget.
+// These tests cover the seeding statements: status seeding, seeding retry and seeding forget.
 
 // SeedingStatus answers the fake's rows, filtered like the server, paged by index.
 func (f *u52Fake) SeedingStatus(_ context.Context, query ring.SeedingQuery) (ring.SeedingPage, error) {
@@ -57,7 +57,7 @@ func (f *u52Fake) SeedingForget(_ context.Context, database string, slot int, an
 	return f.fail("SeedingForget")
 }
 
-// t6Session is a session over the fake; the seeding statements run on every session since S4.
+// t6Session is a session over the fake; the seeding statements run on every session.
 func t6Session(t *testing.T) (*RingSession, *u52Fake) {
 	t.Helper()
 	return u52Session()
@@ -175,7 +175,7 @@ func TestT6StatusSeedingNarrowsAndSaysWhenNothingIsSeeding(t *testing.T) {
 
 // TestT6RetryAndForgetSayWhatWentAndPassTheRefusalsOn: [GUARD each statement sends its action with the
 // database and slot as typed, prints one OK line that names the next statement, and a refusal keeps
-// its code and the exit of conventions Errors].
+// its code and exit status].
 func TestT6RetryAndForgetSayWhatWentAndPassTheRefusalsOn(t *testing.T) {
 	session, fake := t6Session(t)
 	got, err := u52Run(session, "seeding retry app 0x0a4e", "seeding forget app 7")

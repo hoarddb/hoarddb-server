@@ -49,8 +49,7 @@ func dumpBucketNamed(t *testing.T, records []dumpRecord, database, name string) 
 // database's db record followed by the bucket records of that database, and each bucket
 // record carries what a restore needs: the declared fields in declared order without
 // _id_, the type exactly as the ring reports it, the expire_field of a bucket that
-// expires, a queue field's expire_path, and the blob field under unsupported
-// (sections 3.1 and 3.2 items 2 and 3).
+// expires, a queue field's expire_path, and the blob field under unsupported.
 func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -198,9 +197,9 @@ func TestDumpWritesDatabaseAndBucketRecordsInOrder(t *testing.T) {
 	}
 }
 
-// TestDumpDoesNotListTheSystemBucket (plan 7.4 item 10): the dump of a database with one
-// bucket holds exactly that bucket. The test also reads the server's own listing, so a
-// page that started carrying the system bucket or a reverse-index row is named here.
+// TestDumpDoesNotListTheSystemBucket: the dump of a database with one bucket holds
+// exactly that bucket. The test also reads the server's own listing, so a page that
+// started carrying the system bucket or a reverse-index row is named here.
 func TestDumpDoesNotListTheSystemBucket(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -250,8 +249,8 @@ func TestDumpDoesNotListTheSystemBucket(t *testing.T) {
 	}
 }
 
-// TestDumpSkipsADroppingBucketWithAWarning (section 3.2 item 2): a bucket that is leaving
-// is skipped, the run says so on stderr, and the file holds only the active bucket.
+// TestDumpSkipsADroppingBucketWithAWarning: a bucket that is leaving is skipped, the run
+// says so on stderr, and the file holds only the active bucket.
 func TestDumpSkipsADroppingBucketWithAWarning(t *testing.T) {
 	stub := &dumpStub{
 		// The page holds a database --db does not name, so a dump that described every
@@ -359,10 +358,10 @@ func TestDumpAbortsTheFileWhenTheRingRefusesMidRun(t *testing.T) {
 	requireNoDumpFile(t, outPath)
 }
 
-// TestDumpOfTenThousandTinyBucketsIsOneFile (size-gated, section 2.1): 10,000 buckets
-// served 500 per page with cursors produce one file, the file verifies with 10,000
-// buckets, and the run's heap growth stays inside 64 MiB, so a dump that collected the
-// bucket names or their records would fail here.
+// TestDumpOfTenThousandTinyBucketsIsOneFile (size-gated): 10,000 buckets served 500
+// per page with cursors produce one file, the file verifies with 10,000 buckets, and
+// the run's heap growth stays inside 64 MiB, so a dump that collected the bucket names
+// or their records would fail here.
 func TestDumpOfTenThousandTinyBucketsIsOneFile(t *testing.T) {
 	if os.Getenv("RINGCLI_LARGE_TESTS") != "1" {
 		t.Skip("set RINGCLI_LARGE_TESTS=1")
@@ -448,7 +447,7 @@ const dumpNumericDropText = "bucket 7 in database 2 is being dropped or was drop
 
 // dumpDroppingStub scripts three active buckets in one database, each with a queue field.
 // Bucket B is served two document pages of one entity each, so the dump writes its bucket
-// record and its first entity before the second page is refused (Db4b).
+// record and its first entity before the second page is refused.
 func dumpDroppingStub(t *testing.T) *dumpStub {
 	t.Helper()
 	declaration := func(name string) ring.BucketInfo {
@@ -560,8 +559,7 @@ func TestBucketLeftDuringTheDump(t *testing.T) {
 // TestDumpOfABucketDroppedWhileItsStoresAreReadWarnsAndGoesOn: bucket B leaves the ring
 // while its documents are read, once as the node's numeric drop sentence under UNAVAILABLE
 // and once as BUCKET_DROPPING. The run keeps what it wrote of B, warns by name, goes on to C
-// and exits 0 with a file that verifies; the server's numeric text never reaches the user
-// (Db4b; section 3.5).
+// and exits 0 with a file that verifies; the server's numeric text never reaches the user.
 func TestDumpOfABucketDroppedWhileItsStoresAreReadWarnsAndGoesOn(t *testing.T) {
 	dropped := func(code ringwire.Code) error {
 		return &ring.Error{Code: code, Message: dumpNumericDropText}
@@ -628,7 +626,7 @@ func TestDumpOfABucketDroppedWhileItsStoresAreReadWarnsAndGoesOn(t *testing.T) {
 // TestDumpOfABucketDroppedBeforeItIsDescribedWarnsAndGoesOn: a bucket that was listed by
 // ShowBuckets is gone by the time the dump describes it. The run warns by name and goes on
 // with the other buckets; and a --bucket named bucket whose DescribeBucket answers NOT_FOUND
-// keeps the refusal that names the listing statement and exit 2 (Db4b).
+// keeps the refusal that names the listing statement and exit 2.
 func TestDumpOfABucketDroppedBeforeItIsDescribedWarnsAndGoesOn(t *testing.T) {
 	declaration := func(name string) ring.BucketInfo {
 		return ring.BucketInfo{Database: "app", Name: name, State: "active", Fields: []ring.FieldInfo{

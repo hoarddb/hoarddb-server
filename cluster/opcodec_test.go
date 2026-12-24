@@ -11,9 +11,9 @@ import (
 	vendorbson "go.mongodb.org/mongo-driver/bson"
 )
 
-// opcodecSpecBody is the 75-byte body of conv Formats 1: class INSERT, bucket
-// id 41, declaration version 7, schema_version_seen 7, prevEnd 0:0, then
-// {"_id_": "p1", "Name": "Ada"} with Name as field 2.
+// opcodecSpecBody is the 75-byte body: class INSERT, bucket id 41,
+// declaration version 7, schema_version_seen 7, prevEnd 0:0, then {"_id_":
+// "p1", "Name": "Ada"} with Name as field 2.
 const opcodecSpecBody = "01" +
 	"0000000000000029" + "0000000000000007" + "0000000000000007" +
 	"00000000000000000000000000000000" +
@@ -138,21 +138,20 @@ func TestOneEntryPerFieldIDIsRefused(t *testing.T) {
 // opcodecFieldCountOffset is where fieldCount sits in the spec body.
 func opcodecFieldCountOffset(body []byte) int { return 1 + 40 + 5 + 4 + 8 }
 
-// TestWriteBodyIsClassPlusPayload pins conventions Formats 1 after the storage-format
-// revision: the record body is [class][flags] then the 40-byte header then the form, 76
-// bytes for the worked example, and the client body is the same bytes without the flags
-// byte, 75.
+// TestWriteBodyIsClassPlusPayload: the record body is [class][flags] then the 40-byte
+// header then the form, 76 bytes for the worked example, and the client body is the
+// same bytes without the flags byte, 75.
 func TestWriteBodyIsClassPlusPayload(t *testing.T) {
 	client, err := hex.DecodeString(opcodecSpecBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(client) != 75 {
-		t.Fatalf("spec client body is %d bytes, Formats 1 says 75", len(client))
+		t.Fatalf("client body is %d bytes, want 75", len(client))
 	}
 	want := append([]byte{client[0], 0x00}, client[1:]...)
 	if len(want) != 76 {
-		t.Fatalf("spec record body is %d bytes, Formats 1 says 76", len(want))
+		t.Fatalf("record body is %d bytes, want 76", len(want))
 	}
 	body, err := EncodeOp(opcodecSpecOp())
 	if err != nil {
@@ -279,10 +278,10 @@ func TestOpcodecMutatedInputNeverPanicsAndAcceptedInputReEncodesIdentically(t *t
 	}
 }
 
-// TestAckAndReleaseCarryTheOwnersNow pins the amended layout of conventions
-// section 9.1: after the lease id, ACK and RELEASE end with now:8, stamped by
-// the owner before the append, so a deadline is compared with the current
-// owner's clock and a replay reads the logged value.
+// TestAckAndReleaseCarryTheOwnersNow pins the amended layout: after the lease
+// id, ACK and RELEASE end with now:8, stamped by the owner before the append,
+// so a deadline is compared with the current owner's clock and a replay reads
+// the logged value.
 func TestAckAndReleaseCarryTheOwnersNow(t *testing.T) {
 	lease := [16]byte{0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF}
 	for _, class := range []byte{OpAck, OpRelease} {

@@ -3,30 +3,31 @@ package cluster
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // Pair is the owner's in-memory state for one (slot, database) pair: 73 bytes
 // plus the peer id (write path, Formats 1). It is one value per pair and
 // nothing in it is per bucket, per document or per element.
 type Pair struct {
-	// AppliedPos is the last position applied (write path §3.3).
+	// AppliedPos is the last position applied.
 	AppliedPos Position
-	// AppendedSeq is the highest seq appended at AppendedEpoch, 0 when none
-	// (write path §3.1); it counts only while AppendedEpoch is the committed epoch.
+	// AppendedSeq is the highest seq appended at AppendedEpoch, 0 when none; it
+	// counts only while AppendedEpoch is the committed epoch.
 	AppendedSeq uint64
 	// AppendedEpoch is the epoch AppendedSeq was appended at: AppendedSeq counts
 	// for an epoch only when they match, which is how an append learned before an
-	// epoch move stops counting without a sweep of every pair (write path §3.1).
+	// epoch move stops counting without a sweep of every pair.
 	AppendedEpoch uint64
 	// Ordinal is the cumulative count of applied records, the unit the dedupe
-	// window is measured in. An epoch never resets it (conventions §18), so a
-	// pair that loses this state would restart the window at 0.
+	// window is measured in. An epoch never resets it, so a pair that loses this
+	// state would restart the window at 0.
 	Ordinal uint64
 	// Flags holds bit0 sending, bit1 awaiting, bit2 replayNeeded, bit3
-	// replayed, bit4 stopProved (write path §2a, §3.3, §8 step 5), bit5 restarted
-	// (an awaiting hold opened inside the stop bound after a restart; wording only),
-	// bit6 bootReplay (BUG-0760) and bit7 firstApplyFailed (BUG-0809). Every bit is
-	// taken: a ninth flag widens the field.
+	// replayed, bit4 stopProved, bit5 restarted (an awaiting hold opened inside the
+	// stop bound after a restart; wording only), bit6 bootReplay (BUG-0760) and bit7
+	// firstApplyFailed (BUG-0809). Every bit is taken: a ninth flag widens the
+	// field.
 	Flags uint8
 	// DrainTo is the seq at which this node stopped assigning, meaningful only
 	// while the sending bit is set.
@@ -64,7 +65,7 @@ type pairEntry struct {
 	// gone is dropped, readable without mu.
 	gone bool
 
-	// The owner's write pipeline (pair-lock-across-fsync spec 3.1). All of it is guarded by mu.
+	// The owner's write pipeline. All of it is guarded by mu.
 	//
 	// pending is the owner entries appended to the log and not yet applied, in position order,
 	// which is also cursor order. failed is the pipeline's own mark that an entry's sync or apply
@@ -122,11 +123,40 @@ func (e *pairEntry) emptied() {
 	e.cond.Broadcast()
 }
 
-// publish makes state what ReadView returns. It is called with mu held, after fn ran.
-func (e *pairEntry) publish() {
+// publish makes state what ReadView returns. It is called with mu held, after fn ran. When the
+// new state leaves a hold or a reset, the set's release count is bumped under viewMu, before the
+// unlock that publishes the view: every ReadView that returns the new view takes viewMu after
+// that unlock, so a reader that loads the view and then the count always sees the bump. With the
+// bump after the unlock, a reader could see the released view with the old count and admit a dump
+// read the snapshot's open check must refuse.
+func (e *pairEntry) publish(set *PairSet, key pairKey) {
 	e.viewMu.Lock()
+	if set.releases(e.view.Flags, e.state.Flags) {
+		set.bumpReleased(PairKey{Slot: key.slot, DB: key.db})
+		if hook := pairPublishBetweenBumpAndStore.Load(); hook != nil {
+			(*hook)()
+		}
+	}
 	e.view = e.state
 	e.viewMu.Unlock()
+}
+
+// pairPublishBetweenBumpAndStore runs, when a test sets it, inside publish between the release
+// count's bump and the view store, with viewMu held. Nil outside tests; atomic because another
+// test's set may be publishing while a test sets it.
+var pairPublishBetweenBumpAndStore atomic.Pointer[func()]
+
+// PairKey names a pair in what Released reports.
+type PairKey struct {
+	Slot uint16
+	DB   uint64
+}
+
+// releaseMark is the release count with the pair that made it, swapped in whole so a reader
+// gets the two together.
+type releaseMark struct {
+	count uint64
+	last  PairKey
 }
 
 // PairSet holds the pair states of one node. The zero value is ready to use.
@@ -138,6 +168,64 @@ type PairSet struct {
 	pairs map[pairKey]*pairEntry
 	// onDrop, when set, is told of every dropped pair after the set's lock is released.
 	onDrop func(slot uint16, db uint64)
+
+	// holdMask and cleanMask are the flag bits a release is judged on (SetReleaseMasks). They are
+	// written once, before the set is shared, and zero counts nothing.
+	holdMask, cleanMask uint8
+	// released is the node-wide release count and its last pair, nil before the first release.
+	released atomic.Pointer[releaseMark]
+}
+
+// SetReleaseMasks gives the set the flag bits that judge a release: hold is every flag that holds
+// a pair from serving (awaiting, sending, replayNeeded, bootReplay), clean the flags a serving
+// pair has set (replayed, stopProved). The flags belong to cluster/wire, which is why the node
+// passes them in. Call it once, where the node builds the set, before any With.
+func (p *PairSet) SetReleaseMasks(hold, clean uint8) {
+	p.holdMask, p.cleanMask = hold, clean
+}
+
+// releases reports whether a publish from the flags previous to next leaves a hold or a reset. A
+// hold exit clears the last hold flag. A reset exit replaces a flag-clean view (no hold flag, every
+// clean flag) with one that is not flag-clean and sets no hold flag, which today is only the zero
+// Pair a reseed installs (Reconciler.freshAttempt): the pair becomes clean again through Acquire's
+// mark, which is not a hold exit, so without this the count would miss it.
+func (p *PairSet) releases(previous, next uint8) bool {
+	if p.cleanMask == 0 {
+		return false
+	}
+	if previous&p.holdMask != 0 {
+		return next&p.holdMask == 0
+	}
+	previousClean := previous&p.cleanMask == p.cleanMask
+	nextClean := next&p.cleanMask == p.cleanMask
+	return previousClean && !nextClean && next&p.holdMask == 0
+}
+
+// bumpReleased adds one to the release count and records key as its last pair.
+func (p *PairSet) bumpReleased(key PairKey) {
+	for {
+		current := p.released.Load()
+		next := &releaseMark{count: 1, last: key}
+		if current != nil {
+			next.count = current.count + 1
+		}
+		if p.released.CompareAndSwap(current, next) {
+			return
+		}
+	}
+}
+
+// Released returns how many publishes on this node have left a hold or a reset, and the pair of the
+// last one. The count only grows. A dump snapshot reads it before its open check and again after a
+// read's last look at the pair, and refuses when it moved: the pair that moved may have served
+// nothing at the snapshot's moment. It is node-wide on purpose, so any release ends every snapshot
+// on the node.
+func (p *PairSet) Released() (uint64, PairKey) {
+	mark := p.released.Load()
+	if mark == nil {
+		return 0, PairKey{}
+	}
+	return mark.count, mark.last
 }
 
 // OnDrop registers fn to run after Drop has forgotten a pair, with no lock of the set held,
@@ -164,16 +252,33 @@ func (p *PairSet) With(slot uint16, db uint64, fn func(*Pair)) {
 			continue
 		}
 		fn(&entry.state)
-		entry.publish()
+		if beforePublish != nil {
+			beforePublish(slot, db)
+		}
+		entry.publish(p, key)
 		entry.mu.Unlock()
 		return
 	}
 }
 
+// beforePublish, when set, runs in With and in PipelineRef.With (the two sections that release a first write's
+// log-floor hold) after the section's function returned and before the view is published, with the pair's lock held. It is the window in which a reader of the view sees neither a released first-write hold
+// nor the cursor (BUG-0829); nil in production.
+var beforePublish func(slot uint16, db uint64)
+
+// SetBeforePublishForTest installs fn as the function With runs between its own function and the publish of the
+// pair's view, and returns the function that takes it out again. It is a test seam; production code must not
+// call it.
+func SetBeforePublishForTest(fn func(slot uint16, db uint64)) (restore func()) {
+	previous := beforePublish
+	beforePublish = fn
+	return func() { beforePublish = previous }
+}
+
 // WithHeld runs fn on the pair's state under that pair's lock only when this node already
 // holds the pair, and reports whether it did. Unlike With it never creates an entry, so a
-// caller that cycles the held pairs (the schema bump, conv 20 step 6) cannot grow the map
-// or resurrect a pair that Drop just forgot.
+// caller that cycles the held pairs (the schema bump) cannot grow the map or resurrect a
+// pair that Drop just forgot.
 func (p *PairSet) WithHeld(slot uint16, db uint64, fn func(*Pair)) bool {
 	p.mu.RLock()
 	entry := p.pairs[pairKey{slot: slot, db: db}]
@@ -188,8 +293,16 @@ func (p *PairSet) WithHeld(slot uint16, db uint64, fn func(*Pair)) bool {
 		return false
 	}
 	fn(&entry.state)
-	entry.publish()
+	entry.publish(p, pairKey{slot: slot, db: db})
 	return true
+}
+
+// Holds reports whether the set has an entry for the pair, without creating one or taking the
+// entry's lock. A dropped entry that was replaced by a new one counts: the replacement is in the map.
+func (p *PairSet) Holds(slot uint16, db uint64) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.pairs[pairKey{slot: slot, db: db}] != nil
 }
 
 // HeldSlots lists, ascending, the slots of database db that this node holds a pair for. It

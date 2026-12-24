@@ -85,6 +85,7 @@ func main() {
 	bucket := flag.String("bucket", "bulk", "bucket name")
 	dataDir := flag.String("datadir", "", "path monitored for free space (abort below 6GB)")
 	verifyOnly := flag.Bool("verifyonly", false, "skip create+write; count and verify -docs existing documents")
+	fingerprint := flag.String("fingerprint", "", "pin the server's key, SHA256:<hex> as the server prints it at start; required when -addr is not this machine")
 	flag.Parse()
 
 	docBytes := *docMB << 20
@@ -98,7 +99,11 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
 	defer cancel()
 
-	tlsCfg, err := transport.MakeClientTLSConfig("", "", transport.TrustPolicy{Insecure: &transport.InsecureTrust{Reason: "edgewrite benchmark tool"}}, *addr)
+	trust, err := trustFor(*addr, *fingerprint)
+	if err != nil {
+		log.Fatalf("trust: %v", err)
+	}
+	tlsCfg, err := transport.MakeClientTLSConfig("", "", trust, *addr)
 	if err != nil {
 		log.Fatalf("tls config: %v", err)
 	}

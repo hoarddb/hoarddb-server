@@ -7,19 +7,19 @@ import (
 	"testing"
 )
 
-// TestAVouchedStoreCutDuringItsFirstFlushReopens is the deterministic form of a failure T10
-// (TestStoreReopensAsAPrefix) hits about once in 150 rounds on a host with slow fsyncs: a power
+// TestAVouchedStoreCutDuringItsFirstFlushReopens is the deterministic form of a failure
+// TestStoreReopensAsAPrefix hits about once in 150 rounds on a host with slow fsyncs: a power
 // cut during the very first flush, after the table was written and before its MANIFEST record,
 // with the tail of the memtable log not yet written back. The marker vouches the first commit,
 // the log holds it, and the table (which the MANIFEST does not name) holds one commit more.
 //
-// FINDING (BUG-0827, vouched cut rerun of 2026-11-18): the open is refused. guardStoreFiles
-// confirms a first-flush crash only when the leftover table's highest version equals the oldest
-// log's (store_files_crash.go: confirmFirstFlushCrash, its recorded "shortcut: a log cut short
-// by the same kill ... the state is refused, the safe direction"). That guard predates the cut
-// and refuses this state with or without a marker; nothing is lost or changed, but the node does
-// not start, and the vouched cut's contract is that such a store reopens holding exactly the
-// commits through max(V, T). Committed failing; the fix is a design decision for the owner.
+// Before the fix (BUG-0827): the open is refused. guardStoreFiles confirms a first-flush crash
+// only when the leftover table's highest version equals the oldest log's (store_files_crash.go:
+// confirmFirstFlushCrash, its recorded "shortcut: a log cut short by the same kill ... the state
+// is refused, the safe direction"). That guard predates the cut and refuses this state with or
+// without a marker; nothing is lost or changed, but the node does not start, and the vouched
+// cut's contract is that such a store reopens holding exactly the commits through max(V, T).
+// Committed failing; the fix is a design decision for the owner.
 func TestAVouchedStoreCutDuringItsFirstFlushReopens(t *testing.T) {
 	image, _, _ := buildFirstFlushCutImage(t)
 	tuning := firstFlushCutTuning

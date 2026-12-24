@@ -9,11 +9,9 @@ import (
 
 // ResumeJoining is OnBoot for a joining node that restarted mid-seed: it reconciles like
 // OnBoot (the records are loaded already, by LoadRecords), except that a record already seeding keeps its attempt, its
-// cursor and its seed_id, so the pull resumes with a re-registration (conv §12 contract 4).
-// A ready record on a joining node is still rewritten to seeding from reset, because a
-// ready record cannot arrive with data older than the log (conv §14). It exists because
-// OnBoot rewrites a seeding record too, which would throw away every chunk already applied
-// (SPEC-GAP T3-2).
+// cursor and its seed_id, so the pull resumes with a re-registration. A ready record on a joining node is still
+// rewritten to seeding from reset, because a ready record cannot arrive with data older than the log. It exists
+// because OnBoot rewrites a seeding record too, which would throw away every chunk already applied.
 func (r *Reconciler) ResumeJoining(ctx context.Context) error {
 	return r.pass1(func() ([]Action, error) {
 		if err := r.needLoaded("ResumeJoining"); err != nil {

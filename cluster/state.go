@@ -34,12 +34,12 @@ const MaxMemberTextBytes = 256
 
 // ClusterState is the one replicated document of the cluster: who is a
 // member, which databases exist, the settings and the user table. It holds no
-// bucket declaration (conventions section 13): a declaration is a document in
-// the ring, so this state does not grow with the number of buckets.
+// bucket declaration: a declaration is a document in the ring, so this state
+// does not grow with the number of buckets.
 type ClusterState struct {
 	// ClusterVersion is the committed cluster version: the level of the vocabulary every member
 	// writes to the others. BOOTSTRAP sets it to the bootstrapping build's highest level and only
-	// SET_CLUSTER_VERSION moves it (cluster-version spec 4.2). It is 0 only before the bootstrap.
+	// SET_CLUSTER_VERSION moves it. It is 0 only before the bootstrap.
 	ClusterVersion uint8
 	// ClusterID is minted by the first bootstrap.
 	ClusterID [16]byte
@@ -61,23 +61,22 @@ type ClusterState struct {
 	// (BUG-0814). Nothing here is a time: the restored node counts the window on its own clock.
 	PriorStopBoundMs  int64
 	PriorStopBoundSeq int64
-	// Users is the user table, sorted by name (ring user store spec 4.1). clone shares it: only a
-	// user command replaces it, with a new slice, so a non-user command never copies it.
+	// Users is the user table, sorted by name. clone shares it: only a user command replaces it,
+	// with a new slice, so a non-user command never copies it.
 	Users []UserRow
 	// PepperKID names the cluster pepper every row's hash was made with: empty until
 	// USER_BOOTSTRAP sets it from its row, never changed after.
 	PepperKID string
 	// UserDropSeq is the state_seq of the last committed USER_DROP, 0 before any. Only USER_DROP
 	// moves it, so it only rises; USER_CREATE carries the value its proposer read and is refused
-	// when a drop committed since, so a retried create never re-creates a dropped account (owner
-	// ruling 2026-11-20, review R3).
+	// when a drop committed since, so a retried create never re-creates a dropped account.
 	UserDropSeq int64
 	// UserRequests are the request ids of the last authrules.RequestListSize applied user
 	// commands, oldest first, each with the state_seq that applied it. Shared by clone like Users.
 	UserRequests []UserRequest
 	// Genesis is the genesis record BOOTSTRAP committed, in the canonical bytes the anchor signed,
-	// and GenesisSig is the anchor's signature over it (replication admission spec 4.4). Both are
-	// set once and never changed. Empty only in a state no BOOTSTRAP built.
+	// and GenesisSig is the anchor's signature over it. Both are set once and never changed. Empty
+	// only in a state no BOOTSTRAP built.
 	Genesis    []byte
 	GenesisSig []byte
 	// Ledger is every change to the members' keys and to the voters since the genesis record, in
@@ -100,14 +99,21 @@ type Member struct {
 	Suffrage    string
 	Witness     bool
 	JoinedEpoch int64
+	// DownSinceEpoch is the epoch of the commit that took the member down, 0 while it is not down
+	// (FeatureHoldFacts). A row at 0 is read on the safe side: the down member may be owed.
+	DownSinceEpoch int64
+	// LiveSinceEpoch is the epoch of the commit that last made the member an owner candidate: its
+	// first activation, its return from down, or the activation of a replaced identity. A row at
+	// 0 is read on the safe side: the live member is no witness.
+	LiveSinceEpoch int64
 	// JoinedStateSeq is the state_seq of the commit that registered this identity (REGISTER_MEMBER,
 	// BOOTSTRAP, or the joining commit of a replace). A join retried after a lost reply is answered
 	// from it, so the same position comes back across a leader change.
 	JoinedStateSeq int64
 	// PublicKey is the member's own ed25519 key: the key a peer's connection must have
-	// authenticated with to speak as this member (replication admission spec 3.2). BOOTSTRAP and
-	// every admission set it; it is empty only in a state built by hand, and a member with no
-	// committed key can open no connection.
+	// authenticated with to speak as this member. BOOTSTRAP and every admission set it; it is
+	// empty only in a state built by hand, and a member with no committed key can open no
+	// connection.
 	PublicKey []byte
 }
 
@@ -124,7 +130,7 @@ type Database struct {
 	SchemaVersion int64
 	Storage       byte // StorageDisk or StorageMemory; fixed at create
 	// Durability is DurabilityDurable or DurabilityBuffered; set at create, and a buffered row can
-	// only become durable (buffered-durability spec 3.0).
+	// only become durable.
 	Durability byte
 }
 
@@ -160,7 +166,7 @@ func durabilityWordTable() []durabilityWord {
 }
 
 // ParseDurabilityWord returns the byte for "durable" or "buffered"; any other word is an
-// INVALID_ARGUMENT error (R7 of the buffered-durability spec).
+// INVALID_ARGUMENT error.
 func ParseDurabilityWord(word string) (byte, error) {
 	for _, accepted := range durabilityWordTable() {
 		if accepted.word == word {
@@ -173,7 +179,7 @@ func ParseDurabilityWord(word string) (byte, error) {
 const (
 	// StorageDisk is the default: the database lives in the durable store behind the fsynced log.
 	StorageDisk byte = 0
-	// StorageMemory keeps the database's documents in the node's volatile store (memory spec section 2.2).
+	// StorageMemory keeps the database's documents in the node's volatile store.
 	StorageMemory byte = 1
 	// StorageWordDisk is the word a developer writes and the wire carries for StorageDisk.
 	StorageWordDisk = "disk"
@@ -233,8 +239,8 @@ type Settings struct {
 }
 
 // StopBound is step_down_ms + heartbeat_ms: how long a lease granted under these settings can
-// still run after its grant (conventions section 15). The failover barrier waits it, and
-// ClusterState.PriorStopBoundMs is a value of it.
+// still run after its grant. The failover barrier waits it, and ClusterState.PriorStopBoundMs
+// is a value of it.
 func (s Settings) StopBound() time.Duration {
 	return time.Duration(s.StepDownMs+s.HeartbeatMs) * time.Millisecond
 }
@@ -275,7 +281,7 @@ func stateRefusal(format string, args ...any) error {
 
 // buildDifference marks a refusal that says the bytes were written by another build and not
 // damaged: a field, a version or a value this build does not know. phrase finishes the sentence
-// "the snapshot ..." in text 2 of the mixed-build spec.
+// "the snapshot ..." in text 2.
 type buildDifference struct {
 	phrase string
 	err    error
@@ -506,7 +512,7 @@ func encodeClusterStateWriting(st ClusterState, at *snapshotVocabulary) []byte {
 	var body []byte
 	body = bsoncore.AppendInt32Element(body, "v", stateVersion)
 	// Second, directly after v: a reader of a later build's snapshot finds it before any field it
-	// may not know, so the open check can name the version (cluster-version spec 3 and 4.4).
+	// may not know, so the open check can name the version.
 	body = bsoncore.AppendInt32Element(body, "cluster_version", int32(st.ClusterVersion))
 	body = appendGatedBinary(body, at, "snapshot.cluster_id", st.ClusterID[:])
 	body = appendGatedInt64(body, at, "snapshot.epoch", st.Epoch)
@@ -537,6 +543,8 @@ func encodeClusterStateWriting(st ClusterState, at *snapshotVocabulary) []byte {
 		row = appendGatedBool(row, at, "snapshot.members[].witness", m.Witness)
 		row = appendGatedInt64(row, at, "snapshot.members[].joined_epoch", m.JoinedEpoch)
 		row = appendGatedInt64(row, at, "snapshot.members[].joined_state_seq", m.JoinedStateSeq)
+		row = appendGatedInt64(row, at, "snapshot.members[].down_since_epoch", m.DownSinceEpoch)
+		row = appendGatedInt64(row, at, "snapshot.members[].live_since_epoch", m.LiveSinceEpoch)
 		if len(m.PublicKey) != 0 {
 			// Written only when set, like client_addr: every row a command writes has one.
 			row = appendGatedBinary(row, at, "snapshot.members[].public_key", m.PublicKey)
@@ -636,7 +644,7 @@ func newStateFields(where string, doc bsoncore.Document) (*stateFields, error) {
 // newSnapshotFields is newStateFields for a document whose own cluster version decides which fields
 // it carries: pathPrefix is its snapshot path ("snapshot." at the top level, "snapshot.members[]."
 // in a member row), so a gated field names its item without the reader repeating its family at every
-// call (cluster-version spec 4.6).
+// call.
 func newSnapshotFields(where string, doc bsoncore.Document, pathPrefix string, version uint8) (*stateFields, error) {
 	f, err := newStateFields(where, doc)
 	if err != nil {
@@ -661,14 +669,14 @@ func (f *stateFields) atNext(key string) bool {
 	return f.pos < len(f.elems) && f.elems[f.pos].Key() == key
 }
 
-// The gated accessors read a field the document's cluster version may not carry (spec 4.6): a
-// version that carries the item requires the element exactly as the plain accessor does; one that
-// does not leaves the field at its Go zero, and a document that carries the element anyway is
-// tolerated when it holds that zero and refused by the item's name when it holds anything else.
-// Absent and zero are the same state, which is what makes the encoder's omission round-trip exactly,
-// and the zero tolerance is what lets one member row carry a zero the next one omits. A carried
-// field that is absent is still refused by the plain accessor, so a truncated snapshot stops the
-// reader instead of restoring a zero (M3).
+// The gated accessors read a field the document's cluster version may not carry: a version that
+// carries the item requires the element exactly as the plain accessor does; one that does not leaves
+// the field at its Go zero, and a document that carries the element anyway is tolerated when it
+// holds that zero and refused by the item's name when it holds anything else. Absent and zero are
+// the same state, which is what makes the encoder's omission round-trip exactly, and the zero
+// tolerance is what lets one member row carry a zero the next one omits. A carried field that is
+// absent is still refused by the plain accessor, so a truncated snapshot stops the reader instead of
+// restoring a zero.
 func (f *stateFields) gatedInt64(key string) (int64, error) {
 	feature, carried := f.gated(key)
 	if !carried && !f.atNext(key) {
@@ -1180,6 +1188,12 @@ func decodeStateMember(raw []byte, version uint8) (Member, error) {
 		return m, err
 	}
 	if m.JoinedStateSeq, err = f.gatedInt64("joined_state_seq"); err != nil {
+		return m, err
+	}
+	if m.DownSinceEpoch, err = f.gatedInt64("down_since_epoch"); err != nil {
+		return m, err
+	}
+	if m.LiveSinceEpoch, err = f.gatedInt64("live_since_epoch"); err != nil {
 		return m, err
 	}
 	if m.PublicKey, err = f.optPublicKey(); err != nil {

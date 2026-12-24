@@ -327,9 +327,9 @@ type planGroup struct {
 	members []*planFileCounter
 }
 
-// planGroupFiles puts files of one shape and one family name into one group
-// (spec 6.5, T5). A file with no family, or a family of one, keeps its own name.
-// Groups keep the order of their first file.
+// planGroupFiles puts files of one shape and one family name into one group. A
+// file with no family, or a family of one, keeps its own name. Groups keep the
+// order of their first file.
 func planGroupFiles(sources []planSource, counters []*planFileCounter) []planGroup {
 	var groups []planGroup
 	position := map[string]int{}

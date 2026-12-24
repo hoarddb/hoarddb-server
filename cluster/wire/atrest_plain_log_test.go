@@ -16,8 +16,8 @@ import (
 // segment with a plaintext header and its records readable as written. The sealed run beside it
 // (TestASealedPreallocatedRingLogReadsBackThroughTheCursor) proves keys seal the log; without this
 // one, a build that sealed a keyless node's log under some default key, or wrote a sealed header
-// it could not read back after a key was added, would pass every test. Found missing by the
-// legacy deletion's slice 2+4 verifier: only the old mode's WAL had this check.
+// it could not read back after a key was added, would pass every test. Only the old mode's WAL had
+// this check before.
 func TestAKeylessRingLogIsWrittenUnsealed(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ring")
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -51,7 +51,7 @@ func TestAKeylessRingLogIsWrittenUnsealed(t *testing.T) {
 		if len(contents) < 24 {
 			t.Fatalf("%s holds %d bytes, too few for a segment header", segment, len(contents))
 		}
-		if storage.IsSealedWALSegmentHeader(contents[:24]) {
+		if storage.IsSealedWALSegmentHeader(contents) {
 			t.Fatalf("%s has a sealed header, but the node was opened with no at-rest keys", segment)
 		}
 		if bytes.Contains(contents, []byte(marker)) {

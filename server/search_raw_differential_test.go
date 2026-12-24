@@ -11,20 +11,20 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// The search residual differential (build doc step 7a, path "$and/$or
-// fallback"). A search re-applies its filter to every candidate with
-// residualMatches. A filter of field paths read each path's value from the
-// stored bytes and decoded that one value inside a synthetic one-field
-// document (decodeRawFieldValue), and a filter with a top-level $and or $or
-// decoded the whole document into a map. The oracle is that function as it
-// was, copied here with its decode; the server's residualMatches is run
-// beside it over the scan differential's documents and filters.
+// The search residual differential (path "$and/$or fallback"). A search
+// re-applies its filter to every candidate with residualMatches. A filter of
+// field paths read each path's value from the stored bytes and decoded that
+// one value inside a synthetic one-field document (decodeRawFieldValue), and
+// a filter with a top-level $and or $or decoded the whole document into a
+// map. The oracle is that function as it was, copied here with its decode;
+// the server's residualMatches is run beside it over the scan differential's
+// documents and filters.
 //
 // Both oracle forms already resolved a path through the stored bytes for
 // field filters, first element first, and through the map, last element
 // first, for logical ones; on a document that repeats a key, the second form
-// and the resolver may answer apart. That is the ruled difference of the scan
-// differential, counted the same way.
+// and the resolver may answer apart. That is the accepted difference of the
+// scan differential, counted the same way.
 //
 // One further difference is the residual's own: its one-value decode gave a
 // code-with-scope's scope documents as primitive.D, where find's decode gives

@@ -10,19 +10,19 @@ import (
 	"time"
 )
 
-// The five invariants below are the definitions of cluster/harness/ledger.go (slice H1 of
-// the ring fault plan) with the same names, applied to CSVs instead of a
-// live Cluster. They are copied, not imported: this command must not link the harness. If the
-// ledger's definition changes, change it here in the same commit.
+// The five invariants below are the definitions of cluster/harness/ledger.go with the same
+// names, applied to CSVs instead of a live Cluster. They are copied, not imported: this
+// command must not link the harness. If the ledger's definition changes, change it here in
+// the same commit.
 //
-//   - no-acked-write-lost (I1): every write acknowledged "applied" is readable at the end of
-//     the run, unless its id is in the declared loss set (--lost), which is printed.
-//   - reads-monotone-per-client (I2): for one (client, id) a read never goes backwards: once
-//     a seq has been served, a lower seq or NOT_FOUND is a regression.
-//   - one-tail-per-pair (I3): one id is acked by one owner per committed epoch; two served_by
+//   - no-acked-write-lost: every write acknowledged "applied" is readable at the end of the
+//     run, unless its id is in the declared loss set (--lost), which is printed.
+//   - reads-monotone-per-client: for one (client, id) a read never goes backwards: once a seq
+//     has been served, a lower seq or NOT_FOUND is a regression.
+//   - one-tail-per-pair: one id is acked by one owner per committed epoch; two served_by
 //     values for the same (id, pos_epoch) mean two tails.
-//   - ack-vocabulary-sound (I4): applied needs copies >= majority(RF); applied_degraded needs
-//     1 <= copies < majority(RF); unknown never sits beside an applied of the same id.
+//   - ack-vocabulary-sound: applied needs copies >= majority(RF); applied_degraded needs 1 <=
+//     copies < majority(RF); unknown never sits beside an applied of the same id.
 //   - refusals-are-named (I5): every refusal from a running node is one of namedRefusals; a
 //     bare deadline (TIMEOUT) or lost connection (CONN) is expected only inside a declared
 //     down window, and a client refused every request in a row for longer than MaxRefusedFor
@@ -207,8 +207,9 @@ func checkOneTailPerPair(acks []attempt) verdict {
 	return result
 }
 
-// checkAckVocabulary is I4. The CSV has no per-row replication factor, so replicationFactor is
-// the run's one --rf for every row; a run that changes RF between rows needs one verify per RF.
+// checkAckVocabulary is I4. The CSV has no per-row replication factor, so replicationFactor
+// is the run's one --rf for every row; a run that changes RF between rows needs one verify
+// per RF.
 func checkAckVocabulary(acks []attempt, replicationFactor int) verdict {
 	majority := replicationFactor/2 + 1
 	type request struct {

@@ -57,8 +57,8 @@ func fieldStoreKeysOf(t *testing.T, s *Server, database, bucket string) int {
 }
 
 // TestTTLExpiryRemovesFieldStores: an expired document takes its field stores
-// with it. Left behind, they are adopted by the next document with its key
-// (nested buckets spec §4.6) — a new session inheriting an old one's elements.
+// with it. Left behind, they are adopted by the next document with its key — a
+// new session inheriting an old one's elements.
 func TestTTLExpiryRemovesFieldStores(t *testing.T) {
 	s := newTestServer(t)
 	now := time.Now()
@@ -278,7 +278,7 @@ func TestTTLSkipLogIsRateLimited(t *testing.T) {
 // TestTTLExpirySparesARefreshedDocumentAndItsStores: the cascade runs only
 // after the condition holds against the stored document. A document
 // refreshed between the sweep's scan and its delete keeps itself and every
-// element (S-7's guarantee, with stores under it).
+// element (the sweeper's guarantee, with stores under it).
 func TestTTLExpirySparesARefreshedDocumentAndItsStores(t *testing.T) {
 	s := newTestServer(t)
 	now := time.Now()

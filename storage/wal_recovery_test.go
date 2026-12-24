@@ -181,7 +181,8 @@ func TestWALRecoversFromTruncatedBody(t *testing.T) {
 // still read, or an upgrade would silently lose the log.
 func TestWALReadsEntriesWrittenWithoutChecksum(t *testing.T) {
 	dir := t.TempDir()
-	w, err := OpenWAL(dir, nil)
+	// Held in format 2: such an entry is older than every checksummed header.
+	w, err := OpenWALWithOptions(dir, nil, WALOptions{HoldFormat2: true})
 	if err != nil {
 		t.Fatalf("OpenWAL: %v", err)
 	}

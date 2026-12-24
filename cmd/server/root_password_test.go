@@ -35,9 +35,8 @@ func TestShortRootPasswordFileRefusalNamesTheFileSetting(t *testing.T) {
 
 // BUG-0889: a first start refused for a short root password from the setting
 // creates no user: on a one-node cluster the length check is armClusterRoot's, so the refusal
-// comes after the keystore and the data directory (cluster-always-on spec 7.3, step A3-cmd).
-// What must not exist is a user or a ring state, and the text must name the setting and the
-// minimum.
+// comes after the keystore and the data directory. What must not exist is a user or a ring
+// state, and the text must name the setting and the minimum.
 func TestAShortRootPasswordStartCreatesNoUser(t *testing.T) {
 	const shortPassword = "abcde"
 	t.Setenv("HOARDDB_ROOT_PASSWORD", shortPassword)
@@ -63,7 +62,7 @@ func TestAShortRootPasswordStartCreatesNoUser(t *testing.T) {
 // A restart with another root password setting still starts a node that has its administrator, and
 // the stored credential is the one that works: the setting seeds only a cluster that has no users
 // yet. (A short setting is refused on a one-node cluster by armClusterRoot, which is where the
-// length check lives; cluster-always-on spec 7.3, step A3-cmd ported this test off users.json.)
+// length check lives.)
 func TestARestartKeepsTheStoredRootCredential(t *testing.T) {
 	t.Setenv("HOARDDB_ROOT_PASSWORD", startRootPassword)
 	cfg := loadStartConfigKeepingPassword(t)
@@ -86,8 +85,8 @@ func TestARestartKeepsTheStoredRootCredential(t *testing.T) {
 // A restart whose root password setting is below the minimum is refused, not silently ignored: on
 // a one-node cluster the length check lives in armClusterRoot, which runs after chooseRootPassword
 // has taken the setting as this start's root password, so prepare fails and names the setting, the
-// value's length and the minimum (BUG-1010, cluster-always-on spec 7.3, step A3-cmd). The stored
-// credential is unchanged, so the node still starts and root still logs in with it.
+// value's length and the minimum (BUG-1010). The stored credential is unchanged, so the node still
+// starts and root still logs in with it.
 func TestARestartRefusesAShortRootPasswordSetting(t *testing.T) {
 	t.Setenv("HOARDDB_ROOT_PASSWORD", startRootPassword)
 	cfg := loadStartConfigKeepingPassword(t)

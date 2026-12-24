@@ -1,16 +1,15 @@
 package wire
 
 import (
-	"context"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs is review R3's F2 test (adopted
-// from the reviewer's probe): as the F1 test, without the READY, so every entry is kept and only its
-// gen moves (epochs 6 and 7). No pair may open on B's epoch-5 batch answer.
-// [BREAK: in positionBatch.answer, drop the check of the planned gen]
+// TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs: as the freed-and-opened-again
+// test, without the READY, so every entry is kept and only its gen moves (epochs 6 and 7). No pair
+// may open on B's epoch-5 batch answer. [BREAK: in positionBatch.answer, drop the check of the
+// planned gen]
 func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs(t *testing.T) {
 	state := u33State(5, 3, u33Active("A", "B", "C"))
 	table := cluster.BuildTable(state)
@@ -22,7 +21,7 @@ func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs(t *testing.T
 		}
 	}
 	node := newU33Node("A")
-	link := &hookLink{u33Link: node.link, hookPeer: "B"}
+	link := &hookLink{u33Link: node.link, hookPeer: "B", finished: make(chan struct{})}
 	node.h = NewHandoff(HandoffConfig{Self: "A", Pairs: node.pairs, Link: link, CatchUp: node.catch, Drain: node.drain, Clock: node.clock, Retry: u33Retry})
 	node.h.OnEpoch(state)
 	for _, slot := range owned {
@@ -45,7 +44,7 @@ func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePairWithManyPairs(t *testing.T
 			t.Errorf("STOPPED from B: %v", err)
 		}
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	opened, wrong := 0, 0
 	for _, slot := range owned {
 		if target, known := node.h.CachedTarget(slot, u33DB); known && target != ahead {

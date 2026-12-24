@@ -72,7 +72,7 @@ func newSweepRig(t *testing.T) (*expiryRig, *rigRemover, *ExpirySweeper) {
 	rig.applier.WithWallClock(func() int64 { return rig.now })
 	remover := &rigRemover{rig: rig}
 	sweeper := NewExpirySweeper(rig.kv, remover, func() int64 { return rig.now }).
-		WithExpiryTable(func(storage.ExpiryEntry) (cluster.AdmittedExpire, bool) { return *rig.declared, true })
+		WithExpiryTable(func(storage.ExpiryEntry, verifyLook) (cluster.AdmittedExpire, bool) { return *rig.declared, true })
 	return rig, remover, sweeper
 }
 
@@ -324,18 +324,18 @@ func TestTheSystemTakeRefusesAnElementWhoseTimeIsNotTheEntrys(t *testing.T) {
 	}
 }
 
-// TestALifoElementReturnedToItsPositionIsTheOnlyOneTheSweepTakes is the lifo reuse case from the
-// review, run end to end: A is pushed with an expiry, claimed and released back to its origin
-// position, and B is pushed after it. A field store's push takes the next fresh position (only
-// the lifo's tail cursor moves back), so B can never sit at A's position and a stale entry cannot
-// take it; the sweep removes A, B stays, and the owner, a copy and a replay of the logged writes
-// hold the same queue.
+// TestALifoElementReturnedToItsPositionIsTheOnlyOneTheSweepTakes is the lifo reuse case, run end
+// to end: A is pushed with an expiry, claimed and released back to its origin position, and B is
+// pushed after it. A field store's push takes the next fresh position (only the lifo's tail
+// cursor moves back), so B can never sit at A's position and a stale entry cannot take it; the
+// sweep removes A, B stays, and the owner, a copy and a replay of the logged writes hold the same
+// queue.
 func TestALifoElementReturnedToItsPositionIsTheOnlyOneTheSweepTakes(t *testing.T) {
 	owner, copied, replayed := newExpiryRigOf(t, store.FieldLIFO), newExpiryRigOf(t, store.FieldLIFO), newExpiryRigOf(t, store.FieldLIFO)
 	owner.applier.WithWallClock(func() int64 { return owner.now })
 	remover := &rigRemover{rig: owner}
 	sweeper := NewExpirySweeper(owner.kv, remover, func() int64 { return owner.now }).
-		WithExpiryTable(func(storage.ExpiryEntry) (cluster.AdmittedExpire, bool) { return *owner.declared, true })
+		WithExpiryTable(func(storage.ExpiryEntry, verifyLook) (cluster.AdmittedExpire, bool) { return *owner.declared, true })
 	history := func(rig *expiryRig) {
 		rig.apply(expiryInsert(0))
 		rig.apply(expiryPush(t, expiryElement(t, 1_000, "A")))
@@ -479,7 +479,7 @@ func TestIdleExpiringBucketsAddNoResidentBytes(t *testing.T) {
 		return total
 	}
 	if delta := size(expiring) - size(plain); delta > 16 {
-		t.Fatalf("an expiring bucket's declaration is %d bytes larger, the spec prices it at a few bytes", delta)
+		t.Fatalf("an expiring bucket's declaration is %d bytes larger, want a few bytes", delta)
 	}
 }
 
@@ -571,7 +571,7 @@ func TestAnOrphanDropDoesNotResurrectAPairTheNodeNeverHeld(t *testing.T) {
 
 // TestDropExpireDrainsTheQueueWithoutRemovingAnything: after `drop expire at` the entries of the bucket's
 // documents are dropped, not removed and not retried: the sweep reads the declaration, finds no expiry,
-// and deletes only the entries (spec 2.1 and 3.3 step 3).
+// and deletes only the entries.
 func TestDropExpireDrainsTheQueueWithoutRemovingAnything(t *testing.T) {
 	rig, remover, sweeper := newSweepRig(t)
 	rig.apply(expiryInsert(1_000))

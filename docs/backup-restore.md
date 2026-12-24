@@ -4,8 +4,11 @@
 the session may see. `hoarddb restore` puts it back into a ring that does not hold the
 database yet.
 
-A dump runs while the database serves: it takes no lock and blocks no write. **It is not a
-point-in-time copy.** Stop the writers first if you need one moment in one file.
+A dump runs while the database serves: it takes no lock and blocks no write. It reads through a
+**snapshot of every node**, so each node's data is from one moment and no entity is
+half-updated. Each node has its own moment: stop the writers first if you need one moment of a
+whole cluster in one file. A cluster that is not finalized to version 8 yet has no snapshots,
+and its dumps promise less ([Before you finalize to version 8](#before-you-finalize-to-version-8)).
 
 The file holds no users, no roles and no queue messages under a lease, and it lists what it
 left out (see [What the file says it left out](#what-the-file-says-it-left-out)). A dump run
@@ -18,18 +21,20 @@ owns (see [Dump a cluster](#dump-a-cluster)). A restore carries no users or role
 
 ## Take a dump
 
-With a database `app` whose bucket `users` holds three documents:
+With a one-node server you started yourself, a database `app` whose bucket `users` holds three
+documents, and `HOARDDB_ROOT_USER` and `HOARDDB_ROOT_PASSWORD` set to its root user:
 
 ```sh
-$ hoarddb dump --out app.hoarddump
-Dumping while the database stays online. This dump is not a point-in-time copy: each entity is read once, entities are read at different moments, and an entity that is written to while it is read can be saved half-updated. For a copy of one moment, stop the writers (or dump during a quiet period) first.
-Dumped what user "root" may see. Databases that user may not see are not in this file.
-Done: app.hoarddump, 3 entities, 0 elements. This dump is not a point-in-time copy (see the start of this output); if writers were active, it may mix moments.
+$ hoarddb dump --insecure --out app.hoarddump
+WARNING: TLS certificate verification is disabled (--insecure); the connection to 127.0.0.1:7433 cannot be trusted and may be intercepted. Use this only against a local development server.
+Dumping through a snapshot of every node while the database stays online. Each node's data is from one moment: no entity is half-updated, and what is written after the snapshot is not in the file. Each node has its own moment, so entities on different nodes can be from different moments. Fields follow the declaration in force when an entity is read: a field dropped during the dump is missing from the entities read after the drop. For one moment of the whole cluster, stop the writers (or dump during a quiet period) first.
+Dumped what user "admin" may see. Databases that user may not see are not in this file.
+Done: app.hoarddump, 3 entities, 0 elements. Each node's data is from the moment of its snapshot (see the start of this output); entities on different nodes can be from different moments.
 Left out of this file:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 ```
 
-The first line and the `Done:` line say what the file is not; the list after it says what the
+The first line and the `Done:` line say which moment the data is from; the list after it says what the
 file left out. Every line goes to standard error, so `--json` can print its one object on
 standard output for a script.
 
@@ -37,17 +42,18 @@ Check the file before you rely on it, with no server involved:
 
 ```sh
 $ hoarddb restore app.hoarddump --verify
-This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+This dump was taken online through a snapshot of every node: each node's data is from one moment, and entities that were on different nodes can be from different moments.
 Left out of this file when it was dumped:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Verified app.hoarddump: databases 1, buckets 1, entities 3, elements 0
 ```
 
-The commands above sign in as the root user: pass `--user` and `--password`, or set
-`HOARDDB_ROOT_USER` and `HOARDDB_ROOT_PASSWORD` to keep the password out of `ps`, as
-[Get started](getting-started.md#connect-the-cli) does. `--insecure` skips the certificate
-check, so it is for a server you started yourself; against any other host, leave it out and
-pass `--fingerprint SHA256:<hex>`.
+`dump` signs in with `--user` and `--password`, or with `HOARDDB_ROOT_USER` and
+`HOARDDB_ROOT_PASSWORD`, which keep the password out of `ps`, as
+[Get started](getting-started.md#connect-the-cli) does. It trusts no server by default.
+`--insecure` skips the certificate check, so it is for a server you started yourself; against
+any other host, leave it out and pass `--fingerprint SHA256:<hex>`, once for each member of a
+cluster ([Dump a cluster](#dump-a-cluster)).
 
 ## Dump a cluster
 
@@ -64,11 +70,13 @@ password.
   fingerprints are one list, not one per member: a member may present any of the pinned keys,
   and the dump then checks that the server is the member it expects (its node id and the
   cluster's epoch). `--insecure` skips the check for every member.
-- **Addresses.** The dump connects to the client address each member publishes. A member
-  whose client listener is on a loopback or wildcard address and that has no
-  `HOARDDB_TCP_ADVERTISE` publishes none; the dump stops and names it. Give its address with
-  `--member <node id>=<host:port>`, once for each such member, or set `HOARDDB_TCP_ADVERTISE`
-  on it.
+- **Addresses.** The dump connects to the client address each member publishes. That is
+  `HOARDDB_TCP_ADVERTISE`, or else the member's client listen address when another machine
+  could dial it, or when it and the member's cluster address are both loopback (a cluster on one
+  machine). A member with no `HOARDDB_TCP_ADVERTISE` publishes none when it listens on a
+  wildcard address, or on loopback while its cluster address is not loopback. The dump then
+  stops and names it. Give its address with `--member <node id>=<host:port>`, once for each
+  such member, or set `HOARDDB_TCP_ADVERTISE` on it.
 - **A member that is down or cannot be reached stops the dump.** Its data can be read only
   through itself while it is up, so a dump without it would look complete and not be. When the
   cluster has marked the member down, the data it owned is read from its other copies; a
@@ -78,9 +86,9 @@ password.
 - **The membership must not change during the dump.** The dump checks that every member is at
   the same membership epoch when it starts and again before it completes the file. If a member
   went down or came back, or a database's number of copies changed, in between, a document
-  whose owner moved could be in the file twice or not at all, so the dump stops with exit `8`
-  and writes no file; run it again once `nodes` shows the same members everywhere. Writes
-  during the dump are not checked: the file is not a point-in-time copy (see below).
+  whose owner moved could be in the file twice or not at all, so the dump stops and writes no
+  file: with exit `2` when a node ended its snapshot because of the change, with exit `8` when
+  the dump noticed it itself. Run it again once `nodes` shows the same members everywhere.
 - **Order.** Databases are in name order. Within a database, the members' shares follow each
   other in member id order, each in the member's own order. So two dumps of a quiet cluster
   hold the same records in the same order whichever member you connected to.
@@ -92,19 +100,51 @@ every record and carry a checksum, and `restore` checks both before it touches a
 Each entity (a document and all of its stores) is read once. The elements of every store
 are in the store's own order, so a fifo pops in the same order after a restore.
 
-**A dump is not a point-in-time copy.** It reads while your application keeps writing, and
-it reads each entity once, at its own moment. A write that lands during the dump may or may
-not be in the file, and two entities can be from different moments. An entity written to
-while it is being read can be saved half-updated: its fields from before an update and one
-of its stores from after it. A document created after the dump passed its place is missing;
-a document deleted after is still in; a reference from one entity to another can dangle (a
-feed entry whose post was deleted a moment later). The dump does not detect any of this and
-does not warn about single entities; it says at its start and at its end that it is not a
-point-in-time copy.
+**Each node's data is from one moment.** The dump opens a snapshot on every data member
+before it reads, and reads documents and stores only through it. An entity is never
+half-updated: its fields and all of its stores are from the same moment. A write that lands
+after the snapshot is not in the file, and a document deleted after it still is. On a single
+node the documents and stores in the file are therefore all from one moment.
 
-**To get a copy of one moment,** stop the writers (or dump during a quiet period when
-nothing writes), then run `hoarddb dump`. With no writes during the run, the file is exactly
-the database as it was.
+**Two nodes have two moments.** The snapshots are opened together, not at one instant, so on a
+cluster a reference from an entity on one node to an entity on another can dangle (a feed entry
+whose post was written a moment later). **For one moment of the whole cluster,** stop the writers
+(or dump during a quiet period when nothing writes), then run `hoarddb dump`.
+
+**Declarations are not in the snapshot.** The list of buckets and their fields are read as they
+are when the dump reaches them:
+
+- A field dropped during the dump is missing from the entities read after the drop.
+- A bucket created during the dump, or dropped and created again, is in the file with at most
+  its declaration and the documents read before that. The dump warns, lists it under
+  `not-in-snapshot` and **exits 0**, so a script that must have every bucket checks `left_out` in
+  the `--json` object, not only the exit code.
+- A bucket dropped before the dump reached it is not in the file, and no line says so.
+
+**A snapshot has a longest life: 30 minutes by default.** A dump that needs longer is stopped
+with exit `2` and writes no file. Raise `query.dump_snapshot_max_age_seconds` on every node
+([Configuration](configuration.md)) before you dump a large database, or dump one database at a
+time with `--db`. [When the snapshot ends early](#when-the-snapshot-ends-early) has the other
+reasons.
+
+### Before you finalize to version 8
+
+A cluster that still runs cluster version 7 (`status upgrade` shows it) has no snapshots. `hoarddb
+dump` works there too, reads without one, and says so before anything else:
+
+```text
+This cluster runs cluster version 7, and a dump snapshot needs version 8, so this dump reads without a snapshot. To dump through one, upgrade every member ('status upgrade' shows what each can run), then run 'finalize to 8', which cannot be undone.
+Dumping while the database stays online. This dump is not a point-in-time copy: each entity is read once, entities are read at different moments, and an entity that is written to while it is read can be saved half-updated. For a copy of one moment, stop the writers (or dump during a quiet period) first.
+```
+
+Such a file is **not a point-in-time copy**. Each entity is read once, at its own moment, and an
+entity written to while it is read can be saved half-updated: its fields from before an update
+and one of its stores from after it. The dump does not detect that or warn about single entities.
+The file records it, and `restore` says it again. To get a copy of one moment, stop the writers
+first; do that for the dump you keep as a way back from an upgrade.
+
+From version 8 on, a dump never falls back to this: if it cannot open a snapshot, it stops and
+writes no file.
 
 **Queue messages under a lease, and dead-lettered messages, are not carried by an ordinary
 dump.** `--settle-queues` returns the ones whose lease has run out. A message a consumer has
@@ -115,7 +155,7 @@ field, and restore says so too.
 
 For an upgrade run, stop the consumers, wait out the longest lease (30 seconds unless the
 consumer asked for another), and add `--settle-queues`. The dump then gives every lease that
-has run out back to its queue, in its own position, before it reads the queue, so those
+has run out back to its queue, in its own position, before it reads anything, so those
 messages are normally in the file, and some may be missing (the loop can stop early). A
 message on its fifth return goes to the dead letters instead, and dead-lettered messages
 cannot be included, listed or cleared: handle them before you dump.
@@ -123,13 +163,14 @@ cannot be included, listed or cleared: handle them before you dump.
 `--settle-queues` writes to the ring: it needs the writer role on every database it dumps (a
 reader is refused by name and nothing is written to the file). It costs one replicated write
 per queue field of every entity per round, whether or not the field holds a lease, because a
-lease cannot be seen. It stops on a field when one more round returns nothing, when the
+lease cannot be seen. It is a pass of its own that ends before the dump starts to read, so a
+lease that runs out after that pass is not given back. It stops on a field when one more round returns nothing, when the
 field's count falls (a consumer or a writer is running, or elements expired) or after 1,000
 rounds; the last two put the field under `queue-changed` in the list below. It cannot prove
 everything: a lease whose messages are all on their fifth return is dead-lettered by the
 round that meets it, so the count does not move and the loop can stop with a returnable
-lease still waiting behind it. [What settling costs](#what-settling-costs) has the measured
-numbers. The flag is for an upgrade run, not for nightly backups; without it the dump stays
+lease still waiting behind it. [What settling costs](#what-settling-costs) explains the
+cost. The flag is for an upgrade run, not for nightly backups; without it the dump stays
 read-only. A dump exits 0 when it wrote a whole file; the exit code says nothing about
 queue messages or about writes during the dump.
 
@@ -138,27 +179,18 @@ rebuild them), the dedupe window, claimed and dead-lettered queue messages, and 
 user who ran it may not see. A `blobStore` field is carried as a declaration: the ring takes
 no blob payload today, so there is none to carry.
 
-Dump is read-only: it takes no lock and no pin, so it never blocks a write or a membership
-change.
+Without `--settle-queues`, dump is read-only: it takes no lock and never blocks a write or a
+membership change. While its snapshots are open, each node keeps the data overwritten since then
+on disk; the dump closes them when it ends, also after Ctrl-C.
 
 ## What settling costs
 
 `--settle-queues` writes once to every queue field of every entity per round, so its time grows with
-the number of entities and queue fields, not with the number of messages. Measured with 10,000
-entities of two queue fields each (a `fifoStore` and a `lifoStore`, no lease, so one round per
-field), on a test VM with disk storage, the members of the three-member run all on that one VM:
-
-| Layout | One ack, p50 / p99 | `dump --parallel 1` | `dump --parallel 8` | Same dump without the flag |
-| --- | --- | --- | --- | --- |
-| One node, one copy | 6.7 ms / 16 ms | 154 s | 82 s | 1.7 s |
-| Three members, three copies | 15 ms / 31 ms | 345 s | 313 s | 3.4 s |
-
-Extrapolated to 1,000,000 entities with two queue fields each, the same rates give about 4.3 hours
-(one node, `--parallel 1`) and 2.3 hours (`--parallel 8`), and for three members at three copies
-about 9.6 hours (`--parallel 1`) and 8.7 hours (`--parallel 8`). More readers help little, because
-each write waits for the replicas to confirm it. Members on separate machines add network time to
-every ack. Plan an upgrade run of that size as a night's work, or dump with `--db` one database at a
-time. A dump without the flag takes minutes at the same size (170 and 340 seconds at the rates above), because it only reads.
+the number of entities and queue fields, not with the number of messages. Each write waits for its
+copies to confirm it, so on a cluster it costs about as much as any write to that database, and more
+readers help little (it settles `--parallel` entities at once); members on separate machines add network time to every ack. A dump without the
+flag reads only, so it costs far less. Plan an upgrade run on a large database as a long job, or
+dump with `--db` one database at a time.
 
 ## What the file says it left out
 
@@ -183,6 +215,7 @@ The entries are:
 | `dead-link` | A field links to a bucket that no longer exists (or that the session may not see). Restore creates the field without its link. |
 | `users` | A whole dump (no `--db`, no `--bucket`): the accounts are not in the file. |
 | `dropped-bucket` | A bucket was being dropped, or was dropped while the dump read it. |
+| `not-in-snapshot` | A bucket was created, or dropped and created again, after the snapshot was taken. The file holds at most its declaration and the documents read before that. Run the dump again to include it. |
 
 `restore` and `restore --verify` print the list under `Left out of this file when it was
 dumped:` before they contact any server, and `restore` prints it again after its closing
@@ -207,8 +240,9 @@ request and the release the server runs.
 | `--out <file>` | The file to write. Default: `hoarddb-<run start, UTC>.hoarddump` in the current directory. |
 | `--db <name>` | Dump only this database. Repeat for more than one. |
 | `--bucket <name>` | Dump only this bucket. Needs exactly one `--db`. |
-| `--parallel <n>` | How many entities of a bucket are read at once, from 1 to 64. Default 8. `--parallel 1` reads one entity at a time; for a database nobody writes to, the file is the same whatever the number. One reader holds up to about 170 MiB with maximum-size elements, and the total is not linear in the number; see [Memory, speed and `--parallel`](#memory-speed-and---parallel). |
-| `--json` | Print one JSON object to standard output after the text report: the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), and whether queue messages were left out. |
+| `--parallel <n>` | How many entities of a bucket are read at once, from 1 to 64. Default 8. `--parallel 1` reads one entity at a time; for a database nobody writes to, the file is the same whatever the number. Higher values read more entities at once and hold more memory; see [Memory, speed and `--parallel`](#memory-speed-and---parallel). |
+| `--settle-queues` | Give back the messages of queue leases that ran out before the dump starts to read, so they are normally in the file (some may still be missing). Writes to the ring and needs the writer role on every database; see [What settling costs](#what-settling-costs). |
+| `--json` | Print one JSON object to standard output after the text report: `format_version` (the shape of this object, `1`), the file, the four counts, the consistency word and statement, `users` (what became of the accounts), `left_out` (the list the file holds), and whether queue messages were left out. |
 | `--member <node id>=<host:port>` | The client address of a cluster member that publishes none. Repeat for each such member. |
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
 
@@ -228,10 +262,9 @@ the bytes as they were copied into the dump, so a byte of a spill file that is d
 before the copy is not detected.
 
 The ring takes a store element of at most 1 MiB, and a page of a store is capped by bytes, so a
-page holds at most about 31 elements of 1 MiB. One reader holds up to about 170 MiB with
-maximum-size elements; the total is not linear in `--parallel`: 2 readers measured about
-180 MiB and 8 readers about 290 MiB. Real runs are far below that: a run over entities of
-100,000 elements of 1 KiB peaked at about 4 MiB. Lower `--parallel` on a small machine.
+page holds only a few maximum-size elements. A reader holds as much as the page it is reading;
+`--parallel` readers hold up to that many pages, so memory grows with `--parallel` and with element
+size. Lower `--parallel` on a small machine.
 
 A dump that was killed (`kill -9`) can leave a `.partial` file and `.spill.*` files next
 to `--out`: delete them and run the dump again.
@@ -246,6 +279,27 @@ These lines go to standard error and do not change the exit code.
   at that moment may be only partly in it.`; with a higher `--parallel` it ends `the
   entities being read at that moment are not in it.` Either way the file is whole and
   `hoarddb restore --verify` passes.
+- **A bucket is not in the snapshot.** The line starts `Bucket app.Post is not in the dump's
+  snapshot`, and the bucket is in the list under `not-in-snapshot`.
+- **The snapshot could not be closed.** Nothing to do: each node drops it by itself after the time
+  the line names (60 seconds by default).
+
+## When the snapshot ends early
+
+A node can end the dump's snapshot before the dump is done. The dump then stops with exit `2`,
+writes no file, and names the node, the reason and the fix; it never goes on without the
+snapshot. The reasons are:
+
+- it reached its longest life (`query.dump_snapshot_max_age_seconds`, 1800);
+- the node committed more write batches than it allows while a snapshot is held
+  (`query.dump_snapshot_max_writes`, 2000000);
+- it heard nothing from the dump for a while (`query.dump_snapshot_idle_seconds`, 60; the dump
+  sends a keepalive every third of that);
+- the cluster's membership changed, or the node stopped or restarted.
+
+Raise the setting the message names on every node, or run the dump again once the cluster is
+steady. A node holds at most `query.dump_snapshots_max` (4) snapshots, so a fifth dump at the same
+time is refused before it reads. [Configuration](configuration.md) describes the four settings.
 
 ## When the ring is changing
 
@@ -254,8 +308,8 @@ holds, and a member it cannot reach (see [Dump a cluster](#dump-a-cluster)). Dur
 a page refused because its slot is moving (or because the CLI's view of the owner is stale) is asked for again, up to 5 tries six seconds apart;
 if it is still refused, the dump stops with exit `8`, names the page and the command to look at
 the members (`nodes`), and no file is written. A membership change that the members finish
-during the run stops the dump with exit `8` before the file is completed. Run the same dump
-again.
+during the run stops the dump before the file is completed, with exit `2` (a node ended its
+snapshot) or `8`. Run the same dump again.
 
 ## The file
 
@@ -273,7 +327,7 @@ again.
 |---|---|
 | `0` | A whole file was written. |
 | `1` | Usage: a flag, a positional argument, an `--out` that cannot be written, an `--out` that already exists, or a cluster member with no client address (give it with `--member`). No file was written. |
-| `2` | The server refused, or there was nothing to dump. No file was written. The message names the fix; running the same command again gives the same refusal. |
+| `2` | The server refused, or there was nothing to dump. No file was written. The message names the fix. Running the same command again gives the same refusal, except after a [snapshot that ended early](#when-the-snapshot-ends-early). |
 | `4` | Interrupted; the `.partial` file was removed. |
 | `6` | The connection to the address you gave, or to another member, failed, or a member's certificate matched no `--fingerprint`. |
 | `7` | Sign-in failed, on the address you gave or on another member. |
@@ -299,6 +353,169 @@ A `--db` the session cannot see names the listing that shows what exists
 (`Database "x" not found. Run 'show databases'...`), and a `--bucket` that is absent names
 the bucket listing.
 
+## When the log refuses a damaged entry
+
+A node checks every entry of its write-ahead log when it starts. It treats two shapes
+differently:
+
+- **A torn tail** is an unfinished entry at the very end of the log, with no complete entry
+after it. A crash or a full disk during a write leaves one. The node cuts the unfinished
+bytes off and starts, reporting the cut. Nothing acknowledged is lost, because a write is
+answered only after it is whole.
+- **A damaged middle** is an entry that fails its checksum (or has some other invalid frame)
+with at least one complete entry after it, in any segment, the active (highest) one included.
+The node refuses to start and changes nothing on disk.
+- **A damaged segment header** is a change to the 32 bytes at the start of a segment file,
+which say how its entries are written. They carry their own checksum and the segment's number, so
+a changed header, another segment's header, and a file that reads back empty, short or as zeros
+are all damage, never a torn tail. The node refuses with offset 0 of the segment (`is damaged in
+its segment header`) and changes nothing on disk.
+
+Segments written by release 1.3, or by a cluster not yet
+[finalized](compatibility.md) to version 8, have a 24-byte header without a checksum. The
+node checks that one against the entries behind it, which misses one case and overstates another.
+A newest segment holding a single entry, with three or more bits changed in the header field that
+its entries' checksums depend on, is cut as a torn tail. Two torn writes right after a start are
+refused as a damaged header. Finalize the cluster to end both: the next write starts a segment with
+the new header.
+
+**A power cut or kernel crash can land here.** If the host lost power or the kernel crashed,
+the entries after the damage were most likely never acknowledged, because a durable database
+answers a write only after the whole log is on disk. On a [buffered database](durability.md)
+that writes its log in the background, the entries after the damage may have been
+acknowledged, and losing them is part of that mode. If the damage came later (a media error,
+bit rot, a filesystem bug or a hand edit), the entries after it were acknowledged. A process
+crash (`kill -9`, the out-of-memory killer, a panic) cannot produce this shape: it leaves at
+most a torn last entry.
+
+The refusal names the path, the segment file, the offset, the last good entry and what would
+be discarded:
+
+```text
+WAL segment wal_00014.log is damaged in its middle (file /var/lib/hoarddb/ring/wal/wal_00014.log): the entry at offset 66925270 failed its checksum, and 212 whole entries follow it (sequences 9811203 to 9811414). The last good entry is sequence 9811201 at offset 66924001. Opening the log would discard everything from offset 66925270 on (182723 bytes), so it was not opened and nothing was changed
+```
+
+A ring node adds advice that depends on what the node is. A single node may keep its ring
+directory for now and put back a copy taken while the node was stopped, or discard what follows
+the damage with the repair command:
+
+```text
+If this host lost power or its kernel crashed, the entries after the damage were most likely never acknowledged (on a database with buffered durability they may have been, and are lost by that mode's contract); otherwise they were. To keep them, stop here and put back a copy of /var/lib/hoarddb/ring taken while the node was stopped. To discard them and start, run, with the same -config and environment the node starts with:
+    hoarddb-server -repair-log wal_00014.log:66925270
+It copies the files it changes to /var/lib/hoarddb/ring/wal-repair-<time>/, lists every entry it discards, and makes sure no discarded sequence is used again. No other node holds this data: what it discards is lost for good unless you put back that copy or restore a dump with 'hoarddb restore <dump file>'.
+```
+
+A cluster member is told to keep its ring directory: never put back an older copy of it,
+because that can lose committed cluster state. It runs the same `-repair-log` command; the node
+changes only its log, copies what it changes aside, and then catches up from the other
+members' copies before it serves the pairs it owns. Writes to a database with replication
+factor 1 that were in the discarded entries have no other copy. A lone member is told to keep
+its directory and restore from a copy or a dump, because no other member holds its data.
+
+The refusal writes nothing, so trying again changes nothing.
+
+### Repair the log with `hoarddb-server -repair-log`
+
+The repair runs on a stopped node, as its own explicit command; it does not start the node.
+Run it with the same `-config` and environment the node starts with, so it finds the data
+directory and, on a sealed node, the log keys, and as the user that runs the node. It refuses
+while a node is running on the directory, because it takes the lock a running node holds on its
+log directory (`<ring>/wal`). It is Linux only: on another platform it refuses, because it cannot
+prove the node is stopped. It never opens the store or the cluster state and never contacts a
+peer.
+
+A repair from start to finish, with the segment and offset the refusal printed:
+
+```sh
+# 1. Stop the node, however you run it (for example: systemctl stop <unit>).
+# 2. As the user that runs the node, with its configuration file and environment:
+hoarddb-server --config /etc/hoarddb/config.yaml -repair-log wal_00014.log:66925270
+# 3. When the command exits 0, start the node as usual (for example: systemctl start <unit>).
+```
+
+On a zero-config node, leave out `--config` and set the same `HOARDDB_*` variables the node
+starts with.
+
+`hoarddb-server -repair-log <segment>:<offset>` takes the segment file and byte offset the
+refusal printed. For a damaged segment header the offset is 0: there is no entry to start
+after, so the repair lists the whole segment as one unreadable run (`the damaged segment header
+and every entry after it`), records a skip over every sequence it could have held, and cuts the
+segment to nothing. When the file is too short or all zeros, nothing says how many entries it
+held, so the repair skips as many sequences as a full segment could hold; unused numbers do no
+harm. Every entry of that segment and of the later ones is discarded, as for any
+other damage. Any other offset or segment is refused, naming the first damaged entry and
+the command to run instead. It:
+
+1. verifies the whole log and refuses a format-1 segment by name, or a log with no damage
+   (`the log in <dir> has no damaged entry; nothing to repair`, exit 0);
+2. lists every frame it will discard once, one line per whole frame (sequence, segment,
+   offset, size, operation and position key: slot, database and position) and one line per
+   unreadable run of bytes. The listing goes to standard output and to `discarded.txt` in the
+   aside directory. `discarded.txt` holds no values, but it is plaintext even on a sealed
+   node, because op, slot, database, position, offsets and sizes are printed;
+3. refuses before changing anything if the filesystem does not have enough free space to copy
+   the files it changes aside and write `discarded.txt`: it names the bytes needed and the bytes
+   free, and says to free space and run the same command again. The listing is written as it is
+   produced, never held whole in memory, so a repair that discards a very long list of entries
+   runs on a small host;
+4. copies the damaged segment and the incarnation chain byte for byte into a new
+   `<ring>/wal-repair-<UTC>/` directory beside `wal/`, mode `0700` with files mode `0600`, and
+   writes `discarded.txt` there. Nothing original is changed before this copy is complete;
+5. records a skip through the discarded sequences, merged with any earlier skip, so no
+   discarded sequence is given to a new write; moves every later segment into the aside
+   directory (highest number first); and cuts the damaged segment at the offset;
+6. prints the summary and exits 0:
+
+```text
+repair-log: cut wal_00014.log at offset 66925270, after sequence 9811201 (every entry up to it is kept); moved 0 later segments; discarded 212 whole entries (sequences 9811203 to 9811414) and 77 unreadable bytes. No sequence up to 9811420 will be used again. The original files and the list of discarded entries (plaintext, no values) are in /var/lib/hoarddb/ring/wal-repair-20261219T101500Z/ (keep them until the node is healthy). Start the node as usual, with the same -config and environment.
+```
+
+"No sequence up to" can name a number millions above any the log used. That happens when the damage left no readable
+entry and older segments had already been removed: the repair cannot read where the log ended, so it passes over every
+number those segments could have used. The unused numbers cost nothing.
+
+Keep the aside directory until the node is healthy: it holds the original damaged segment, the
+later segments, the incarnation chain and `discarded.txt`. Nothing is deleted. Start the node as
+usual when the repair exits 0.
+
+#### While the repair runs
+
+The repair holds the lock on the log directory until it exits; it does not lock the store. A
+node started on the same data directory during the repair opens its store and then refuses at
+its log, with:
+
+```text
+the log directory /var/lib/hoarddb/ring/wal is locked by another hoardDB process: a running node, or a hoarddb-server -repair-log run on this data directory. Stop that node, or wait for the repair to exit, then start this node again
+```
+
+That refusal does not touch the log. If a supervisor restarts the node on its own, every try is
+refused the same way until the repair exits, so stop the node's service before you run the
+repair. If the repair itself is stopped before it finishes (a kill, a crash, a power cut), it
+leaves a `repair-in-progress` file in the log directory, and every start refuses with the
+interrupted segment and offset, the aside directory and the exact command, until that command
+is run again and finishes.
+
+#### What the repair loses
+
+It discards every entry from the damaged one to the end of the log: exactly the entries
+`discarded.txt` lists, and the unreadable bytes it names. Every entry before the damage is kept,
+and the store and the cluster state are not touched. On a single node the discarded entries are
+gone for good unless you put back a copy of the ring directory taken while the node was stopped,
+before the repair, or restore a dump. On a cluster member the node catches up from the other
+members' copies before it serves the pairs it owns; writes to a database with replication
+factor 1 that were in the discarded entries have no other copy and are lost.
+
+After a crash during the repair, run the same command again. A rerun after the cut exits 0 with
+`the log in <dir> has no damaged entry; nothing to repair`; a rerun after an earlier step
+finishes the remaining steps in a new aside directory. If you would rather restore than
+discard: on a single node, put back a copy of the ring directory taken while the node was
+stopped, or restore a dump on an empty directory. A cluster member must keep its ring directory
+and never put back an older copy of it; to rebuild it instead, follow
+[If a member lost its data](cluster-add-a-node.md#if-a-member-lost-its-data). Do not move or
+delete log segments by hand to get past the refusal: the node would start its log lower and
+hand sequence numbers it has already acknowledged to new writes, and the other nodes could not
+tell.
+
 ## Checking a dump
 
 `hoarddb restore <file> --verify` reads the whole file once, checks the format, the counts
@@ -312,7 +529,7 @@ run before it writes anything, and the refusal names the two ways forward:
 
 ```sh
 $ hoarddb restore app.hoarddump
-This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+This dump was taken online through a snapshot of every node: each node's data is from one moment, and entities that were on different nodes can be from different moments.
 Left out of this file when it was dumped:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Restore refused: database "app" already holds 1 bucket (users), and restore never merges into existing data. Nothing was written.
@@ -326,7 +543,7 @@ under another name leaves the original database alone:
 
 ```sh
 $ hoarddb restore app.hoarddump --db app --as app_restored
-This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+This dump was taken online through a snapshot of every node: each node's data is from one moment, and entities that were on different nodes can be from different moments.
 Left out of this file when it was dumped:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Restoring database app from app.hoarddump: databases 1, buckets 1, entities 3, elements 0
@@ -340,7 +557,7 @@ The list of what the file left out is printed again after the closing line.
 ### What restore does
 
 1. It checks the whole file first, with no server involved: the same check `--verify` makes,
-   of the format, the counts and the checksum. It prints the dump's not-point-in-time
+   of the format, the counts and the checksum. It prints the dump's consistency
    statement before anything else. A damaged or cut-off file never reaches the server, and
    the run exits `1`.
 2. It reads the ring and refuses, before it creates anything, with exit `2` and text that
@@ -376,7 +593,7 @@ durable, which confirms every write it made before it answers:
 
 ```sh
 $ hoarddb restore app.hoarddump --db app --as app_fast --buffered
-This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated.
+This dump was taken online through a snapshot of every node: each node's data is from one moment, and entities that were on different nodes can be from different moments.
 Left out of this file when it was dumped:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
 Restoring database app from app.hoarddump: databases 1, buckets 1, entities 3, elements 0
@@ -384,13 +601,14 @@ Restored app_fast.users: 3 entities, 0 elements
 Restored app.hoarddump: databases 1, buckets 1, entities 3, elements 0 in <time>.
 Left out of this file when it was dumped:
   users: User accounts are not in this file: this version of hoarddb does not dump them. Create the accounts again on the target cluster after the restore.
-durable: confirmed on 1 nodes; database app_fast is now durable
+durable: confirmed on 1 node; database app_fast is now durable
 ```
 
-A dump does not say how a database was kept, so a restore without the flag creates durable
-databases. `--buffered` is refused, before anything is written and with exit `2`, for a
-database of the dump that has more than one copy, and for a target that already exists and is
-durable; the text names the command that works. An existing empty buffered database is
+A dump records each database's `storage` (`disk` or `memory`), so a restore recreates a
+memory database in memory; it does not record durability, so a restore without the flag
+creates durable databases. `--buffered` is refused, before anything is written and with
+exit `2`, for a database of the dump that has more than one copy, and for a target that
+already exists and is durable; the text names the command that works. An existing empty buffered database is
 accepted. A power cut during the load can lose the last second of what the run wrote; restore
 again under a new name with `--as`, or into a database whose buckets you dropped first, because
 a restore never merges into a database that holds buckets;
@@ -438,7 +656,7 @@ stops there.
 
 ### Links whose bucket was dropped
 
-A field can still be `of` a bucket that was dropped, and 1.1 has no statement that removes the link
+A field can still be `of` a bucket that was dropped, and this release has no statement that removes the link
 from the field. The dump writes such a field as it is and lists it under `dead-link` (a field whose
 link `describe bucket` prints as `<unavailable>`, or whose target the ring no longer describes).
 `restore --verify` runs restore's link check with no server, so `Verified` means restore will not
@@ -475,7 +693,7 @@ new name.
 | `--as <new name>` | Restore the database `--db` selects under this name. It needs `--db`. |
 | `--buffered` | Create each database buffered and make it durable at the end ([Restore fast](#restore-fast-with---buffered)). |
 | `--verify` | Only check the file; contact no server. |
-| `--json` | Print one JSON object to standard output as well as the text lines. |
+| `--json` | Print one JSON object to standard output as well as the text lines. Its first member is `format_version`, `1`. |
 | `--member <node id>=<host:port>` | The client address of a cluster member that publishes none. Repeat for each such member. |
 | `--address`, `--user`, `--password`, `--fingerprint`, `--insecure` | The connection, as [Get started](getting-started.md#connect-the-cli) shows. On a cluster, repeat `--fingerprint` once for each member. |
 

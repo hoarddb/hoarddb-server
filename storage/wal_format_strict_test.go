@@ -9,15 +9,14 @@ import (
 	"testing"
 )
 
-// The tests in this file close mutations of the format 2 code that the S3
-// tests let through (the S3 verifier's report, 2026-10-27). Each names its
-// mutation.
+// The tests in this file close mutations of the format 2 code that the other
+// tests let through. Each names its mutation.
 
 // TestWALv2StoredCRCOfZeroIsVerified: in format 2 a stored CRC of 0 is checked
-// like any other (spec §3.2); the v1 rule that a zero high half means "no
-// checksum recorded" does not apply. An entry framed with a zero CRC at the end
-// of a v2 segment is therefore the end of the log, not an entry. Mutation M11:
-// the v1 rule applied to v2 segments.
+// like any other; the v1 rule that a zero high half means "no checksum
+// recorded" does not apply. An entry framed with a zero CRC at the end of a v2
+// segment is therefore the end of the log, not an entry. Break by: the v1 rule
+// applied to v2 segments.
 func TestWALv2StoredCRCOfZeroIsVerified(t *testing.T) {
 	dir := t.TempDir()
 	writeLog(t, dir, nil, 2)
@@ -44,9 +43,9 @@ func TestWALv2StoredCRCOfZeroIsVerified(t *testing.T) {
 
 // TestWALv2HeaderParserIsStrict: parseWALv2Header refuses every header that is
 // not exactly segment format 2: a flags byte without the format bit or with an
-// unknown bit, a non-zero reserved byte, and a zero generation. Mutations M20
-// (unknown flag bits accepted), M21 (reserved byte not checked) and M25
-// (generation 0 accepted).
+// unknown bit, a non-zero reserved byte, and a zero generation. Break by:
+// accepting unknown flag bits, not checking the reserved byte, or accepting
+// generation 0.
 func TestWALv2HeaderParserIsStrict(t *testing.T) {
 	valid := newWALv2Format(true, 7).header
 	if _, err := parseWALv2Header(valid); err != nil {
@@ -75,11 +74,11 @@ func TestWALv2HeaderParserIsStrict(t *testing.T) {
 
 // TestWALCursorCarriesRule5AcrossAnEmptySegment: a cursor read that goes
 // through an empty segment keeps the last sequence it read, so the first entry
-// of the next non-empty segment must still rise above it (spec §3.3).
-// The image: segment 1 (1..a), an empty segment 2, a segment 3 holding only a
-// repeat of sequence a, then segment 4 continuing at a+1. Mutation M07b: the
-// cursor's sequence reset at a segment boundary, which skips the repeat as a
-// sequence below the one wanted and reads on as if the log were whole.
+// of the next non-empty segment must still rise above it. The image: segment 1
+// (1..a), an empty segment 2, a segment 3 holding only a repeat of sequence a,
+// then segment 4 continuing at a+1. Break by: resetting the cursor's sequence
+// at a segment boundary, which skips the repeat as a sequence below the one
+// wanted and reads on as if the log were whole.
 func TestWALCursorCarriesRule5AcrossAnEmptySegment(t *testing.T) {
 	dir := t.TempDir()
 	segments := writeSegmentedLog(t, dir, nil, 4)
@@ -88,11 +87,11 @@ func TestWALCursorCarriesRule5AcrossAnEmptySegment(t *testing.T) {
 	if len(offsets) < 2 {
 		t.Fatalf("segment 1 holds %d entries, want at least 2", len(offsets))
 	}
-	repeat := append(append([]byte(nil), first[:walFileHeaderLen]...), first[offsets[len(offsets)-1]:end]...)
+	repeat := append(append([]byte(nil), first[:WALSegmentHeaderLen]...), first[offsets[len(offsets)-1]:end]...)
 	images := map[int][]byte{
-		2: segments[1][:walFileHeaderLen],
-		3: repeat,
-		4: segments[1],
+		2: segments[1][:WALSegmentHeaderLen],
+		3: withHeaderNumber(repeat, 3),
+		4: withHeaderNumber(segments[1], 4),
 	}
 	for index, image := range images {
 		if err := os.WriteFile(segmentFilePath(dir, index), image, 0o600); err != nil {
@@ -125,7 +124,7 @@ func TestWALCursorCarriesRule5AcrossAnEmptySegment(t *testing.T) {
 // TestWALReadBatchRefusesAStaleEntryInAnEarlierSegment: an entry in an earlier
 // segment that fails the CRC of format 2, because it was framed under another
 // segment's generation or with no generation at all, is damage to a cursor
-// read, reported at that entry as a failed checksum. Mutation M12: the reader
+// read, reported at that entry as a failed checksum. Break by: the reader
 // leaving the generation out of the CRC, or not checking it.
 func TestWALReadBatchRefusesAStaleEntryInAnEarlierSegment(t *testing.T) {
 	cases := []struct {
@@ -227,7 +226,7 @@ func TestWALCursorCarriesRule5AcrossReadBatchCalls(t *testing.T) {
 
 	// A segment beside the active one that repeats sequences 1 to 3 under
 	// the same generation: every entry passes its CRC.
-	if err := os.WriteFile(segmentFilePath(dir, w.activeIndex+1), first, 0o600); err != nil {
+	if err := os.WriteFile(segmentFilePath(dir, w.activeIndex+1), withHeaderNumber(first, w.activeIndex+1), 0o600); err != nil {
 		t.Fatalf("writing the repeating segment: %v", err)
 	}
 	batch, _, err = w.ReadBatch(cursor, ^uint64(0), 1<<30)

@@ -10,9 +10,9 @@ import (
 // Position is one point in a (slot, database) pair's log: the epoch a record
 // was written in and the seq assigned inside that epoch. Copies compare
 // positions lexicographically, so a later epoch always wins, and seq restarts
-// at 1 in each epoch, which is why the epoch must come first (conv §2, §7).
-// It is printed epoch:seq everywhere, so an operator reads the same text in a
-// log line, a CLI row and an error.
+// at 1 in each epoch, which is why the epoch must come first. It is printed
+// epoch:seq everywhere, so an operator reads the same text in a log line, a
+// CLI row and an error.
 type Position struct {
 	Epoch, Seq uint64
 }
@@ -40,8 +40,8 @@ func (p Position) String() string {
 
 // ParsePosition reads the epoch:seq print form back into a Position. Both
 // halves are unsigned decimal. An epoch above MaxInt64 parses here and is
-// refused at commit, where the BSON bound applies (conv §2), so this function
-// does not decide that refusal.
+// refused at commit, where the BSON bound applies, so this function does not
+// decide that refusal.
 func ParsePosition(s string) (Position, error) {
 	epochText, seqText, ok := strings.Cut(s, ":")
 	if !ok {
@@ -60,8 +60,7 @@ func ParsePosition(s string) (Position, error) {
 
 // AppendPosition appends the 16-byte form of p to dst: the epoch then the seq,
 // each 8 bytes big-endian. Big-endian is what makes a bytewise compare of two
-// encodings agree with Less, so a key range scan reads one pair in log order
-// (conv §2).
+// encodings agree with Less, so a key range scan reads one pair in log order.
 func AppendPosition(dst []byte, p Position) []byte {
 	dst = binary.BigEndian.AppendUint64(dst, p.Epoch)
 	return binary.BigEndian.AppendUint64(dst, p.Seq)
@@ -69,7 +68,7 @@ func AppendPosition(dst []byte, p Position) []byte {
 
 // DecodePosition reads the 16-byte form written by AppendPosition. Any other
 // length is refused: a short or long value is a corrupt key or frame, and
-// reading its first 16 bytes would name a different write (conv §2).
+// reading its first 16 bytes would name a different write.
 func DecodePosition(b []byte) (Position, error) {
 	if len(b) != 16 {
 		return Position{}, fmt.Errorf("position: want 16 bytes, got %d", len(b))

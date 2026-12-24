@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 
+	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/internal/repofile"
 )
 
@@ -40,13 +43,16 @@ type pageHost struct {
 	files map[string][]byte
 }
 
-// newPageHost starts the ring test host and writes the page's input files.
+// newPageHost starts a ring test host and writes the page's input files. Its root user has
+// the name a default server gives it, because a page shows what a default server prints.
 func newPageHost(t *testing.T, files map[string][]byte) pageHost {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
-	addr, _ := newRingTestHost(t)
-	host := pageHost{addr: addr, session: NewRingSession(ringAPIAt(t, addr, "root", "live-test-password")), ctx: ctx, dir: t.TempDir(), files: files}
+	rootUser := config.DefaultConfig().Server.RootUser
+	addr, service := startRingTestServiceAs(t, rootUser, reserveLoopbackPort, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(func() { _ = service.Stop() })
+	host := pageHost{addr: addr, session: NewRingSession(ringAPIAt(t, addr, rootUser, ringTestRootPassword)), ctx: ctx, dir: t.TempDir(), files: files}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(host.dir, name), content, 0o600); err != nil {
 			t.Fatal(err)
@@ -55,15 +61,21 @@ func newPageHost(t *testing.T, files map[string][]byte) pageHost {
 	return host
 }
 
+// withLogin adds the host's address and login to a verb's arguments.
+func (host pageHost) withLogin(args []string) []string {
+	return append(slices.Clone(args), "-address", host.addr, "-user", config.DefaultConfig().Server.RootUser,
+		"-password="+ringTestRootPassword, "-insecure")
+}
+
 // pageVerbs are the verbs a page example may run. Each takes the command's arguments with the
 // host's login added and returns what the verb printed, standard output first.
 var pageVerbs = map[string]func(t *testing.T, host pageHost, args []string) string{
 	"ingest": func(t *testing.T, host pageHost, args []string) string {
-		_, stdout, stderr := ingestOnHost(t, host.addr, args...)
+		_, stdout, stderr := runRingIngestForTest(t, host.withLogin(args)...)
 		return stdout + stderr
 	},
 	"dump": func(t *testing.T, host pageHost, args []string) string {
-		_, stdout, stderr := dumpOnHost(t, host.addr, args...)
+		_, stdout, stderr := runRingDumpForTest(t, host.withLogin(args)...)
 		return stdout + stderr
 	},
 	// With --verify the verb reads the file and contacts no server; without it the verb
@@ -73,11 +85,11 @@ var pageVerbs = map[string]func(t *testing.T, host pageHost, args []string) stri
 	"restore": func(t *testing.T, host pageHost, args []string) string {
 		if slices.Contains(args, "--verify") {
 			_, stdout, stderr := captureProcessStreams(t, func() int {
-				return verbRunners["restore"](args)
+				return verbRunners["restore"](ProcessInvocation(), args)
 			})
 			return stdout + stderr
 		}
-		_, stdout, stderr := restoreOnHost(t, host.addr, args...)
+		_, stdout, stderr := runRingRestoreForTest(t, host.withLogin(args)...)
 		return stdout + stderr
 	},
 }
@@ -243,6 +255,10 @@ func (host pageHost) stripDir(text string) string {
 	return strings.ReplaceAll(text, host.dir+string(filepath.Separator), "")
 }
 
+func isTLSWarning(line string) bool {
+	return strings.HasPrefix(line, "WARNING: TLS certificate verification is disabled")
+}
+
 // checkPageExamples runs the examples under heading and returns one text per line that differs.
 func checkPageExamples(t *testing.T, page, heading string, host pageHost) []string {
 	t.Helper()
@@ -254,12 +270,14 @@ func checkPageExamples(t *testing.T, page, heading string, host pageHost) []stri
 	for _, example := range examples {
 		var got []string
 		for _, line := range strings.Split(host.outputOf(t, example.command), "\n") {
-			if strings.HasPrefix(line, "WARNING: TLS certificate verification is disabled") {
-				continue // the test host's own trust flag, which the page's command does not show
+			if !isTLSWarning(line) {
+				got = append(got, normalisePageLine(line))
 			}
-			got = append(got, normalisePageLine(line))
 		}
-		for position, want := range example.want {
+		// A page whose command says --insecure shows the warning, and one without it does
+		// not, while the test host's own login may print it either way: it is left out of
+		// both sides.
+		for position, want := range slices.DeleteFunc(example.want, isTLSWarning) {
 			want = normalisePageLine(want)
 			switch {
 			case position >= len(got):

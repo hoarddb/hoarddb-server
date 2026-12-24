@@ -13,8 +13,8 @@ import (
 )
 
 // scramVectorsPath is the generated corpus the drivers implement the exchange against
-// (cmd/gen-testvectors -scram-out). privateTreeMarker exists only in the private tree: the published
-// server tree has no clients/ directory and so no file to read.
+// (cmd/gen-testvectors -scram-out). privateTreeMarker exists only beside the drivers' sources: this
+// server repository has no clients/ directory and so no file to read.
 const (
 	scramVectorsPath  = "../../clients/testdata/driver-vectors/scram-argon2id.json"
 	privateTreeMarker = "../../scripts/ci.sh"
@@ -77,7 +77,7 @@ func readScramVectors(t *testing.T) scramVectorFile {
 		t.Fatalf("decoding %s: %v", scramVectorsPath, err)
 	}
 	if len(vectors.Exchanges) < 3 || len(vectors.Window) == 0 {
-		t.Fatalf("%s holds %d exchanges and %d window rows; spec §7 asks for three and a set", scramVectorsPath, len(vectors.Exchanges), len(vectors.Window))
+		t.Fatalf("%s holds %d exchanges and %d window rows; want three and a set", scramVectorsPath, len(vectors.Exchanges), len(vectors.Window))
 	}
 	return vectors
 }
@@ -85,8 +85,8 @@ func readScramVectors(t *testing.T) scramVectorFile {
 func hexOf(key [authscram.KeyLen]byte) string { return hex.EncodeToString(key[:]) }
 
 // TestDeriveLabelsAndXorOrder: every hoardDB row of scram-argon2id.json is what Derive, the codec, Proof,
-// ServerSignature and Mask produce from the row's inputs (kills M14 and pins the Argon2id known answers the
-// drivers are held to).
+// ServerSignature and Mask produce from the row's inputs (this pins the Argon2id known answers the drivers
+// are held to).
 func TestDeriveLabelsAndXorOrder(t *testing.T) {
 	vectors := readScramVectors(t)
 	if vectors.Mechanism != authscram.Mechanism {

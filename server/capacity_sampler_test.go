@@ -37,12 +37,12 @@ var resourceFamilies = map[string][]string{
 	resourceDisk:     {familyDiskUsed, familyDiskSize},
 }
 
-// TestCapacityGaugesRegistered (spec T-1) proves every
-// probe-backed series is absent until the first sample and present after it.
-// Before it, only the thresholds, the error counters at 0, and the one plain
-// gauge (the last-sample timestamp at 0, the Unix epoch, which is maximally
-// stale, not healthy) are gathered, with the memtable size and the two
-// encryption series, which no probe reads: they are fixed at start.
+// TestCapacityGaugesRegistered proves every probe-backed series is absent
+// until the first sample and present after it. Before it, only the
+// thresholds, the error counters at 0, and the one plain gauge (the
+// last-sample timestamp at 0, the Unix epoch, which is maximally stale, not
+// healthy) are gathered, with the memtable size and the two encryption
+// series, which no probe reads: they are fixed at start.
 func TestCapacityGaugesRegistered(t *testing.T) {
 	s := newTestServer(t)
 	cs := newIdleSampler(t, s)
@@ -88,8 +88,8 @@ func TestCapacityGaugesRegistered(t *testing.T) {
 			len(before[familyBuckets]), len(after[familyBuckets]))
 	}
 
-	// The mux form (acceptance criterion 5): /metrics serves the running sampler's
-	// registry beside the default one, with the same set of families.
+	// The mux form: /metrics serves the running sampler's registry beside the
+	// default one, with the same set of families.
 	t.Run("served on /metrics", func(t *testing.T) {
 		waitFirstSample(t, s.capacity)
 		s.capacity.sampleNow()
@@ -121,10 +121,10 @@ func familyNames(gathered map[string][]*dto.Metric) []string {
 	return names
 }
 
-// TestCapacityRatioIsAlwaysLabelled (spec T-4) proves no hoarddb_node_capacity
-// series lacks the resource label, and the label's values are exactly the
-// four resources. The last-sample timestamp is exempt by exact name: the
-// spec's own metric table defines it as the one unlabelled series.
+// TestCapacityRatioIsAlwaysLabelled proves no hoarddb_node_capacity series
+// lacks the resource label, and the label's values are exactly the four
+// resources. The last-sample timestamp is exempt by exact name: the own metric
+// table defines it as the one unlabelled series.
 func TestCapacityRatioIsAlwaysLabelled(t *testing.T) {
 	s := newTestServer(t)
 	setCapacityProbes(t, s, greenProbes)
@@ -153,8 +153,8 @@ func TestCapacityRatioIsAlwaysLabelled(t *testing.T) {
 	}
 }
 
-// TestCapacityRatioUsesTheLiveLimit (spec T-5) proves the fds ratio divides by
-// the limit read at sample time, never a compiled one.
+// TestCapacityRatioUsesTheLiveLimit proves the fds ratio divides by the limit
+// read at sample time, never a compiled one.
 func TestCapacityRatioUsesTheLiveLimit(t *testing.T) {
 	s := newTestServer(t)
 	cs := newIdleSampler(t, s)
@@ -197,11 +197,11 @@ func defaultRegistryValue(t *testing.T, name string) float64 {
 	return 0
 }
 
-// TestDiskMarkIsOneComparison (build doc BT-2) proves the gauge's red line and
-// the guard agree at the float boundary T-6's round numbers cannot reach: 43
-// blocks free of 100 is 56.99999999999999% used, under a mark of 57, while
-// the ratio 0.57 is not under the threshold 0.57. The guard is diskBelowMark,
-// the one comparison the sampler's disk state is made with.
+// TestDiskMarkIsOneComparison proves the gauge's red line and the guard agree
+// at a float boundary round numbers cannot reach: 43 blocks free of 100 is
+// 56.99999999999999% used, under a mark of 57, while the ratio 0.57 is not
+// under the threshold 0.57. The guard is diskBelowMark, the one comparison the
+// sampler's disk state is made with.
 func TestDiskMarkIsOneComparison(t *testing.T) {
 	qs := newCapacityService(t, func(cfg *config.Config) { cfg.Server.DiskHighWaterPct = 57 }, nil)
 	t.Cleanup(func() { _ = qs.Stop() })
@@ -226,7 +226,7 @@ func TestDiskMarkIsOneComparison(t *testing.T) {
 	}
 }
 
-// probeFailureRow is one probe × one failure condition (spec §6.3).
+// probeFailureRow is one probe × one failure condition.
 type probeFailureRow struct {
 	name string
 	// resource is the resource whose probe fails, or "" for a data-bytes row.
@@ -237,7 +237,7 @@ type probeFailureRow struct {
 }
 
 // probeFailureRows is every probe × every failure condition, including the
-// cgroup walk's (T-16's cases) and, on Linux, the /proc/self/status parser's.
+// cgroup walk's and, on Linux, the /proc/self/status parser's.
 func probeFailureRows() []probeFailureRow {
 	failing := errors.New("injected probe failure")
 	rows := []probeFailureRow{
@@ -297,12 +297,11 @@ func probeFailureRows() []probeFailureRow {
 	return append(rows, platformProbeFailureRows()...)
 }
 
-// TestCapacityProbeFailureRemovesTheSeries (spec T-9, parts 1-4) proves every
-// probe failure takes the single failure path: from a successful sample, the
-// resource's ratio, reading and limit series are deleted, its threshold stays,
-// its error counter rises by exactly one, and status reads unavailable with
-// no ratio. A data-bytes failure deletes its part and counts against no
-// resource.
+// TestCapacityProbeFailureRemovesTheSeries proves every probe failure takes
+// the single failure path: from a successful sample, the resource's ratio,
+// reading and limit series are deleted, its threshold stays, its error counter
+// rises by exactly one, and status reads unavailable with no ratio. A
+// data-bytes failure deletes its part and counts against no resource.
 func TestCapacityProbeFailureRemovesTheSeries(t *testing.T) {
 	rows := probeFailureRows()
 	covered := map[string]bool{}
@@ -391,8 +390,8 @@ func assertErrorDelta(t *testing.T, before, after map[string][]*dto.Metric, reso
 	}
 }
 
-// TestCapacitySamplerStopsWithTheServer (spec T-12) proves both stop paths
-// wait for the sampler before they close the store it reads.
+// TestCapacitySamplerStopsWithTheServer proves both stop paths wait for the
+// sampler before they close the store it reads.
 //
 // An idle sampler exits on cancel long before Stop finishes closing things,
 // so "exited after Stop" alone cannot tell a Stop that waited from one that
@@ -461,9 +460,9 @@ func closeTo(got, want float64) bool {
 	return diff < 1e-9 && diff > -1e-9
 }
 
-// TestDiskGuardOffUsesThePolicyThreshold (spec T-19, threshold and state
-// half) proves a guard of 0 still warns at the policy line with no amber, a
-// guard above 100 turns off both, and the default guard has its amber line.
+// TestDiskGuardOffUsesThePolicyThreshold (threshold and state half) proves a
+// guard of 0 still warns at the policy line with no amber, a guard above 100
+// turns off both, and the default guard has its amber line.
 func TestDiskGuardOffUsesThePolicyThreshold(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
@@ -512,8 +511,8 @@ func sortedKeys(m map[int]capacityState) []int {
 	return keys
 }
 
-// TestFirstSampleIsImmediate (build doc BT-7) proves a started node samples at
-// once, not on its first tick 15s later.
+// TestFirstSampleIsImmediate proves a started node samples at once, not on its
+// first tick 15s later.
 func TestFirstSampleIsImmediate(t *testing.T) {
 	qs := newCapacityService(t, nil, nil)
 	t.Cleanup(func() { _ = qs.Stop() })
@@ -524,9 +523,8 @@ func TestFirstSampleIsImmediate(t *testing.T) {
 	}
 }
 
-// TestTwoServersKeepSeparateCapacitySeries (build doc BT-14) is R-8's proof:
-// two in-process servers keep separate series, so a failure on one is not
-// hidden, or shown, by the other.
+// TestTwoServersKeepSeparateCapacitySeries: two in-process servers keep
+// separate series, so a failure on one is not hidden, or shown, by the other.
 func TestTwoServersKeepSeparateCapacitySeries(t *testing.T) {
 	failing, healthy := newTestServer(t), newTestServer(t)
 	for _, s := range []*Server{failing, healthy} {
@@ -556,10 +554,10 @@ func TestTwoServersKeepSeparateCapacitySeries(t *testing.T) {
 }
 
 // TestTwoRingNodesKeepSeparateCapacitySeries is the ring-mode port of
-// TestTwoServersKeepSeparateCapacitySeries (legacy inventory §3.4, item 1): the sampler is shared
-// production code and every cluster member runs one, so a probe that fails on one member must
-// neither drop nor error another member's series. Break: let the two members share one probe set
-// (or one sampler); the healthy assertions go red.
+// TestTwoServersKeepSeparateCapacitySeries: the sampler is shared production code and every
+// cluster member runs one, so a probe that fails on one member must neither drop nor error
+// another member's series. Break: let the two members share one probe set (or one sampler); the
+// healthy assertions go red.
 func TestTwoRingNodesKeepSeparateCapacitySeries(t *testing.T) {
 	failing, _ := ringMemberWithRoot(t, t.TempDir(), ringClusterPeerPort(t), true)
 	t.Cleanup(func() { _ = failing.Stop() })

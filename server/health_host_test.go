@@ -77,7 +77,7 @@ func TestHealthWithoutHostFactsIsUnchanged(t *testing.T) {
 
 // TestUnauthenticatedProbesCarryNoHostFacts: CPU count and RAM are shown to an
 // authenticated caller of HEALTH_CHECK only. The HTTP probes answer without
-// authentication and must not carry them (owner decision, 2026-10-11).
+// authentication and must not carry them.
 func TestUnauthenticatedProbesCarryNoHostFacts(t *testing.T) {
 	s := newTestServer(t)
 	for _, path := range []string{"/health", "/ready", "/live"} {

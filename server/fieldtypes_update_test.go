@@ -10,10 +10,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Enforcement of a declaration on updates (typed-fields spec §4.5.6, §5.4,
-// E-6, E-7; build doc TF-7). The static checks run before any operator,
-// against the declaration node at each key's path; the result checks run
-// after the operators, on what only the result tells.
+// Enforcement of a declaration on updates. The static checks run before any
+// operator, against the declaration node at each key's path; the result
+// checks run after the operators, on what only the result tells.
 
 // updateFields is the declaration the update tests run against.
 func updateFields() bson.A {
@@ -87,9 +86,9 @@ func normalized(t *testing.T, document map[string]interface{}) map[string]interf
 	return decoded
 }
 
-// TestIncOnADeclaredStringIsRefused (spec §5.4 item 2, F-5): $inc on a field
-// declared string is refused before the operator runs, as a FIELD_TYPE
-// refusal, and the string is unchanged.
+// TestIncOnADeclaredStringIsRefused: $inc on a field declared string is
+// refused before the operator runs, as a FIELD_TYPE refusal, and the string
+// is unchanged.
 func TestIncOnADeclaredStringIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Inc: map[string]int64{"Name": 1}})
@@ -97,9 +96,9 @@ func TestIncOnADeclaredStringIsRefused(t *testing.T) {
 	requireUnchanged(t, s, "the refused $inc")
 }
 
-// TestIncOnAnUndeclaredStringAnswersInvalidArgument is the two-codes rule
-// (spec §5.4): on a field the bucket does not declare, the operand
-// refusal stands, with its code.
+// TestIncOnAnUndeclaredStringAnswersInvalidArgument is the two-codes rule: on
+// a field the bucket does not declare, the operand refusal stands, with its
+// code.
 func TestIncOnAnUndeclaredStringAnswersInvalidArgument(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	if err := typedUpdate(t, s, UpdateRequest{Set: map[string]interface{}{"Nick": "ada"}}); err != nil {
@@ -111,8 +110,8 @@ func TestIncOnAnUndeclaredStringAnswersInvalidArgument(t *testing.T) {
 	}
 }
 
-// TestIncAndMulOnDecimalAreRefused (OC-5): decimal arithmetic is not
-// supported in this release, and on a declared decimal the refusal says so.
+// TestIncAndMulOnDecimalAreRefused: decimal arithmetic is not supported in
+// this release, and on a declared decimal the refusal says so.
 func TestIncAndMulOnDecimalAreRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Inc: map[string]int64{"Price": 1}})
@@ -122,9 +121,9 @@ func TestIncAndMulOnDecimalAreRefused(t *testing.T) {
 	requireUnchanged(t, s, "the refused $inc and $mul")
 }
 
-// TestMaxWithAWrongTypedOperandIsRefused (D-4): without the static check,
-// $max of a string over an int is a silent no-op, because the two do not
-// compare and the stored value still conforms.
+// TestMaxWithAWrongTypedOperandIsRefused: without the static check, $max of a
+// string over an int is a silent no-op, because the two do not compare and
+// the stored value still conforms.
 func TestMaxWithAWrongTypedOperandIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Max: map[string]interface{}{"Age": "zzz"}})
@@ -134,10 +133,10 @@ func TestMaxWithAWrongTypedOperandIsRefused(t *testing.T) {
 	requireUnchanged(t, s, "the refused $max and $min")
 }
 
-// TestAddToSetOfAPresentWrongTypedValueIsRefused (D-5): the pushed operand is
-// checked against the element type, even when $addToSet would find it
-// already present and change nothing. The present wrong element was stored
-// while elements went unchecked (until TF-9 checks them on insert).
+// TestAddToSetOfAPresentWrongTypedValueIsRefused: the pushed operand is
+// checked against the element type, even when $addToSet would find it already
+// present and change nothing. The present wrong element was stored while
+// elements went unchecked.
 func TestAddToSetOfAPresentWrongTypedValueIsRefused(t *testing.T) {
 	s := newTestServer(t)
 	createTypedBucket(t, s, "User", updateFields(), "")
@@ -166,7 +165,7 @@ func TestPushOntoADeclaredScalarIsRefused(t *testing.T) {
 	requireUnchanged(t, s, "the refused $push and $addToSet")
 }
 
-// TestUnsetOfARequiredFieldIsRefused (E-7).
+// TestUnsetOfARequiredFieldIsRefused.
 func TestUnsetOfARequiredFieldIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Unset: []string{"Name"}})
@@ -177,7 +176,7 @@ func TestUnsetOfARequiredFieldIsRefused(t *testing.T) {
 	}
 }
 
-// TestRenameOfARequiredFieldIsRefused (E-7): a rename moves the field away.
+// TestRenameOfARequiredFieldIsRefused: a rename moves the field away.
 func TestRenameOfARequiredFieldIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Rename: map[string]string{"Name": "FullName"}})
@@ -185,7 +184,7 @@ func TestRenameOfARequiredFieldIsRefused(t *testing.T) {
 	requireUnchanged(t, s, "the refused $rename")
 }
 
-// TestSetRequiredToNullIsRefused (E-7): null is a value, and a required field
+// TestSetRequiredToNullIsRefused: null is a value, and a required field
 // refuses it as it refuses a missing one.
 func TestSetRequiredToNullIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
@@ -198,7 +197,7 @@ func TestSetRequiredToNullIsRefused(t *testing.T) {
 }
 
 // TestSetOfAWrongTypedOperandIsRefused: $set's operand is checked against
-// the field's node (spec §5.4 item 3), with the widening a refusal offers.
+// the field's node, with the widening a refusal offers.
 func TestSetOfAWrongTypedOperandIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Set: map[string]interface{}{"Small": int64(1) << 40}})
@@ -213,8 +212,7 @@ func TestSetOfAWrongTypedOperandIsRefused(t *testing.T) {
 // a stored value it cannot enter, or creates a document where the
 // declaration wants a scalar. Either way the result is not the declared type,
 // so the update is refused for its type before any operator runs. A path
-// into a declared object is written: its members are not declared (until
-// TF-9).
+// into a declared object is written: its members are not declared.
 func TestPathThroughADeclaredScalarIsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	if err := typedUpdate(t, s, UpdateRequest{Unset: []string{"Born"}}); err != nil {
@@ -245,9 +243,8 @@ func TestPathThroughADeclaredScalarIsRefused(t *testing.T) {
 }
 
 // TestUpdateInWarnStoresAndCountsOnce and its siblings are the modes on an
-// update (spec §4.8, §9.5): warn stores a mismatch and counts the update
-// once, however many of its documents mismatch; off checks nothing; strict
-// counts its refusal once.
+// update: warn stores a mismatch and counts the update once, however many of
+// its documents mismatch; off checks nothing; strict counts its refusal once.
 func TestUpdateInWarnStoresAndCountsOnce(t *testing.T) {
 	s := typedUpdateServer(t, "warn")
 	mustInsert(t, s, "app", "User", "v", updateSeed())
@@ -283,9 +280,9 @@ func TestUpdateRefusalInStrictCountsOnce(t *testing.T) {
 	requireUnchanged(t, s, "the refused multi-update")
 }
 
-// TestIncOverflowingInt32IsRefused (spec §5.4's table): $inc's result is an
-// int64, accepted on an int32 field only while it fits int32. A double field
-// takes an integer result up to 2^53 in magnitude.
+// TestIncOverflowingInt32IsRefused (the table): $inc's result is an int64,
+// accepted on an int32 field only while it fits int32. A double field takes
+// an integer result up to 2^53 in magnitude.
 func TestIncOverflowingInt32IsRefused(t *testing.T) {
 	s := typedUpdateServer(t, "")
 	err := typedUpdate(t, s, UpdateRequest{Inc: map[string]int64{"Small": 1 << 40}})
@@ -373,10 +370,9 @@ func TestRenameOntoADeclaredFieldChecksTheMovedValue(t *testing.T) {
 	}
 }
 
-// TestUpdateChecksOnlyTheFieldsItWrites (spec §5.4): fields the update does
-// not write are not checked again. The stored mismatch is a document written
-// before the declaration was recorded (the catalog is edited by hand, as no
-// alter exists before TF-8).
+// TestUpdateChecksOnlyTheFieldsItWrites: fields the update does not write are
+// not checked again. The stored mismatch is a document written before the
+// declaration was recorded (the catalog is edited by hand).
 func TestUpdateChecksOnlyTheFieldsItWrites(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)

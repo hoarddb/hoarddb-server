@@ -117,8 +117,7 @@ func TestProjectionOfAPathKeepsItsParents(t *testing.T) {
 
 // TestProjectionMergesSeveralPositionsOfOneArray: several positions of one
 // array merge into one array of those elements in ascending position order,
-// each holding only its projected members; positions are not kept (review A
-// N-6).
+// each holding only its projected members; positions are not kept.
 func TestProjectionMergesSeveralPositionsOfOneArray(t *testing.T) {
 	s := newTestServer(t)
 	seedPathDocuments(t, s, "people")

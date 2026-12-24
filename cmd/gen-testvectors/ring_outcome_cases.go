@@ -13,10 +13,10 @@ import (
 // writeOutcomeVectors are the two write acknowledgements that are not applied: one whose concern
 // wait ran out, answered applied_degraded, and one by a node that can no longer vouch that the
 // write reached enough copies, answered unknown. They replace the samples the corpus loses with
-// the legacy-only decode rows (vectors-ring-only-plan section 5). No ring row is a TIMEOUT: a concern
-// wait that runs out degrades the ack instead, and a node that cannot vouch says so on the ack. The
-// error frame of an UNAVAILABLE write carries its own write_outcome (errorOutcomeVectors). Built with
-// the server's own encoder and read back by its own decoder, like every other ring row.
+// the legacy-only decode rows. No ring row is a TIMEOUT: a concern wait that runs out degrades the
+// ack instead, and a node that cannot vouch says so on the ack. The error frame of an UNAVAILABLE
+// write carries its own write_outcome (errorOutcomeVectors). Built with the server's own encoder and
+// read back by its own decoder, like every other ring row.
 func (b *ringBuilder) writeOutcomeVectors(stamp func(wire.RingReply) wire.RingReply, encID []byte) {
 	insert := wire.RingKeyedRequest{Prologue: wire.RingPrologue{Epoch: 4, StateSeq: 9, DeadlineMs: 5000},
 		Op: hc.Op{BucketID: classBucketID, DeclVersion: 1, SchemaVersionSeen: 1, Class: hc.OpInsert, EncID: encID, IDValue: ringStringValue("ada"),

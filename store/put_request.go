@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// PutRequest is one document write to a hash or btree bucket (document-placement
-// spec §1.3). It is a struct because the insert intent made it six values.
+// PutRequest is one document write to a hash or btree bucket. It is a struct
+// because the insert intent made it six values.
 type PutRequest struct {
 	// Key is the document's _id_: a string for a hash bucket, any encodable
 	// key for a btree bucket.

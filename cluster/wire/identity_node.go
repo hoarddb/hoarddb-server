@@ -44,14 +44,13 @@ type NodeIdentity struct {
 	PublicKey []byte
 }
 
-// serveIdentity answers IDENTITY_REQUEST (plan section 1.4): the facts only this node holds, to a
-// caller whose key it holds. A caller it does not know reaches here only while the cluster has not
-// reached this node (cluster.Raft.AdmitIdentity), and is answered only when it pushed the cluster's
-// ledger and that ledger names it with the key it authenticated with (replication admission spec
-// 4.5); from then on this node believes the ledger's keys. The channel server closes the connection after the answer. A request
-// with the admit bit also ends the BUG-0870 guard's hold on a node that opened to join with no Raft
-// state (cluster.Raft.Admit): the asker is a pinned peer whose join, or retried join, is about to add
-// this node, and only that ask sets the bit. A plain ask changes nothing.
+// serveIdentity answers IDENTITY_REQUEST: the facts only this node holds, to a caller whose key it holds. A
+// caller it does not know reaches here only while the cluster has not reached this node
+// (cluster.Raft.AdmitIdentity), and is answered only when it pushed the cluster's ledger and that ledger names
+// it with the key it authenticated with; from then on this node believes the ledger's keys. The channel server
+// closes the connection after the answer. A request with the admit bit also ends the BUG-0870 guard's hold on a
+// node that opened to join with no Raft state (cluster.Raft.Admit): the asker is a pinned peer whose join, or
+// retried join, is about to add this node, and only that ask sets the bit. A plain ask changes nothing.
 func (n *Node) serveIdentity(_ context.Context, from transport.Handshake, req transport.Message) (*transport.Message, error) {
 	if n.cl == nil {
 		return nil, errStarting
@@ -139,12 +138,11 @@ func (n *Node) takePushedLedger(from transport.Handshake, ledger *cluster.Ledger
 }
 
 // AskIdentity asks the node id at addr who it is, over the identity channel, and applies the
-// cross-checks of plan section 1.3. A node the cluster holds a key for is dialled under that key,
-// so the identity comes from the authenticated key and the reply's node id is a cross-check of
-// it; a node it holds none for (one that is not a member yet) is dialled under no key, and the
-// answer carries the key it proved it holds. It changes nothing on either node. A node whose
-// state range does not overlap this node's is refused first, with the join text of mixed-build
-// spec 9.3.
+// cross-checks. A node the cluster holds a key for is dialled under that key, so the identity
+// comes from the authenticated key and the reply's node id is a cross-check of it; a node it
+// holds none for (one that is not a member yet) is dialled under no key, and the answer carries
+// the key it proved it holds. It changes nothing on either node. A node whose state range does
+// not overlap this node's is refused first, with the join text.
 func (n *Node) AskIdentity(ctx context.Context, id, addr string) (NodeIdentity, error) {
 	_, known := n.raft.KeyOf(id)
 	// A node the cluster holds a key for is one of its members, which holds the cluster's state
@@ -168,7 +166,7 @@ type identityAsk struct {
 	// joining judges the answer's range with the join rule (cluster.JoinAdmits): the node asked is a
 	// joiner, or the new node of a replace-node, and must contain the cluster version. Every other
 	// ask is of a registered member and judges no range, only reports it: a finalize readiness check
-	// counts a member by the range it reports, and a held member must still answer (RU-2 note D5).
+	// counts a member by the range it reports, and a held member must still answer.
 	joining bool
 	// unverified dials under no key: the node is not a member yet, or it answers for a member
 	// that is down or dead and may be another machine with another key. Its key is then read
@@ -237,15 +235,15 @@ func (n *Node) askIdentity(ctx context.Context, id, addr string, ask identityAsk
 // ledgerPushEvery bounds how often a leader pushes the ledger to one member it cannot reach.
 const ledgerPushEvery = 2 * time.Second
 
-// pushLedgerTo pushes the cluster's ledger to member id, which this leader's probe could not reach
-// (replication admission spec 3.2 and 4.5). A member that was down while a node joined, or while
-// a member's key changed, holds no key for this leader on its disk and refuses every connection
-// it makes, so the library could never catch it up. The push is an identity request under the
-// member's committed key; the member replays the ledger against its own genesis record's anchor
-// and from then on believes the keys it names, this leader's included. A member that already
-// believes this leader answers as it always does. At most once per ledgerPushEvery per member. A
-// failed push is not reported: a member that is simply down fails it every time, and the probe
-// that triggered it already drives what the operator sees (the member's down state).
+// pushLedgerTo pushes the cluster's ledger to member id, which this leader's probe could not
+// reach. A member that was down while a node joined, or while a member's key changed, holds no key
+// for this leader on its disk and refuses every connection it makes, so the library could never
+// catch it up. The push is an identity request under the member's committed key; the member
+// replays the ledger against its own genesis record's anchor and from then on believes the keys it
+// names, this leader's included. A member that already believes this leader answers as it always
+// does. At most once per ledgerPushEvery per member. A failed push is not reported: a member that
+// is simply down fails it every time, and the probe that triggered it already drives what the
+// operator sees (the member's down state).
 func (n *Node) pushLedgerTo(ctx context.Context, id string) {
 	now := time.Now()
 	if last, pushed := n.cl.ledgerPushed.Load(id); pushed && now.Sub(last.(time.Time)) < ledgerPushEvery {
@@ -270,9 +268,9 @@ func pushedLedger(state cluster.ClusterState) *cluster.Ledger {
 	return &ledger
 }
 
-// verifyIdentity applies plan section 1.3 to a decoded reply, in the order the plan gives:
-// the nonce, the id (I1), the cluster (mismatch), a node that holds state and names no
-// cluster (I3) or names this one with no row, the address (I4), the client address (I6).
+// verifyIdentity checks a decoded reply, in this order: the nonce, the id, the cluster
+// (mismatch), a node that holds state and names no cluster or names this one with no row,
+// the address, the client address.
 func verifyIdentity(reply IdentityReply, nonce uint64, id, addr string, ours [16]byte) (NodeIdentity, error) {
 	return verifyIdentityAs(reply, nonce, id, addr, ours, false)
 }

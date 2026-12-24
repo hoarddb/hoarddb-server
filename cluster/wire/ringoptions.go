@@ -30,15 +30,23 @@ type RingExpandSpec struct {
 }
 
 // RingReadOptions is what a read carries besides its class form: Local asks the owner to
-// answer from its own copy, and Expand names the fields to read from a far bucket.
+// answer from its own copy, Expand names the fields to read from a far bucket, and Snapshot
+// names the dump session whose snapshot answers.
 type RingReadOptions struct {
 	Local  bool
 	Expand []RingExpandSpec
+	// Snapshot is the dump session the read goes through, all zeros for none.
+	Snapshot [16]byte
 }
 
 // Empty reports whether o names nothing, which is the request with no trailer at all.
 func (o RingReadOptions) Empty() bool {
-	return !o.Local && len(o.Expand) == 0
+	return !o.Local && len(o.Expand) == 0 && !o.Pinned()
+}
+
+// Pinned reports whether the read goes through a dump snapshot.
+func (o RingReadOptions) Pinned() bool {
+	return o.Snapshot != [16]byte{}
 }
 
 // ringExpandDoc is the wire form of one RingExpandSpec. It is also the expand member of a
@@ -51,11 +59,12 @@ type ringExpandDoc struct {
 	Where    bson.Raw `bson:"where,omitempty"`
 }
 
-// ringOptionsDoc is the trailer document. Its members are the list request's own last two,
+// ringOptionsDoc is the trailer document. Its members are the list request's own last three,
 // in the same order, so one decoder reads both.
 type ringOptionsDoc struct {
-	Local  bool            `bson:"local,omitempty"`
-	Expand []ringExpandDoc `bson:"expand,omitempty"`
+	Local    bool            `bson:"local,omitempty"`
+	Expand   []ringExpandDoc `bson:"expand,omitempty"`
+	Snapshot []byte          `bson:"snapshot,omitempty"`
 }
 
 func ringExpandDocsOf(specs []RingExpandSpec) []ringExpandDoc {
@@ -81,11 +90,59 @@ func ringExpandSpecsOf(docs []ringExpandDoc) []RingExpandSpec {
 }
 
 func ringOptionsDocOf(o RingReadOptions) ringOptionsDoc {
-	return ringOptionsDoc{Local: o.Local, Expand: ringExpandDocsOf(o.Expand)}
+	return ringOptionsDoc{Local: o.Local, Expand: ringExpandDocsOf(o.Expand), Snapshot: snapshotMemberOf(o.Snapshot)}
 }
 
 func ringReadOptionsOf(doc ringOptionsDoc) RingReadOptions {
-	return RingReadOptions{Local: doc.Local, Expand: ringExpandSpecsOf(doc.Expand)}
+	return RingReadOptions{Local: doc.Local, Expand: ringExpandSpecsOf(doc.Expand), Snapshot: snapshotIDOf(doc.Snapshot)}
+}
+
+// snapshotMemberOf is the wire value of a session id: absent when it is all zeros.
+func snapshotMemberOf(id [16]byte) []byte {
+	if id == ([16]byte{}) {
+		return nil
+	}
+	return id[:]
+}
+
+// snapshotIDOf is the session id of a member checkSnapshotMember accepted.
+func snapshotIDOf(member []byte) [16]byte {
+	var id [16]byte
+	copy(id[:], member)
+	return id
+}
+
+// checkSnapshotMember refuses a snapshot member of a trailer or a list request that is not 16
+// bytes of binary subtype 0 other than all zeros, naming the member, before the document is
+// unpacked: the unpacking would take any binary subtype and any length.
+func checkSnapshotMember(raw []byte, what string) error {
+	value, err := bson.Raw(raw).LookupErr("snapshot")
+	if err != nil {
+		return nil
+	}
+	subtype, id, isBinary := value.BinaryOK()
+	switch {
+	case !isBinary:
+		return ringRefusal("the snapshot member of %s is a %s and must be the 16-byte binary session id dump_open returned. Send that id, or leave snapshot out", what, value.Type)
+	case subtype != 0:
+		return ringRefusal("the snapshot member of %s is binary subtype %d and must be subtype 0. Send the 16-byte session id dump_open returned, or leave snapshot out", what, subtype)
+	case len(id) != 16:
+		return ringRefusal("the snapshot member of %s is %d bytes and a session id is 16. Send the id dump_open returned, or leave snapshot out", what, len(id))
+	case snapshotIDOf(id) == ([16]byte{}):
+		return ringRefusal("the snapshot member of %s is all zeros, which no dump_open returns; leave snapshot out for a read that is not part of a dump", what)
+	}
+	return nil
+}
+
+// snapshotWithLocalOrExpand: a read through a dump snapshot cannot also ask for local or
+// expand.
+func snapshotWithLocalOrExpand() error {
+	return ringRefusal("a read through a dump snapshot cannot also ask for local or expand: the snapshot is held by each slot's owner only, and an expansion would read another bucket from another moment. Nothing was read. Drop local and expand, or drop the snapshot.")
+}
+
+// snapshotUnserved: a verb that does not read through a dump snapshot.
+func snapshotUnserved(verb string) error {
+	return ringRefusal("%s cannot read through a dump snapshot: only list, get, get_fields, store list and store count can. Nothing was read. Send it without the snapshot.", verb)
 }
 
 func checkRingExpandSpec(index int, spec RingExpandSpec) error {
@@ -118,6 +175,9 @@ func checkRingExpandSpec(index int, spec RingExpandSpec) error {
 // checkRingReadOptions holds the options to what a trailer can carry: at most MaxExpandFields
 // specs, a database only with its bucket, and a where that is one filter document.
 func checkRingReadOptions(o RingReadOptions) error {
+	if o.Pinned() && (o.Local || len(o.Expand) > 0) {
+		return snapshotWithLocalOrExpand()
+	}
 	if len(o.Expand) > MaxExpandFields {
 		return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: cluster.CodeInvalidArgument.Text(cluster.CondExpandTooMany, map[string]string{"n": strconv.Itoa(len(o.Expand))})}
 	}
@@ -131,6 +191,12 @@ func checkRingReadOptions(o RingReadOptions) error {
 
 func ringClassCarriesOptions(class byte) bool {
 	return class == RingClassGet || class == RingClassStoreList || class == RingClassGetFields
+}
+
+// ringClassTakesSnapshot reports whether a keyed read class reads through a dump snapshot: the
+// classes that carry options, and a store count, whose trailer holds the snapshot alone.
+func ringClassTakesSnapshot(class byte) bool {
+	return ringClassCarriesOptions(class) || class == RingClassStoreCount
 }
 
 // EncodeRingReadOptions returns the trailer [len:2 BE][BSON document], or nil when o is
@@ -148,7 +214,7 @@ func EncodeRingReadOptions(o RingReadOptions) ([]byte, error) {
 		return nil, fmt.Errorf("encoding the read options trailer: %w", err)
 	}
 	if 2+len(raw) > ringMaxOptionsTrailer {
-		return nil, ringRefusal("the read options trailer is %d bytes and at most %d are taken. Drop local and expand, or ask for fewer fields", 2+len(raw), ringMaxOptionsTrailer)
+		return nil, ringRefusal("the read options trailer is %d bytes and at most %d are taken. Drop local, expand and snapshot, or ask for fewer fields", 2+len(raw), ringMaxOptionsTrailer)
 	}
 	out := binary.BigEndian.AppendUint16(nil, uint16(len(raw)))
 	return append(out, raw...), nil
@@ -161,36 +227,39 @@ func DecodeRingReadOptions(tail []byte) (RingReadOptions, int, error) {
 		return RingReadOptions{}, 0, nil
 	}
 	if len(tail) < 2 {
-		return RingReadOptions{}, 0, ringRefusal("a read options trailer after the last field is a 2-byte length and a BSON document, and %d bytes remain. Drop local and expand (the fields names of a get_fields end before it)", len(tail))
+		return RingReadOptions{}, 0, ringRefusal("a read options trailer after the last field is a 2-byte length and a BSON document, and %d bytes remain. Drop local, expand and snapshot (the fields names of a get_fields end before it)", len(tail))
 	}
 	size := int(binary.BigEndian.Uint16(tail))
 	if 2+size > ringMaxOptionsTrailer {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer claims %d bytes and at most %d are taken. Drop local and expand, or ask for fewer fields", size, ringMaxOptionsTrailer-2)
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer claims %d bytes and at most %d are taken. Drop local, expand and snapshot, or ask for fewer fields", size, ringMaxOptionsTrailer-2)
 	}
 	if size > len(tail)-2 {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer claims %d bytes and %d follow its length. Drop local and expand", size, len(tail)-2)
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer claims %d bytes and %d follow its length. Drop local, expand and snapshot", size, len(tail)-2)
 	}
 	raw := tail[2 : 2+size]
 	if _, err := bson.Validate(raw, bson.Limits{Depth: ringListDepth + 1, Size: ringMaxOptionsTrailer}); err != nil {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer is not a valid BSON document: %v. Send local and expand only", err)
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer is not a valid BSON document: %v. Send local, expand and snapshot only", err)
+	}
+	if err := checkSnapshotMember(raw, "the read options trailer"); err != nil {
+		return RingReadOptions{}, 0, err
 	}
 	var doc ringOptionsDoc
 	if err := bson.Unmarshal(raw, &doc); err != nil {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer is not the document of local and expand (local as a bool, expand as an array of field, database, bucket, fields and where): %v. Drop local and expand", err)
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer is not the document of local, expand and snapshot (local as a bool, expand as an array of field, database, bucket, fields and where, snapshot as 16 bytes of binary): %v. Drop local, expand and snapshot", err)
 	}
 	options := ringReadOptionsOf(doc)
 	if options.Empty() {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer is present and names neither local nor expand; leave the trailer off, as an empty one has no encoding. Drop local and expand")
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer is present and names none of local, expand and snapshot; leave the trailer off, as an empty one has no encoding. Drop local, expand and snapshot")
 	}
 	if err := checkRingReadOptions(options); err != nil {
 		return RingReadOptions{}, 0, err
 	}
 	again, err := bson.Marshal(ringOptionsDocOf(options))
 	if err != nil {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer holds a value that cannot be read back: %v. Drop local and expand", err)
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer holds a value that cannot be read back: %v. Drop local, expand and snapshot", err)
 	}
 	if !bytes.Equal(again, raw) {
-		return RingReadOptions{}, 0, ringRefusal("the read options trailer does not have the layout of local and expand (members in order, none duplicated or extra, absent rather than false or empty). Drop local and expand")
+		return RingReadOptions{}, 0, ringRefusal("the read options trailer does not have the layout of local, expand and snapshot (members in order, none duplicated or extra, absent rather than false or empty). Drop local, expand and snapshot")
 	}
 	return options, 2 + size, nil
 }

@@ -115,9 +115,8 @@ func TestFieldOpcodesRegistered(t *testing.T) {
 	}
 }
 
-// TestFieldStoreAddressingRefusals is spec T-18: every addressing mistake is
-// refused with spec §10.3's words and a code, never answered as an empty
-// store.
+// TestFieldStoreAddressingRefusals: every addressing mistake is refused with
+// the words and a code, never answered as an empty store.
 func TestFieldStoreAddressingRefusals(t *testing.T) {
 	s := newPostServer(t)
 	ctx := context.Background()
@@ -273,7 +272,8 @@ func appliedSeqOf(t *testing.T, s *Server) uint64 {
 	return st.AppliedSeq
 }
 
-// TestDocumentAndFieldWriteAreOneTransaction is spec T-06.
+// TestDocumentAndFieldWriteAreOneTransaction: a document and the field write
+// that goes with it commit together or not at all.
 func TestDocumentAndFieldWriteAreOneTransaction(t *testing.T) {
 	s := newPostServer(t)
 	fieldOK(t)(s.FieldPushCtx(context.Background(), FieldRequest{Database: "app", Bucket: "Post", Key: "p2", Field: "Comments", Data: map[string]interface{}{"n": 1}}))
@@ -368,7 +368,7 @@ func TestDeleteDocumentRefusedWhenCascadeTooLarge(t *testing.T) {
 	want := `Document "p1" in bucket "Post" was not deleted: its store fields hold too many elements to delete in one step (Comments: ` +
 		groupThousands(total) + `). Empty them first — db.Post["p1"].Comments.pop() until len() is 0 — then delete the document.`
 	if resp.Message != want {
-		t.Fatalf("the refusal reads\n%s\nwant S-3's\n%s", resp.Message, want)
+		t.Fatalf("the refusal reads\n%s\nwant\n%s", resp.Message, want)
 	}
 	if doc, _ := s.Find(FindRequest{Database: "app", Bucket: "Post", Key: "p1"}); doc == nil || !doc.Found {
 		t.Fatalf("the refused delete removed p1")
@@ -397,9 +397,9 @@ func anyMarkerWindow(contents, marker []byte) int {
 	return -1
 }
 
-// TestFieldStoreElementsSealedWithTheNodeStore is spec T-20, recast (RD-10):
-// no identity string is owed; what is true and testable is that elements
-// are inside the sealed node store. The plaintext half is what lets it fail.
+// TestFieldStoreElementsSealedWithTheNodeStore: no identity string is owed;
+// what is true and testable is that elements are inside the sealed node
+// store. The plaintext half is what lets it fail.
 func TestFieldStoreElementsSealedWithTheNodeStore(t *testing.T) {
 	for _, mode := range []string{"on", "off"} {
 		t.Run(mode, func(t *testing.T) {

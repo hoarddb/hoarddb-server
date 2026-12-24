@@ -65,7 +65,7 @@ func (n *Node) listFieldOf(ctx context.Context, call fieldCall, id string, after
 	slot := call.ref.slot(call.encID)
 	n.own.Acquire(slot, call.ref.dbID)
 	page, err := n.reader.ListField(ctx, FieldRead{
-		Request: ReadRequest{Slot: slot, DBID: call.ref.dbID, BucketID: call.ref.entry.Decl.BucketID, EncID: call.encID, ID: id},
+		Request: call.pin.onto(ReadRequest{Slot: slot, DBID: call.ref.dbID, BucketID: call.ref.entry.Decl.BucketID, EncID: call.encID, ID: id}),
 		FieldID: call.fieldID, Engine: call.engine, After: after, Limit: limit,
 	})
 	if err != nil {
@@ -130,7 +130,7 @@ func (n *Node) countFieldOf(ctx context.Context, call fieldCall, id string) (int
 	slot := call.ref.slot(call.encID)
 	n.own.Acquire(slot, call.ref.dbID)
 	total, err := n.reader.CountField(ctx, FieldRead{
-		Request: ReadRequest{Slot: slot, DBID: call.ref.dbID, BucketID: call.ref.entry.Decl.BucketID, EncID: call.encID, ID: id},
+		Request: call.pin.onto(ReadRequest{Slot: slot, DBID: call.ref.dbID, BucketID: call.ref.entry.Decl.BucketID, EncID: call.encID, ID: id}),
 		FieldID: call.fieldID, Engine: call.engine,
 	})
 	if err != nil {

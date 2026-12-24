@@ -15,7 +15,7 @@ import (
 // TestGetManyDecoderSurvivesStructuredFrames: seeded frames built from real key bodies with the
 // count, the lengths and the tail bent in the ways a hostile client would. The decoder never
 // panics, refuses with INVALID_ARGUMENT the same way twice, and re-encodes what it accepts to the
-// same bytes. A small deterministic version of a 300,000-mutant review run.
+// same bytes. A small deterministic version of a 300,000-mutant run.
 func TestGetManyDecoderSurvivesStructuredFrames(t *testing.T) {
 	reads := getManyReads()
 	bodies := make([][]byte, len(reads))

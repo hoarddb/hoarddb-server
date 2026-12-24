@@ -5,9 +5,9 @@ import (
 )
 
 // What a bucket's owner knows of its copies, for `show buckets` and
-// `describe bucket` (bucket-replication-rev8-spec §12). Everything here is
-// read from the owner's memory, the stream states and the awaiting map: no
-// request goes to another member, and nothing is kept per bucket.
+// `describe bucket`. Everything here is read from the owner's memory, the
+// stream states and the awaiting map: no request goes to another member, and
+// nothing is kept per bucket.
 
 // replicationView is one bucket's copies as its owner sees them.
 type replicationView struct {

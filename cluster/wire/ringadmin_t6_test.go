@@ -415,7 +415,7 @@ func t6Serve(t *testing.T, node *Node, gate RingAuthorizer, request RingAdminReq
 }
 
 // TestT6ANodeWithNoSeedingAnswersEmptyAndRefusesRetryAndForget: [GUARD the default view has
-// no rows, and retry and forget are SEED_NOT_HELD with the one conventions text naming the
+// no rows, and retry and forget are SEED_NOT_HELD with the one registered text naming the
 // database, the slot and status seeding].
 func TestT6ANodeWithNoSeedingAnswersEmptyAndRefusesRetryAndForget(t *testing.T) {
 	node, _ := u63Fresh(t)
@@ -642,7 +642,7 @@ func TestT6StatusReadsNoBucket(t *testing.T) {
 }
 
 // TestT6TheRefusalConstructorsRenderTheOneText: [GUARD SeedNotHeld and SeedHeld are
-// *cluster.Error with the registered codes, and their text is the conventions text with the
+// *cluster.Error with the registered codes, and their text is the registered text with the
 // placeholders filled].
 func TestT6TheRefusalConstructorsRenderTheOneText(t *testing.T) {
 	var coded *cluster.Error

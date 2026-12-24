@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hoarddb/hoarddb-bson/bson"
-
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
@@ -30,9 +28,9 @@ func requireUnreachableName(t *testing.T, what string, err error, field string, 
 	}
 }
 
-// TestTopLevelNameWithADotOrBracketIsRefused is OQ-25 / E-18 on an undeclared
-// bucket: every write that stores a whole document refuses a top-level name no
-// path can reach, and stores nothing.
+// TestTopLevelNameWithADotOrBracketIsRefused, on an undeclared bucket: every
+// write that stores a whole document refuses a top-level name no path can
+// reach, and stores nothing.
 func TestTopLevelNameWithADotOrBracketIsRefused(t *testing.T) {
 	s := newPostServer(t)
 	createTestBucket(t, s, "app", "people", BucketTypeHash)
@@ -72,9 +70,9 @@ func TestTopLevelNameWithADotOrBracketIsRefused(t *testing.T) {
 	requireUnreachableName(t, "a field-store put", err, "x[0]")
 }
 
-// TestNestedNameWithADotIsStored: only top-level names are scanned (spec
-// §4.9.8): a member name with a dot inside an object is stored, unreachable by
-// a path, as the user documentation says.
+// TestNestedNameWithADotIsStored: only top-level names are scanned: a member
+// name with a dot inside an object is stored, unreachable by a path, as the
+// user documentation says.
 func TestNestedNameWithADotIsStored(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "people", BucketTypeHash)
@@ -84,34 +82,8 @@ func TestNestedNameWithADotIsStored(t *testing.T) {
 	}
 }
 
-// TestRestoreRefusesAnUnreachableName: restore sends each document down the
-// client path, so a dumped document holding a dotted top-level name is
-// refused with E-18 before it is written (spec §4.9.8, the CHANGELOG note).
-func TestRestoreRefusesAnUnreachableName(t *testing.T) {
-	s := newTestServer(t)
-	if _, err := s.CreateDatabase("app"); err != nil {
-		t.Fatalf("CreateDatabase: %v", err)
-	}
-	raw, err := bson.Marshal(bson.D{{Key: "_id_", Value: "legacy"}, {Key: "Address.City", Value: "Tirana"}})
-	if err != nil {
-		t.Fatalf("encoding: %v", err)
-	}
-	_, done, message := restoreBucketRaw(t, s, rootContext(), RestoreStartRequest{
-		Database: "app", Bucket: "people", FormatVersion: 2, StoreType: BucketTypeHash, Bytes: int64(len(raw)),
-	}, raw, 1)
-	if done != nil {
-		message += done.Message
-	}
-	if !strings.Contains(message, `Field name "Address.City" in this document cannot be stored`) {
-		t.Errorf("restore answered %q, want E-18", message)
-	}
-	if documentOf(t, s, "app", "people", "legacy") != nil {
-		t.Error("restore stored the document holding an unreachable name")
-	}
-}
-
-// BenchmarkTopLevelNameScan is the E-18 scan's cost per write (spec §9.4):
-// the budget is 30 ns a key, with no allocation.
+// BenchmarkTopLevelNameScan is the E-18 scan's cost per write: the budget is
+// 30 ns a key, with no allocation.
 func BenchmarkTopLevelNameScan(b *testing.B) {
 	for _, keys := range []int{5, 20, 100} {
 		document := make(map[string]interface{}, keys)

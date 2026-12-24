@@ -15,10 +15,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestMatchesFilterOperators covers the v1 grammar (spec 4.1): equality, the
-// four comparisons, $in, $regex and $and. Comparison is type-aware, so the
-// numbers here are float64 because that is what parseDocument and Badger both
-// hand back.
+// TestMatchesFilterOperators covers the v1 grammar: equality, the four
+// comparisons, $in, $regex and $and. Comparison is type-aware, so the numbers
+// here are float64 because that is what parseDocument and Badger both hand
+// back.
 func TestMatchesFilterOperators(t *testing.T) {
 	doc := map[string]interface{}{
 		"Name":   "ada",
@@ -440,8 +440,8 @@ func TestMatchesFilterDateInListAndEqualityCompareByInstant(t *testing.T) {
 	}
 }
 
-// TestMatchesFilterDateAgainstStringIsNotComparable covers D-1: a date against
-// a string operand matches nothing without error.
+// TestMatchesFilterDateAgainstStringIsNotComparable: a date against a string
+// operand matches nothing without error.
 func TestMatchesFilterDateAgainstStringIsNotComparable(t *testing.T) {
 	doc := map[string]interface{}{"ts": primitive.DateTime(1789836463000)}
 
@@ -458,9 +458,9 @@ func TestMatchesFilterDateAgainstStringIsNotComparable(t *testing.T) {
 	}
 }
 
-// TestMatchesFilterDateAgainstNumberIsNotComparable covers D-3 direction: a date against
-// a numeric operand matches nothing. This test fails on main because toFloat64 accepts
-// primitive.DateTime via reflect.Int64.
+// TestMatchesFilterDateAgainstNumberIsNotComparable: a date against a numeric operand
+// matches nothing. This test fails on main because toFloat64 accepts primitive.DateTime
+// via reflect.Int64.
 func TestMatchesFilterDateAgainstNumberIsNotComparable(t *testing.T) {
 	doc := map[string]interface{}{"ts": primitive.DateTime(1789836463000)}
 
@@ -478,8 +478,8 @@ func TestMatchesFilterDateAgainstNumberIsNotComparable(t *testing.T) {
 	}
 }
 
-// TestMatchesFilterTimeTimeCompareLikeDateTime covers D-3: a time.Time value
-// (what an in-process caller may hold) compares to a primitive.DateTime operand.
+// TestMatchesFilterTimeTimeCompareLikeDateTime: a time.Time value (what an
+// in-process caller may hold) compares to a primitive.DateTime operand.
 func TestMatchesFilterTimeTimeCompareLikeDateTime(t *testing.T) {
 	refTime := time.Unix(0, 1789836463000*1000000).UTC() // Convert ms to ns
 	doc := map[string]interface{}{"ts": refTime}
@@ -634,7 +634,7 @@ func TestScanComparesLargeIntegersExactly(t *testing.T) {
 
 // TestScanAndIndexAgreeOnLargeIntegers: the secondary index orders numbers by
 // their mathematical value, and a scan must return what the index returns for
-// the same filter (index-parity spec section 12 item 1).
+// the same filter.
 func TestScanAndIndexAgreeOnLargeIntegers(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Ledger", uniqueOn("N"))
@@ -799,7 +799,7 @@ func TestSubstituteNowSentinelsOnlyMatchesTheMarker(t *testing.T) {
 }
 
 // TestSubstituteNowSentinelsReachesIntoInProcessDocuments: a bson.D (which is
-// primitive.D) and an array inside it, from an in-process caller (spec §11.1).
+// primitive.D) and an array inside it, from an in-process caller.
 func TestSubstituteNowSentinelsReachesIntoInProcessDocuments(t *testing.T) {
 	substituted := substituteNowSentinels(bson.D{
 		{Key: "When", Value: NowMarker()},

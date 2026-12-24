@@ -113,7 +113,7 @@ var errStoreInUse = errors.New("is in use by another process; stop it first")
 // again under the lock. A table is moved, never deleted: a name already taken by
 // an earlier crash gets a number.
 func repairFirstFlushCrash(dir string, opts badger.Options, tableNames []string, nothingVouched bool) error {
-	release, held, err := lockStoreDirectory(dir)
+	release, held, err := lockDirectory(dir)
 	if err != nil {
 		return fmt.Errorf("the node store at %s was killed during its first flush: %w. "+
 			"Stop this node, move %s out of %s by hand (keep it) and start again", dir, err, strings.Join(tableNames, " and "), dir)

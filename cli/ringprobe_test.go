@@ -49,8 +49,8 @@ func TestRingFieldNameLegality(t *testing.T) {
 	// want is the answer the ring gave, copied from this probe's own run: it is a record of
 	// the server's behaviour, not a specification of it. A name with no row fails, so a name
 	// added above cannot pass unnoticed. Every accepted name is legal today, so a file may
-	// declare any of them and I1a needs no --skip-field flag for them (plan 4.3); both ends
-	// of the byte limit are refused by the driver while encoding, before a byte is sent.
+	// declare any of them and an ingest needs no --skip-field flag for them; both ends of
+	// the byte limit are refused by the driver while encoding, before a byte is sent.
 	want := map[string]ringFieldNameAnswer{
 		"Name": {accept: true},
 		// _id is the document id, which a declaration normally leaves out; naming it as a

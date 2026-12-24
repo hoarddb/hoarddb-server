@@ -148,9 +148,9 @@ func TestBumpTakesEveryHeldPairLockInSlotOrder(t *testing.T) {
 	}
 }
 
-// TestABumpMovesNoEpochOrSlot: a declaration change is not a ring change (conv 20 step 4). The
-// bump moves schema_version of its own database by one and state_seq by one, and leaves the
-// epoch, every member, every other database and the slot table as they were.
+// TestABumpMovesNoEpochOrSlot: a declaration change is not a ring change. The bump moves
+// schema_version of its own database by one and state_seq by one, and leaves the epoch, every
+// member, every other database and the slot table as they were.
 func TestABumpMovesNoEpochOrSlot(t *testing.T) {
 	st := fsmCluster(t)
 	fsmApply(t, &st, CommandCreateDatabase, fsmCreateDatabaseBody("shop", st.NextDatabaseID, 2))
@@ -223,5 +223,64 @@ func TestRestoreForgetsDatabasesTheSnapshotDrops(t *testing.T) {
 	}
 	if publisher.published[1] != 1 {
 		t.Fatalf("the surviving database was not published: %v", publisher.published)
+	}
+}
+
+// TestABumpCyclesAPairThatWasDroppedAndRecreatedDuringThePass: a pair that is dropped between the
+// pass listing it and taking its lock was never published under, so the pass must not count it as
+// cycled. A writer that re-creates the pair while the pass publishes without a lock may have read
+// the old word, so the pass has to wait for that writer's section and publish under its lock.
+func TestABumpCyclesAPairThatWasDroppedAndRecreatedDuringThePass(t *testing.T) {
+	var pairs PairSet
+	var bumps BumpApplier
+	const (
+		db   = 7
+		slot = 9
+	)
+	bumps.Stage(db, 4)
+	pairs.With(slot, db, func(*Pair) {})
+	entry, _ := bumps.cells.Load(uint64(db))
+	cell := entry.(*publishedCell)
+
+	// The Drop queues for the pair's lock first and the pass second, so the pass lists the pair,
+	// then finds it dropped.
+	held, release := u41Hold(&pairs, slot, db)
+	defer release()
+	u41Wait(t, "the first section", held)
+	dropped := make(chan struct{})
+	go func() {
+		pairs.Drop(slot, db)
+		close(dropped)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	// Holding the cell keeps the pass inside its lock-free publication while the pair is re-created.
+	cell.mu.Lock()
+	cellHeld := true
+	defer func() {
+		if cellHeld {
+			cell.mu.Unlock()
+		}
+	}()
+	done := make(chan struct{})
+	go func() {
+		bumps.Apply(db, 5, &pairs)
+		close(done)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	release()
+	u41Wait(t, "the drop", dropped)
+	time.Sleep(100 * time.Millisecond)
+
+	recreated, releaseRecreated := u41Hold(&pairs, slot, db)
+	defer releaseRecreated()
+	u41Wait(t, "the re-created pair's section", recreated)
+	cell.mu.Unlock()
+	cellHeld = false
+
+	u41NotYet(t, "the end of the pass", done)
+	releaseRecreated()
+	u41Wait(t, "the pass to end", done)
+	if got := u41Published(t, &bumps, db); got != 5 {
+		t.Fatalf("published = %d after the pass, want 5", got)
 	}
 }

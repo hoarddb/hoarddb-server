@@ -192,8 +192,8 @@ func TestRemoteOwnerMissWhilePairDeferredIsUnavailable(t *testing.T) {
 }
 
 // TestHeldPairStillServesTheDocumentItHolds: only a miss is refused. A document that is there is
-// served whatever the fence says, which is how another node's deferred pair reads a declaration
-// (the gate spec, row 11); refusing hits could deadlock two restarting nodes.
+// served whatever the fence says, which is how another node's deferred pair reads a declaration;
+// refusing hits could deadlock two restarting nodes.
 func TestHeldPairStillServesTheDocumentItHolds(t *testing.T) {
 	g := newGateNode(t)
 	bug0981Committed(t, g)

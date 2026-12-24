@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -124,7 +125,7 @@ func TestAnIdentityRequestCarriesTheLedgerItWasGiven(t *testing.T) {
 	}
 }
 
-// TestIdentityReplyLayout pins the bytes of conventions section 6.1 for IDENTITY_REPLY.
+// TestIdentityReplyLayout pins the bytes for IDENTITY_REPLY.
 func TestIdentityReplyLayout(t *testing.T) {
 	raw, err := EncodeIdentityReply(identitySample())
 	if err != nil {
@@ -312,6 +313,54 @@ func TestAMalformedIdentityRangeIsRefused(t *testing.T) {
 		raw[len(raw)-3], raw[len(raw)-2], raw[len(raw)-1] = r.Min, r.Max, r.Writes
 		if _, err := DecodeIdentityReply(raw); err == nil {
 			t.Errorf("%s: decoded", name)
+		}
+	}
+}
+
+// TestAuditFix05AnOversizedLedgerIsRefusedByItsSize: a request whose ledger is larger than any
+// message a member can send is refused by its size, naming the limit.
+func TestAuditFix05AnOversizedLedgerIsRefusedByItsSize(t *testing.T) {
+	body := make([]byte, maxIdentityLedgerBytesForTest+1)
+	body[8] = identityRequestLedger
+	_, err := DecodeIdentityRequest(body)
+	if err == nil || !strings.Contains(err.Error(), "16 MiB") {
+		t.Fatalf("an oversized ledger error = %v, want one naming the 16 MiB limit", err)
+	}
+}
+
+// maxIdentityLedgerBytesForTest is the request body the tests expect a member can send, written
+// out so a change to the constant is a change to these tests too.
+const maxIdentityLedgerBytesForTest = 16 << 20
+
+// ledgerOfVoterEntries is an encoded ledger of n voter entries, each carrying one signature. The
+// decoder checks shapes only, so neither the genesis nor the signatures need to verify.
+func ledgerOfVoterEntries(n int) []byte {
+	ledger := cluster.Ledger{Genesis: []byte("genesis"), GenesisSig: make([]byte, ed25519.SignatureSize)}
+	for range n {
+		ledger.Entries = append(ledger.Entries, cluster.LedgerEntry{Kind: cluster.LedgerVoter, ID: "n1", Voting: true,
+			Signatures: []cluster.LedgerSignature{{Signer: "n1", Sig: make([]byte, ed25519.SignatureSize)}}})
+	}
+	return cluster.EncodeLedger(ledger)
+}
+
+// TestAuditFix05BALongLivedClustersLedgerIsRead: the trust ledger only grows (every admission,
+// vote change, removal and own-address move appends an entry, and nothing compacts it), so a
+// long-lived cluster's ledger may hold more than 4096 entries and more than 1 MiB. A request
+// carrying one must be read, or that cluster can never add a node.
+func TestAuditFix05BALongLivedClustersLedgerIsRead(t *testing.T) {
+	request := func(ledger []byte) []byte {
+		body := make([]byte, identityRequestBytes, identityRequestBytes+len(ledger))
+		body[8] = identityRequestLedger
+		return append(body, ledger...)
+	}
+	for _, entries := range []int{100, 4097, 12_000} {
+		ledger := ledgerOfVoterEntries(entries)
+		got, err := DecodeIdentityRequest(request(ledger))
+		if err != nil {
+			t.Fatalf("a ledger of %d entries (%d bytes) was refused: %v", entries, len(ledger), err)
+		}
+		if got.Ledger == nil || len(got.Ledger.Entries) != entries {
+			t.Fatalf("a ledger of %d entries decoded to %v", entries, got.Ledger)
 		}
 	}
 }

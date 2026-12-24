@@ -73,14 +73,14 @@ func raceInserts(s *Server, writers int, keyOf func(writer int) (string, int)) [
 	return failures
 }
 
-// TestBucketTransactionsDoNotOverlap (spec §10's test, recast from a
-// transaction-interval hook to the lost-update shape above; build doc Step 6,
-// S-1): every writer of a hash bucket — insert, batch insert, update,
-// multi-update, delete and push — races on one bucket with a unique index. The
-// unique check reads Apply's snapshot, which is safe only because every one
-// of them holds the bucket mutex from before that snapshot to after its
-// commit. Two writers overlapping would lose an update of the state document
-// (the count drifts from a recount) or both take one unique value.
+// TestBucketTransactionsDoNotOverlap (the test, recast from a
+// transaction-interval hook to the lost-update shape above): every writer of a
+// hash bucket — insert, batch insert, update, multi-update, delete and push —
+// races on one bucket with a unique index. The unique check reads Apply's
+// snapshot, which is safe only because every one of them holds the bucket
+// mutex from before that snapshot to after its commit. Two writers overlapping
+// would lose an update of the state document (the count drifts from a recount)
+// or both take one unique value.
 func TestBucketTransactionsDoNotOverlap(t *testing.T) {
 	s := newTestServer(t)
 	if _, err := s.CreateDatabase("app"); err != nil {

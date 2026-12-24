@@ -72,10 +72,14 @@ func promoteRecorded(t *testing.T, id string, leader *Raft, others ...*Raft) {
 		t.Fatalf("promote: %v", err)
 	}
 	leaderAddr := hraft.ServerAddress(leader.cfg.Listener.Addr().String())
-	deadline := time.Now().Add(10 * time.Second)
+	// The hand-back depends on scheduler timing, so the window is generous; the loop returns as
+	// soon as it lands.
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		if leader.IsLeader() {
-			if _, err := leader.ReconcileVoters(); err != nil {
+			// Leadership can be lost between IsLeader and ReconcileVoters on a loaded host;
+			// that refusal is the transient this loop exists for, so try again.
+			if _, err := leader.ReconcileVoters(); err != nil && !errors.As(err, &notLeader) {
 				t.Fatalf("recording %s after the promotion lost the leadership: %v", id, err)
 			}
 			if slices.Contains(leader.State().Voters, id) {
@@ -90,14 +94,14 @@ func promoteRecorded(t *testing.T, id string, leader *Raft, others ...*Raft) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("promote %s lost the leadership and %s did not get it back with the voter recorded within 10s: %v", id, leader.cfg.NodeID, err)
+	t.Fatalf("promote %s lost the leadership and %s did not get it back with the voter recorded within 60s: %v", id, leader.cfg.NodeID, err)
 }
 
-// TestSetupPromotionSurvivesLeadershipLostAfterAddVoter pins the flake of the removal test below
-// (gate 3 on next 294e271f1): quickRaft's 50 ms lease is shorter than a stall of a loaded host, so
-// once the second voter makes the quorum two, the leader can step down between the library's
-// AddVoter and the SET_VOTERS. Promote then refuses by design (voterLeftToNextLeader) and the next
-// leader records the voter. The test makes that loss certain instead of waiting for a loaded host.
+// TestSetupPromotionSurvivesLeadershipLostAfterAddVoter pins the flake of the removal test below:
+// quickRaft's 50 ms lease is shorter than a stall of a loaded host, so once the second voter makes
+// the quorum two, the leader can step down between the library's AddVoter and the SET_VOTERS.
+// Promote then refuses by design (voterLeftToNextLeader) and the next leader records the voter.
+// The test makes that loss certain instead of waiting for a loaded host.
 func TestSetupPromotionSurvivesLeadershipLostAfterAddVoter(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	second, secondConfig := joinSecond(t, leader)

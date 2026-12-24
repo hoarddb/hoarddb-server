@@ -157,8 +157,8 @@ func TestDocumentedYAMLParsesStrictly(t *testing.T) {
 // TestUserDocsDoNotDocumentTheUnbuiltBucketLimits is a docs
 // substitute test: nothing implements l2_soft_limit/l2_hard_limit.
 func TestUserDocsDoNotDocumentTheUnbuiltBucketLimits(t *testing.T) {
-	// website/content/docs is generated from the user docs by the site build and is
-	// not tracked, so a stale copy left on disk is not a documentation defect.
+	// A generated copy of the user docs is not tracked, so a stale one left on disk
+	// is not a documentation defect.
 	userDocs, err := repofile.Find("docs/user")
 	if err != nil {
 		t.Fatalf("locating the user documentation: %v", err)

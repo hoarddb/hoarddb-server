@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Seeding slice S1, step 7: the guarded truncation seam (the entry ring seeding completion spec §1.7).
+// The guarded truncation seam.
 
 // TestTruncateLogBelowRefusesAtOrAboveAPinnedFloor: a catch-up pins the log from its floor.
 // A truncation at the floor is refused and names the pin's kind, slot and database; one

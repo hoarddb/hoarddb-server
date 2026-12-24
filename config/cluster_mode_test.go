@@ -143,11 +143,6 @@ func TestClusterModeRefusalsNameTheFix(t *testing.T) {
 			want: "cluster.listen is 127.0.0.1:7433, the port tcp.listen",
 		},
 		{
-			name: "listen on the legacy internode port",
-			body: "server:\n  node_id: node-a\ncluster:\n  enabled: true\n  listen: \"127.0.0.1:4434\"\n",
-			want: "cluster.listen is 127.0.0.1:4434, the port the node-to-node listener",
-		},
-		{
 			name: "advertise without a port, cluster off",
 			body: "cluster:\n  advertise: \"192.0.2.1\"\n",
 			want: "cluster.advertise is \"192.0.2.1\", which is not host:port",

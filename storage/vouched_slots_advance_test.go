@@ -111,12 +111,12 @@ func waitForTheFlushes(t *testing.T, dir string) {
 	}
 }
 
-// TestALogCreatedAfterTheVersionIsReadIsCoveredByADirectoryFsync is review R-2 item 1, the dirty
-// directory: [GUARD the count of Badger's log files is read after the sync's version, so a log
-// created between the two reads makes the advance fsync the store directory; red when the count
-// is read before the version]. Read before, the count misses a log that can hold a commit at or
-// below the version, no directory fsync runs, and a power cut can drop that log's entry while the
-// marker vouches its commits (I-1).
+// TestALogCreatedAfterTheVersionIsReadIsCoveredByADirectoryFsync (the dirty directory): [GUARD
+// the count of Badger's log files is read after the sync's version, so a log created between the
+// two reads makes the advance fsync the store directory; red when the count is read before the
+// version]. Read before, the count misses a log that can hold a commit at or below the version,
+// no directory fsync runs, and a power cut can drop that log's entry while the marker vouches its
+// commits.
 func TestALogCreatedAfterTheVersionIsReadIsCoveredByADirectoryFsync(t *testing.T) {
 	kv, dir := openVouchedForTest(t)
 	setDurably(t, kv, "first") // covers the files Open created
@@ -147,10 +147,10 @@ func TestALogCreatedAfterTheVersionIsReadIsCoveredByADirectoryFsync(t *testing.T
 		"a log created after the version was read was not covered by a directory fsync")
 }
 
-// TestTheFirstAdvanceAfterAnOpenSyncsTheDirectory is review R2 item 12: [GUARD the files Open
-// created (its active log, a value-log file) count as not yet fsynced, so the first advance after
-// an open fsyncs the directory, and the next one with no new file does not; red when the open
-// takes them as covered].
+// TestTheFirstAdvanceAfterAnOpenSyncsTheDirectory: [GUARD the files Open created (its active log,
+// a value-log file) count as not yet fsynced, so the first advance after an open fsyncs the
+// directory, and the next one with no new file does not; red when the open takes them as
+// covered].
 func TestTheFirstAdvanceAfterAnOpenSyncsTheDirectory(t *testing.T) {
 	for _, start := range []string{"a first start", "a reopen"} {
 		t.Run(start, func(t *testing.T) {
@@ -173,9 +173,9 @@ func TestTheFirstAdvanceAfterAnOpenSyncsTheDirectory(t *testing.T) {
 	}
 }
 
-// TestALogCreatedDuringTheDirectoryFsyncIsFsyncedAtTheNextAdvance is review R2 item 11: [GUARD the
-// count an advance remembers is the one it read before its directory fsync, so a log created while
-// the fsync runs is fsynced at the next advance; red when the count is read again after the fsync].
+// TestALogCreatedDuringTheDirectoryFsyncIsFsyncedAtTheNextAdvance: [GUARD the count an advance
+// remembers is the one it read before its directory fsync, so a log created while the fsync runs is
+// fsynced at the next advance; red when the count is read again after the fsync].
 func TestALogCreatedDuringTheDirectoryFsyncIsFsyncedAtTheNextAdvance(t *testing.T) {
 	kv, dir := openVouchedForTest(t)
 	var once sync.Once
@@ -200,10 +200,10 @@ func TestALogCreatedDuringTheDirectoryFsyncIsFsyncedAtTheNextAdvance(t *testing.
 		calls.recorded(), "a log created during the first advance's directory fsync was taken as covered by it")
 }
 
-// TestTheNextAdvanceWritesTheSlotTheOpenDidNotChoose is review R-2 item 4: [GUARD after each open
-// the next advance writes the slot that does not hold the marker the open chose, at its sequence
-// plus 1, whichever slot that is; red when the slot follows a count that restarts with the
-// process]. Three lives, so the chosen slot is 0, then 1, then 0 again.
+// TestTheNextAdvanceWritesTheSlotTheOpenDidNotChoose: [GUARD after each open the next advance
+// writes the slot that does not hold the marker the open chose, at its sequence plus 1, whichever
+// slot that is; red when the slot follows a count that restarts with the process]. Three lives,
+// so the chosen slot is 0, then 1, then 0 again.
 func TestTheNextAdvanceWritesTheSlotTheOpenDidNotChoose(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "badger")
 	for life := range 3 {
@@ -228,10 +228,10 @@ func TestTheNextAdvanceWritesTheSlotTheOpenDidNotChoose(t *testing.T) {
 	}
 }
 
-// TestAnAdvanceInAStoreDirectoryMovedAsideIsRefused is review R2 item 18: [GUARD an advance checks
-// the directory guard first, so a sync of a store whose directory was moved aside under it fails
-// and poisons instead of vouching through the open descriptor; red when the advance skips the
-// guard]. The rename the in-place write replaced failed here by itself; a descriptor does not.
+// TestAnAdvanceInAStoreDirectoryMovedAsideIsRefused: [GUARD an advance checks the directory guard
+// first, so a sync of a store whose directory was moved aside under it fails and poisons instead
+// of vouching through the open descriptor; red when the advance skips the guard]. The rename the
+// in-place write replaced failed here by itself; a descriptor does not.
 func TestAnAdvanceInAStoreDirectoryMovedAsideIsRefused(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "badger")
@@ -252,14 +252,13 @@ func TestAnAdvanceInAStoreDirectoryMovedAsideIsRefused(t *testing.T) {
 	equal(t, []string(nil), calls.recorded(), "the advance wrote the marker of a directory moved aside")
 }
 
-// TestEveryCallOfAnAdvanceCrashedOrFailedLeavesTheOldMarkerOrTheNew is the crash sweep of an advance
-// (review R-2 items 5, 6 and 7, R2 item 13): [GUARD at every call of an advance (the directory's
-// fsync when a log was created, the slot's write, the fdatasync), a kill before the call, a power
-// cut with the slot torn, and the call's failure each leave a store that opens at the marker before
-// the advance or, only once the slot's write completed, the one after; a failure poisons the store
-// and no later sync writes the marker again, and the sync reports success only after the
-// fdatasync; red when the advance writes the slot holding the valid marker, retries, or reports
-// success early].
+// TestEveryCallOfAnAdvanceCrashedOrFailedLeavesTheOldMarkerOrTheNew is the crash sweep of an
+// advance: [GUARD at every call of an advance (the directory's fsync when a log was created, the
+// slot's write, the fdatasync), a kill before the call, a power cut with the slot torn, and the
+// call's failure each leave a store that opens at the marker before the advance or, only once the
+// slot's write completed, the one after; a failure poisons the store and no later sync writes the
+// marker again, and the sync reports success only after the fdatasync; red when the advance writes
+// the slot holding the valid marker, retries, or reports success early].
 func TestEveryCallOfAnAdvanceCrashedOrFailedLeavesTheOldMarkerOrTheNew(t *testing.T) {
 	for _, newLog := range []bool{false, true} {
 		calls := []string{callSlotWrite, callFdatasync}
@@ -401,8 +400,8 @@ func sweepFailure(t *testing.T, newLog bool, at string, torn bool) {
 	isTrue(t, found, "the marker is gone")
 	// A failed fdatasync leaves the slot's write in the page cache, so a kill keeps the advance:
 	// Badger's sync had succeeded, so the marker vouches only durable commits, and the caller was
-	// still told the sync failed (I-6 is about the report, the disk may hold either slot). Before
-	// the slot's write completed, only the old marker can be read.
+	// still told the sync failed (the disk may hold either slot). Before the slot's write
+	// completed, only the old marker can be read.
 	newVouched := at == callFdatasync && m != old
 	if !newVouched {
 		equal(t, old, m, "the marker after a failed %s", at)
@@ -487,10 +486,10 @@ func takeImageBetweenCompactions(t *testing.T, dir string) storeimage.Capture {
 	}
 }
 
-// TestAFallbackToVersionZeroOpens is review R2 item 19: [GUARD a store whose first advance was torn
-// falls back to the first start's slot, version 0, and opens: with a table its MANIFEST names, the
-// table is kept (the cut never cuts a table); with a table the MANIFEST does not name, the table is
-// set aside (R-3: a marker that vouches nothing loses nothing by it); red when either refuses].
+// TestAFallbackToVersionZeroOpens: [GUARD a store whose first advance was torn falls back to the
+// first start's slot, version 0, and opens: with a table its MANIFEST names, the table is kept (the
+// cut never cuts a table); with a table the MANIFEST does not name, the table is set aside (a
+// marker that vouches nothing loses nothing by it); red when either refuses].
 func TestAFallbackToVersionZeroOpens(t *testing.T) {
 	t.Run("a table the MANIFEST names", func(t *testing.T) {
 		running := filepath.Join(t.TempDir(), "badger")

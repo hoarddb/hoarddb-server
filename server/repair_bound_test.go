@@ -11,8 +11,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Step 11.4a (dispatch 11): a delete bounded by a version, evaluated in the
-// apply, which a consistent get's repair of a deleted key sends.
+// A delete bounded by a version, evaluated in the apply, which a consistent
+// get's repair of a deleted key sends.
 
 // boundedBucket is one standalone bucket of a type, declaring a fifoStore
 // field, for the bounded delete's tests.

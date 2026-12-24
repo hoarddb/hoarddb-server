@@ -176,7 +176,7 @@ func idleAggregateTracedObjects(t *testing.T, aggregates bool) float64 {
 	return float64(int64(after)-int64(before)) / float64(idleAggregateGateTotal-idleAggregateGateFirst)
 }
 
-// TestIdleAggregatesAddNoGCTracedObjects is the rule 11 gate for maintained aggregates. The assertion is on the
+// TestIdleAggregatesAddNoGCTracedObjects is the cost gate for maintained aggregates. The assertion is on the
 // MARGINAL cost: a bucket declaring one sum on a store, minus the same bucket with no declaration, must add under
 // a tenth of a traced heap object. An absolute bound would measure the cluster/wire harness, not the feature:
 // a bare bucket already costs about 0.24 traced objects at 10^5 buckets here (0.76 at 8,000, falling with N), so

@@ -65,7 +65,7 @@ func claimOf(t *testing.T, s *Server, bucket string, limit int, leaseMs int64) *
 	return answer
 }
 
-// TestClaimIsAWriteNotARead pins the opcode tables (claim-ack-spec 9.1).
+// TestClaimIsAWriteNotARead pins the opcode tables.
 func TestClaimIsAWriteNotARead(t *testing.T) {
 	for _, op := range []transport.Opcode{transport.OpQueueClaim, transport.OpQueueAck, transport.OpQueueRelease, transport.OpQueueExtend} {
 		if op.IsReadOnly() || isPeekOpcode(op) || !replicationRequired(op) || !isDataWrite(op) {
@@ -110,8 +110,8 @@ func TestClaimAndLeaseVerbsHaveTheirRules(t *testing.T) {
 }
 
 // TestClaimLimitDefaultsToOneAndCapsAt100: no limit and limit 0 claim one entry,
-// 100 is accepted, and a negative or larger limit is refused with the text of
-// claim-ack-spec 9.5, on a single node (the handler's check).
+// 100 is accepted, and a negative or larger limit is refused with the text, on a
+// single node (the handler's check).
 func TestClaimLimitDefaultsToOneAndCapsAt100(t *testing.T) {
 	s, _ := leaseServer(t)
 	for _, limit := range []int{0, 0} {
@@ -250,9 +250,9 @@ func TestAckWithTooManyItemIDsIsRefusedOnASingleNode(t *testing.T) {
 	}
 }
 
-// TestClaimRefusalsNameTheFix: the type texts of claim-ack-spec 9.5 for each of
-// the four verbs on a hash, btree and blob bucket, as ERROR frames, and no refusal
-// carries entry content.
+// TestClaimRefusalsNameTheFix: the type texts for each of the four verbs on a
+// hash, btree and blob bucket, as ERROR frames, and no refusal carries entry
+// content.
 func TestClaimRefusalsNameTheFix(t *testing.T) {
 	s := newTestServer(t)
 	leaseRequest := func(bucket string) LeaseRequest {
@@ -285,9 +285,9 @@ func TestClaimRefusalsNameTheFix(t *testing.T) {
 	}
 }
 
-// TestClaimAnswersItemsHandlesAndTheLease: the answer of claim-ack-spec 9.2 on
-// every bucket type, the entries in pop order, a handle for each, deliveries
-// absent while every value is 1 and the counts of what is left.
+// TestClaimAnswersItemsHandlesAndTheLease: the answer on every bucket type,
+// the entries in pop order, a handle for each, deliveries absent while every
+// value is 1 and the counts of what is left.
 func TestClaimAnswersItemsHandlesAndTheLease(t *testing.T) {
 	s, clock := leaseServer(t)
 	for _, engine := range peekEngines {
@@ -397,8 +397,7 @@ func queryRefusalsCounted(t *testing.T, method string) float64 {
 // TestClaimHardCapAnswerIsNotAppliedAndCommitsTheReturn: the entry at the front
 // is over the delivery hard cap, on a bucket that holds an expired lease behind
 // it. The answer is INVALID_ARGUMENT with write_outcome not_applied, on a
-// standalone node too, and the expired lease was returned in the same apply
-// (claim-ack-spec 9.4, Q-2).
+// standalone node too, and the expired lease was returned in the same apply.
 func TestClaimHardCapAnswerIsNotAppliedAndCommitsTheReturn(t *testing.T) {
 	for _, bucketType := range []BucketType{BucketTypeLIFO, BucketTypeHeap} {
 		t.Run(string(bucketType), func(t *testing.T) {
@@ -455,9 +454,9 @@ func TestClaimSyncsOnceAndWaitsForNoSyncWhenEmpty(t *testing.T) {
 	}
 }
 
-// TestAPopOrClaimThatOnlyDeadLettersStillSyncs (B-7): the only leased entry is
-// at its last delivery and its lease has ended, so the next pop or claim answers
-// empty and still wrote (it dead-lettered the entry). It waits for one sync.
+// TestAPopOrClaimThatOnlyDeadLettersStillSyncs: the only leased entry is at its
+// last delivery and its lease has ended, so the next pop or claim answers empty
+// and still wrote (it dead-lettered the entry). It waits for one sync.
 func TestAPopOrClaimThatOnlyDeadLettersStillSyncs(t *testing.T) {
 	for _, verb := range []string{"pop", "claim"} {
 		t.Run(verb, func(t *testing.T) {
@@ -648,7 +647,7 @@ func TestNoDeliveryMetricHasABucketLabel(t *testing.T) {
 }
 
 // TestFindAndScanDoNotSeeClaimedOrDeadEntries (pin): a claimed entry is not in a
-// scan while it is claimed (claim-ack-spec 8.1).
+// scan while it is claimed.
 func TestFindAndScanDoNotSeeClaimedOrDeadEntries(t *testing.T) {
 	s, _ := leaseServer(t)
 	for _, bucketType := range leaseBucketTypes {

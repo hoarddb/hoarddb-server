@@ -10,7 +10,7 @@ import (
 )
 
 // ErrBucketDropping is a refetch that found the bucket's declaration in the dropping state:
-// a write to it is refused BUCKET_DROPPING, not SCHEMA_NOT_CURRENT (conv 8 check 4).
+// a write to it is refused BUCKET_DROPPING, not SCHEMA_NOT_CURRENT.
 var ErrBucketDropping = errors.New("bucket is being dropped")
 
 // refetchCode is the refusal a failed Refetch stands for: a bucket the ring does not know
@@ -60,7 +60,7 @@ func codedLookup(failed error) error {
 // CacheSchema is the Schema the owner path reads: the declaration cache behind a Fetcher. The
 // owner's section calls View, which does no I/O; the one transparent re-admission calls
 // Refetch outside the section, which is the fill that makes a cold owner fetch instead of
-// refusing a forwarded write (conv 8 check 4).
+// refusing a forwarded write.
 type CacheSchema struct{ fetcher *Fetcher }
 
 // NewCacheSchema returns the Schema over fetcher.
@@ -70,7 +70,7 @@ var _ Schema = (*CacheSchema)(nil)
 
 // View reads the cache without I/O. A stale entry is returned as it is, with its old Seen, so
 // the fence can tell "the database moved" from "never fetched"; nothing is ever Missing,
-// because an absent bucket is not cached (conv 20).
+// because an absent bucket is not cached.
 func (s *CacheSchema) View(db, bucketID uint64) SchemaView {
 	published := s.fetcher.cfg.Published(db)
 	if bucketID == machine.SystemBucketID {
@@ -80,7 +80,7 @@ func (s *CacheSchema) View(db, bucketID uint64) SchemaView {
 	if !ok {
 		return SchemaView{Published: published}
 	}
-	return SchemaView{Present: true, Decl: entry.Decl, Name: entry.Name, Seen: entry.Seen, Published: published}
+	return SchemaView{Present: true, Decl: entry.Decl, Name: entry.Name, Seen: entry.Seen, Published: published, Stale: entry.Seen < published}
 }
 
 // Refetch fills the cache for a bucket id from the ring. A stale entry already knows its name;
@@ -92,17 +92,12 @@ func (s *CacheSchema) Refetch(ctx context.Context, db, bucketID uint64) error {
 		return nil
 	}
 	published := s.fetcher.cfg.Published(db)
-	name := ""
-	if entry, ok := s.fetcher.peekByID(db, bucketID); ok {
-		name = entry.Name
-	} else {
-		found := false
-		var err error
-		if name, found, err = s.fetcher.readName(ctx, db, bucketID); err != nil {
-			return fmt.Errorf("refetching bucket id %d: %w", bucketID, err)
-		} else if !found {
-			return fmt.Errorf("bucket id %d is not declared in database %d: %w: %w", bucketID, db, ErrReverseMissing, ErrBucketNotFound)
-		}
+	name, found, err := s.nameOf(ctx, db, bucketID)
+	if err != nil {
+		return fmt.Errorf("refetching bucket id %d: %w", bucketID, err)
+	}
+	if !found {
+		return errReverseMissing(db, bucketID)
 	}
 	for range refetchAttempts {
 		entry, err := s.fetcher.Lookup(ctx, db, name, published)
@@ -124,6 +119,59 @@ func (s *CacheSchema) Refetch(ctx context.Context, db, bucketID uint64) error {
 		published = current
 	}
 	return fmt.Errorf("%w: the schema_version of database %d moved during each of %d reads of the declaration of bucket %q, so none could be kept", ErrDeclUnavailable, db, refetchAttempts, name)
+}
+
+// nameOf is the name of bucketID: from the cache, else from its reverse-index document; found is false
+// when no document names the id.
+func (s *CacheSchema) nameOf(ctx context.Context, db, bucketID uint64) (name string, found bool, err error) {
+	if entry, ok := s.fetcher.peekByID(db, bucketID); ok {
+		return entry.Name, true, nil
+	}
+	return s.fetcher.readName(ctx, db, bucketID)
+}
+
+// nameInSection is nameOf for a caller that holds a pair's lock (DeclarationRead.InPairSection).
+func (s *CacheSchema) nameInSection(ctx context.Context, db, bucketID uint64) (name string, found bool, err error) {
+	if entry, ok := s.fetcher.peekByID(db, bucketID); ok {
+		return entry.Name, true, nil
+	}
+	return s.fetcher.readNameInSection(ctx, db, bucketID)
+}
+
+// errReverseMissing is the error of a bucket id that no reverse-index document names.
+func errReverseMissing(db, bucketID uint64) error {
+	return fmt.Errorf("bucket id %d is not declared in database %d: %w: %w", bucketID, db, ErrReverseMissing, ErrBucketNotFound)
+}
+
+// ReadOnce reads the declaration of a bucket id from its owner and returns it without caching it: the
+// plain sub-kind 1 read, no flight, no wait, no vouch. It is the read of a caller that holds a pair's
+// lock (the apply, check 6a, the boot replay), which must not wait for a bump's pass or for another pair
+// and cannot ask for the vouched read: the declaration may live in the very pair it holds, which
+// PairSet.With does not re-enter. Nothing it reads may be tagged with a version, so nothing is stored;
+// its errors are Refetch's, so the drop proof of BUG-0760 and BUG-0771 reads them as it always did.
+// Both of its keyed reads say they run under a pair's lock, so a miss of this node's own store never
+// asks the Handoff, whose lock is held while pair locks are taken (BUG-1332).
+func (s *CacheSchema) ReadOnce(ctx context.Context, db, bucketID uint64) (SchemaView, error) {
+	if bucketID == machine.SystemBucketID {
+		published := s.fetcher.cfg.Published(db)
+		return SchemaView{Present: true, Decl: machine.SystemDeclaration(), Seen: published, Published: published}, nil
+	}
+	name, found, err := s.nameInSection(ctx, db, bucketID)
+	if err != nil {
+		return SchemaView{}, fmt.Errorf("reading bucket id %d once: %w", bucketID, err)
+	}
+	if !found {
+		return SchemaView{}, errReverseMissing(db, bucketID)
+	}
+	entry, err := s.fetcher.fetchInSection(ctx, db, name)
+	if err != nil {
+		return SchemaView{}, fmt.Errorf("reading bucket %q once: %w", name, err)
+	}
+	if entry.Decl.State == machine.StateDropping {
+		return SchemaView{}, fmt.Errorf("bucket %q is being dropped: %w", name, ErrBucketDropping)
+	}
+	published := s.fetcher.cfg.Published(db)
+	return SchemaView{Present: true, Decl: entry.Decl, Name: name, Seen: published, Published: published}, nil
 }
 
 // refetchAttempts bounds the reads one Refetch makes when bumps of the database keep

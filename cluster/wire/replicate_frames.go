@@ -170,8 +170,9 @@ const batchAdmitBudget = linkCallTimeout / 2
 
 // OnWriteBatch admits and queues the entries of one WRITE_BATCH from node from, in order, and answers every entry it did not queue as
 // not applied on the ack path (AckAsync). owns reports whether from owns the pair at the committed epoch. A pair stops at its first
-// answered entry, so the owner reships from the copy's position and never past a gap (I8); an admission error of one pair never fails
-// the frame, because the pairs behind it belong to other entities. Nothing is answered for a queued entry: its ack follows from the worker.
+// answered entry, so the owner reships from the copy's position and never past a gap; an admission error of one
+// pair never fails the frame, because the pairs behind it belong to other entities. Nothing is answered for a
+// queued entry: its ack follows from the worker.
 func (r *Replicator) OnWriteBatch(from string, epoch uint64, entries []WriteEntry, owns func(slot uint16, db uint64) bool) {
 	start := r.cfg.Now()
 	stopped := make(map[pairKey]struct{})

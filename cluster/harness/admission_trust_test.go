@@ -20,13 +20,13 @@ func controlProbe(t *testing.T) transport.Message {
 	return msg
 }
 
-// TestAJoinedMemberIsBelievedByEveryMemberWithoutARestart: [admission spec S2a, the operator's
-// first pain: adding a node meant pinning its key in every member's configuration and restarting
-// each. Here no member is started with the newcomer's key. Before the join a member closes the
-// newcomer's connection in the TLS handshake; after the join commits, the same member serves it,
-// with nothing restarted, because the key is in the row it applied. A key that is not the
-// committed one is refused under the member's name even though the TLS layer was told to let it
-// through]. Red while a member believes only the keys it was started with.
+// TestAJoinedMemberIsBelievedByEveryMemberWithoutARestart: [the operator's first pain: adding a
+// node meant pinning its key in every member's configuration and restarting each. Here no member
+// is started with the newcomer's key. Before the join a member closes the newcomer's connection
+// in the TLS handshake; after the join commits, the same member serves it, with nothing
+// restarted, because the key is in the row it applied. A key that is not the committed one is
+// refused under the member's name even though the TLS layer was told to let it through]. Red
+// while a member believes only the keys it was started with.
 func TestAJoinedMemberIsBelievedByEveryMemberWithoutARestart(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Late: 1, Voters: 3, NoDetection: true})
 	leader := c.AwaitLeader(10 * time.Second)
@@ -73,11 +73,11 @@ func TestAJoinedMemberIsBelievedByEveryMemberWithoutARestart(t *testing.T) {
 	}
 }
 
-// TestTheTrustTableSurvivesAFounderRestartWithNoLocalState: [admission spec S2a: the keys come
-// from the log, not from a founder file. The founder is stopped and started again; no node is
-// configured with any peer key. It still believes every member, the one that
-// joined after it started included, because the rows it replays carry their keys; and it still
-// refuses a key no row names]. Red while a restarted node believes only its configured keys.
+// TestTheTrustTableSurvivesAFounderRestartWithNoLocalState: [the keys come from the log, not
+// from a founder file. The founder is stopped and started again; no node is configured with
+// any peer key. It still believes every member, the one that joined after it started included,
+// because the rows it replays carry their keys; and it still refuses a key no row names]. Red
+// while a restarted node believes only its configured keys.
 func TestTheTrustTableSurvivesAFounderRestartWithNoLocalState(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Late: 1, Voters: 3, NoDetection: true})
 	const founder = "n1"
@@ -155,7 +155,7 @@ func TestAJoinIsHeldToTheKeyIDTheOperatorGave(t *testing.T) {
 	refused("without --key-id", "", "needs --key-id", "start-up line", "Nothing was changed")
 	wrong := c.KeyID("n1")
 	refused("under another node's key id", wrong, wrong, c.KeyID(joiner), "Nothing was changed")
-	// S4-f: the dial is held to the named key, so the node there was sent nothing, the ledger
+	// The dial is held to the named key, so the node there was sent nothing, the ledger
 	// included: had it been pushed, the joiner would now believe the leader's key.
 	if key, known := c.Node(joiner).KeyOf(leader); known {
 		t.Fatalf("the node under another key was sent the ledger: it holds %s for %s", key, leader)
@@ -165,12 +165,11 @@ func TestAJoinIsHeldToTheKeyIDTheOperatorGave(t *testing.T) {
 	}
 }
 
-// TestAMemberDownAcrossAJoinIsReachedByTheNewLeader: [admission spec 3.2 and 4.5, the D-2 report's
-// unreachable member: a member that was down while a node joined, and that node then leads, has
-// no row for the leader on its disk, so it refuses every connection the leader makes and is never
-// caught up. The leader pushes it the cluster's ledger on the identity channel; the member replays
-// it against its own genesis record's anchor, then believes the leader and catches up]. Red while
-// a returning member believes only its own disk.
+// TestAMemberDownAcrossAJoinIsReachedByTheNewLeader: [a member that was down while a node joined,
+// and that node then leads, has no row for the leader on its disk, so it refuses every connection
+// the leader makes and is never caught up. The leader pushes it the cluster's ledger on the
+// identity channel; the member replays it against its own genesis record's anchor, then believes
+// the leader and catches up]. Red while a returning member believes only its own disk.
 func TestAMemberDownAcrossAJoinIsReachedByTheNewLeader(t *testing.T) {
 	c := harness.NewCluster(t, 4, harness.Options{Late: 1, Voters: 5})
 	const victim = "n4"

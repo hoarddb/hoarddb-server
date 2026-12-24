@@ -279,8 +279,8 @@ func TestEveryAdmissionClassHasExactlyOneRow(t *testing.T) {
 
 // ---- the model test -------------------------------------------------------------------
 
-// A reference implementation written as a list of checks in conv §8 order; the first check
-// that fails supplies the decision.
+// A reference implementation written as a list of checks in the order the protocol fixes;
+// the first check that fails supplies the decision.
 
 type admitRefCheck struct {
 	name     string
@@ -496,7 +496,7 @@ func admitClone(a Admission) Admission {
 }
 
 // TestAdmissionModel runs 20 admitFixed seeds of random requests against the reference and
-// checks the four invariants of the brief.
+// checks its four invariants.
 // Guard: swap two checks, evaluate the fence on a replicated record, skip the re-admit limit.
 func TestAdmissionModel(t *testing.T) {
 	fired := map[string]int{}
@@ -516,9 +516,9 @@ func TestAdmissionModel(t *testing.T) {
 				t.Fatalf("seed %d case %d: Check changed its input", seed, i)
 			}
 
-			// invariant 1: the first failing check in the documented order is the one
-			// reported; inputs only later checks read cannot change the answer, so the
-			// fence is not consulted before checks 1, 2 and 3 have passed.
+			// The first failing check in the documented order is the one reported; inputs
+			// only later checks read cannot change the answer, so the fence is not
+			// consulted before checks 1, 2 and 3 have passed.
 			if scrambled := admitScrambleAfter(rng, name, a); Check(scrambled) != got {
 				t.Fatalf("seed %d case %d: %q reported, but changing later checks' inputs changed the result\nbefore %+v\nafter  %+v", seed, i, name, a, scrambled)
 			}
@@ -529,7 +529,7 @@ func TestAdmissionModel(t *testing.T) {
 				t.Fatalf("seed %d case %d: %q reported, but changing inputs it does not read changed the result\nbefore %+v\nafter  %+v", seed, i, name, a, scrambled)
 			}
 
-			// invariant 4: a re-admission is offered at most once per request.
+			// A re-admission is offered at most once per request.
 			if a.ReAdmitted && (got.ReAdmit || Fence(a).ReAdmit) {
 				t.Fatalf("seed %d case %d: re-admit offered after the re-admission: %+v", seed, i, a)
 			}
@@ -553,7 +553,7 @@ func TestAdmissionModel(t *testing.T) {
 				t.Fatalf("seed %d case %d: %d re-admits for one request", seed, i, readmits)
 			}
 
-			// invariant 3: the synthetic _buckets declaration always passes the fence.
+			// The synthetic _buckets declaration always passes the fence.
 			decl, seen := SystemView(a.Published)
 			system := Admission{
 				Committed: a.Committed, Rank1: true, LeaseValid: true, Members: a.Members,

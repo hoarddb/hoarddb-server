@@ -76,11 +76,11 @@ func TestLegacyLayoutRefusalSendsNobodyToAnotherBuild(t *testing.T) {
 	}
 }
 
-// TestLegacyBucketDirectoryRefusesStart is spec T-17, shape 2: a data directory
-// that holds a legacy bucket directory and no catalog.json at all. The check
-// the first shape relies on, the catalog file, sees nothing here, so without
-// this one the new server would start beside the old directories and log a
-// warning whose remedy no longer re-attaches anything.
+// TestLegacyBucketDirectoryRefusesStart: a data directory that holds a legacy
+// bucket directory and no catalog.json at all. The check the first shape relies
+// on, the catalog file, sees nothing here, so without this one the new server
+// would start beside the old directories and log a warning whose remedy no
+// longer re-attaches anything.
 func TestLegacyBucketDirectoryRefusesStart(t *testing.T) {
 	for _, marker := range []string{"badger", "segments", "blobs", "indexes", "key.wrapped"} {
 		t.Run(marker, func(t *testing.T) {

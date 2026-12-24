@@ -30,8 +30,8 @@ func TestADownLeaderActivatesItself(t *testing.T) {
 }
 
 // TestADownMemberWithAPairStillSeedingDoesNotAsk is the negative twin of the test above: a down
-// member whose pair is not ready stays down and never asks (invariant I2). Without it a pass of
-// the first test could mean the node asks whatever it holds.
+// member whose pair is not ready stays down and never asks. Without it a pass of the first test
+// could mean the node asks whatever it holds.
 func TestADownMemberWithAPairStillSeedingDoesNotAsk(t *testing.T) {
 	node := bug0754OpenNode(t, false)
 	dbID := s0Schema(t, node)

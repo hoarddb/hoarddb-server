@@ -26,7 +26,7 @@ var planEvidenceWords = []string{"declared", "join", "name"}
 var planRoleWords = []string{"counter", "period", "ttl_at", "soft_delete"}
 
 // PlanModel is the one seam: every producer writes it, the deterministic core
-// reads it (spec section 17.1).
+// reads it.
 type PlanModel struct {
 	Version int         `json:"version" doc:"must be 1"`
 	Source  string      `json:"source" doc:"dump, hand, agent, database or sql"`
@@ -108,8 +108,8 @@ type ModelArray struct {
 	KeyIsTime           bool   `json:"key_is_time,omitempty"`
 }
 
-// ModelLink is a link table read from both sides (spec section 16.1): Kind is
-// its kind name, A and B the two kinds it joins.
+// ModelLink is a link table read from both sides: Kind is its kind name, A
+// and B the two kinds it joins.
 type ModelLink struct {
 	Kind string `json:"kind"`
 	A    string `json:"a"`
@@ -117,7 +117,7 @@ type ModelLink struct {
 }
 
 // ModelFan is the children per parent (containers per principal, comments per
-// post), spec section 16.2.
+// post).
 type ModelFan struct {
 	Parent string `json:"parent"`
 	Child  string `json:"child"`

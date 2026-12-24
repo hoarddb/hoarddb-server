@@ -154,9 +154,9 @@ var (
 	ringSecondKEK = bytes.Repeat([]byte{0x22}, 32)
 )
 
-// TestARingNodeStartedWithTheWrongKeyIsRefusedNamingBothKids: R-1 [GUARD a node started with a
-// key that does not open its node master names both key ids and the setting; red when R-1's
-// branch keeps the old text]. Ring encryption at rest spec §5.4, §9.1 step 3.
+// TestARingNodeStartedWithTheWrongKeyIsRefusedNamingBothKids: [GUARD a node started with a key
+// that does not open its node master names both key ids and the setting; red when the branch
+// keeps the old text].
 func TestARingNodeStartedWithTheWrongKeyIsRefusedNamingBothKids(t *testing.T) {
 	dataDir := t.TempDir()
 	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
@@ -171,9 +171,9 @@ func TestARingNodeStartedWithTheWrongKeyIsRefusedNamingBothKids(t *testing.T) {
 	requireRingUnchanged(t, ringDir, before)
 }
 
-// TestADamagedRingKeyFileIsRefusedBeforeAnythingIsWritten: R-8 [GUARD a ring key file the node
+// TestADamagedRingKeyFileIsRefusedBeforeAnythingIsWritten: [GUARD a ring key file the node
 // master does not open is refused in the load, with the ring directory unchanged; red when the
-// unwrap moves into Node.open: incarnation changes]. Spec §5.4, §9.1 step 3.
+// unwrap moves into Node.open: incarnation changes].
 func TestADamagedRingKeyFileIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	dataDir := t.TempDir()
 	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
@@ -210,8 +210,7 @@ func moveAside(t *testing.T, dataDir string, paths ...string) {
 
 // TestTheModeSwitchWithTheEarlierStoreMovedAsideStarts: [GUARD the interim mode switch the texts
 // give works: with ring/, store/ and keys/store.wrapped moved aside and the keystore kept, a
-// sealed node starts with encryption off; red when a check still sees the moved files]. Spec
-// §5.5, §9.1 step 3.
+// sealed node starts with encryption off; red when a check still sees the moved files].
 func TestTheModeSwitchWithTheEarlierStoreMovedAsideStarts(t *testing.T) {
 	dataDir := t.TempDir()
 	ringRunOnce(t, dataDir, ringKEKEdit(t, ringFirstKEK, "on"))
@@ -225,9 +224,9 @@ func TestTheModeSwitchWithTheEarlierStoreMovedAsideStarts(t *testing.T) {
 	}
 }
 
-// TestAnUnreadableRingKeyRegistryIsRefusedAsUnreadable: review F-2 [GUARD a sealed ring whose
+// TestAnUnreadableRingKeyRegistryIsRefusedAsUnreadable: [GUARD a sealed ring whose
 // ring/badger/KEYREGISTRY cannot be read is refused naming the file, the error and the fix, not
-// with R-4's false "not encrypted, start with encryption.mode off"; red when the evidence read
+// with a false "not encrypted, start with encryption.mode off"; red when the evidence read
 // treats a read error as "not sealed" (storeIsSealed)]. Skipped as root, which reads a mode-000
 // file anyway.
 func TestAnUnreadableRingKeyRegistryIsRefusedAsUnreadable(t *testing.T) {
@@ -279,8 +278,9 @@ func requireMemberAdvice(t *testing.T, err error, dataDir string) {
 	if err == nil {
 		return
 	}
-	// R-5's own sentence about the key files (they never change after creation, so a copy of
-	// them is not a rolled-back voter) is not member advice; it is left out of the ban.
+	// The refusal's own sentence about the key files (they never change after creation, so a
+	// copy of them is not a rolled-back voter) is not member advice; it is left out of the
+	// ban.
 	text := strings.Replace(err.Error(), "Restore ring/keys/ from a backup of this data directory: these keys exist nowhere else", "", 1)
 	// A restored voter is a rolled-back voter, so the member advice
 	// never recommends restoring the node from a backup.
@@ -293,11 +293,11 @@ func requireMemberAdvice(t *testing.T, err error, dataDir string) {
 }
 
 // TestAClusterMemberIsNotToldToMoveItsRingAside: [GUARD for a node configured as a cluster member
-// (cluster.enabled) the refusals that tell a single node to move ring/ aside (R-3, R-4, R-5,
-// require's structural check, and the earlier store's mismatch) say not to on a live cluster, and
-// give the member's recovery, replace-node, because a member restarted with an empty ring and no
-// replace rejoins as a voter with no Raft state and can lose committed cluster state; red when
-// the texts ignore cluster membership]. The single-node texts are guarded by the tests above.
+// (cluster.enabled) the refusals that tell a single node to move ring/ aside (require's
+// structural check, and the earlier store's mismatch) say not to on a live cluster, and give the
+// member's recovery, replace-node, because a member restarted with an empty ring and no replace
+// rejoins as a voter with no Raft state and can lose committed cluster state; red when the texts
+// ignore cluster membership]. The single-node texts are guarded by the tests above.
 func TestAClusterMemberIsNotToldToMoveItsRingAside(t *testing.T) {
 	t.Run("R-3 sealed ring, mode off", func(t *testing.T) {
 		dataDir := t.TempDir()
@@ -339,7 +339,7 @@ func TestAClusterMemberIsNotToldToMoveItsRingAside(t *testing.T) {
 		_, err := ringStartAt(t, dataDir, asClusterMember(ringKEKEdit(t, ringFirstKEK, "off")))
 		// The ring holds no evidence of its mode here, so the mismatch is the earlier engine's store
 		// alone: a member is told to move that store and its key aside and to leave ring/ in place,
-		// not the ring recovery, which would not clear this refusal (integration review F-2 (b)).
+		// not the ring recovery, which would not clear this refusal.
 		storeDir, ringDir := filepath.Join(dataDir, nodeStoreDirName), filepath.Join(dataDir, ringDirName)
 		requireRefusalSays(t, err, "the node store at "+storeDir+" is encrypted", "Start this node with encryption.mode on",
 			"This node is configured as a member of a cluster (cluster.enabled): leave "+ringDir+" in place.",

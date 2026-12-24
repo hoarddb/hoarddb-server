@@ -283,9 +283,9 @@ func awaitRingDropped(t *testing.T, qs *Service, name string) {
 	}
 }
 
-// TestExchangeLogsIn (§4.3, §4.4): client-first, server-first, client-final, then AUTH_OK with a
-// server-final the client checks on a one-member cluster (the only layout); the challenge
-// carries the account's own salt and work factor, and AUTH_OK carries no token.
+// TestExchangeLogsIn: client-first, server-first, client-final, then AUTH_OK with a server-final
+// the client checks on a one-member cluster (the only layout); the challenge carries the
+// account's own salt and work factor, and AUTH_OK carries no token.
 func TestExchangeLogsIn(t *testing.T) {
 	qs, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
@@ -318,7 +318,7 @@ func TestExchangeLogsIn(t *testing.T) {
 	}
 }
 
-// TestWrongPasswordProofRefused (M2): a proof from the wrong password is refused with the
+// TestWrongPasswordProofRefused: a proof from the wrong password is refused with the
 // CREDENTIALS text and the connection stays logged out.
 func TestWrongPasswordProofRefused(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
@@ -337,7 +337,7 @@ func TestWrongPasswordProofRefused(t *testing.T) {
 	}
 }
 
-// TestServerNonceFreshPerConnection (M4): two connections sending the same client nonce get
+// TestServerNonceFreshPerConnection: two connections sending the same client nonce get
 // different server nonces, each 24 random bytes as 32 characters of base64.
 func TestServerNonceFreshPerConnection(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
@@ -390,7 +390,7 @@ func TestReplayedClientFinalRefusedOnNewConnection(t *testing.T) {
 	requireRefusal(t, "a captured proof under the new nonce", reply, uint8(transport.AuthFailCredentials), credentialsRefusal)
 }
 
-// TestClientFinalWithForeignNonceRefused (M8): a client-final whose r= is not the nonce this
+// TestClientFinalWithForeignNonceRefused: a client-final whose r= is not the nonce this
 // connection was sent is refused as EXCHANGE, even when its proof is valid for the challenge.
 func TestClientFinalWithForeignNonceRefused(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
@@ -404,7 +404,7 @@ func TestClientFinalWithForeignNonceRefused(t *testing.T) {
 	requireNotLoggedIn(t, c)
 }
 
-// TestSecondProofOnOneChallengeRefused (M10): a challenge is consumed by the first proof, so a
+// TestSecondProofOnOneChallengeRefused: a challenge is consumed by the first proof, so a
 // second proof on it is refused as EXCHANGE however good it is.
 func TestSecondProofOnOneChallengeRefused(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
@@ -422,7 +422,7 @@ func TestSecondProofOnOneChallengeRefused(t *testing.T) {
 		wireReasonExchange, "no challenge is waiting on this connection")
 }
 
-// TestSecondExchangeOnAuthenticatedConnectionRefused (M9, BUG-0892): a logged-in connection is
+// TestSecondExchangeOnAuthenticatedConnectionRefused (BUG-0892): a logged-in connection is
 // refused a second client-first, for its own name or another; so is a connection whose one
 // exchange was used and failed.
 func TestSecondExchangeOnAuthenticatedConnectionRefused(t *testing.T) {
@@ -510,8 +510,8 @@ func failOneProof(t *testing.T, addr string) {
 	requireRefusal(t, "a wrong proof", c.sendFinal(attempt.clientFinal(attempt.keysFor(t, "wrong-password"))), uint8(transport.AuthFailCredentials))
 }
 
-// TestFailedProofCountsInPerIPLedger (M11): every refused client-final counts, so maxFails of them
-// lock the address out.
+// TestFailedProofCountsInPerIPLedger: every refused client-final counts, so maxFails of them lock
+// the address out.
 func TestFailedProofCountsInPerIPLedger(t *testing.T) {
 	_, addr := ledgerServer(t, 2)
 	failOneProof(t, addr)
@@ -523,8 +523,8 @@ func TestFailedProofCountsInPerIPLedger(t *testing.T) {
 	requireRefusal(t, "client-first after two failed proofs", attempt.reply, uint8(transport.AuthFailRateLimited))
 }
 
-// TestChallengeAloneLeavesLedgerUntouched (M11): client-first checks no
-// credential, so neither a challenge nor any refusal of client-first counts, however many.
+// TestChallengeAloneLeavesLedgerUntouched: client-first checks no credential, so neither a
+// challenge nor any refusal of client-first counts, however many.
 func TestChallengeAloneLeavesLedgerUntouched(t *testing.T) {
 	_, addr := ledgerServer(t, 2)
 	for range 3 {
@@ -539,7 +539,7 @@ func TestChallengeAloneLeavesLedgerUntouched(t *testing.T) {
 	dialTCPServer(t, addr).exchangeLogin("admin", testRootPassword)
 }
 
-// TestLockedOutAddressGetsNoSalt (M20): a locked-out address is refused before it is sent a salt.
+// TestLockedOutAddressGetsNoSalt: a locked-out address is refused before it is sent a salt.
 func TestLockedOutAddressGetsNoSalt(t *testing.T) {
 	_, addr := ledgerServer(t, 2)
 	failOneProof(t, addr)
@@ -553,8 +553,8 @@ func TestLockedOutAddressGetsNoSalt(t *testing.T) {
 	}
 }
 
-// TestUnknownUserSaltStableAcrossConnectionsAndNodes (M12): an unknown name gets the same salt on
-// every connection and from every member of a cluster, different from another unknown name's.
+// TestUnknownUserSaltStableAcrossConnectionsAndNodes: an unknown name gets the same salt on every
+// connection and from every member of a cluster, different from another unknown name's.
 func TestUnknownUserSaltStableAcrossConnectionsAndNodes(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	first := dialTCPServer(t, addr).mustChallenge("nobody")
@@ -606,9 +606,8 @@ func TestDisabledAccountRefusedLikeUnknown(t *testing.T) {
 	}
 }
 
-// TestPasswordOrTokenOnDriverPortRefused (§4.3): an exchange frame that also carries a password,
-// and any AUTH carrying a token, is refused as EXCHANGE, unchecked. (The plaintext password AUTH
-// with no mechanism is served until S2b, whose ringclient replaces it.)
+// TestPasswordOrTokenOnDriverPortRefused: an exchange frame that also carries a password, and
+// any AUTH carrying a token, is refused as EXCHANGE, unchecked.
 func TestPasswordOrTokenOnDriverPortRefused(t *testing.T) {
 	_, addr := ledgerServer(t, 1)
 	withPassword := struct {
@@ -641,8 +640,8 @@ func TestPasswordOrTokenOnDriverPortRefused(t *testing.T) {
 	dialTCPServer(t, addr).exchangeLogin("admin", testRootPassword)
 }
 
-// TestChannelBindingRequestRefused (M19): a GS2 header asking for channel binding, or a client-final
-// whose c= is not "biws", is refused as EXCHANGE.
+// TestChannelBindingRequestRefused: a GS2 header asking for channel binding, or a client-final whose
+// c= is not "biws", is refused as EXCHANGE.
 func TestChannelBindingRequestRefused(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	for _, header := range []string{"p=tls-server-end-point,,", "y,,", "n,a=admin,"} {
@@ -662,8 +661,8 @@ func TestChannelBindingRequestRefused(t *testing.T) {
 	requireNotLoggedIn(t, c)
 }
 
-// TestPipelinedProofsCheckOne (§4.7): two proofs sent back to back on one challenge get one check
-// and one EXCHANGE refusal, never two logins.
+// TestPipelinedProofsCheckOne: two proofs sent back to back on one challenge get one check and
+// one EXCHANGE refusal, never two logins.
 func TestPipelinedProofsCheckOne(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
@@ -698,7 +697,7 @@ func TestPipelinedProofsCheckOne(t *testing.T) {
 	}
 }
 
-// TestClientFirstWithoutPasswordKeyRefusesEveryName (M24): a member that cannot use the cluster's
+// TestClientFirstWithoutPasswordKeyRefusesEveryName: a member that cannot use the cluster's
 // password key refuses every client-first the same way, known name or not, before any salt.
 func TestClientFirstWithoutPasswordKeyRefusesEveryName(t *testing.T) {
 	qs, addr := newTCPEnabledServer(t, nil)

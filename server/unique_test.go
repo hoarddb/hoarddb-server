@@ -21,7 +21,7 @@ import (
 // The unique constraint. unique is not a kind
 // of index: its entries are laid out like any other's, and the write path
 // refuses a second document with the same key inside the apply, before the
-// batch commits (RD-1, RD-2).
+// batch commits.
 
 // wantDuplicateKeyCode is the wire code a duplicate refusal carries: the next
 // free code after ErrResultTooLarge (0x0E), written here rather than read from
@@ -83,8 +83,8 @@ func documentOf(t *testing.T, s *Server, database, bucket, key string) map[strin
 	return doc
 }
 
-// TestUniqueIndexRefusesSecondDocument (spec §10; guard 1): the second insert
-// of one Email is refused and the first document is unchanged.
+// TestUniqueIndexRefusesSecondDocument (guard 1): the second insert of one
+// Email is refused and the first document is unchanged.
 func TestUniqueIndexRefusesSecondDocument(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -97,9 +97,9 @@ func TestUniqueIndexRefusesSecondDocument(t *testing.T) {
 	}
 }
 
-// TestUniqueViolationNamesValueIndexAndHolder (spec §10, §4.6): the refusal
-// names the value, the index, the field, the bucket and the document that
-// holds the value, and offers three ways out.
+// TestUniqueViolationNamesValueIndexAndHolder: the refusal names the value,
+// the index, the field, the bucket and the document that holds the value, and
+// offers three ways out.
 func TestUniqueViolationNamesValueIndexAndHolder(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -113,9 +113,9 @@ func TestUniqueViolationNamesValueIndexAndHolder(t *testing.T) {
 	}
 }
 
-// TestUniqueRefusalWritesNothing (spec §10): after the refusal the document is
-// absent, no entry names it, and the bucket's count and logical size are
-// unchanged — the check ran inside the apply, before the batch committed.
+// TestUniqueRefusalWritesNothing: after the refusal the document is absent, no
+// entry names it, and the bucket's count and logical size are unchanged — the
+// check ran inside the apply, before the batch committed.
 func TestUniqueRefusalWritesNothing(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -148,8 +148,8 @@ func TestUniqueRefusalWritesNothing(t *testing.T) {
 	}
 }
 
-// TestUniqueAllowsUpdateOfTheSameDocument (spec §10): the holder rewritten
-// with its own value, and updated in another field, is not its own duplicate.
+// TestUniqueAllowsUpdateOfTheSameDocument: the holder rewritten with its own
+// value, and updated in another field, is not its own duplicate.
 func TestUniqueAllowsUpdateOfTheSameDocument(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -161,10 +161,9 @@ func TestUniqueAllowsUpdateOfTheSameDocument(t *testing.T) {
 	}
 }
 
-// TestUniqueOnIntegersBeyondFloat53 (spec §10): the index key is the
-// mathematical value, so 2^53 and 2^53+1 are two values, and find agrees: it
-// compares integers as integers (it once compared every number as
-// a float64 and saw one value, the spec §12 residual this test pinned).
+// TestUniqueOnIntegersBeyondFloat53: the index key is the mathematical value,
+// so 2^53 and 2^53+1 are two values, and find agrees: it compares integers as
+// integers (it once compared every number as a float64 and saw one value).
 func TestUniqueOnIntegersBeyondFloat53(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Ledger", uniqueOn("N"))
@@ -183,7 +182,7 @@ func TestUniqueOnIntegersBeyondFloat53(t *testing.T) {
 	}
 }
 
-// TestNumericSpellingsAreOneUniqueValue (the unique half of spec §10's
+// TestNumericSpellingsAreOneUniqueValue (the unique half of the
 // TestNumericKeyIsTheMathematicalValue and TestNegativeZeroAndZeroAreOneKey):
 // 30 is one value however it is spelled, and so is zero.
 func TestNumericSpellingsAreOneUniqueValue(t *testing.T) {
@@ -203,9 +202,9 @@ func TestNumericSpellingsAreOneUniqueValue(t *testing.T) {
 	}
 }
 
-// TestUniqueAllowsOneDocumentMissingTheField (spec §5.5): a missing field is
-// null, and null is a value like any other — one document may lack it, the
-// second is refused naming Email = null.
+// TestUniqueAllowsOneDocumentMissingTheField: a missing field is null, and
+// null is a value like any other — one document may lack it, the second is
+// refused naming Email = null.
 func TestUniqueAllowsOneDocumentMissingTheField(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -216,7 +215,7 @@ func TestUniqueAllowsOneDocumentMissingTheField(t *testing.T) {
 	}
 }
 
-// TestUniqueIsScopedToOneBucket (spec §10's TestUniqueIsScopedToOneBucketNotASubtree,
+// TestUniqueIsScopedToOneBucket (the TestUniqueIsScopedToOneBucketNotASubtree,
 // recast: no subtree exists): two buckets, and two buckets of one name in two
 // databases, each take one document with the same value.
 func TestUniqueIsScopedToOneBucket(t *testing.T) {
@@ -231,7 +230,7 @@ func TestUniqueIsScopedToOneBucket(t *testing.T) {
 	}
 }
 
-// TestUniqueEntriesLiveInTheBucketRange (spec §10's
+// TestUniqueEntriesLiveInTheBucketRange (the
 // TestUniqueEntriesLiveInTheBucketInstance, recast; a pin): after a restart
 // the constraint still holds, every entry lies inside the bucket's own key
 // range, and the bucket opened no store of its own.
@@ -264,9 +263,9 @@ func TestUniqueEntriesLiveInTheBucketRange(t *testing.T) {
 	}
 }
 
-// TestDuplicateKeyHasItsOwnWireCode (§4 F-2(a)): without its own code the
-// client gets the right message under INTERNAL and cannot branch on it — a
-// driver's "on duplicate, update instead" is impossible.
+// TestDuplicateKeyHasItsOwnWireCode: without its own code the client gets the
+// right message under INTERNAL and cannot branch on it — a driver's "on
+// duplicate, update instead" is impossible.
 func TestDuplicateKeyHasItsOwnWireCode(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -307,10 +306,10 @@ func batchOutcome(t *testing.T, s *Server, database, bucket string, docs ...map[
 	return ""
 }
 
-// TestBatchInsertWithDuplicateWritesNothing (spec §10, §4.2.1): a batch whose
-// fourth document duplicates a stored value writes none of its documents, and
-// the refusal says which document it was and that nothing from the batch was
-// written — a user told less re-sends the same frame forever (§4 F-2(d)).
+// TestBatchInsertWithDuplicateWritesNothing: a batch whose fourth document
+// duplicates a stored value writes none of its documents, and the refusal
+// says which document it was and that nothing from the batch was written — a
+// user told less re-sends the same frame forever.
 func TestBatchInsertWithDuplicateWritesNothing(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -345,10 +344,10 @@ func TestBatchInsertWithDuplicateWritesNothing(t *testing.T) {
 	}
 }
 
-// TestBatchInsertDuplicateWithinBatchIsRefused (spec §10; §4 F-5): Apply's
-// snapshot does not see the batch's own writes, so two documents of one batch
-// carrying one new value both pass a snapshot check. The batch is refused,
-// naming both positions.
+// TestBatchInsertDuplicateWithinBatchIsRefused: Apply's snapshot does not see
+// the batch's own writes, so two documents of one batch carrying one new
+// value both pass a snapshot check. The batch is refused, naming both
+// positions.
 func TestBatchInsertDuplicateWithinBatchIsRefused(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "Users", uniqueOn("Email"))
@@ -408,7 +407,7 @@ func TestUpdateOperatorCannotCreateADuplicate(t *testing.T) {
 	}
 }
 
-// TestConcurrentUniqueInsertsProduceExactlyOneWinner (spec §10; guard 1 under
+// TestConcurrentUniqueInsertsProduceExactlyOneWinner (guard 1 under
 // concurrency): 32 writers across insert, batch insert, update and push race
 // for one value; exactly one succeeds.
 func TestConcurrentUniqueInsertsProduceExactlyOneWinner(t *testing.T) {

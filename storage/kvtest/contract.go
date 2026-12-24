@@ -367,8 +367,8 @@ func testIteratorVisitsCountDeleteMarkers(t *testing.T, kv storage.KV) {
 
 // testIteratorIncludeDeletedStopsAtEveryKey: with IncludeDeleted the iterator
 // stops at a delete marker as at a live key, so a walk can end inside a run of
-// markers after a bounded number of visits — the reclaimer's step (spec
-// §5.2.3 step 3) — and says which keys are markers through ErrKeyNotFound.
+// markers after a bounded number of visits — the reclaimer's step — and says
+// which keys are markers through ErrKeyNotFound.
 func testIteratorIncludeDeletedStopsAtEveryKey(t *testing.T, kv storage.KV) {
 	commitOrFail(t, kv, false, map[string]string{"m-1": "a", "m-2": "b", "m-3": "c", "m-4": "d"}, nil)
 	commitOrFail(t, kv, false, nil, []string{"m-1", "m-3"})

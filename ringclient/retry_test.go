@@ -65,11 +65,10 @@ func startRefusingServer(t *testing.T, code cluster.Code, refusals int) (*Client
 	return dialFake(t, server), keyed
 }
 
-// TestARequestSafeToRepeatIsSentAgainOnNoQuorumAndLeaseLapsed is the owner's 2026-11-16
-// ruling, which the public Go driver follows and this client did not: NO_QUORUM and
-// LEASE_LAPSED pass by themselves (BUG-0808, BUG-0899), so a read, and a write that repeats
-// to the same effect under its request id, is sent again after a backoff, under the same id,
-// until the caller's deadline, and the caller sees the answer of the last send.
+// TestARequestSafeToRepeatIsSentAgainOnNoQuorumAndLeaseLapsed, as the public Go driver does:
+// NO_QUORUM and LEASE_LAPSED pass by themselves (BUG-0808, BUG-0899), so a read, and a write
+// that repeats to the same effect under its request id, is sent again after a backoff, under
+// the same id, until the caller's deadline, and the caller sees the answer of the last send.
 // [BREAK: return a NO_QUORUM or LEASE_LAPSED refusal from keyed at once]
 func TestARequestSafeToRepeatIsSentAgainOnNoQuorumAndLeaseLapsed(t *testing.T) {
 	cases := []struct {
@@ -161,9 +160,9 @@ func TestTheRetryStopsAtTheCallersDeadline(t *testing.T) {
 // retried; anything else fails the same way when sent again.
 // [BREAK: retry every refusal]
 //
-// UNAVAILABLE ("unknown outcome") is among them: the 2026-11-16 ruling names NO_QUORUM and
-// LEASE_LAPSED only. The public driver also backs off on UNAVAILABLE; this client leaves that
-// resend to the caller, who holds the request id (recorded in BUG-0899).
+// UNAVAILABLE ("unknown outcome") is among them: the retry covers NO_QUORUM and LEASE_LAPSED
+// only. The public driver also backs off on UNAVAILABLE; this client leaves that resend to
+// the caller, who holds the request id (recorded in BUG-0899).
 func TestAnotherRefusalIsNeverSentAgain(t *testing.T) {
 	for _, code := range []cluster.Code{cluster.CodeOwnerDown, cluster.CodeUnavailable} {
 		t.Run(code.String(), func(t *testing.T) {
@@ -348,12 +347,13 @@ func TestAnAdminChangeIsNotSentAgainOnItsOwn(t *testing.T) {
 func TestEveryAdminVerbHasARepeatClass(t *testing.T) {
 	repeats := []string{wire.AdminCreateDatabase, wire.AdminCreateBucket, wire.AdminDescribeBucket, wire.AdminShowBuckets,
 		wire.AdminShowDatabases, wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus, wire.AdminUpgradeStatus,
-		wire.AdminShowUsers, wire.AdminDescribeUser}
+		wire.AdminShowUsers, wire.AdminDescribeUser, wire.AdminDumpKeepalive, wire.AdminDumpClose}
 	// alter_database is sent once: it changes the replication factor, and a repeat after an unknown
 	// outcome could answer "already at N" or a refusal that hides the first result.
 	once := []string{wire.AdminAlterBucket, wire.AdminAlterDatabase, wire.AdminDropBucket, wire.AdminJoin, wire.AdminPromote, wire.AdminLeave,
 		wire.AdminRemoveNode, wire.AdminReplaceNode, wire.AdminSeedingRetry, wire.AdminSeedingForget,
-		wire.AdminCreateUser, wire.AdminAlterUser, wire.AdminDropUser, wire.AdminGrantRole, wire.AdminRevokeRole, wire.AdminFinalize, wire.AdminSyncDatabase}
+		wire.AdminCreateUser, wire.AdminAlterUser, wire.AdminDropUser, wire.AdminGrantRole, wire.AdminRevokeRole, wire.AdminFinalize, wire.AdminSyncDatabase,
+		wire.AdminDumpOpen, wire.AdminAlterCluster}
 	for _, cmd := range wire.AdminCommands() {
 		inRepeats, inOnce := slices.Contains(repeats, cmd), slices.Contains(once, cmd)
 		if inRepeats == inOnce {

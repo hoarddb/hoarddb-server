@@ -9,11 +9,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// TestADriverConnectedToASoleMemberFindsItAgainAfterItsAddressChanges (A1b, the driver case): a
+// TestADriverConnectedToASoleMemberFindsItAgainAfterItsAddressChanges (the driver case): a
 // zero-config node holds a database for a connected driver and is stopped; the developer restarts
-// it advertising another address, as N1 says to. Its row and its Raft seat name the new address,
-// and a driver that connects again logs in and still sees the database, so the change loses
-// nothing and needs no other setting on the node.
+// it advertising another address, as the notice says to. Its row and its Raft seat name the new
+// address, and a driver that connects again logs in and still sees the database, so the change
+// loses nothing and needs no other setting on the node.
 func TestADriverConnectedToASoleMemberFindsItAgainAfterItsAddressChanges(t *testing.T) {
 	dir, peer := t.TempDir(), ringClusterPeerPort(t)
 	qs, client := ringMemberWithRoot(t, dir, peer, true)

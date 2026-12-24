@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -439,4 +440,45 @@ func bug0760BucketID(t *testing.T, node *Node) uint64 {
 		t.Fatal(err)
 	}
 	return ref.entry.Decl.BucketID
+}
+
+// TestTruncateLogBelowRefusesBelowADeferredPairsCursor (BUG-0774): the declaration of database
+// other cannot be read, so its pair stops in the boot replay and the boot hold keeps the log from
+// the first record the pair still owes. A hand-run truncation above that record is refused, names
+// the deferred pair, and leaves the records the replay applies once the declaration is back.
+// [BREAK: TruncateLogBelow reads only the catch-up and seed floors]
+func TestTruncateLogBelowRefusesBelowADeferredPairsCursor(t *testing.T) {
+	dir, ids := bug0760TwoDatabases(t)
+	var down atomic.Bool
+	down.Store(true)
+	node, _, release := openHeld(t, dir, func(n *Node) {
+		n.fetcher.cfg.Reader = stuckReader{inner: n.fetcher.cfg.Reader, db: ids["other"], down: &down}
+	})
+	release()
+	if got := bug0760Queue(t, node, u30iDB); len(got) != 1 {
+		t.Fatalf("SCENARIO NOT REACHED: Queue of app = %v, want one element", got)
+	}
+	slot := bug0760Slot(t, "other")
+	hold := node.floor.lowestHold()
+	if !hold.found || !hold.boot || !node.own.isDeferred(slot, ids["other"]) {
+		t.Fatalf("SCENARIO NOT REACHED: the hold is %+v and the pair deferred is %v, want the boot hold and a deferred pair", hold, node.own.isDeferred(slot, ids["other"]))
+	}
+
+	for _, seq := range []uint64{hold.at, hold.at + 1, node.wal.LastSequence() + 1} {
+		err := node.TruncateLogBelow(seq)
+		if err == nil {
+			t.Fatalf("TruncateLogBelow(%d) succeeded, want a refusal: the deferred pair still owes the records from %d", seq, hold.at)
+		}
+		if want := fmt.Sprintf("slot %d of database %d", slot, ids["other"]); !strings.Contains(err.Error(), want) {
+			t.Fatalf("TruncateLogBelow(%d) = %v, want the refusal to name the deferred pair (%s)", seq, err, want)
+		}
+	}
+	if err := node.TruncateLogBelow(hold.at - 1); err != nil {
+		t.Fatalf("TruncateLogBelow(%d), below what the deferred pair owes, = %v, want nil", hold.at-1, err)
+	}
+
+	down.Store(false)
+	if got := bug0760Queue(t, node, "other"); len(got) != 2 || got[0] != "b1" || got[1] != "b2" {
+		t.Fatalf("Queue of other after its owner is back = %v, want [b1 b2]", got)
+	}
 }

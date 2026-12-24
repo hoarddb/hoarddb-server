@@ -17,7 +17,7 @@ import (
 // BUG-0988: a write that meets a pair hold is parked in Handoff.Hold until the hold ends, then
 // re-enters the write path, instead of being answered Held and refused.
 
-// bug0988Rig is the new owner B of a move A to B, with the real barrier wiring (U33) and a real
+// bug0988Rig is the new owner B of a move A to B, with the real barrier wiring and a real
 // Writer over the same pairs, behind the node's own Sender.
 type bug0988Rig struct {
 	t      *testing.T

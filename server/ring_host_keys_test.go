@@ -28,10 +28,9 @@ func plaintextDataDirWithRing(t *testing.T, plain string) string {
 	return dataDir
 }
 
-// TestAMissingNodeMasterBesideASealedRingIsRefusedNotReplaced: R-7 [GUARD each of the four ring
+// TestAMissingNodeMasterBesideASealedRingIsRefusedNotReplaced: [GUARD each of the four ring
 // evidences, alone beside a plaintext earlier store, stops a new node master being minted over
-// sealed ring data; red when that evidence is dropped from findSealedMaterial]. Ring encryption at
-// rest spec §5.4 R-7, §9.1 step 4.
+// sealed ring data; red when that evidence is dropped from findSealedMaterial].
 func TestAMissingNodeMasterBesideASealedRingIsRefusedNotReplaced(t *testing.T) {
 	plain := t.TempDir()
 	ringRunOnce(t, plain, nil)
@@ -93,7 +92,7 @@ func TestAMissingNodeMasterBesideASealedRingIsRefusedNotReplaced(t *testing.T) {
 
 // TestImportKeyRefusesAMasterThatDoesNotOpenTheRingKeys: [GUARD -import-key's check opens both
 // ring key files with the imported node master, beside a plaintext earlier store; red when
-// verifyImportedMaster skips the ring files]. Spec §5.6, §9.1 step 4.
+// verifyImportedMaster skips the ring files].
 func TestImportKeyRefusesAMasterThatDoesNotOpenTheRingKeys(t *testing.T) {
 	plain := t.TempDir()
 	ringRunOnce(t, plain, nil)

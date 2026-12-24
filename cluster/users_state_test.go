@@ -68,7 +68,7 @@ func snapshotOfBody(body []byte, epoch, stateSeq int64) []byte {
 
 // TestSnapshotCarriesUsersAndRestoresThem: the user table, the pepper key id and the request list
 // travel in a snapshot and come back byte for byte, through the decoder and through the FSM's
-// Restore, which is how a joiner and a restarted node get them (spec 6.6).
+// Restore, which is how a joiner and a restarted node get them.
 func TestSnapshotCarriesUsersAndRestoresThem(t *testing.T) {
 	st := userTestState()
 	raw, err := EncodeSnapshot(st)
@@ -134,8 +134,8 @@ func TestASnapshotWithoutTheUserTableIsRefusedAsABuildDifference(t *testing.T) {
 }
 
 // TestNonUserCommandsDoNotCopyTheUserTable: every non-user command leaves the user table and the
-// request list as the very slices it was given (spec 4.1), so a command that is not about users
-// costs nothing per user. Break: make clone copy Users; red.
+// request list as the very slices it was given, so a command that is not about users costs
+// nothing per user. Break: make clone copy Users; red.
 func TestNonUserCommandsDoNotCopyTheUserTable(t *testing.T) {
 	base := fsmCluster(t)
 	users := userTestState()
@@ -151,7 +151,7 @@ func TestNonUserCommandsDoNotCopyTheUserTable(t *testing.T) {
 
 // TestTheUserAccessorSharesTheTableWithoutCloningTheState: the follower's read allocates nothing
 // and hands back the committed slices, however many members, databases and seed bitmaps the state
-// holds (spec 6.3, B16).
+// holds.
 func TestTheUserAccessorSharesTheTableWithoutCloningTheState(t *testing.T) {
 	f := &clusterFSM{state: userTestState()}
 	if allocs := testing.AllocsPerRun(100, func() { _ = f.userView() }); allocs != 0 {

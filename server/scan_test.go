@@ -134,8 +134,8 @@ func TestScanPagingIsStableWithoutWrites(t *testing.T) {
 }
 
 // TestScanOrdersQueueAndHeapStores checks the Scan switch routes fifo, lifo
-// and heap through the walk that yields the order the spec's table promises:
-// the store-level walk tests cannot catch a Scan that calls the wrong one.
+// and heap through the walk that yields the order the table promises: the
+// store-level walk tests cannot catch a Scan that calls the wrong one.
 func TestScanOrdersQueueAndHeapStores(t *testing.T) {
 	s := newTestServer(t)
 
@@ -649,8 +649,8 @@ func TestMultiFieldSortIsRefused(t *testing.T) {
 				if !errors.Is(err, ErrMultiFieldSort) {
 					t.Fatalf("attempt %d: got %v, want an error matching ErrMultiFieldSort", attempt, err)
 				}
-				// AGENTS.md rule 3: the message names the fields it was given
-				// and the way out, and says the same thing every time.
+				// The message names the fields it was given and the way out, and says the
+				// same thing every time.
 				for _, want := range []string{"Age", "Rank", "sort by one field", "in your client"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Fatalf("attempt %d: error %q does not mention %q", attempt, err.Error(), want)

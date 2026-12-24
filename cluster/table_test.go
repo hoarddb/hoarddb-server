@@ -32,8 +32,8 @@ func tableRankedStates(s MemberState) bool {
 	return s == MemberActive || s == MemberDown || s == MemberLeaving
 }
 
-// tableScoreOf is the spec's rank hash written out as bytes, independent of
-// the implementation: id bytes, then the slot as two big-endian bytes.
+// tableScoreOf is the rank hash written out as bytes, independent of the
+// implementation: id bytes, then the slot as two big-endian bytes.
 func tableScoreOf(id string, slot uint16) uint64 {
 	raw := append([]byte(id), byte(slot>>8), byte(slot))
 	return xxhash.Sum64(raw)

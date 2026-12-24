@@ -32,7 +32,7 @@ var manyBatchEntries = storage.BatchEntryBound(config.MemtableBatchBytes(config.
 // write; NOT_FOUND and FIELD_TYPE come with no text, which Explain words as for any store verb.
 func (a *DocumentApplier) manyRefusal(slot uint16, db uint64, op cluster.Op) (cluster.Code, string, error) {
 	field := op.WrittenFields()[0]
-	where := fmt.Sprintf("document %x in bucket %d", op.EncID, op.BucketID)
+	where := documentWhere(op)
 	engine, code, err := a.preconditionEngine(db, op.BucketID, field.FieldID)
 	if err != nil || code != 0 {
 		return code, "", err
@@ -108,18 +108,18 @@ func (a *DocumentApplier) manyTarget(db uint64, op cluster.Op) string {
 	return fmt.Sprintf("field %d of bucket %d", field.FieldID, op.BucketID)
 }
 
-// ManyRepeatedKeyRefusal is R3 for a hashStore or btreeStore: elements earlier and index of a put many both
-// name key. The owner gives it, and cmd/gen-testvectors quotes it, so a driver's corpus holds the owner's own
-// words.
+// ManyRepeatedKeyRefusal is the repeated-key refusal for a hashStore or btreeStore: elements earlier and
+// index of a put many both name key. The owner gives it, and cmd/gen-testvectors quotes it, so a driver's
+// corpus holds the owner's own words.
 func ManyRepeatedKeyRefusal(verb, target string, earlier, index int, key string) string {
 	return fmt.Sprintf("%s on %s: elements %d and %d both name key %q. Nothing was written: no element of this call is stored. Give each key once, keeping the value you want, and send the call again.",
 		verb, target, earlier, index, key)
 }
 
 // manyElementsRefusal runs the per-element checks in index order, so the
-// lowest failing index wins whatever it fails: the element's own checks (R2, elementBad, found by
-// the decoder), a key or heap entry an earlier element named (R3), and for a queue that expires its
-// elements the datetime at the declared path (R4). "" when every element passes.
+// lowest failing index wins whatever it fails: the element's own checks (elementBad, found by the
+// decoder), a key or heap entry an earlier element named, and for a queue that expires its
+// elements the datetime at the declared path. "" when every element passes.
 func manyElementsRefusal(shape verbShape, many manyArg, elementBad *manyArgError, expiring expiringStore, target string) string {
 	verb, list := manyVerbName(shape), manyListName(shape)
 	const nothing = "Nothing was written: no element of this call is stored."

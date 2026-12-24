@@ -9,7 +9,7 @@ import (
 // written is durable and SyncedSequence says so. Buffered durability relies on it: the store's
 // closing flush runs its log barrier after the log closed, and a barrier that found
 // high > SyncedSequence would fail on a closed log and leave every clean stop with unflushed
-// memtables (reconciler finding N1).
+// memtables.
 func TestACleanLogCloseCoversEveryWrittenSequence(t *testing.T) {
 	wal := openWALOrFail(t, t.TempDir(), nil)
 	var last uint64

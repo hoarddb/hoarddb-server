@@ -17,8 +17,7 @@ Where the server listens, and how many connections it accepts. The server listen
 |----------------------|---------|--------------|
 | `HOARDDB_TCP_LISTEN` | `127.0.0.1:7433` | The address clients connect to (TCP with TLS). Set `0.0.0.0:7433` to accept clients from other machines. (`tcp.listen`) |
 | `HOARDDB_TCP_ADVERTISE` | (empty): the listen address | The `host:port` a cluster member tells clients to connect to, when that is not the listen address. (`tcp.advertise`) |
-| `HOARDDB_LISTEN` | `127.0.0.1:4433` | The node's own address in a cluster, which other nodes are told to dial. Node-to-node traffic uses the next port up. (`server.listen`) |
-| `HOARDDB_TCP_INTERNODE_LISTEN` | (empty): `HOARDDB_LISTEN` with the port plus one | Overrides the node-to-node listen address. (`tcp.internode_listen`) |
+| `HOARDDB_LISTEN` | `127.0.0.1:4433` | The node's own address in a cluster, which other nodes are told to dial. Other nodes reach this one on it. (`server.listen`) |
 | `HOARDDB_MAX_CONNS` | `1000` | Client connections the server accepts at once. (`server.max_conns`) |
 | `HOARDDB_MAX_PEER_CONNS` | `64` | Connections kept for other nodes, separate from the client budget so clients cannot starve them. (`server.max_peer_conns`) |
 | `HOARDDB_TCP_MAX_CONNS_PER_IP` | `64` | Connections from one source address. `0` turns the limit off. (`tcp.max_conns_per_ip`) |
@@ -75,6 +74,7 @@ Where data lives, and the limits on what one write may hold.
 | `HOARDDB_BLOB_DIR` | (empty): `<data dir>/blobs` | Where large blob payloads are kept. (`storage.blob_dir`) |
 | `HOARDDB_MAX_BLOB_BYTES` | `16777216` (16 MiB) | No effect on a ring node, which does not read this key, and a blob store takes no writes. One write carries at most 16,711,680 bytes (about 15.9 MiB), see [Limits](limits.md). (`storage.max_blob_bytes`) |
 | `HOARDDB_MAX_DOCUMENT_BYTES` | `25165824` (24 MiB) | No effect on a ring node, which does not read this key. One write carries at most 16,711,680 bytes (about 15.9 MiB), see [Limits](limits.md). (`storage.max_document_bytes`) |
+| `HOARDDB_MEMORY_CAP_MB` | (empty): a quarter of the node's memory | The most the memory databases (`storage: memory`) on this node hold together, in MiB. A write past it is refused and names this setting. (`storage.memory_cap_mb`) |
 | `HOARDDB_MEMTABLE_MB` | (empty): chosen at the first start from the node's memory | The store's write buffer, in MiB. The choice is saved and kept on every restart. (`storage.memtable_mb`) |
 | `HOARDDB_BADGER_BLOCK_CACHE_MB` | `128` | Block cache of the store, in MiB (the default applies when the setting is `0`). (`storage.badger_block_cache_mb`) |
 | `HOARDDB_BADGER_INDEX_CACHE_MB` | `64` | Index cache of the store, in MiB (the default applies when the setting is `0`). (`storage.badger_index_cache_mb`) |
@@ -85,8 +85,6 @@ Where data lives, and the limits on what one write may hold.
 | `HOARDDB_UNSAFE_ACK_BEFORE_SYNC` | `false` | When `true`, a write is answered before it is synced to disk. For benchmarks only: it can lose a write the server has acknowledged. (`storage.unsafe_ack_before_sync`) |
 | `HOARDDB_RECLAIM_KEYS_PER_SECOND` | (empty): `10000` | How fast the background cleaner deletes the data of dropped buckets, in keys per second for the whole node. (`storage.reclaim_keys_per_second`) |
 | `HOARDDB_DISK_HIGH_WATER` | `85` | Percent of disk used at which the node stops taking in new data it does not already hold. `0` turns it off. (`server.disk_high_water_pct`) |
-| `HOARDDB_DUMP_PIN_CEILING_SECONDS` | `300` | Seconds a dump may hold a queue before it gives up. (`server.dump_pin_ceiling_seconds`) |
-| `HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER` | `2` | Free disk a restore needs, as a multiple of the dump's size. (`server.restore_disk_headroom_multiplier`) |
 | `HOARDDB_TTL_SWEEP_SECONDS` | `60` | Seconds between passes that delete expired documents. `0` turns it off. (`server.ttl_sweep_seconds`) |
 | `HOARDDB_TTL_SWEEP_BUDGET_SECONDS` | `5` | Seconds one expiry pass may run. (`server.ttl_sweep_budget_seconds`) |
 
@@ -101,6 +99,10 @@ Limits on one query.
 | `HOARDDB_QUERY_PAGE_LIMIT_DEFAULT` | `100` | Documents in a page when a request names no size. (`query.page_limit_default`) |
 | `HOARDDB_QUERY_PAGE_LIMIT_MAX` | `10000` | The largest page a request may ask for. (`query.page_limit_max`) |
 | `HOARDDB_QUERY_NEAREST_MAX_ELEMENTS` | `100000` | The most elements one nearest-neighbour call scans in a single store field. A field holding more is refused before anything is read. Allowed from 1 to 10000000. (`query.nearest_max_elements`) |
+| `HOARDDB_QUERY_DUMP_SNAPSHOTS_MAX` | `4` | Dump snapshots this node holds at once. Allowed from 1 to 64. (`query.dump_snapshots_max`) |
+| `HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_AGE_SECONDS` | `1800` | The longest a dump snapshot lives, in seconds. Allowed from 60 to 86400. (`query.dump_snapshot_max_age_seconds`) |
+| `HOARDDB_QUERY_DUMP_SNAPSHOT_IDLE_SECONDS` | `60` | How long a dump snapshot with no read and no keepalive lives, in seconds. Allowed from 10 to 3600. (`query.dump_snapshot_idle_seconds`) |
+| `HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_WRITES` | `2000000` | The most write batches this node commits while one dump snapshot is held. Allowed from 10000 to 100000000. (`query.dump_snapshot_max_writes`) |
 
 ## Logging, metrics and audit
 
@@ -139,20 +141,20 @@ Every node is a cluster member: a node with no settings is a one-node cluster. [
 | `HOARDDB_CLUSTER_LISTEN` | (empty): `HOARDDB_LISTEN` | The peer listener address. (`cluster.listen`) |
 | `HOARDDB_CLUSTER_ADVERTISE` | (empty): the peer listener address | The address other nodes are told to dial. A wildcard listen address needs it set. (`cluster.advertise`) |
 | `HOARDDB_CLUSTER_WITNESS` | `false` | Join as a witness: the node votes and holds no data. (`cluster.witness`) |
-| `HOARDDB_CLUSTER_ALLOW_MEMBERSHIP` | (empty): `true` in cluster mode | Lock for `join`, `promote`, `leave`, `remove-node` and `replace-node`. (`cluster.allow_membership`) |
+| `HOARDDB_CLUSTER_ALLOW_MEMBERSHIP` | (empty): `true` in cluster mode | Lock for `join`, `promote`, `leave`, `remove-node` and `replace-node`. `leave` and `remove-node` are not shell statements yet. (`cluster.allow_membership`) |
 | `HOARDDB_CLUSTER_VOTERS` | `3` | Voting members, witnesses included: `3` or `5`. (`cluster.voters`) |
 | `HOARDDB_SEED_NODES` | (none) | The nodes this node knows about, as `node-id@host:port`. A node with none starts a new cluster. (`hash_ring.seed_nodes`) |
 | `HOARDDB_CLUSTER_IDENTITY` | (none) | The identity of the cluster this node may join, `SHA256:<64 hex>`, as a member prints it on its start-up line. With it the node refuses any other cluster from the start; without it, the node is bound to the first cluster that admits it. (`cluster.identity`, flag `--cluster-identity`) |
 
 ## Cluster timing and limits
 
-Tuning. The Raft and connection limits below can be set. The lease and failure-detection timings cannot: every cluster runs on fixed values, and a configuration file or environment variable that sets `cluster.heartbeat_ms`, `cluster.step_down_ms`, `cluster.failover_ms`, `cluster.dead_ms`, `cluster.probe_interval_ms`, `cluster.probe_timeout_ms`, `cluster.probe_failures` or `cluster.stale_reads` is refused at start. Remove the key. The fixed values are: a lease grant every 100 ms, a data node serving for up to 2000 ms after its last grant, a second report of a failure within 5000 ms, a member declared dead after 600000 ms down, a probe every 1000 ms that fails after 500 ms, 3 failed probes in a row before a node is suspected, and reads that never answer from a copy unless the request asks for it.
+Tuning. The Raft and connection limits below can be set. The lease and failure-detection timings cannot: every cluster runs on fixed values, and a configuration file or environment variable that sets `cluster.heartbeat_ms`, `cluster.step_down_ms`, `cluster.failover_ms`, `cluster.dead_ms`, `cluster.probe_interval_ms`, `cluster.probe_timeout_ms`, `cluster.probe_failures` or `cluster.stale_reads` is refused at start. Remove the key. The fixed values are: a lease grant every 100 ms, a data node serving for up to 2000 ms after its last grant, a second report of a failure within 5000 ms, a member declared dead after 600000 ms down, a probe every 1000 ms that fails after 500 ms, 3 failed probes in a row before a node is suspected, and reads that never answer from a copy unless the request asks for it. To let a copy answer one read, add `local: true` to it ([Reads from a copy](replication.md#reads-from-a-copy)).
 
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
-| `HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS` | `200` | Milliseconds between the leader's heartbeats. (`cluster.raft_heartbeat_ms`) |
-| `HOARDDB_CLUSTER_RAFT_ELECTION_MS` | `200` | Milliseconds without a heartbeat before an election starts. (`cluster.raft_election_ms`) |
-| `HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS` | `100` | Milliseconds a leader holds its lease without contact from a majority. (`cluster.raft_leader_lease_ms`) |
+| `HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS` | `400` | Milliseconds a voter waits without hearing from the leader before it calls an election. The leader sends a heartbeat every tenth of this. Keep it the same on every member. (`cluster.raft_heartbeat_ms`) |
+| `HOARDDB_CLUSTER_RAFT_ELECTION_MS` | `400` | Milliseconds a candidate waits for votes before it calls another election. At least the heartbeat value. (`cluster.raft_election_ms`) |
+| `HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS` | `300` | Milliseconds a leader keeps leading without an answer from a majority of voters. At most the heartbeat value. (`cluster.raft_leader_lease_ms`) |
 | `HOARDDB_CLUSTER_RAFT_SNAPSHOT_THRESHOLD` | `128` | Log entries between snapshots of the cluster state. (`cluster.raft_snapshot_threshold`) |
 | `HOARDDB_CLUSTER_RAFT_TRAILING_LOGS` | `64` | Log entries kept after a snapshot. (`cluster.raft_trailing_logs`) |
 | `HOARDDB_CLUSTER_RAFT_MAX_CONNS` | `64` | Inbound connections from other voters. (`cluster.raft_max_conns`) |
@@ -172,18 +174,18 @@ Settings for copying data between nodes.
 | Environment variable | Default | What it sets |
 |----------------------|---------|--------------|
 | `HOARDDB_REPLICATION_FACTOR` | `1` | Refused above `1` at start: a database gets its copies from `create database <name> { replication_factor: N }` and has one copy when it names none. (`server.replication_factor`) |
-| `HOARDDB_WRITE_CONCERN` | (empty): `majority` when the factor is above 1, otherwise `one` | How many copies a write waits for: `one`, `majority` or `all`. (`server.write_concern`) |
+| `HOARDDB_WRITE_CONCERN` | (empty) | No effect: a write waits for a majority of its database's copies. (`server.write_concern`) |
 | `HOARDDB_AUTO_REBALANCE` | `true` | No effect: nothing reads it. (`server.auto_rebalance`) |
-| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: nothing removes its log segments, so the log grows with writes ([Replication](replication.md#the-log-only-grows)). (`server.wal_retention_seconds`) |
-| `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | Accepted and bounds nothing: the write-ahead log is not trimmed by age. (`replication.retained_log_seconds`) |
-| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick removes no log segment. (`replication.retention_check_seconds`) |
-| `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | Accepted and bounds nothing: the write-ahead log is not capped, and it grows until the disk does. (`replication.log_max_bytes`) |
+| `HOARDDB_WAL_RETENTION_INTERVAL` | `60` | No effect on a ring node: its log is bounded by `replication.retained_log_seconds` and `replication.log_max_bytes` ([Replication](replication.md#how-long-the-log-is-kept)). (`server.wal_retention_seconds`) |
+| `HOARDDB_REPLICATION_RETAINED_LOG_SECONDS` | `1800` | How long, in seconds, a ring node keeps log records that nothing needs; 0 keeps only what the node needs; below 0 stops the server at start. ([Replication](replication.md#how-long-the-log-is-kept)) (`replication.retained_log_seconds`) |
+| `HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS` | `60` | Seconds between the ring node's background reclaim ticks, from 1 to 3600: dedupe entries past `replication.dedupe_window`, retired fields, dropped buckets and expired records. A tick also removes log segments past the two settings above, and the segments a log cut you armed allows ([Replication](replication.md#how-long-the-log-is-kept)). (`replication.retention_check_seconds`) |
+| `HOARDDB_REPLICATION_LOG_MAX_BYTES` | `4294967296` (4 GiB) | The size the ring node's write-ahead log is kept to, spare included, while nothing needs it; a target, not a guarantee. At least `201326592` (192 MiB); lower stops the server at start. ([Replication](replication.md#how-long-the-log-is-kept)) (`replication.log_max_bytes`) |
 | `HOARDDB_REPLICATION_REPL_WINDOW` | `64` | Records in flight to a copy at once, from 1 to 4096. (`replication.repl_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_WINDOW` | `8192` | Applied records remembered, so a repeated request is not applied twice. (`replication.dedupe_window`) |
 | `HOARDDB_REPLICATION_DEDUPE_BYTES` | `536870912` (512 MiB) | The size limit of those remembered records. (`replication.dedupe_bytes`) |
 | `HOARDDB_REPLICATION_HANDOFF_DRAIN_MS` | `2000` | Milliseconds allowed for handing off writes in flight when ownership moves. (`replication.handoff_drain_ms`) |
 | `HOARDDB_REPLICATION_HANDOFF_RETRY_MS` | `200` | Milliseconds between retries of a hand-off request. (`replication.handoff_retry_ms`) |
-| `HOARDDB_REPLICATION_WC_TIMEOUT_MS` | `5000` | Milliseconds a write waits for its copies. (`replication.wc_timeout_ms`) |
+| `HOARDDB_REPLICATION_WC_TIMEOUT_MS` | `5000` | Milliseconds a write waits for a majority of its copies before it is answered `applied_degraded`. (`replication.wc_timeout_ms`) |
 | `HOARDDB_REPLICATION_STOP_DRAIN_MS` | `8000` | Milliseconds a node being stopped cleanly waits, counted from the start of its stop, for its copies to receive what it acknowledged, from 0 to 120000. While it waits it answers new writes `STOPPING`. `0` does not wait. (`replication.stop_drain_ms`) |
 | `HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT` | `2` | Slots copied to a new node at once. (`replication.seed_slots_in_flight`) |
 | `HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND` | `67108864` (64 MiB) | The most bytes per second a node takes in while it is seeded, shared by the pulls running at once; `0` is unlimited. When a source has all its seed places taken, it gives the place of a node that has not called for 15 seconds to the next node that asks, and a pull paced below about 70 KiB/s (one 1 MiB chunk per 15 seconds; for example 120 KiB/s shared by two pulls) is that silent between two chunks: it then copies the pair again from the start, so keep each pull's share above that on a cluster where several nodes copy from one source. A share too small to pay for one chunk within half of `seed_idle_seconds` (below about 17 KiB/s per pull at the defaults) is not held. (`replication.seed_bytes_per_second`) |

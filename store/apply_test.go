@@ -67,9 +67,9 @@ func stateOf(t *testing.T, kv storage.KV) BucketState {
 	return st
 }
 
-// TestApplyCarriesAStoreFailureAndNotARefusal is spec §4.4's "what
-// counts as a failure": the store failing is carried, the operation's own
-// refusal is consumed, and nothing is carried where recording is off.
+// TestApplyCarriesAStoreFailureAndNotARefusal is the "what counts as a
+// failure": the store failing is carried, the operation's own refusal is
+// consumed, and nothing is carried where recording is off.
 func TestApplyCarriesAStoreFailureAndNotARefusal(t *testing.T) {
 	kv := &commitFailingKV{KV: kvfault.New()}
 	var owed OwedApplies
@@ -106,8 +106,7 @@ func TestApplyCarriesAStoreFailureAndNotARefusal(t *testing.T) {
 }
 
 // TestApplyFoldsTheCarryIntoTheNextWritesBatch: the failure is recorded in
-// the batch that advances the mark past it, never in a separate one (§1 trap
-// 4 (b)).
+// the batch that advances the mark past it, never in a separate one.
 func TestApplyFoldsTheCarryIntoTheNextWritesBatch(t *testing.T) {
 	kv := &commitFailingKV{KV: kvfault.New()}
 	var owed OwedApplies
@@ -158,11 +157,11 @@ func TestApplyDropsARecordedSequenceBelowTheLogFloor(t *testing.T) {
 }
 
 // TestApplyConsumesALiveRefusal checks at the store that a refusal is the
-// operation's answer (spec §4.4), so the live apply that gave it moves
-// the mark past it, and replay of the same entry is skipped rather than given
-// a second chance to answer differently. A batch too large for the store is
-// the refusal that answered differently: live it carries a version key per
-// document that replay does not write.
+// operation's answer, so the live apply that gave it moves the mark past it,
+// and replay of the same entry is skipped rather than given a second chance
+// to answer differently. A batch too large for the store is the refusal that
+// answered differently: live it carries a version key per document that
+// replay does not write.
 func TestApplyConsumesALiveRefusal(t *testing.T) {
 	for _, refusal := range []error{
 		errors.New("field type mismatch"),
@@ -220,7 +219,7 @@ func TestApplyConsumesARefusalAtTheCommitDurably(t *testing.T) {
 
 // TestApplyDoesNotConsumeAStoreFailure guards the other
 // side: a store failure is not an answer. The live apply leaves the mark
-// below it and replay retries it (spec §4.4).
+// below it and replay retries it.
 func TestApplyDoesNotConsumeAStoreFailure(t *testing.T) {
 	kv := &commitFailingKV{KV: kvfault.New()}
 	var owed OwedApplies

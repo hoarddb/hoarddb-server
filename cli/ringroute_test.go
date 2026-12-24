@@ -18,7 +18,7 @@ const ringRouteUntrustedLine = "is not pinned, so its documents are reached thro
 // returns them with a database whose bucket Item has 64 documents, written through node-a.
 func ringRouteCluster(t *testing.T, ctx context.Context, ids []string) []*ringJoinNode {
 	t.Helper()
-	nodes := ringJoinClusterWith(t, ringJoinPorts, true)
+	nodes := ringJoinClusterWith(t, ringJoinOptions{pickListen: ringJoinPorts, advertise: true})
 	members := []*ringJoinNode{nodes[0], nodes[1], nodes[3]}
 	root := ringAPIAt(t, nodes[0].driver, "root", "live-test-password")
 	for _, node := range members[1:] {

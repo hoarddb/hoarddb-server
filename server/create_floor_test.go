@@ -26,10 +26,10 @@ func bucketStateOf(t *testing.T, s *Server, database, bucket string) store.Bucke
 	return st
 }
 
-// TestApplySeqAndWriteVersionAreSeparate is SA-17's separation: on a replica
-// the node's own WAL sequence (the apply sequence) and the owner's (the write
-// version) differ, so neither may be read from the other's key, and replay is
-// marked on its own.
+// TestApplySeqAndWriteVersionAreSeparate: on a replica the node's own WAL
+// sequence (the apply sequence) and the owner's (the write version) differ,
+// so neither may be read from the other's key, and replay is marked on its
+// own.
 func TestApplySeqAndWriteVersionAreSeparate(t *testing.T) {
 	ctx := withWriteVersion(withApplySeq(t.Context(), 7), 42)
 	if got := applySeqFrom(ctx); got != 7 {

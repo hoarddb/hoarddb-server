@@ -7,7 +7,7 @@ import (
 	"github.com/hashicorp/go-hclog"
 )
 
-// TestAHeldAcceptorNamesItsAppliedVersionNotItsMin (note backlog m1): a node held at version 1 that
+// TestAHeldAcceptorNamesItsAppliedVersionNotItsMin: a node held at version 1 that
 // runs 2 to 3 advertises Writes 2, its Min, so a refusal text that read the cluster's version from
 // Writes would say "this cluster runs version 2" about a cluster that still runs 1. The WARN it logs
 // when it refuses the leader (which writes 1, below its Min) names the version it applied. Against:

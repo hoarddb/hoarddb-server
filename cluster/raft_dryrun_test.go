@@ -86,12 +86,12 @@ func TestTheDryRunCoversEveryAppendPath(t *testing.T) {
 	}
 }
 
-// TestADryRunAtAStaleStateAfterALeaderChangeIsNotAFinalRefusal is section 7 M5: a leader whose
-// FSM trails the committed log (a new leader) must not answer a final NOT_FOUND or CONFLICT that
-// the cluster would not give. The held entry creates database 1, which the stale state lacks,
-// so the dry run of an alter of database 1 stamped at the stale state_seq would say NOT_FOUND;
-// the truth is STATE_MOVED, which tells the proposer to stamp again. Break: return the first
-// dry run's refusal without waiting for the FSM.
+// TestADryRunAtAStaleStateAfterALeaderChangeIsNotAFinalRefusal: a leader whose FSM trails the
+// committed log (a new leader) must not answer a final NOT_FOUND or CONFLICT that the cluster
+// would not give. The held entry creates database 1, which the stale state lacks, so the dry run
+// of an alter of database 1 stamped at the stale state_seq would say NOT_FOUND; the truth is
+// STATE_MOVED, which tells the proposer to stamp again. Break: return the first dry run's
+// refusal without waiting for the FSM.
 func TestADryRunAtAStaleStateAfterALeaderChangeIsNotAFinalRefusal(t *testing.T) {
 	cfg := quickRaft(t, t.TempDir(), "n1")
 	var hold atomic.Bool

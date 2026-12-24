@@ -9,13 +9,13 @@ import (
 )
 
 // TestBatchOpcodeIsAClientRequest pins what the protocol says about BATCH
-// before any of it runs (batch-request spec §3.1, §4.2, §5.6): its number and
-// its answer's, that it may write, that it is authorized under an unscoped
-// row and then item by item, that it is advertised to drivers and members,
-// and that its envelope's depth is measured at maxDocumentDepth + 4.
+// before any of it runs: its number and its answer's, that it may write, that
+// it is authorized under an unscoped row and then item by item, that it is
+// advertised to drivers and members, and that its envelope's depth is
+// measured at maxDocumentDepth + 4.
 func TestBatchOpcodeIsAClientRequest(t *testing.T) {
 	if transport.OpBatch != 0x22 || transport.OpBatchOK != 0x23 {
-		t.Fatalf("BATCH = 0x%02X and BATCH_OK = 0x%02X; the spec gives 0x22 and 0x23", uint8(transport.OpBatch), uint8(transport.OpBatchOK))
+		t.Fatalf("BATCH = 0x%02X and BATCH_OK = 0x%02X; want 0x22 and 0x23", uint8(transport.OpBatch), uint8(transport.OpBatchOK))
 	}
 	if transport.OpBatch.IsReadOnly() {
 		t.Fatal("BATCH is classified read-only; it carries writes")
@@ -37,7 +37,7 @@ func TestBatchOpcodeIsAClientRequest(t *testing.T) {
 	}
 }
 
-// TestBatchNotInLocalHandlers is T-13 (regression guard): BATCH is never a
+// TestBatchNotInLocalHandlers (regression guard): BATCH is never a
 // localHandlers entry, so replay and a replica never run one, and
 // Server.dispatch refuses a BATCH frame.
 func TestBatchNotInLocalHandlers(t *testing.T) {

@@ -8,32 +8,30 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The engine-independent apply (shared-storage spec §4.4). Every mutation of a
-// bucket on the shared store goes through Apply:
-// it loads the state document, gates the entry, runs the engine's operation
-// into one batch together with the state document, and commits. It is also
-// where the failed-apply record of spec §4.4 lives, so no engine forgets it.
+// The engine-independent apply. Every mutation of a bucket on the shared store
+// goes through Apply: it loads the state document, gates the entry, runs the
+// engine's operation into one batch together with the state document, and
+// commits. It is also where the failed-apply record lives, so no engine
+// forgets it.
 
 // ErrApplyFailed marks an apply the store itself did not carry out — a read of
 // the state or the range failed, or a batch operation or its commit did. It is
-// carried and recorded (spec §4.4), so a failure is never mistaken for a
-// refusal. A refusal by the operation's own
-// logic never carries it.
+// carried and recorded, so a failure is never mistaken for a refusal. A
+// refusal by the operation's own logic never carries it.
 var ErrApplyFailed = errors.New("the store failed to apply the write")
 
-// ErrNotReplayedOutOfOrder is SA-27's loud path: a recorded failure that
-// replay found beneath the mark and could not apply without putting an older
-// effect over a newer one. It was removed from the record; the caller logs the
-// ERROR and counts it.
+// ErrNotReplayedOutOfOrder is the loud path: a recorded failure that replay
+// found beneath the mark and could not apply without putting an older effect
+// over a newer one. It was removed from the record; the caller logs the ERROR
+// and counts it.
 var ErrNotReplayedOutOfOrder = errors.New("a recorded failed write was not replayed: applying it now would not match its replicas")
 
-// The receiver's rule in the store (replication spec §20.8.3, R-7). A
-// replica's live apply of an entry of its owner's stream is
-// judged against the copy's lineage in the batch that would carry its effect:
-// an entry is applied only when it is of the term the copy follows and its
-// origin sequence is above the copy's position. Each is meaningful only within
-// one incarnation of the bucket: an entry for a copy of another incarnation is
-// refused before it reaches the store (dispatch 10a's divergence).
+// The receiver's rule in the store. A replica's live apply of an entry of its
+// owner's stream is judged against the copy's lineage in the batch that would
+// carry its effect: an entry is applied only when it is of the term the copy
+// follows and its origin sequence is above the copy's position. Each is
+// meaningful only within one incarnation of the bucket: an entry for a copy of
+// another incarnation is refused before it reaches the store (a divergence).
 var (
 	// ErrTermAhead is an entry of a term above the copy's: the copy must reach
 	// the new term's base first. Its local sequence is consumed, with the
@@ -64,13 +62,13 @@ type ApplyInfo struct {
 	// it is a recorded failure.
 	Replay bool
 	// Record is set where a store failure must be recorded: the owner's live
-	// apply and replay, never a replica's live apply (§1 trap 4 (d)).
+	// apply and replay, never a replica's live apply.
 	Record bool
 	// LogFloor returns the first sequence the WAL still holds; a recorded
 	// failure below it can never be replayed. Nil without a WAL.
 	LogFloor func() (uint64, error)
 	// Commutes reports whether applying this entry beneath appliedSeq gives
-	// the result its replicas have (SA-27). Replay sets it; nil is false.
+	// the result its replicas have. Replay sets it; nil is false.
 	Commutes func(appliedSeq uint64) bool
 	// NoteCommitAbove, when above zero, records in the bucket's LargeCommits
 	// an apply whose batch writes more than this many bytes of keys and
@@ -110,8 +108,8 @@ type ApplyInfo struct {
 	OwnerCommitted bool
 	// OwnerDecided is the owner's verdict on the entry, for a replica's live
 	// apply and a replay of an entry applied from another node's stream: an
-	// insert follows it instead of deciding against this copy (spec §6.5).
-	// OwnerUndecided everywhere else.
+	// insert follows it instead of deciding against this copy. OwnerUndecided
+	// everywhere else.
 	OwnerDecided OwnerDecision
 	// NoteHeldID, when set, is called by an insert the owner applied over a
 	// key this copy already held: the copies agree once it is put, and the
@@ -171,7 +169,7 @@ type ApplyRequest struct {
 	ID         uint64
 	// Keyed is true for a key-addressed engine (hash, btree, blob), where a
 	// recorded failure can be applied beneath the mark when it commutes.
-	// Queue and heap operations are never applied there (spec §4.4, SA-27).
+	// Queue and heap operations are never applied there.
 	Keyed bool
 	Info  ApplyInfo
 	Owed  *OwedApplies
@@ -290,9 +288,9 @@ func SettleNoEffect(req ApplyRequest) error {
 // matches by a filter, a multi-document update: it matched on the replicas
 // that applied it, and the writes after it may be why it matches nothing
 // here. Beneath the mark it is refused as Apply refuses a non-commuting
-// replay (SA-27): settled, and ErrNotReplayedOutOfOrder returned for the
-// caller's loud path. At or above the mark nothing later has applied, so it
-// settles quietly.
+// replay: settled, and ErrNotReplayedOutOfOrder returned for the caller's
+// loud path. At or above the mark nothing later has applied, so it settles
+// quietly.
 func RefuseNoEffectBeneathMark(req ApplyRequest) error {
 	return req.settleNoEffect(refuseBeneathMark)
 }
@@ -382,17 +380,17 @@ func (req ApplyRequest) judgeLineage(st BucketState) error {
 	return skipped
 }
 
-// consume makes a refusal the entry's answer for good (spec §4.4): a
-// state-only batch moves the mark to its sequence, so replay skips the entry
-// rather than answer it again against a later state or along a path that
-// writes a different batch (replay stamps no read-repair version,
-// so a batch the live apply found too many entries fits at replay). The same
-// batch is recorded for a recorded entry replay finds refused. A
-// refusal that replay meets above the mark is left there, as is a replica's
-// batch-too-large for an entry its owner committed (OwnerCommitted): neither
-// is known to be the answer, and a resized member applies the
-// latter from its own log. It returns the refusal, or the store failure that
-// kept the state from committing.
+// consume makes a refusal the entry's answer for good: a state-only batch
+// moves the mark to its sequence, so replay skips the entry rather than
+// answer it again against a later state or along a path that writes a
+// different batch (replay stamps no read-repair version, so a batch the live
+// apply found too many entries fits at replay). The same batch is recorded
+// for a recorded entry replay finds refused. A refusal that replay meets
+// above the mark is left there, as is a replica's batch-too-large for an
+// entry its owner committed (OwnerCommitted): neither is known to be the
+// answer, and a resized member applies the latter from its own log. It
+// returns the refusal, or the store failure that kept the state from
+// committing.
 func (req ApplyRequest) consume(loaded BucketState, beneath bool, refusal error) error {
 	info := req.Info
 	tooLarge := errors.Is(refusal, storage.ErrBatchTooLarge)
@@ -603,11 +601,10 @@ func (b failureBatch) Delete(key []byte) error {
 // point that reads or deletes an engine's keys by its own cursor: heap push,
 // pop, peek, DeleteAtPosition and DeleteAtID; the queue verbs; hash and btree
 // DeleteAtPosition. The reclaimer deletes a dropped bucket's keys with the
-// store's plain Delete and must reach none of these (spec §5.2.5); its test
-// counts the calls. It lives here, beside the
-// engines, because the server package that the reclaimer is in cannot be
-// reached from them. A verb added to any engine later must call it in the same
-// change. Nil in production.
+// store's plain Delete and must reach none of these; its test counts the
+// calls. It lives here, beside the engines, because the server package that
+// the reclaimer is in cannot be reached from them. A verb added to any engine
+// later must call it in the same change. Nil in production.
 var ReclaimVerbHook atomic.Pointer[func(verb string)]
 
 func callReclaimVerbHook(verb string) {
@@ -637,8 +634,7 @@ type DocumentInsert struct {
 }
 
 // firstScalarFieldID is the lowest id a scalar key carries: 0 marks the header
-// in a write payload and 1 is _id_, whose only key is the header
-// (placement §3).
+// in a write payload and 1 is _id_, whose only key is the header.
 const firstScalarFieldID = 2
 
 // WriteInsert sets a new document's header and one key per present scalar into

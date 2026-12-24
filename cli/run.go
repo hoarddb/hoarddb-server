@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -33,12 +34,12 @@ type Invocation struct {
 	StdinIsTerminal bool
 	// Getenv reads the environment, for the same reason.
 	Getenv func(string) string
-	// Signals delivers interrupts. The REPL and piped mode ignore it today; the
-	// one-shot path reads it between statements.
+	// Signals delivers interrupts. A verb cancels its run when it receives one
+	// or the channel is closed; nil makes the verb register for SIGINT and
+	// SIGTERM itself. The REPL and piped mode ignore it today.
 	Signals <-chan os.Signal
-	// Exit ends the process from inside a verb that must not wait (a second
-	// signal). RunMain never calls it; it is the seam cli/ingest.go:ingestEnv
-	// already has, carried here so the verbs can take it from the Invocation.
+	// Exit is the process's os.Exit. Nothing reads it: RunMain returns the code
+	// and the verbs never end the process themselves.
 	Exit func(int)
 }
 
@@ -63,15 +64,16 @@ func ProcessInvocation() Invocation {
 }
 
 // verbRunners are the standalone verbs, each a complete command with its own
-// flag set. They take the arguments after the verb and, for now, use the
-// process's own streams; they still have to move to the Invocation.
-var verbRunners = map[string]func(args []string) int{
-	"help":    RunHelpCommand,
-	"dump":    RunRingDumpCommand,
-	"restore": restoreEntry,
-	"ingest":  RunRingIngestCommand,
-	"plan":    RunPlanCommand,
-	"seed":    RunSeedCommand,
+// flag set. They take the Invocation, for its streams and signals, and the
+// arguments after the verb.
+var verbRunners = map[string]func(inv Invocation, args []string) int{
+	"help":        helpCommandVerb,
+	"dump":        dumpVerb,
+	"restore":     restoreEntry,
+	"ingest":      ingestVerb,
+	"plan":        planVerb,
+	"seed":        seedVerb,
+	"fingerprint": fingerprintVerb,
 }
 
 // globalFlags are the flags of a session (REPL or piped statements).
@@ -86,26 +88,36 @@ type globalFlags struct {
 	passwordFile   string
 	passwordStdin  bool
 	extJSON        bool
+	json           bool
 	pretty         bool
 	theme          string
 	noPager        bool
 	version        bool
 	fingerprints   fingerprintFlag
+	// sources are the -c and -f statements; any of them makes the run one-shot.
+	sources         statementSources
+	db              string
+	continueOnError bool
+	// offlineRun is set by the pre-flight when every statement runs without a server.
+	offlineRun bool
+	// stdinPasswordRead is set once --password-stdin's line has been given to the redactor.
+	stdinPasswordRead bool
+	// secrets is the one-shot run's redactor; dialDriverSession adds the resolved login password to it.
+	secrets *secretSet
 }
 
 // RunMain runs the CLI for one invocation and returns the process exit code.
 //
 // A verb (dump, restore, ingest) is dispatched only when it is the first
 // argument and before any flag is parsed: a verb that fell through into the
-// REPL would read stdin until EOF and hang a pipeline instead of failing
-// (the dump-restore-build record, trap 9). Everything else is a
-// session.
+// REPL would read stdin until EOF and hang a pipeline instead of failing.
+// Everything else is a session.
 func RunMain(inv Invocation) int {
 	inv.Args = withoutRetiredTokenValue(inv.Args)
 	warnDeprecatedFlags(inv.Stderr, inv.Args)
 	if len(inv.Args) > 0 {
 		if runVerb, isVerb := verbRunners[inv.Args[0]]; isVerb {
-			return runVerb(inv.Args[1:])
+			return runVerb(inv, inv.Args[1:])
 		}
 	}
 
@@ -116,11 +128,39 @@ func RunMain(inv Invocation) int {
 	fs.SetOutput(inv.Stderr)
 	flags := registerGlobalFlags(fs)
 	fs.Usage = func() { printUsage(fs) }
-	if err := fs.Parse(passwordWithValue(inv.Args)); err != nil {
+	// A password typed on the command line is known before the first message that could quote it:
+	// the flag package echoes bad values and the leftover-argument message quotes a word, and a
+	// password typed twice would otherwise appear in both.
+	isFlag := func(name string) bool { return fs.Lookup(name) != nil }
+	rewritten := passwordWithValue(inv.Args, isFlag)
+	early := newSecretSet()
+	for i, arg := range rewritten {
+		for _, prefix := range []string{"-password=", "--password="} {
+			if strings.HasPrefix(arg, prefix) {
+				early.Add(strings.TrimPrefix(arg, prefix))
+				// "--password= word" is an empty password and a leftover word that the
+				// usage message would quote.
+				if arg == prefix && i+1 < len(rewritten) && !namesAFlag(rewritten[i+1], isFlag) {
+					early.Add(rewritten[i+1])
+				}
+			}
+		}
+	}
+	earlyStderr := newRedactingWriter(inv.Stderr, early)
+	var flagText bytes.Buffer
+	fs.SetOutput(io.MultiWriter(earlyStderr, &flagText))
+	parseErr := fs.Parse(rewritten)
+	_ = earlyStderr.Flush()
+	fs.SetOutput(inv.Stderr)
+	// A refused flag is reported as an object when --json was asked for, wherever it stands.
+	flags.json = flags.json || asksForJSON(rewritten)
+	flags.secrets = early
+	if err := parseErr; err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return ExitOK
 		}
-		// The flag package has already printed the error and the usage.
+		// The flag package has already printed the error and the usage; the object carries its first line.
+		emitInvocationError(inv, flags, newInvocationError(firstNonEmptyLine(flagText.String()), ExitUsage))
 		return ExitUsage
 	}
 
@@ -132,12 +172,29 @@ func RunMain(inv Invocation) int {
 		return ExitOK
 	}
 	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintln(inv.Stderr, leftoverArgumentsMessage(fs.Arg(0)))
+		text := early.Redact(leftoverArgumentsMessage(fs.Arg(0)))
+		_, _ = fmt.Fprintln(inv.Stderr, text)
+		emitInvocationError(inv, flags, newInvocationError(text, ExitUsage))
 		return ExitUsage
 	}
 	if flags.passwordFile != "" && flags.passwordStdin {
-		_, _ = fmt.Fprintln(inv.Stderr, "--password-file and --password-stdin are mutually exclusive")
+		const exclusive = "--password-file and --password-stdin are mutually exclusive"
+		_, _ = fmt.Fprintln(inv.Stderr, exclusive)
+		emitInvocationError(inv, flags, newInvocationError(exclusive, ExitUsage))
 		return ExitUsage
+	}
+	flags.secrets = nil // only the refusals above report through it; a session builds its own
+	if flags.json && len(flags.sources.list) == 0 {
+		// A script-facing format never opens the prompt: piped statements are read as `-f -`.
+		if inv.StdinIsTerminal {
+			_, _ = fmt.Fprintln(inv.Stderr, "--json needs a statement source: -c, -f or piped standard input. "+
+				"Give a statement, for example: hoarddb --json -c 'show databases'")
+			return ExitUsage
+		}
+		flags.sources.list = append(flags.sources.list, statementSource{Kind: sourceFile, Value: stdinSource})
+	}
+	if len(flags.sources.list) > 0 {
+		return runOneShotSession(inv, fs, flags)
 	}
 	return runSession(inv, fs, flags)
 }
@@ -145,13 +202,14 @@ func RunMain(inv Invocation) int {
 // passwordWithValue keeps `-password VALUE` and `--password VALUE` working
 // beside the bare prompt: a value that follows the flag is rewritten to the
 // `=VALUE` form the flag package reads. A bare -password, or one followed by
-// another flag, still prompts. A password that starts with "-" needs the
-// `=VALUE` form.
-func passwordWithValue(args []string) []string {
+// a flag the CLI defines (isFlag), still prompts. A following word that starts
+// with "-" and names no flag is the password: it must not reach the flag
+// package, which would echo it as an undefined flag.
+func passwordWithValue(args []string, isFlag func(name string) bool) []string {
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if (arg == "-password" || arg == "--password") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		if (arg == "-password" || arg == "--password") && i+1 < len(args) && !namesAFlag(args[i+1], isFlag) {
 			out = append(out, arg+"="+args[i+1])
 			i++
 			continue
@@ -159,6 +217,19 @@ func passwordWithValue(args []string) []string {
 		out = append(out, arg)
 	}
 	return out
+}
+
+// namesAFlag reports whether word is a flag of the CLI: it starts with "-" and, without its
+// dashes and any "=value", is a name isFlag knows.
+func namesAFlag(word string, isFlag func(name string) bool) bool {
+	if !strings.HasPrefix(word, "-") {
+		return false
+	}
+	name := strings.TrimLeft(word, "-")
+	if cut := strings.IndexByte(name, '='); cut >= 0 {
+		name = name[:cut]
+	}
+	return name == "h" || name == "help" || isFlag(name)
 }
 
 // passwordFlag is -password. The flag package lets a boolean-style flag stand
@@ -202,9 +273,9 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 	fs.StringVar(&flags.address, "address", "localhost:7433", addressFlagUsage)
 	fs.BoolVar(&flags.debug, "debug", false, "enable debug output")
 	fs.StringVar(&flags.configPath, "config", "", "path to YAML configuration file")
-	fs.StringVar(&flags.user, "user", "", "root username (env: HOARDDB_ROOT_USER)")
+	fs.StringVar(&flags.user, "user", "", "user name (env: HOARDDB_ROOT_USER)")
 	registerRetiredTokenFlag(fs)
-	fs.Var(&passwordFlag{flags: flags}, "password", "root password: a bare -password asks for it on a terminal, -password=VALUE gives it on the command line (env: HOARDDB_ROOT_PASSWORD)")
+	fs.Var(&passwordFlag{flags: flags}, "password", "the account's password: a bare -password asks for it on a terminal, -password=VALUE gives it on the command line (env: HOARDDB_ROOT_PASSWORD)")
 	fs.BoolVar(&flags.insecure, "insecure", false, "skip TLS certificate verification (local development only — the connection cannot be trusted)")
 	fs.Var(&flags.fingerprints, "fingerprint", "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts")
 	fs.StringVar(&flags.passwordFile, "password-file", "", "read the new password for user creation from this 0600 file (never a command-line password)")
@@ -215,6 +286,13 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 	fs.BoolVar(&flags.noPager, "no-pager", false, "print long reports in full instead of a screen at a time (a piped run never pages)")
 	// Go's flag package treats --version as the same flag as -version, so a
 	// single registration per name covers -v, -version and --version.
+	fs.Var(flags.sources.flag(sourceEval), "c", "run one statement and exit; repeat for more (stdin is never read)")
+	fs.Var(flags.sources.flag(sourceEval), "eval", "same as -c")
+	fs.Var(flags.sources.flag(sourceFile), "f", "run the statements in a file, one per line, and exit; '-' reads standard input")
+	fs.Var(flags.sources.flag(sourceFile), "file", "same as -f")
+	fs.BoolVar(&flags.json, "json", false, "print one JSON object per statement of a -c or -f run, or of piped statements, instead of text; a statement with no --json form is refused with JSON_UNSUPPORTED")
+	fs.StringVar(&flags.db, "db", "", "the database a -c or -f run starts in, as if it began with 'use <db>'")
+	fs.BoolVar(&flags.continueOnError, "continue-on-error", false, "keep running the statements of a -c or -f run after one fails; the exit code is the first failure's")
 	fs.BoolVar(&flags.version, "v", false, "print the version and exit")
 	fs.BoolVar(&flags.version, "version", false, "print the version and exit")
 	return flags
@@ -225,7 +303,7 @@ func registerGlobalFlags(fs *flag.FlagSet) *globalFlags {
 func printUsage(fs *flag.FlagSet) {
 	output := fs.Output()
 	_, _ = fmt.Fprint(output, `Usage: hoarddb [flags]
-       hoarddb help|dump|restore|ingest|plan|seed [flags] ...   (a verb must come first)
+       hoarddb help|dump|restore|ingest|plan|seed|fingerprint [flags] ...   (a verb must come first)
 
 With no verb, hoarddb opens an interactive session, or runs the statements
 piped on its standard input.
@@ -233,12 +311,15 @@ piped on its standard input.
 Examples:
   hoarddb -address 127.0.0.1:7433 -insecure                           start an interactive session; try 'help'
   echo 'show databases' | hoarddb -address 127.0.0.1:7433 -insecure   run piped statements
+  hoarddb -insecure -c 'show databases' -c 'show users'               run statements and exit; results on stdout
+  hoarddb -insecure --db app -f setup.hql                             run a file, one statement per line
   hoarddb dump --out app.hoarddump                                    back up every database you may see
   hoarddb restore app.hoarddump                                       restore it
   hoarddb ingest users.bson --into app.users                          load a file into a bucket
   hoarddb plan users.bson posts.bson --no-input                       suggest a design from your data
   hoarddb seed agent --insecure                                       load an example data set from the how-to pages
   hoarddb help --json                                                 every statement as one JSON document
+  hoarddb fingerprint /var/lib/hoarddb/keys/server.crt                print the pin for --fingerprint, offline
   hoarddb dump -h                                                     the flags of one verb
 
 Flags:
@@ -247,15 +328,13 @@ Flags:
 }
 
 // leftoverArgumentsMessage is the usage error for a word that is neither a
-// flag nor a verb. It names both things the user most likely meant (spec F12).
-// The statement half says "pipe it" because -c is not built yet; the message
-// then points to -c.
+// flag nor a verb. It names both things the user most likely meant.
 func leftoverArgumentsMessage(word string) string {
 	if _, isVerb := verbRunners[word]; isVerb {
 		return fmt.Sprintf("a verb must come first: hoarddb %s ... (flags go after the verb, not before it)", word)
 	}
 	return fmt.Sprintf("hoarddb takes no positional arguments, and %q is not a verb. "+
-		"To run a statement, pipe it on stdin (echo '<statement>' | hoarddb ...); "+
+		"To run a statement, give it with -c (hoarddb -c '<statement>' ...), or pipe it on stdin; "+
 		"to run a verb, put it first (hoarddb dump ...)", word)
 }
 
@@ -281,11 +360,11 @@ func runSession(inv Invocation, fs *flag.FlagSet, flags *globalFlags) int {
 	spec := ConnectSpec{
 		Address: flags.address, ExplicitAddress: flagWasProvided(fs, "address"), Config: flags.configPath,
 		User: flags.user, Password: flags.password,
-		Insecure: flags.insecure,
-		Stdin:    inv.Stdin, Getenv: inv.Getenv,
+		Insecure: flags.insecure, Fingerprints: flags.fingerprints,
+		Stdin: inv.Stdin, Getenv: inv.Getenv,
 	}
-	// The ring session pins the fingerprint itself (ringdial.go), so the connection
-	// resolver is given none.
+	// The ring session pins the fingerprints itself (ringdial.go); the resolver is given them
+	// only to refuse a bad one before any dial.
 	options, err := resolveConnection(spec)
 	if err != nil {
 		_, _ = fmt.Fprintln(inv.Stderr, terminalSafeText(err.Error()))
@@ -374,4 +453,68 @@ func flagWasProvided(fs *flag.FlagSet, name string) bool {
 		}
 	})
 	return provided
+}
+
+// oneShotConnectSpec is the connection a -c or -f run resolves. NoPrompt is part of the
+// contract: an unknown certificate is a refusal in a run nobody can answer.
+func oneShotConnectSpec(inv Invocation, fs *flag.FlagSet, flags *globalFlags) ConnectSpec {
+	return ConnectSpec{
+		Address: flags.address, ExplicitAddress: flagWasProvided(fs, "address"), Config: flags.configPath,
+		User: flags.user, Password: flags.password, NoPrompt: true,
+		Insecure: flags.insecure, Fingerprints: flags.fingerprints, Getenv: inv.Getenv,
+	}
+}
+
+// runOneShotSession resolves the connection without ever prompting, then runs the -c and -f statements.
+//
+// Everything the run writes to stderr, and every slog record, goes through one redactor holding the
+// login password and each new password, so neither reaches a stream. The run's results on stdout are
+// documents, which are data and are never redacted.
+func runOneShotSession(inv Invocation, fs *flag.FlagSet, flags *globalFlags) int {
+	secrets := newSecretSet()
+	stderr, finish := startOneShotRedaction(inv.Stderr, secrets, flags.debug)
+	defer finish()
+	inv.Stderr = stderr
+	secrets.Add(flags.password)
+	flags.secrets = secrets
+	options, err := resolveConnection(oneShotConnectSpec(inv, fs, flags))
+	if err != nil {
+		_, _ = fmt.Fprintln(inv.Stderr, terminalSafeText(err.Error()))
+		exit := classify(err).Exit
+		emitInvocationError(inv, flags, newInvocationError(terminalSafeText(err.Error()), exit))
+		return exit
+	}
+	// Every credential is known before the pre-flight parse can echo a statement: the resolved login
+	// password (flag, environment or configuration) and the new-password file. The first line of
+	// --password-stdin is read when an error needs it (registerStdinPassword).
+	if cfg, loadErr := config.Load(flags.configPath); loadErr == nil {
+		secrets.Add(cfg.Server.RootPassword) // what resolveConnection read the password from
+	}
+	if flags.passwordFile != "" {
+		if content, readErr := os.ReadFile(flags.passwordFile); readErr == nil {
+			secrets.Add(strings.TrimRight(string(content), "\r\n"))
+		}
+	}
+	return runOneShot(inv, flags, options, secrets)
+}
+
+// asksForJSON reports whether the arguments name --json, for a refusal that happens before the flag set
+// has recorded it (an unknown flag stops the parse where it stands).
+func asksForJSON(args []string) bool {
+	for _, arg := range args {
+		if arg == "-json" || arg == "--json" || arg == "-json=true" || arg == "--json=true" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstNonEmptyLine is the first non-empty line of text.
+func firstNonEmptyLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
 }

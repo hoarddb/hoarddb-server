@@ -17,8 +17,8 @@ func u70Ctx(grants ...transport.ScopedGrant) context.Context {
 	return transport.WithSession(context.Background(), sess)
 }
 
-// u70Legacy is the legacy opcodes each ring class stands for, from the spec's
-// class table: a ring class needs what the legacy opcodes doing the same thing need.
+// u70Legacy is the legacy opcodes each ring class stands for, from the class table:
+// a ring class needs what the legacy opcodes doing the same thing need.
 var u70Legacy = map[wire.RingClass][]transport.Opcode{
 	cluster.OpInsert: {transport.OpPut},
 	cluster.OpUpsert: {transport.OpUpsert},
@@ -48,9 +48,9 @@ var u70Legacy = map[wire.RingClass][]transport.Opcode{
 	// RING_ADMIN: each command needs what the legacy opcode doing the same thing needs.
 	wire.RingClassCreateDatabase: {transport.OpCreateDB},
 	wire.RingClassCreateBucket:   {transport.OpCreateBucket},
-	// alter_bucket is bucket DDL, ruled as the legacy alter bucket is.
+	// alter_bucket is bucket DDL, authorized as the legacy alter bucket is.
 	wire.RingClassAlterBucket: {transport.OpAlterBucket},
-	// drop_bucket is bucket DDL, ruled as the legacy drop bucket is.
+	// drop_bucket is bucket DDL, authorized as the legacy drop bucket is.
 	wire.RingClassDropBucket:     {transport.OpDeleteBucket},
 	wire.RingClassDescribeBucket: {transport.OpBucketInfo},
 	wire.RingClassShowBuckets:    {transport.OpListBuckets},
@@ -78,18 +78,21 @@ var u70Legacy = map[wire.RingClass][]transport.Opcode{
 	// alter_database is a cluster operation: a raise spends every member's disk, so it is the
 	// legacy migrate's rule, cluster-manager on every database.
 	wire.RingClassAlterDatabase: {transport.OpMigrate},
-	wire.RingClassCreateUser:    {transport.OpUserCreate},
-	wire.RingClassAlterUser:     {transport.OpUserAlter},
-	wire.RingClassDropUser:      {transport.OpUserDrop},
-	wire.RingClassGrantRole:     {transport.OpUserGrant},
-	wire.RingClassRevokeRole:    {transport.OpUserRevoke},
-	wire.RingClassShowUsers:     {transport.OpUserList},
-	wire.RingClassDescribeUser:  {transport.OpUserGet},
+	// The dump snapshot commands are database reads: any role that reads may use them, so the
+	// class stands for RING_LIST's legacy search rule.
+	wire.RingClassDumpSnapshot: {transport.OpSearch},
+	wire.RingClassCreateUser:   {transport.OpUserCreate},
+	wire.RingClassAlterUser:    {transport.OpUserAlter},
+	wire.RingClassDropUser:     {transport.OpUserDrop},
+	wire.RingClassGrantRole:    {transport.OpUserGrant},
+	wire.RingClassRevokeRole:   {transport.OpUserRevoke},
+	wire.RingClassShowUsers:    {transport.OpUserList},
+	wire.RingClassDescribeUser: {transport.OpUserGet},
 }
 
 // u70RingOnly are the classes of ring-only statements: no legacy opcode stands for them, and
-// ru4_authz_test.go (A1 and A2) pins their rule.
-var u70RingOnly = map[wire.RingClass]bool{wire.RingClassUpgradeStatus: true, wire.RingClassFinalize: true}
+// ru4_authz_test.go pins their rule.
+var u70RingOnly = map[wire.RingClass]bool{wire.RingClassUpgradeStatus: true, wire.RingClassFinalize: true, wire.RingClassAlterCluster: true}
 
 func TestU70EveryRingClassNeedsWhatItsLegacyOpcodesNeed(t *testing.T) {
 	if len(u70Legacy)+len(u70RingOnly) != len(wire.RingClasses()) {
@@ -106,7 +109,7 @@ func TestU70EveryRingClassNeedsWhatItsLegacyOpcodesNeed(t *testing.T) {
 		if class == wire.RingClassShowDatabases {
 			// Ruled by the grant filter, not by an action: TestU78EveryNewClassIsRuledByItsLegacyOpcode.
 			if rule := opRules[legacy[0]]; rule.Action != ActionNone || rule.Scope != ScopeNone {
-				t.Errorf("show_databases stands for %s, now ruled %+v", legacy[0], rule)
+				t.Errorf("show_databases stands for %s, which now needs %+v", legacy[0], rule)
 			}
 			continue
 		}
@@ -128,7 +131,7 @@ func TestU70EveryRingClassNeedsWhatItsLegacyOpcodesNeed(t *testing.T) {
 		if c6IsMembershipClass(class) || class == wire.RingClassSeedingStatus || class == wire.RingClassSeedingRetry || class == wire.RingClassSeedingForget || class == wire.RingClassAlterDatabase {
 			for _, op := range legacy {
 				if rule := opRules[op]; rule.Action != ActionClusterAdmin || rule.Scope != ScopeNone {
-					t.Errorf("class 0x%02x stands for %s, now ruled %+v: the unscoped cluster authorization must follow it", class, op, rule)
+					t.Errorf("class 0x%02x stands for %s, which now needs %+v: the unscoped cluster authorization must follow it", class, op, rule)
 				}
 				if ringLegacyOpcode[class] != op {
 					t.Errorf("class 0x%02x stands for %v in the server, %v in the test", class, ringLegacyOpcode[class], op)
@@ -139,7 +142,7 @@ func TestU70EveryRingClassNeedsWhatItsLegacyOpcodesNeed(t *testing.T) {
 		if _, users := wire.UserClassOf(u1CmdOf(class)); users {
 			for _, op := range legacy {
 				if rule := opRules[op]; rule.Action != ActionUserAdmin || rule.Scope != ScopeNone {
-					t.Errorf("class 0x%02x stands for %s, now ruled %+v: the unscoped user authorization must follow it", class, op, rule)
+					t.Errorf("class 0x%02x stands for %s, which now needs %+v: the unscoped user authorization must follow it", class, op, rule)
 				}
 				if ringLegacyOpcode[class] != op {
 					t.Errorf("class 0x%02x stands for %v in the server, %v in the test", class, ringLegacyOpcode[class], op)
@@ -204,18 +207,6 @@ func TestU70TheRealAuthorizerFollowsTheGrantTable(t *testing.T) {
 	}
 }
 
-func TestU70APeerSessionIsNeverAuthorizedForARingClass(t *testing.T) {
-	sess := &transport.Session{Peer: true}
-	sess.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
-	ctx := transport.WithSession(context.Background(), sess)
-	authz := newTestServer(t).RingAuthorizer()
-	for _, class := range wire.RingClasses() {
-		if err := authz.Authorize(ctx, wire.RingAccess{Database: "app", Class: class}); err == nil {
-			t.Errorf("class 0x%02x: a session on the internode listener was authorized", class)
-		}
-	}
-}
-
 func TestU70TheEmptyDatabaseAskIsAuditedAsNoGrantOnAnyDatabase(t *testing.T) {
 	err := newTestServer(t).RingAuthorizer().Authorize(u70Ctx(), wire.RingAccess{Class: wire.RingClassGet})
 	if err == nil || !strings.Contains(err.Error(), "no grant on any database") || strings.Contains(err.Error(), `"*"`) {
@@ -225,11 +216,9 @@ func TestU70TheEmptyDatabaseAskIsAuditedAsNoGrantOnAnyDatabase(t *testing.T) {
 
 // TestU50AnyAuthenticatedSessionMayAskTheTopologyAndSeesItsDatabases: [GUARD the class-only ask needs an
 // identity and nothing else, the database ask needs a role on that database as the legacy list does,
-// and a session with no identity or on the internode listener gets neither].
+// and a session with no identity gets neither].
 func TestU50AnyAuthenticatedSessionMayAskTheTopologyAndSeesItsDatabases(t *testing.T) {
 	authz := newTestServer(t).RingAuthorizer()
-	peer := &transport.Session{Peer: true}
-	peer.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
 	anonymous := transport.WithSession(context.Background(), &transport.Session{})
 	cases := []struct {
 		name   string
@@ -239,7 +228,6 @@ func TestU50AnyAuthenticatedSessionMayAskTheTopologyAndSeesItsDatabases(t *testi
 	}{
 		{"no session", context.Background(), wire.RingAccess{Class: wire.RingClassTopology}, false},
 		{"a session with no identity", anonymous, wire.RingAccess{Class: wire.RingClassTopology}, false},
-		{"an internode session", transport.WithSession(context.Background(), peer), wire.RingAccess{Class: wire.RingClassTopology}, false},
 		{"no grants, class only", u70Ctx(), wire.RingAccess{Class: wire.RingClassTopology}, true},
 		{"no grants, a database", u70Ctx(), wire.RingAccess{Database: "app", Class: wire.RingClassTopology}, false},
 		{"reader of app sees app", u70Ctx(transport.ScopedGrant{Role: roleReader, DB: "app"}), wire.RingAccess{Database: "app", Class: wire.RingClassTopology}, true},
@@ -318,11 +306,6 @@ func TestC6MembershipClassesNeedTheClusterManagerRole(t *testing.T) {
 		if op, ok := ringMembershipOpcode(class); !ok || op != ringLegacyOpcode[class] {
 			t.Errorf("class 0x%02x is authorized as %v, and the table says it stands for %v", class, op, ringLegacyOpcode[class])
 		}
-		peer := &transport.Session{Peer: true}
-		peer.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
-		if err := authz.Authorize(transport.WithSession(context.Background(), peer), wire.RingAccess{Class: class}); err == nil {
-			t.Errorf("class 0x%02x: a session on the internode listener was authorized", class)
-		}
 		err := authz.Authorize(u70Ctx(transport.ScopedGrant{Role: roleReader, DB: "*"}), wire.RingAccess{Class: class})
 		if err == nil || !strings.Contains(err.Error(), roleClusterManager) {
 			t.Errorf("class 0x%02x: the denial %v does not name the cluster-manager role it lacks", class, err)
@@ -392,11 +375,6 @@ func TestT6SeedingClassesNeedTheClusterManagerRole(t *testing.T) {
 					t.Errorf("class 0x%02x, %s, database %q: Authorize returned %v, allow=%v", class, tc.name, database, err, tc.allow)
 				}
 			}
-		}
-		peer := &transport.Session{Peer: true}
-		peer.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
-		if err := authz.Authorize(transport.WithSession(context.Background(), peer), wire.RingAccess{Class: class}); err == nil {
-			t.Errorf("class 0x%02x: a session on the internode listener was authorized", class)
 		}
 	}
 	err := authz.Authorize(u70Ctx(transport.ScopedGrant{Role: roleReader, DB: "*"}), wire.RingAccess{Class: wire.RingClassSeedingRetry})

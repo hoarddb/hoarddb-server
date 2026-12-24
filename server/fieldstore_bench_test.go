@@ -19,8 +19,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Nested buckets step 16 (spec §15.1; S-3). None of these numbers is a
-// performance claim until reviewed.
+// Nested buckets. None of these numbers is a performance claim.
 
 // payloadOf is an element document of about size bytes.
 func payloadOf(size int) map[string]interface{} {
@@ -61,14 +60,14 @@ func benchServer(tb testing.TB) *Server {
 	if err != nil {
 		tb.Fatalf("creating server: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	tb.Cleanup(func() { _ = qs.Stop() })
 	return qs.core
 }
 
-// BenchmarkFieldQueueVsBucketQueue is spec §15.1's own request: one push
-// and one pop of a 100-byte element on a fifo field and on a fifo bucket,
-// each already holding n elements.
+// BenchmarkFieldQueueVsBucketQueue is the own request: one push and one pop
+// of a 100-byte element on a fifo field and on a fifo bucket, each already
+// holding n elements.
 func BenchmarkFieldQueueVsBucketQueue(b *testing.B) {
 	for _, n := range []int{100, 10_000, 1_000_000} {
 		b.Run(fmt.Sprintf("field/n=%d", n), func(b *testing.B) {
@@ -137,7 +136,7 @@ func seedBenchPost(tb testing.TB, s *Server) {
 }
 
 // BenchmarkDeleteCascade is a document delete holding n field elements, and
-// the unconditional cascade's cost on a bucket that declares no store (S-3).
+// the unconditional cascade's cost on a bucket that declares no store.
 func BenchmarkDeleteCascade(b *testing.B) {
 	for _, n := range []int{0, 100, 10_000} {
 		b.Run(fmt.Sprintf("elements=%d", n), func(b *testing.B) {
@@ -182,8 +181,8 @@ func BenchmarkDeleteCascade(b *testing.B) {
 var refusedAtKey = regexp.MustCompile(`reached at key ([0-9a-f]+)`)
 
 // TestMeasureCascadeCeiling finds the largest document, in elements of one
-// fifo field, whose delete fits one batch, for 100-byte and 1-KiB elements
-// (S-3). An over-full instance's refusal names the key at which the bound was
+// fifo field, whose delete fits one batch, for 100-byte and 1-KiB elements.
+// An over-full instance's refusal names the key at which the bound was
 // reached, which places the ceiling within a few elements (the batch also
 // holds the document, its version and the instance state); instances just
 // below it are then deleted to find the exact largest. Skipped unless

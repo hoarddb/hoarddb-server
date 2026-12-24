@@ -6,12 +6,12 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// The wire types of the lease verbs (claim-ack-spec 9.2). Every member carries
-// an explicit bson tag, as PopRequest's do: with json tags alone the bson
-// encoding is the driver's lowercase default and omitempty is not honoured. A
-// member the owner stamps carries json:"-" so a client's value never reaches
-// the handler through a json decoder, and the handler ignores it unless the
-// frame was logged (Server.leaseNow).
+// The wire types of the lease verbs. Every member carries an explicit bson
+// tag, as PopRequest's do: with json tags alone the bson encoding is the
+// driver's lowercase default and omitempty is not honoured. A member the owner
+// stamps carries json:"-" so a client's value never reaches the handler
+// through a json decoder, and the handler ignores it unless the frame was
+// logged (Server.leaseNow).
 
 // ClaimRequest takes up to Limit entries under one lease. Limit 0 is 1;
 // LeaseMs 0 is the default lease.
@@ -62,7 +62,7 @@ type LeaseRequest struct {
 // LeaseResponse is a lease verb's answer. An unknown or expired lease is
 // Success false with LeaseState saying which, in band, and it is never
 // write_outcome not_applied: the apply that answered it may have returned
-// other expired leases (claim-ack-spec 9.2, Q-7).
+// other expired leases.
 type LeaseResponse struct {
 	Success    bool   `bson:"success" json:"success"`
 	LeaseState string `bson:"lease_state" json:"lease_state"`
@@ -144,7 +144,7 @@ type DeadRefusal struct {
 }
 
 // DeadRestoreRequest writes one dead entry from a dump. A restore sends it;
-// a client frame carrying it is refused before routing (claim-ack-spec 7.3).
+// a client frame carrying it is refused before routing.
 type DeadRestoreRequest struct {
 	Database   string    `bson:"database" json:"database"`
 	Bucket     string    `bson:"bucket" json:"bucket"`

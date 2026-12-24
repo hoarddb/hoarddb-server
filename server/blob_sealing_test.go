@@ -13,12 +13,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// D2b: a node whose store is sealed seals blob payload files too (at-rest
-// encryption spec §4.2.1). These tests run on a fault-store server whose
-// config says mode=on, whose node master is a fixed key, and whose blob key
-// source is the one LoadOrCreateBlobKeySource hands NewService — so every path
-// below the wiring is the production one — and, for the wiring itself, on
-// nodes started through NewService.
+// A node whose store is sealed seals blob payload files too. These tests run
+// on a fault-store server whose config says mode=on, whose node master is a
+// fixed key, and whose blob key source is the one LoadOrCreateBlobKeySource
+// hands NewService — so every path below the wiring is the production one —
+// and, for the wiring itself, on nodes started through NewService.
 
 // sealedBlobMarker is content a sealed node must never write to disk.
 var sealedBlobMarker = []byte("D2B-SEALED-MARKER-7f3a9c")
@@ -117,9 +116,8 @@ func TestSealedBlobRoundTripsThroughABucketAndAFieldStore(t *testing.T) {
 }
 
 // TestTamperedBlobChunkIsCorruptionNamingTheBlob: one changed byte in a sealed
-// payload is outcome 2 of spec §4.2.1 h, and the error a client reads names
-// the database, the bucket and the user key, says nothing was returned, and
-// gives the fix.
+// payload is outcome 2, and the error a client reads names the database, the
+// bucket and the user key, says nothing was returned, and gives the fix.
 func TestTamperedBlobChunkIsCorruptionNamingTheBlob(t *testing.T) {
 	s, _ := newSealedKVFaultServer(t, 0x10)
 	createBlobBucket(t, s, "uploads")

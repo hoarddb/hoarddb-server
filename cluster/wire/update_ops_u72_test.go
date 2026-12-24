@@ -349,7 +349,7 @@ func TestU72AddToSet(t *testing.T) {
 }
 
 // TestU72Rename: [GUARD fillUpdate moves the value and deletes the source; renameTargetRefusal
-// and renameOps hold the schema]. SPEC-GAP U72-4.
+// and renameOps hold the schema].
 func TestU72Rename(t *testing.T) {
 	node := u72Node(t)
 	rename := func(source, target string) UpdateRequest {

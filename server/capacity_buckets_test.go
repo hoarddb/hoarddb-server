@@ -16,12 +16,12 @@ import (
 
 const familyBuckets = "hoarddb_node_buckets"
 
-// TestBucketCounterPredicate (build doc BT-12) pins the counter's two writers
-// directly: an attach counts only the 0 → id move of a record, and a close
-// counts only the false → true move of a record with an id. Together they
-// keep "records with an id that are not closed". An attach of a closed record
-// cannot happen: every attach checks, under the record's lock, that its
-// record is current (heldRecord.current), and a drop closes only under it.
+// TestBucketCounterPredicate pins the counter's two writers directly: an
+// attach counts only the 0 → id move of a record, and a close counts only the
+// false → true move of a record with an id. Together they keep "records with
+// an id that are not closed". An attach of a closed record cannot happen:
+// every attach checks, under the record's lock, that its record is current
+// (heldRecord.current), and a drop closes only under it.
 func TestBucketCounterPredicate(t *testing.T) {
 	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
@@ -68,12 +68,11 @@ func bucketsGauge(t *testing.T, s *Server) float64 {
 	return value
 }
 
-// TestNodeBucketsGaugeFollowsAttachAndDrop (spec T-2) follows the gauge
-// through creates, a bucket drop, a database drop and a restart. The bucket
-// whose attach fails at load is made with the encryption refusal in
-// prepareBucketLocked: a blob bucket's catalog entry on a node at
-// mode=require, which refuses blob buckets, so the reload leaves it out of
-// the registry with its entry kept.
+// TestNodeBucketsGaugeFollowsAttachAndDrop follows the gauge through creates,
+// a bucket drop, a database drop and a restart. The bucket whose attach fails
+// at load is made with the encryption refusal in prepareBucketLocked: a blob
+// bucket's catalog entry on a node at mode=require, which refuses blob
+// buckets, so the reload leaves it out of the registry with its entry kept.
 func TestNodeBucketsGaugeFollowsAttachAndDrop(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := sealedClusterConfig(t, dataDir, makeKeyFile(t, t.TempDir(), 0x51), "require")
@@ -140,7 +139,7 @@ func writeUnattachableEntry(t *testing.T, s *Server, database, bucket string) {
 	t.Helper()
 	entry := catalogEntry{
 		ID: 900_100, Slot: int32(storage.SlotOf(storage.PlacementKey(database, bucket, nil))), Type: BucketTypeHash, CreatedAt: time.Now().UTC(),
-		// whole: a hash entry with no placement stops the load (B6).
+		// whole: a hash entry with no placement stops the load.
 		Placement: placementWhole,
 		Stores:    []catalogStore{{Name: "Extra", ID: 1, Engine: "nosuchengine"}}, NextStoreID: 2,
 	}
@@ -178,14 +177,13 @@ func walkAttachedBuckets(s *Server) int64 {
 	return attached
 }
 
-// TestRingNodeBucketsGaugeReconcilesWithRegistry is the ring-mode port of
-// TestNodeBucketsGaugeReconcilesWithRegistry (legacy inventory §3.4, item 1). A cluster member
-// holds no legacy bucket records of its own: its buckets are the cluster's, so the ring commands
-// below must leave the attached-bucket counter and the gauge it publishes alone, and a record
-// attached the way LoadCatalog attaches one must move both together. The counter, the gauge and
-// the registry walk must agree after every step, through a create, a read and a drop. There is no
-// restart leg: a ring node re-attaches nothing from its own catalog into this registry, so the
-// legacy reload clause has no subject here.
+// TestRingNodeBucketsGaugeReconcilesWithRegistry is TestNodeBucketsGaugeReconcilesWithRegistry
+// on a ring node. A cluster member holds no legacy bucket records of its own: its buckets are
+// the cluster's, so the ring commands below must leave the attached-bucket counter and the gauge
+// it publishes alone, and a record attached the way LoadCatalog attaches one must move both
+// together. The counter, the gauge and the registry walk must agree after every step, through a
+// create, a read and a drop. There is no restart leg: a ring node re-attaches nothing from its
+// own catalog into this registry, so the legacy reload clause has no subject here.
 //
 // The walk is the oracle, never a constant, so the test keeps its meaning if a ring member ever
 // attaches its own buckets. Break: publish the gauge from any other source (the ring catalog's

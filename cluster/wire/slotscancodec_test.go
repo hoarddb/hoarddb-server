@@ -94,6 +94,49 @@ func TestSlotListLayoutAndRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSlotListSnapshotMemberRoundTrip: [GUARD a pinned sub-scan carries its dump session as the
+// optional last member, snapshot, 16 bytes of binary; a plain one writes nothing (online dump 4.4)].
+func TestSlotListSnapshotMemberRoundTrip(t *testing.T) {
+	req := u32cList()
+	plain, err := EncodeSlotList(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Snapshot = snapshotTestID
+	got, err := EncodeSlotList(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := u32cDoc(u32cInt64("db_id", 7), u32cInt64("bucket_id", 9), u32cBin("mask", req.Mask),
+		u32cInt32("resume_slot", 12), u32cBin("resume_id", []byte{1, 2, 3}), u32cInt32("want", 50), u32cInt64("max_bytes", 1<<20),
+		u32cBin("snapshot", snapshotTestID[:]))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("pinned SLOT_LIST bytes\n got %x\nwant %x", got, want)
+	}
+	back, err := DecodeSlotList(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Snapshot != snapshotTestID {
+		t.Fatalf("decoded snapshot %x, want %x", back.Snapshot, snapshotTestID)
+	}
+	if plainBack, err := DecodeSlotList(plain); err != nil || plainBack.Snapshot != ([16]byte{}) {
+		t.Fatalf("the plain sub-scan decoded with snapshot %x, %v", plainBack.Snapshot, err)
+	}
+	zero := u32cDoc(u32cInt64("db_id", 7), u32cInt64("bucket_id", 9), u32cBin("mask", req.Mask),
+		u32cInt32("resume_slot", 12), u32cBin("resume_id", []byte{1, 2, 3}), u32cInt32("want", 50), u32cInt64("max_bytes", 1<<20),
+		u32cBin("snapshot", make([]byte, 16)))
+	if _, err := DecodeSlotList(zero); err == nil {
+		t.Fatal("a sub-scan whose snapshot is all zeros was decoded")
+	}
+	short := u32cDoc(u32cInt64("db_id", 7), u32cInt64("bucket_id", 9), u32cBin("mask", req.Mask),
+		u32cInt32("resume_slot", 12), u32cBin("resume_id", []byte{1, 2, 3}), u32cInt32("want", 50), u32cInt64("max_bytes", 1<<20),
+		u32cBin("snapshot", snapshotTestID[:15]))
+	if _, err := DecodeSlotList(short); err == nil {
+		t.Fatal("a sub-scan whose snapshot is 15 bytes was decoded")
+	}
+}
+
 func TestSlotListFirstPageWritesEmptyResumeAndNoFilter(t *testing.T) {
 	req := SlotListRequest{DBID: 1, BucketID: 2, Mask: u32cMask(5), Want: 10, MaxBytes: 100}
 	got, err := EncodeSlotList(req)
@@ -127,8 +170,8 @@ func TestSlotListRefusals(t *testing.T) {
 		{"zero byte share", func(r *SlotListRequest) { r.MaxBytes = 0 }, "max_bytes"},
 		{"resume id too long", func(r *SlotListRequest) { r.ResumeID = tooLong }, "resume_id"},
 		{"filter not a document", func(r *SlotListRequest) { r.Filter = []byte{1, 2, 3} }, "filter"},
-		{"projection with a field", func(r *SlotListRequest) { r.Fields = []uint16{2} }, "SPEC-GAP U87-5"},
-		{"projection with no field", func(r *SlotListRequest) { r.Fields = []uint16{} }, "SPEC-GAP U87-5"},
+		{"projection with a field", func(r *SlotListRequest) { r.Fields = []uint16{2} }, "cannot carry a field list yet"},
+		{"projection with no field", func(r *SlotListRequest) { r.Fields = []uint16{} }, "cannot carry a field list yet"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

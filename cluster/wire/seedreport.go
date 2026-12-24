@@ -413,7 +413,8 @@ func (r *seedReporter) flushBatch(ctx context.Context, db uint64, live bool) {
 			// Retired with its range whole: the clear was queued while the record was seeding, and
 			// it has since turned ready, served, and been taken out of the copy set. It may hold
 			// acknowledged writes no copy has, so its bit stays until the gate deletes the range
-			// (BUG-0842 path 2). RetiredIntact is not the evidence: it reads false after a restart.
+			// (BUG-0842 path 2). RetiredIntact is not the evidence: it reads false after a restart
+			// below cluster version 8.
 			continue
 		}
 		retire = append(retire, slot)

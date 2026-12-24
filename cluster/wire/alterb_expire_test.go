@@ -208,14 +208,15 @@ func TestSetExpireAtIsRefusedOnABucketThatAlreadyHoldsDocuments(t *testing.T) {
 	}
 }
 
-// TestAnAbandonedPendingExpiryIsNotCarriedIntoTheNextAlter: an alter that wrote its pending table and failed
-// before its bump leaves a table and an expiry that name field ids of THAT table. The next alter builds its
-// table from the published one, so an id the abandoned table gave to a datetime may mean another field there.
-// The unpublished pending is replaced whole; its expiry never rides into a pending table it was not planned for.
-func TestAnAbandonedPendingExpiryIsNotCarriedIntoTheNextAlter(t *testing.T) {
+// TestAnAbandonedPendingExpiryComesInForceWithItsOwnTable: an alter that wrote its pending table and failed
+// before its bump leaves a table and an expiry that name field ids of THAT table. The next alter never
+// replaces that table (BUG-1181): it publishes it and builds on it. So the abandoned expiry comes in force,
+// as the abandoned table does, and it still names the field it was planned for: the next alter's field takes
+// an id of its own, so no expiry lands on a field nobody asked to expire.
+func TestAnAbandonedPendingExpiryComesInForceWithItsOwnTable(t *testing.T) {
 	for name, next := range map[string]AlterChange{
-		"a string takes the id":                                u40Add("Y", "string"),
-		"a datetime takes the id (an expiry nobody asked for)": u40Add("Until", "datetime"),
+		"the next alter adds a string":   u40Add("Y", "string"),
+		"the next alter adds a datetime": u40Add("Until", "datetime"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newU40Rig(t)
@@ -226,16 +227,18 @@ func TestAnAbandonedPendingExpiryIsNotCarriedIntoTheNextAlter(t *testing.T) {
 			if _, err := abandoned.Run(context.Background(), r.dbID, "User", AlterChange{Add: []FieldEntry{{Name: "At", Type: "datetime"}}, SetExpire: "At"}); !errors.Is(err, errU40Crash) {
 				t.Fatalf("the abandoned alter returned %v, want the crash", err)
 			}
-			if got := r.declaration(); got.Pending == nil || got.Pending.Expire == nil {
-				t.Fatalf("the abandoned alter left no pending expiry: %+v", got.Pending)
+			orphan := r.declaration()
+			if orphan.Pending == nil || orphan.Pending.Expire == nil {
+				t.Fatalf("the abandoned alter left no pending expiry: %+v", orphan.Pending)
 			}
-			r.run(next)
-			decl := r.declaration()
-			if got := machine.EffectiveExpire(decl, r.node.topology.Published(r.dbID)); got.BucketField != 0 || len(got.Stores) != 0 {
-				t.Fatalf("the later alter published the expiry %+v it did not ask for", got)
+			at := u40ID(t, orphan.Pending.Table, "At")
+			table := r.run(next)
+			added := u40ID(t, table, next.Add[0].Name)
+			if got := u40ID(t, table, "At"); got != at || added == at {
+				t.Fatalf("At has id %d (the abandoned table gave it %d) and %s has id %d: the next alter must build on the abandoned table", got, at, next.Add[0].Name, added)
 			}
-			if decl.Pending != nil && decl.Pending.Expire != nil {
-				t.Fatalf("the later alter's pending table carries the abandoned expiry %+v", decl.Pending.Expire)
+			if got := machine.EffectiveExpire(r.declaration(), r.node.topology.Published(r.dbID)); got.BucketField != at || len(got.Stores) != 0 {
+				t.Fatalf("the expiry in force is %+v, want the abandoned alter's own: the bucket expires at field id %d (At)", got, at)
 			}
 		})
 	}

@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// TestCreateOnAnExistingBucketNamesTheRecordedPlacement is the step 12a gap
-// closed in 12b: a create that asks for a placement the existing bucket does
-// not have answers success (a replay takes this path) but says it asked for
-// that placement and it was not changed, as the replication-factor path does,
-// and names the recreate that does change it.
+// TestCreateOnAnExistingBucketNamesTheRecordedPlacement: a create that asks
+// for a placement the existing bucket does not have answers success (a replay
+// takes this path) but says it asked for that placement and it was not
+// changed, as the replication-factor path does, and names the recreate that
+// does change it.
 func TestCreateOnAnExistingBucketNamesTheRecordedPlacement(t *testing.T) {
 	s := newTestServer(t)
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {

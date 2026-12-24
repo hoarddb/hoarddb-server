@@ -1,10 +1,10 @@
 package harness_test
 
-// Regression tests for the vote rule (J-3): when the leader may promote a member that
-// holds no vote, and what the promotion may cost. The promotion that waited for an activation is due
-// only while the voter count is odd and one more fits under cluster.voters, which is the condition
-// under which a joiner's vote was deferred; it needs a live candidate; and finding out that nothing is
-// due must not append to the Raft log.
+// Regression tests for the vote rule: when the leader may promote a member that holds no vote, and
+// what the promotion may cost. The promotion that waited for an activation is due only while the voter
+// count is odd and one more fits under cluster.voters, which is the condition under which a joiner's
+// vote was deferred; it needs a live candidate; and finding out that nothing is due must not append to
+// the Raft log.
 
 import (
 	"context"

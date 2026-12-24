@@ -88,10 +88,10 @@ func TestAnRFChangeAtTheCurrentEpochIsTheRFTheNextMoveStartsFrom(t *testing.T) {
 	}
 }
 
-// TestADatabaseDroppedAtTheCurrentEpochReleasesItsOpenBarrier (BUG-0747 review F4): a pair
-// in a barrier whose database is dropped by a commit that moves no epoch must not wait
-// for an epoch move that may never come. [GUARD: releasing pairs of a database the
-// refresh no longer lists]
+// TestADatabaseDroppedAtTheCurrentEpochReleasesItsOpenBarrier (BUG-0747): a pair in a
+// barrier whose database is dropped by a commit that moves no epoch must not wait for an
+// epoch move that may never come. [GUARD: releasing pairs of a database the refresh no
+// longer lists]
 func TestADatabaseDroppedAtTheCurrentEpochReleasesItsOpenBarrier(t *testing.T) {
 	node, slots := u33Awaiting(t, cluster.Position{})
 	dropped := u33State(2, 2, u33Active("A", "B"), bug0747OtherDB)

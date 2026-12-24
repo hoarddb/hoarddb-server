@@ -72,10 +72,10 @@ func (a WriteAdmission) Admitted() bool { return a.admitted }
 // fenced (and a frame from a newer one tells the node it is behind), and a record that does
 // not decode, is of an unbuilt class or names a field this copy cannot resolve yet is
 // refused. It must run on the connection goroutine: the fence has to take effect before
-// the node serves again (conventions section 7), and a copy that cannot apply has to say so
-// in the reply, so the owner stops its batch at the first such frame. It takes no pair lock,
-// because a copy apply (applyDurably) holds that lock across its AppendFrom fsync: a not-applied
-// ack carries no position (the owner ignores it) and a refusal is fed to the machine without one.
+// the node serves again, and a copy that cannot apply has to say so in the reply, so the owner
+// stops its batch at the first such frame. It takes no pair lock, because a copy apply
+// (applyDurably) holds that lock across its AppendFrom fsync: a not-applied ack carries no
+// position (the owner ignores it) and a refusal is fed to the machine without one.
 func (r *Replicator) AdmitWrite(frame WriteFrame) (WriteAdmission, error) {
 	key := pairKey{frame.Slot, frame.DB}
 	ack := WriteAck{From: r.cfg.Self, Slot: frame.Slot, DB: frame.DB}
@@ -115,12 +115,12 @@ func (r *Replicator) AdmitWrite(frame WriteFrame) (WriteAdmission, error) {
 	return WriteAdmission{frame: frame, op: op, admitted: true}, nil
 }
 
-// OnWrite applies one pushed record on a copy at once (write path section 4): AdmitWrite,
-// then the sequence rules, which apply it only when it is the next one. A gap is refused
-// SEQ_GAP and asks for a catch-up, never applied out of order, and a divergent tail asks
-// the Seeder to reset the pair, which is the only place anything is discarded. The live
-// stream does not use it: a copy's node admits a frame with AdmitWrite and queues it with
-// EnqueueWrite, so the connection does not wait for the fsync.
+// OnWrite applies one pushed record on a copy at once: AdmitWrite, then the sequence
+// rules, which apply it only when it is the next one. A gap is refused SEQ_GAP and asks
+// for a catch-up, never applied out of order, and a divergent tail asks the Seeder to
+// reset the pair, which is the only place anything is discarded. The live stream does not
+// use it: a copy's node admits a frame with AdmitWrite and queues it with EnqueueWrite,
+// so the connection does not wait for the fsync.
 func (r *Replicator) OnWrite(frame WriteFrame) (WriteResult, error) {
 	key := pairKey{frame.Slot, frame.DB}
 	adm, err := r.AdmitWrite(frame)
@@ -156,7 +156,7 @@ func (r *Replicator) ackFor(key pairKey, out applyOutcome) (ack WriteAck, applie
 		ack.Outcome = AckApplied
 		return ack, true, nil
 	case verdictGap:
-		r.clearCurrent(key)
+		r.noteGap(key)
 		ack.Outcome = AckRefused
 	case verdictReset:
 		ack.Outcome = AckRefused
@@ -176,6 +176,22 @@ func (r *Replicator) ackFor(key pairKey, out applyOutcome) (ack WriteAck, applie
 func (r *Replicator) clearCurrent(key pairKey) {
 	r.mu.Lock()
 	delete(r.current, key)
+	r.mu.Unlock()
+}
+
+// noteGap clears the pair's current mark and remembers the gap until markCurrent.
+func (r *Replicator) noteGap(key pairKey) {
+	r.mu.Lock()
+	delete(r.current, key)
+	r.gapped[key] = struct{}{}
+	r.mu.Unlock()
+}
+
+// markCurrent marks the pair current after a completed catch-up, which closes any gap it had.
+func (r *Replicator) markCurrent(key pairKey) {
+	r.mu.Lock()
+	r.current[key] = struct{}{}
+	delete(r.gapped, key)
 	r.mu.Unlock()
 }
 
@@ -292,13 +308,12 @@ func (r *Replicator) applyLocked(p *cluster.Pair, in applyInput) (applyOutcome, 
 }
 
 // applyDurably appends the record to this node's log with the owner as its source,
-// which fsyncs it, then applies it and the pair record in one Badger batch (write
-// path §4: an ack means fsynced and applied). The batch is the owner's: the advancer
-// adds the pair record to the data and installs the position after the commit, so a
-// restarted copy loads the position it acked instead of replaying from its seed cut
-// (BUG-0752). The advancer runs under the pair lock this call already holds, through
-// LockedAdvancer; it refuses before Stage when the pair is not ready, and then nothing
-// was appended.
+// which fsyncs it, then applies it and the pair record in one Badger batch (an ack
+// means fsynced and applied). The batch is the owner's: the advancer adds the pair
+// record to the data and installs the position after the commit, so a restarted copy
+// loads the position it acked instead of replaying from its seed cut (BUG-0752). The
+// advancer runs under the pair lock this call already holds, through LockedAdvancer;
+// it refuses before Stage when the pair is not ready, and then nothing was appended.
 func (r *Replicator) applyDurably(p *cluster.Pair, in applyInput) (applyOutcome, error) {
 	rec := in.rec
 	appended := false

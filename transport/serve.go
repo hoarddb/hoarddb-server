@@ -26,9 +26,8 @@ func OversizedResponses() uint64 {
 
 // ErrResponseWrite is a response the connection could not take: its write
 // failed or missed its deadline. After one, a TLS connection fails every later
-// write too, so the client is treated as gone (query-pipelining spec §3.4):
-// the caller cancels the connection's work and closes it, and writes nothing
-// more to it.
+// write too, so the client is treated as gone: the caller cancels the
+// connection's work and closes it, and writes nothing more to it.
 var ErrResponseWrite = errors.New("writing the response failed; the connection cannot be answered on")
 
 // responseWriteFailed wraps a failed response write in ErrResponseWrite.
@@ -77,26 +76,18 @@ type Session struct {
 	// RemoteAddr is the peer address for logging and per-IP limiting. Fixed
 	// at construction.
 	RemoteAddr string
-	// Peer is true when the connection arrived on the internode listener
-	// (PeerMode); alone it means only that, not that the session is a cluster
-	// member. It is one of the two conditions in
-	// server/authz.go:clusterMemberSession, which also requires the NodeUser
-	// identity, and server/dispatch.go:handleAuth grants that identity to no
-	// connection; user credentials are refused here. Carried on Session, it
-	// costs handleAuth no sixth parameter.
-	Peer bool
 
 	mu sync.Mutex // protects Authenticated and the AUTH claim
 	// identity is the authenticated user, set by the server's AUTH handler
 	// through the context (transport cannot import server). It is published as
 	// a whole immutable snapshot: SetIdentity stores a new value and never
 	// mutates one a reader may hold, so a read needs no mutex and no copy
-	// (spec 3.7, BUG-0098).
+	// (BUG-0098).
 	identity atomic.Pointer[Identity]
 	// exchangeClaimed records that this connection's one login exchange has
 	// been begun. It is claimed before anything is looked up so concurrent
-	// pipelined AUTH frames cannot each begin one (spec 3.8; the exchange takes
-	// one proof per connection).
+	// pipelined AUTH frames cannot each begin one (the exchange takes one proof
+	// per connection).
 	exchangeClaimed bool
 	// pending is the exchange waiting for its client-final, set by the server
 	// at client-first and taken (and cleared) by the first OpAuthProof. Guarded
@@ -130,9 +121,9 @@ func (s *Session) BindPeerNode(claimed string) (bound string, ok bool) {
 }
 
 // ScopedGrant is one {role, db} pair carried on a session identity. The wire
-// claims stay flat for driver compatibility (auth-token-spec.md 3.7), but the
-// authorization gate needs the pairing the record actually holds, so it is
-// reconstructed at AUTH and frozen on the session for that connection.
+// claims stay flat for driver compatibility, but the authorization gate needs
+// the pairing the record actually holds, so it is reconstructed at AUTH and
+// frozen on the session for that connection.
 type ScopedGrant struct {
 	Role string
 	DB   string
@@ -159,8 +150,8 @@ type Identity struct {
 	Standing *LoginStanding
 	// Incarnation is the account's created_seq in a cluster's user table (the
 	// commit that created it), so a user command names the account the
-	// session logged in as and not a later one of the same name (ring user
-	// store spec 4.2 B17). Zero on a node without a cluster.
+	// session logged in as and not a later one of the same name. Zero on a node
+	// without a cluster.
 	Incarnation int64
 }
 
@@ -230,7 +221,7 @@ func (s *Session) TakeExchange() (exchange LoginExchange, ok bool) {
 // SetIdentity records the authenticated user. The slices are copied so the
 // caller cannot mutate the session's identity afterwards, and the whole
 // identity is published in one atomic store, so a concurrent read sees either
-// all of the old identity or all of the new one (spec 3.7, BUG-0098).
+// all of the old identity or all of the new one (BUG-0098).
 func (s *Session) SetIdentity(id Identity) {
 	s.identity.Store(&Identity{
 		Username:    id.Username,
@@ -245,11 +236,11 @@ func (s *Session) SetIdentity(id Identity) {
 // Identity returns the session identity. Its Roles, Databases and Grants are
 // the published snapshot's own slices, which must not be modified: SetIdentity
 // replaces the snapshot and never writes one a reader may hold, so a reader
-// may keep them across the whole session without a race (spec 3.7). That
-// immutability is what makes a copy-free read safe, and a copy of three short
-// slices on every authorized frame was the per-call cost BUG-0098 removed;
-// PipelineFrames dispatches admitted frames concurrently, so the publication
-// has to stay atomic.
+// may keep them across the whole session without a race. That immutability is
+// what makes a copy-free read safe, and a copy of three short slices on every
+// authorized frame was the per-call cost BUG-0098 removed; PipelineFrames
+// dispatches admitted frames concurrently, so the publication has to stay
+// atomic.
 func (s *Session) Identity() (Identity, bool) {
 	snapshot := s.identity.Load()
 	if snapshot == nil {
@@ -272,15 +263,6 @@ func WithSession(ctx context.Context, sess *Session) context.Context {
 func SessionFromContext(ctx context.Context) (*Session, bool) {
 	sess, ok := ctx.Value(sessionContextKey{}).(*Session)
 	return sess, ok
-}
-
-// servedBeforeLogin reports whether a connection that has not logged in may
-// send op. The two login frames and PING are the only requests a client makes
-// before login; AUTH_CHALLENGE, AUTH_OK, AUTH_FAIL and PONG are what the
-// server sends back, so a client that sends one is refused like any other
-// request.
-func servedBeforeLogin(op Opcode) bool {
-	return isLoginFrame(op) || op == OpPing
 }
 
 // isLoginFrame reports whether op is one of the two frames a client sends in
@@ -351,10 +333,12 @@ func (s *Session) TakeEndAfterReply() bool {
 func ServeFrame(ctx context.Context, sess *Session, frame *Frame, w io.Writer,
 	handler RequestHandler, log *slog.Logger) error {
 
-	// Auth gate: block non-AUTH frames until authenticated. Option B
-	// (token-based) requires this; Option A (client certs) would already be
-	// authenticated at the TLS layer.
-	if !sess.IsAuthenticated() && !servedBeforeLogin(frame.Opcode) {
+	// Auth gate: before a login succeeds only the two login frames are served.
+	// AUTH_CHALLENGE, AUTH_OK and AUTH_FAIL are what the server sends back, and
+	// a PING answered here would let a connection that never logs in look
+	// alive (every driver pings only connections it has logged in), so a client
+	// that sends any of them is refused like any other request.
+	if !sess.IsAuthenticated() && !isLoginFrame(frame.Opcode) {
 		log.Warn("unauthenticated stream rejected",
 			"addr", sess.RemoteAddr,
 			"opcode", frame.Opcode,
@@ -403,16 +387,16 @@ func ServeFrame(ctx context.Context, sess *Session, frame *Frame, w io.Writer,
 		return err
 	}
 	// The response's written hook fires exactly once, after the last write
-	// below has returned, whether it succeeded or failed (spec §3.1).
+	// below has returned, whether it succeeded or failed.
 	if hook := resp.TakeWrittenHook(); hook != nil {
 		defer hook()
 	}
 
-	// The frame-length guard (query-pipelining spec §3.3). The peer's
-	// DecodeFrame refuses a body over MaxFrameLength and cannot find the next
-	// frame after it, so writing one would lose the connection and every
-	// request in flight on it. The body is measured as DecodeFrame measures
-	// it: opcode, request ID and payload, not the header.
+	// The frame-length guard. The peer's DecodeFrame refuses a body over
+	// MaxFrameLength and cannot find the next frame after it, so writing one
+	// would lose the connection and every request in flight on it. The body is
+	// measured as DecodeFrame measures it: opcode, request ID and payload, not
+	// the header.
 	if bodyLen := 1 + RequestIDLen + len(resp.Payload); bodyLen > MaxFrameLength {
 		oversizedResponses.Add(1)
 		message := fmt.Sprintf("the %s response is %d bytes, over the %d MiB frame limit, so it was not sent. "+
@@ -438,7 +422,7 @@ func ServeFrame(ctx context.Context, sess *Session, frame *Frame, w io.Writer,
 }
 
 // authLedgerEffect is what one AUTH frame does to the per-IP failed-login
-// ledger (spec 5.5).
+// ledger.
 type authLedgerEffect uint8
 
 const (
@@ -473,8 +457,8 @@ type authFrameRequest struct {
 //
 // No login clears the ledger: failures decay with time only (BUG-1020). A
 // challenge, which answers client-first, and a refusal that checked no
-// credential (RATE_LIMITED: spec §4 item 3e; ALREADY_AUTHED: the connection's
-// one exchange was already claimed; or any refusal the handler marked with
+// credential (RATE_LIMITED; ALREADY_AUTHED: the connection's one exchange was
+// already claimed; or any refusal the handler marked with
 // MarkCredentialUnchecked) are not counted. Every refused client-final is.
 func serveAuthFrame(ctx context.Context, req authFrameRequest) error {
 	sess, frame, log := req.Session, req.Frame, req.Log
@@ -495,7 +479,7 @@ func serveAuthFrame(ctx context.Context, req authFrameRequest) error {
 		if _, ok := sess.Identity(); !ok {
 			// An authenticated-but-anonymous session is worse than a failed
 			// auth: audit would record nobody. Refuse loudly and do not mark
-			// the session authenticated (spec 3.7).
+			// the session authenticated.
 			log.Error("AUTH_OK without a session identity; refusing to authenticate",
 				"addr", sess.RemoteAddr)
 			if wasAuthenticated {
@@ -534,6 +518,14 @@ func serveAuthFrame(ctx context.Context, req authFrameRequest) error {
 		effect = authLedgerUntouched
 	}
 	record(effect)
+	// A server-side error (AuthFailInternal) is not a refused login and is not counted: none of
+	// the five reasons names it, and filing it under "other" would report a server fault as a
+	// client's refusal.
+	// A re-AUTH on a logged-in connection checked no credential: the per-IP ledger leaves it
+	// untouched above, so it is no refused login here either.
+	if reason := authFailReasonOf(resp); resp.Opcode == OpAuthFail && reason != AuthFailInternal && reason != AuthFailAlreadyAuthed {
+		countAuthFailure(reason)
+	}
 	if err := WriteFrame(req.Writer, resp); err != nil {
 		return responseWriteFailed("answering", frame.Opcode, err)
 	}

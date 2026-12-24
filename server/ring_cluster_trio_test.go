@@ -16,10 +16,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// A host of real cluster members in one process (ring user store step M2b): full NewService
-// nodes with their own data directories, pinned keys and loopback ports, which a test can stop
-// and start again on the same directory and ports. The first id starts a new cluster; the others
-// list it as their seed and wait to be joined.
+// A host of real cluster members in one process: full NewService nodes with their own data
+// directories, pinned keys and loopback ports, which a test can stop and start again on the same
+// directory and ports. The first id starts a new cluster; the others list it as their seed and
+// wait to be joined.
 
 // trioNode is one member: its configuration, its log, and the service while it runs.
 type trioNode struct {
@@ -45,7 +45,7 @@ type trio struct {
 	t     *testing.T
 	nodes map[string]*trioNode
 	ids   []string
-	// budget, when set, is every node's proposal budget (the M2b.2 test option).
+	// budget, when set, is every node's proposal budget.
 	budget time.Duration
 }
 
@@ -230,7 +230,7 @@ func (tr *trio) awaitKey(id string, timeout time.Duration) {
 }
 
 // awaitInstalled waits until id's follower has installed the users up to stateSeq: a login there
-// then sees every change up to it (spec 6.4: the tests wait on the watermark, never a sleep).
+// then sees every change up to it (the tests wait on the watermark, never a sleep).
 func (tr *trio) awaitInstalled(id string, stateSeq int64) {
 	tr.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

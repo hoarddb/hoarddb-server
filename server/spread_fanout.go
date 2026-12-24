@@ -15,15 +15,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The reads that cover every part of a spread collection (document placement
-// spread MVP note, section 3): find, count, distinct, search, describe and
-// info, answered at the router. The router takes its gate shared once, reads
-// the born set, asks every part at 2 (created) and no other, and merges the
-// answers into the answer a whole bucket of the same documents gives. A part
-// at 1 or unborn holds no document and is not asked. Dump fans in on its own
-// (spread_dump.go).
+// The reads that cover every part of a spread collection: find, count,
+// distinct, search, describe and info, answered at the router. The router
+// takes its gate shared once, reads the born set, asks every part at 2
+// (created) and no other, and merges the answers into the answer a whole
+// bucket of the same documents gives. A part at 1 or unborn holds no document
+// and is not asked.
 //
-// Slots (R1). The pools a fan-out touches, and what a holder of each waits on.
+// Slots. The pools a fan-out touches, and what a holder of each waits on.
 //
 //   - Forward slot: taken once per client query, at the client's door. That
 //     is the router (routeFanOut) when the client is there, else the
@@ -78,11 +77,6 @@ type partAnswer struct {
 	frame  *transport.Frame
 	err    error
 	holder string
-}
-
-// isDumpOpcode reports whether op is one of the three dump opcodes.
-func isDumpOpcode(op transport.Opcode) bool {
-	return op == transport.OpDumpStart || op == transport.OpDumpChunk || op == transport.OpDumpDone
 }
 
 // partOwnerSilentError is a part owner that gave no answer to the router's
@@ -198,7 +192,7 @@ func (d localSpreadDoor) readParts(ctx context.Context, _ string, reads []partRe
 	for i := range indices {
 		indices[i] = i
 	}
-	readLocalParts(ctx, reads, indices, answers, held, dumpNodeLabel(d.s), func(ctx context.Context, read partRead) (*transport.Frame, error) {
+	readLocalParts(ctx, reads, indices, answers, held, partNodeLabel(d.s), func(ctx context.Context, read partRead) (*transport.Frame, error) {
 		return d.s.dispatchInFence(ctx, read.frame)
 	})
 	return answers
@@ -224,9 +218,6 @@ func fireAnswerHooks(answers []partAnswer) {
 // reaches it: admitted again here, coordinators on two nodes could hold every
 // forward slot of both while each waits on a router that needs one.
 func (r *spreadRouter) routeFanOut(ctx context.Context, frame *transport.Frame) *transport.Frame {
-	if isDumpOpcode(frame.Opcode) {
-		return r.routeDump(ctx, frame)
-	}
 	var admitted func()
 	if isQueryOpcode(frame.Opcode) && !fanOutAdmitted(ctx) {
 		gate := r.s.queryGate()
@@ -328,7 +319,7 @@ func fanOutRefusalShape(frame *transport.Frame, t spreadTemplate) resultTooLarge
 	}
 	// The find's own window, so the refusal describes what was asked: a
 	// deep page asks every part for its first skip + limit, which a whole
-	// bucket never holds at once (N6; a step 7 gate).
+	// bucket never holds at once.
 	var req ScanRequest
 	refusal := resultTooLargeError{query: fmt.Sprintf("find() on %s.%s", t.database, t.name), shape: resultShapeFind}
 	if bson.Unmarshal(frame.Payload, &req) == nil {
@@ -369,9 +360,9 @@ func answeredWithoutParts(skeleton *transport.Frame) bool {
 }
 
 // partReads is the request of every created part, in part order. A find asks
-// each part for its first skip + limit, unprojected (B10, R4): the router
-// merges, then skips, limits and projects. Every other read names the part
-// and is otherwise the client's.
+// each part for its first skip + limit, unprojected: the router merges, then
+// skips, limits and projects. Every other read names the part and is
+// otherwise the client's.
 func (r *spreadRouter) partReads(frame *transport.Frame, born bornSet) ([]partRead, error) {
 	var stamp bson.D
 	if frame.Opcode == transport.OpScan {
@@ -457,8 +448,8 @@ func partNotFound(answer *transport.Frame) bool {
 	return ok && !found
 }
 
-// partOwnerSilent is spec section 7.1's refusal of a read a part owner did
-// not answer, UNAVAILABLE: nothing is returned.
+// partOwnerSilent is the refusal of a read a part owner did not answer,
+// UNAVAILABLE: nothing is returned.
 func partOwnerSilent(t spreadTemplate, silent *partOwnerSilentError) error {
 	return &sentencedError{cause: ErrForwardLost, message: fmt.Sprintf(
 		"Could not read all of bucket %q (database %q): node %s, which owns some of its documents, did not answer, so nothing was returned. "+
@@ -514,8 +505,8 @@ type partDocument struct {
 // whole bucket returns: by _id_ when the find has no sort (a hash bucket's
 // natural order is ascending key), else by the sort key with ties by _id_
 // (the whole bucket's ties are in natural order). Then skip, limit and the
-// client's projection, compiled once and applied here (R4). Total is the
-// parts' sum.
+// client's projection, compiled once and applied here. Total is the parts'
+// sum.
 func (r *spreadRouter) mergeFind(frame, skeleton *transport.Frame, parts []*transport.Frame) (*transport.Frame, error) {
 	var req ScanRequest
 	if err := bson.Unmarshal(frame.Payload, &req); err != nil {
@@ -659,7 +650,7 @@ func mergeRuns(runs [][]partDocument, n int, before func(a, b partDocument) bool
 // mergeDistinct is the union of the parts' values in part order, first seen,
 // each value decoded and keyed as a whole bucket's distinct keys it, and
 // charged to this node's result budget: over it the read is refused, as a
-// whole bucket refuses (N7).
+// whole bucket refuses.
 func (r *spreadRouter) mergeDistinct(frame, skeleton *transport.Frame, parts []*transport.Frame) (*transport.Frame, error) {
 	var answer DistinctResponse
 	if err := bson.Unmarshal(skeleton.Payload, &answer); err != nil {
@@ -699,8 +690,8 @@ func (r *spreadRouter) mergeDistinct(frame, skeleton *transport.Frame, parts []*
 }
 
 // mergeSearch is the parts' hits in part order, up to the limit, as a find
-// with no sort is merged by section 3: Total is what is returned, and more
-// remain when a part said so or the parts held more than the limit.
+// with no sort is merged: Total is what is returned, and more remain when a
+// part said so or the parts held more than the limit.
 func (r *spreadRouter) mergeSearch(frame, skeleton *transport.Frame, parts []*transport.Frame) (*transport.Frame, error) {
 	var req SearchRequest
 	if err := bson.Unmarshal(frame.Payload, &req); err != nil {
@@ -737,7 +728,7 @@ func (r *spreadRouter) mergeSearch(frame, skeleton *transport.Frame, parts []*tr
 
 // mergeStats is the template's describe (its declaration, factor, placement
 // and copies) with the entries, bytes and store elements of every part
-// summed; the born set is never counted (N8).
+// summed; the born set is never counted.
 func (r *spreadRouter) mergeStats(frame, skeleton *transport.Frame, parts []*transport.Frame) (*transport.Frame, error) {
 	var answer BucketStatsResponse
 	if err := bson.Unmarshal(skeleton.Payload, &answer); err != nil {
@@ -785,8 +776,8 @@ func (r *spreadRouter) mergeInfo(frame, skeleton *transport.Frame, parts []*tran
 // rather than kept waiting on it.
 //
 // It must stay clearly below the drivers' default per-request deadline
-// (the driver spec §5.2, RequestTimeout, 10 s): at that deadline or
-// above it, a hung member makes the client time out locally and never read
-// the refusal that names the member and says retry. Half of it leaves the
-// coordinator's own walk and the reply room inside a default deadline.
+// (RequestTimeout, 10 s): at that deadline or above it, a hung member makes
+// the client time out locally and never read the refusal that names the member
+// and says retry. Half of it leaves the coordinator's own walk and the reply
+// room inside a default deadline.
 const clusterListingTimeout = 5 * time.Second

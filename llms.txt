@@ -1,0 +1,74 @@
+# hoardDB
+
+> hoardDB is a distributed hash-ring database where you pick the store (queue, stack, hash, b-tree, heap or blob) that matches how you read, and every entity keeps its own. Server: BSL 1.1. Client libraries: Apache-2.0.
+
+## Start
+
+Needs `git`, `make` and Go. Build, start a server on this machine, connect:
+
+```bash
+git clone https://github.com/hoarddb/hoarddb-server
+cd hoarddb-server
+make build
+HOARDDB_ROOT_PASSWORD='<your password, at least 12 characters>' ./hoarddb-server
+```
+
+`make build` leaves `./hoarddb-server` (the database) and `./hoarddb` (the client). The server needs no configuration file and listens on `127.0.0.1:7433`, so only this machine can connect. In a second terminal, in the same directory, `-c` runs one statement and exits, `-f <file>` runs a file of them, and `--json` prints one JSON object per statement; with no statement flag the client runs the statements piped on standard input:
+
+```bash
+export HOARDDB_ROOT_PASSWORD='<the same password>'
+./hoarddb -insecure -user admin -c 'show databases'
+echo 'show databases' | ./hoarddb -insecure -user admin
+```
+
+A run stops at the first statement that fails and exits with its code: 2 refused, 8 outcome unknown or transient, 6 cannot connect, 7 login refused; add `--continue-on-error` to keep going and keep the first failure's code. `-insecure` skips certificate verification and is for a server you started yourself on this machine. Against any other host, pass `-fingerprint SHA256:<hex>` with the fingerprint the server printed instead.
+
+## Docs
+
+- [Agent guide](docs/ai/agent-guide.md): the whole loop and the exact failure messages
+- Machine-readable help: `hoarddb help --json` prints every statement, the flags of `hoarddb` and the standalone commands, and the server's configuration keys; the published copy is https://hoarddb.com/ai/help.json
+- [protocol.json](docs/ai/protocol.json): the wire opcodes, generated from the code
+- [errors.json](docs/ai/errors.json): the error codes and write_outcome, generated from the code
+
+- [Machine-readable help for tools and agents](docs/ai-help.md)
+- [Backup and restore](docs/backup-restore.md)
+- [Add a node to a cluster](docs/cluster-add-a-node.md)
+- [Upgrade a cluster and turn on a new version](docs/cluster-upgrade.md)
+- [Compatibility and versions](docs/compatibility.md)
+- [Configuration](docs/configuration.md)
+- [Data types](docs/data-types.md)
+- [Default settings](docs/defaults.md)
+- [Durability: buffered and memory databases](docs/durability.md)
+- [Getting Started](docs/getting-started.md)
+- [How-to: agent memory](docs/howto-agent-memory.md)
+- [How-to: chat rooms](docs/howto-chat.md)
+- [How-to: a ledger](docs/howto-ledger.md)
+- [How-to: a social network](docs/howto-social.md)
+- [How-to: a video library](docs/howto-video.md)
+- [How-to: from your schema to hoardDB](docs/howto.md)
+- [hoardDB Query Language (HQL)](docs/hql-spec.md)
+- [Indexes](docs/indexes.md)
+- [Load a file: `hoarddb ingest`](docs/ingest.md)
+- [Installation](docs/installation.md)
+- [Example: large file stores](docs/large-files.md)
+- [Limitations](docs/limitations.md)
+- [Limits](docs/limits.md)
+- [Use hoardDB from an editor (MCP)](docs/mcp.md)
+- [Monitoring](docs/monitoring.md)
+- [Let hoardDB suggest a design: `hoarddb plan`](docs/plan.md)
+- [Quickstart](docs/quickstart.md)
+- [Replication](docs/replication.md)
+- [Scripting hoardDB: `-c`, `-f` and `--json`](docs/scripting.md)
+- [Security](docs/security.md)
+- [Store Types](docs/store-types.md)
+- [User management](docs/user-management.md)
+
+## Drivers
+
+- [Go](https://github.com/hoarddb/hoarddb-go): published at v0.6.0; `go get github.com/hoarddb/hoarddb-go`
+- [Python](https://github.com/hoarddb/hoarddb-python): pre-release in its own repository; not on PyPI yet
+- [Node.js](https://github.com/hoarddb/hoarddb-node): pre-release in its own repository; not on npm yet
+
+## Site
+
+- [hoarddb.com](https://hoarddb.com/)

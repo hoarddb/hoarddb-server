@@ -17,13 +17,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// The cluster's users across three real members (ring user store step M2b.3, spec 11 M2b list):
-// a user created through one member logs in on every other once that member has installed the
-// change (its watermark, never a sleep), through a leader change, a restart of every node, a member
-// that was down, a joiner that receives the table in a snapshot, and two creates of one name at
-// once; revocation reaches every node; a login at a member without a majority is refused with the
-// no-quorum text, and so is a change, which answers the server's own
-// text through a default client within the test budget.
+// The cluster's users across three real members: a user created through one member logs in on
+// every other once that member has installed the change (its watermark, never a sleep), through a
+// leader change, a restart of every node, a member that was down, a joiner that receives the table
+// in a snapshot, and two creates of one name at once; revocation reaches every node; a login at a
+// member without a majority is refused with the no-quorum text, and so is a change, which answers
+// the server's own text through a default client within the test budget.
 
 var threeNodeIDs = []string{"node-a", "node-b", "node-c"}
 
@@ -95,9 +94,9 @@ func (tr *trio) awaitVoters(timeout time.Duration, ids ...string) {
 
 var everyDatabaseRoot = []ring.UserGrant{{Role: "root", DB: "*"}}
 
-// TestAWitnessRefusesAuthWithTheWitnessText (B6): a witness answers every password login with its
-// own text, before checking anything, so no session (and no statement) ever runs through it.
-// Break: let a witness fall through to the fetching text; red.
+// TestAWitnessRefusesAuthWithTheWitnessText: a witness answers every password login with its own
+// text, before checking anything, so no session (and no statement) ever runs through it. Break:
+// let a witness fall through to the fetching text; red.
 func TestAWitnessRefusesAuthWithTheWitnessText(t *testing.T) {
 	tr := newTrio(t, []string{"node-a", "node-b", "node-w"}, nil)
 	tr.nodes["node-w"].cfg.Cluster.Witness = true
@@ -228,10 +227,10 @@ func TestAJoinerReceivesTheUsersFromASnapshot(t *testing.T) {
 	tr.login("node-b", "root", rootTestPassword, 10*time.Second)
 }
 
-// TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne (spec 7.2): ada is created through node-a and
-// node-b at once, with different passwords; one create commits, the other is refused, and every
-// node holds the one row. The loser's refusal is USER_EXISTS, not CONFLICT (spec 4.2): CONFLICT
-// tells a wrapper to retry, and a rerun of this create can never succeed.
+// TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne: ada is created through node-a and node-b at
+// once, with different passwords; one create commits, the other is refused, and every node holds
+// the one row. The loser's refusal is USER_EXISTS, not CONFLICT: CONFLICT tells a wrapper to
+// retry, and a rerun of this create can never succeed.
 func TestConcurrentCreatesOfOneNameOnTwoNodesCommitOne(t *testing.T) {
 	tr, rootA := threeMembers(t, 0)
 	rootB := tr.login("node-b", "root", rootTestPassword, 30*time.Second)
@@ -361,9 +360,9 @@ func TestALoginWithoutAQuorumIsRefusedThroughTheDriver(t *testing.T) {
 	}
 }
 
-// TestAUserChangeWithoutAQuorumAnswersTheServersTextThroughADefaultClient (B4, M2b.2): with the
-// other members down, a create through a default client on node-a answers the server's no-quorum
-// text, naming the test's budget, well before the client's own 30 s deadline; never the client's
+// TestAUserChangeWithoutAQuorumAnswersTheServersTextThroughADefaultClient: with the other
+// members down, a create through a default client on node-a answers the server's no-quorum text,
+// naming the test's budget, well before the client's own 30 s deadline; never the client's
 // deadline text. Break: leave the budget unplumbed; red (the text names 20 seconds and the call
 // takes 20 s).
 func TestAUserChangeWithoutAQuorumAnswersTheServersTextThroughADefaultClient(t *testing.T) {

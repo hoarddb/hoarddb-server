@@ -17,7 +17,7 @@ import (
 // round trip) and waits until its follower has installed that state_seq, both inside
 // loginCatchUpBound. A one-voter node has no other table to be behind and asks nothing.
 //
-// Rule 11: one round trip and one watermark wait per login, none per request, nothing per bucket.
+// Cost: one round trip and one watermark wait per login, none per request, nothing per bucket.
 
 // loginCatchUpBound bounds the read index and the wait for the install of one login: below the
 // shortest login deadline of a client (hoarddb-go's dial of a ring member, 5 s, which also covers

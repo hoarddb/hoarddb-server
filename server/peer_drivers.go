@@ -8,7 +8,7 @@ import (
 // Where a client reaches a cluster member (BUG-0709).
 //
 // A member's ring address is the identity its peers dial for membership; the
-// internode listener is the next port, and nothing on it answers a client. A
+// cluster peer port is not the driver port, and nothing on it answers a client. A
 // client connects to the member's driver listener (tcp.listen), which is local
 // configuration the member set does not carry. Each node therefore says its own
 // driver address on its own gossip record (Peer.Driver), and every node keeps

@@ -13,10 +13,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// The RU-4 acceptance tests of the admin wire (RU-4 acceptance tests).
-// The cmd words and the two classes are declared here, not read from the package, so a test never
-// depends on the stub: the build adds AdminUpgradeStatus, AdminFinalize and the two classes, and
-// these constants are the contract they must equal. No test calls t.Parallel.
+// The acceptance tests of finalize on the admin wire. The cmd words and the two classes are
+// declared here, not read from the package, so a test never depends on the stub: the build adds
+// AdminUpgradeStatus, AdminFinalize and the two classes, and these constants are the contract
+// they must equal. No test calls t.Parallel.
 const (
 	ru4CmdStatus   = "upgrade_status"
 	ru4CmdFinalize = "finalize"
@@ -27,13 +27,13 @@ const (
 	ru4ClassFinalize      RingClass = 0xFD
 )
 
-// TestTheUpgradeCommandsRoundTripAndAreStrict (W1, D2 and D3): finalize carries to (1 to 255) and
-// nothing else, upgrade_status carries nothing, the status reply carries the version, the next
-// version, the common version, the omitted count and at most 64 rows with the bounds of the note,
-// and the finalize reply is the membership reply. The decoder is strict: hostile bytes (a stray
-// member, a wrong type, the members out of order) are refused, not just a request that will not
-// encode. A member another command carries is refused, as for every
-// command. Against: the commands unknown to the codec.
+// TestTheUpgradeCommandsRoundTripAndAreStrict: finalize carries to (1 to 255) and nothing else,
+// upgrade_status carries nothing, the status reply carries the version, the next version, the
+// common version, the omitted count and at most 64 rows with their bounds, and the finalize reply
+// is the membership reply. The decoder is strict: hostile bytes (a stray member, a wrong type,
+// the members out of order) are refused, not just a request that will not encode. A member
+// another command carries is refused, as for every command. Against: the commands unknown to the
+// codec.
 func TestTheUpgradeCommandsRoundTripAndAreStrict(t *testing.T) {
 	for _, req := range []RingAdminRequest{{Cmd: ru4CmdStatus}, {Cmd: ru4CmdFinalize, To: 8}, {Cmd: ru4CmdFinalize, To: 255}, {Cmd: ru4CmdFinalize, To: 1}} {
 		raw, err := EncodeRingAdmin(req)
@@ -178,9 +178,9 @@ func TestTheUpgradeCommandsRoundTripAndAreStrict(t *testing.T) {
 	}
 }
 
-// TestTheUpgradeClassesAreListedAndNeverOnTheWire (W2, D3): the two classes are the next two
-// numbers after the user classes, are listed by RingClasses so every table that walks the list
-// decides them, and no other class shares their numbers. Against: classes missing from the list.
+// TestTheUpgradeClassesAreListedAndNeverOnTheWire: the two classes are the next two numbers
+// after the user classes, are listed by RingClasses so every table that walks the list decides
+// them, and no other class shares their numbers. Against: classes missing from the list.
 func TestTheUpgradeClassesAreListedAndNeverOnTheWire(t *testing.T) {
 	seen := map[RingClass]int{}
 	for _, class := range RingClasses() {
@@ -218,10 +218,10 @@ func (o *ru4Upgrade) Finalize(_ context.Context, to uint8) (MembershipOutcome, e
 	return MembershipOutcome{Epoch: 3, StateSeq: 40, Result: "the cluster now runs version 8"}, nil
 }
 
-// TestTheHandlerAuthorizesTheUpgradeCommandsOnceAndDispatches (W3, D2 and D3): each command is
-// authorized as its own class with no database, exactly once, then reaches the matching UpgradeOps
-// method, and the reply carries the outcome; a refused session reaches nothing and learns one text
-// that names the role it lacks and no node. Against: no handler for the commands.
+// TestTheHandlerAuthorizesTheUpgradeCommandsOnceAndDispatches: each command is authorized as its
+// own class with no database, exactly once, then reaches the matching UpgradeOps method, and the
+// reply carries the outcome; a refused session reaches nothing and learns one text that names the
+// role it lacks and no node. Against: no handler for the commands.
 func TestTheHandlerAuthorizesTheUpgradeCommandsOnceAndDispatches(t *testing.T) {
 	for _, tc := range []struct {
 		req   RingAdminRequest
@@ -265,13 +265,13 @@ func TestTheHandlerAuthorizesTheUpgradeCommandsOnceAndDispatches(t *testing.T) {
 	}
 }
 
-// TestTheMoreThanOneReleaseNewerJoinTextQuotesTheStatements (W4, D6): the join refusal for a node
-// more than one release newer names the two statements of cluster-version spec 7.6, so the
-// operator reads the lines to run. Against: the unquoted "finalize the cluster" of RU-2's text.
+// TestTheMoreThanOneReleaseNewerJoinTextQuotesTheStatements: the join refusal for a node more
+// than one release newer names the two statements, so the operator reads the lines to run.
+// Against: the unquoted "finalize the cluster" of the older text.
 func TestTheMoreThanOneReleaseNewerJoinTextQuotesTheStatements(t *testing.T) {
 	refusal := joinRangeText(joinRefusal{ID: "n4", Addr: "n4-host:7000", Build: "1.5.0",
 		Joiner: cluster.StateRange{Min: 8, Max: 9, Writes: 8}, Leader: cluster.StateRange{Min: 7, Max: 7, Writes: 7}})
-	for _, want := range []string{"('status upgrade', 'finalize to <n>')", "then run 'join n4@n4-host:7000' again."} {
+	for _, want := range []string{"('status upgrade', 'finalize to <n>')", "then run 'join n4@n4-host:7000 --key-id <key id>' again."} {
 		if !strings.Contains(refusal.Error(), want) {
 			t.Errorf("the refusal %q does not say %q", refusal, want)
 		}

@@ -12,16 +12,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// RU-2 acceptance tests in this package (the ru2-note record): Writes follows the applied
-// cluster version (contract R1); the join rule is "contains V" and an acceptor lets a peer that is
-// ahead of it bring it up (R6, cluster-version spec 6.2 to 6.5); a node whose applied version is
-// below its own Min is held, not loaded, until the cluster brings it up; once the version moves, a
-// node that cannot run it is refused; and no range refusal tells an operator to skip a release. The
-// levels are stub ranges, as in clusterversion_test.go: the arithmetic does not depend on the
-// build's own level.
+// Acceptance tests of the advertised range: Writes follows the applied cluster version; the join
+// rule is "contains V" and an acceptor lets a peer that is ahead of it bring it up; a node whose
+// applied version is below its own Min is held, not loaded, until the cluster brings it up; once
+// the version moves, a node that cannot run it is refused; and no range refusal tells an operator
+// to skip a release. The levels are stub ranges, as in clusterversion_test.go: the arithmetic does
+// not depend on the build's own level.
 
-// TestWritesIsMaxOfTheAppliedVersionAndMin (R1, the rule as a table): a node writes the applied
-// cluster version, raised to its own Min, and its Min when it holds no state; Min and Max are what it
+// TestWritesIsMaxOfTheAppliedVersionAndMin (the rule as a table): a node writes the applied cluster
+// version, raised to its own Min, and its Min when it holds no state; Min and Max are what it
 // declares, and the Writes it declares is never read. Against: Writes as declared (today's
 // RaftConfig.StateRange), and Writes = Max (BuildStateRange).
 func TestWritesIsMaxOfTheAppliedVersionAndMin(t *testing.T) {
@@ -46,9 +45,9 @@ func TestWritesIsMaxOfTheAppliedVersionAndMin(t *testing.T) {
 	}
 }
 
-// TestJoinAdmitsAJoinerWhoseRangeContainsTheClusterVersion (R6, the join rule as a table): the
-// leader admits a joiner whose range contains the version it has applied, whatever the joiner writes
-// and whatever the two Min values are. Against: Overlaps, which refuses the first row (a stateless
+// TestJoinAdmitsAJoinerWhoseRangeContainsTheClusterVersion (the join rule as a table): the leader
+// admits a joiner whose range contains the version it has applied, whatever the joiner writes and
+// whatever the two Min values are. Against: Overlaps, which refuses the first row (a stateless
 // next-release joiner writes its Min, 7, below the leader's Min, 8), and a rule that judges the
 // joiner's Writes, which refuses the last.
 func TestJoinAdmitsAJoinerWhoseRangeContainsTheClusterVersion(t *testing.T) {
@@ -75,15 +74,15 @@ func TestJoinAdmitsAJoinerWhoseRangeContainsTheClusterVersion(t *testing.T) {
 	}
 }
 
-// TestAcceptorAdmitsAPeerThatIsAheadOfIt (R6, the acceptor as a table): Overlaps, except that a
-// node does not judge its own Writes when the peer is ahead of it (writes a version above the node's
+// TestAcceptorAdmitsAPeerThatIsAheadOfIt (the acceptor as a table): Overlaps, except that a node
+// does not judge its own Writes when the peer is ahead of it (writes a version above the node's
 // applied one that the node still runs, and has applied more state). Rows 1 and 2 are the stateless
-// joiner of spec 6.3 and the lagging member of 6.5; row 3 is a held node refused because its
-// state_seq is not above the member's, not because it can never be ahead (row 4 is the same handshake
-// with the higher state_seq, admitted: the handshake carries no V, so only the ring format at open
-// keeps a held node out, note D12); rows 5 and 6 show that a node at V > 0 that is not behind keeps
-// its own half. Against: the skip only while the node holds no state (row 2
-// refused: the lagging member is stuck for good), and an unconditional skip (rows 3 and 5 admitted).
+// joiner and the lagging member of 6.5; row 3 is a held node refused because its state_seq is not
+// above the member's, not because it can never be ahead (row 4 is the same handshake with the higher
+// state_seq, admitted: the handshake carries no V, so only the ring format at open keeps a held node
+// out); rows 5 and 6 show that a node at V > 0 that is not behind keeps its own half. Against: the
+// skip only while the node holds no state (row 2 refused: the lagging member is stuck for good), and
+// an unconditional skip (rows 3 and 5 admitted).
 func TestAcceptorAdmitsAPeerThatIsAheadOfIt(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -114,15 +113,15 @@ func TestAcceptorAdmitsAPeerThatIsAheadOfIt(t *testing.T) {
 	}
 }
 
-// TestRaftWritesFollowTheAppliedClusterVersion (R1 on a running Raft, in every state RU-2 reaches,
-// and across a restart): a node that holds no state advertises its Min; a node at version 1 writes 1
+// TestRaftWritesFollowTheAppliedClusterVersion (on a running Raft, in every state it reaches, and
+// across a restart): a node that holds no state advertises its Min; a node at version 1 writes 1
 // whatever its declared Writes says; while a committed finalize to 3 is held before the FSM applies
 // it, Writes stays 1; once it applies, Range and the handshake (Identity) both say 3; and a restart on
-// the same directory says 3 again after the replay, because Writes is derived from the applied
-// version and nothing of RU-2's is persisted. A last case pins that Writes reads the published
-// version, not the state's: while the format marker cannot be raised the state is at 2 and the node
-// still writes 1. Against: Range returning the declared override (Writes 5 here, standing in for a
-// build that writes its Max), Writes read from the proposal, and Writes read from the state.
+// the same directory says 3 again after the replay, because Writes is derived from the applied version
+// and nothing else is persisted. A last case pins that Writes reads the published version, not the
+// state's: while the format marker cannot be raised the state is at 2 and the node still writes 1.
+// Against: Range returning the declared override (Writes 5 here, standing in for a build that writes
+// its Max), Writes read from the proposal, and Writes read from the state.
 func TestRaftWritesFollowTheAppliedClusterVersion(t *testing.T) {
 	declared := StateRange{Min: 1, Max: 5, Writes: 5}
 
@@ -278,17 +277,17 @@ func ru2Refused(r *Raft, peer string) (RefusedPeer, bool) {
 	return RefusedPeer{}, false
 }
 
-// TestANodeBelowItsMinIsHeldUntilTheClusterReachesIt (R6, the hold): a member joined a cluster at
+// TestANodeBelowItsMinIsHeldUntilTheClusterReachesIt (the hold): a member joined a cluster at
 // version 1 on a build that runs 1 to 2, took a snapshot holding everything it applied, and was
 // stopped; it comes back on a build that runs 2 to 3 while the cluster is still at 1 (an upgrade
 // without the finalize in between), declaring Writes 3. It restores its state (version 1) and holds
 // every command its log had, so today's load rule calls it loaded; it must not be loaded, because it
 // cannot act at version 1; it advertises Writes 2 (its Min), and it refuses the leader, which writes
 // 1. When the cluster reaches 2 (here a raw SET_CLUSTER_VERSION standing in for the finalize
-// statement, which RU-4 builds) the leader writes 2, the two admit each other, the member applies
-// version 2 and the hold ends. Against: no hold (the member serves a state at a version it cannot
-// run), Writes as declared, and a leader that keeps writing its declared Writes after the version
-// moved (the member never catches up).
+// statement) the leader writes 2, the two admit each other, the member applies version 2 and the
+// hold ends. Against: no hold (the member serves a state at a version it cannot run), Writes as
+// declared, and a leader that keeps writing its declared Writes after the version moved (the member
+// never catches up).
 func TestANodeBelowItsMinIsHeldUntilTheClusterReachesIt(t *testing.T) {
 	leader := cvReopened(t, t.TempDir(), 3, func(cfg *RaftConfig) { cfg.StateRange = &StateRange{Min: 1, Max: 3, Writes: 1} })
 	dir, addr := ru2Joined(t, leader, *cvRange(1, 2), true)
@@ -321,22 +320,22 @@ func TestANodeBelowItsMinIsHeldUntilTheClusterReachesIt(t *testing.T) {
 	}
 }
 
-// TestALaggingMemberIsAdmittedByALeaderOneReleaseAhead (spec 6.5 and test C8): a member on a build
-// that runs 1 to 2 joined a cluster at version 1, took a snapshot and stopped; the cluster moved to
-// 2; the member comes back first and restores version 1 from its snapshot; then the leader comes back
-// on the release after, which runs 2 to 3 and writes 2. The member writes 1, below the leader's Min,
-// but the leader is ahead of it (it writes 2, which the member runs, and holds more state), so the
-// member takes the leader's dial, catches up to 2, and neither refuses the other. Against: the
-// acceptor skipping its own Writes half only while it holds no state, which leaves the member at 1
-// for good while it serves its stale state (the review's probe, P1).
+// TestALaggingMemberIsAdmittedByALeaderOneReleaseAhead: a member on a build that runs 1 to 2 joined a
+// cluster at version 1, took a snapshot and stopped; the cluster moved to 2; the member comes back
+// first and restores version 1 from its snapshot; then the leader comes back on the release after,
+// which runs 2 to 3 and writes 2. The member writes 1, below the leader's Min, but the leader is
+// ahead of it (it writes 2, which the member runs, and holds more state), so the member takes the
+// leader's dial, catches up to 2, and neither refuses the other. Against: the acceptor skipping its
+// own Writes half only while it holds no state, which leaves the member at 1 for good while it serves
+// its stale state.
 //
 // The member is also judged, every run, at the moment it has applied the move to 2 but not yet
 // published it (the marker seam, between the CLUSTER_VERSION write and the format raise): its state
 // is then at the leader's version and the leader's state_seq. A leader dialling in that moment must
 // be admitted. Against: version and state_seq read from two sources (the published version with the
 // state's state_seq), which judged the caught-up member as behind on version and level on state_seq,
-// refused the leader and left a refusal row nothing later cleared (the build's verifier, about half
-// of the runs before this check was forced).
+// refused the leader and left a refusal row nothing later cleared (about half of the runs before this
+// check was forced).
 func TestALaggingMemberIsAdmittedByALeaderOneReleaseAhead(t *testing.T) {
 	leaderDir := t.TempDir()
 	leader := cvReopened(t, leaderDir, 3, func(cfg *RaftConfig) { cfg.StateRange = &StateRange{Min: 1, Max: 3, Writes: 1} })
@@ -398,13 +397,12 @@ func TestALaggingMemberIsAdmittedByALeaderOneReleaseAhead(t *testing.T) {
 	}
 }
 
-// TestAfterTheVersionMovesAThisReleaseNodeIsRefusedAtConnection (spec 6.1, tests C6 and C9; the
-// other half of R1): a member joined at version 1 on a build that runs 1 to 2 and stopped; the
-// cluster moved to 2, and the leader now writes 2. The member comes back on a build that runs 1
-// only. It must refuse the leader at the connection (the leader writes 2, above what it runs), never
-// apply the move to 2, and not stop on it. Against: a leader that keeps writing its declared Writes 1 after the move (this build admits
-// it, applies the SET_CLUSTER_VERSION it cannot run and stops), and an acceptor that skips its own
-// half for any peer.
+// TestAfterTheVersionMovesAThisReleaseNodeIsRefusedAtConnection: a member joined at version 1 on a build that
+// runs 1 to 2 and stopped; the cluster moved to 2, and the leader now writes 2. The member comes back on a
+// build that runs 1 only. It must refuse the leader at the connection (the leader writes 2, above what it
+// runs), never apply the move to 2, and not stop on it. Against: a leader that keeps writing its declared
+// Writes 1 after the move (this build admits it, applies the SET_CLUSTER_VERSION it cannot run and stops), and
+// an acceptor that skips its own half for any peer.
 func TestAfterTheVersionMovesAThisReleaseNodeIsRefusedAtConnection(t *testing.T) {
 	leader := cvReopened(t, t.TempDir(), 2, func(cfg *RaftConfig) { cfg.StateRange = &StateRange{Min: 1, Max: 2, Writes: 1} })
 	dir, addr := ru2Joined(t, leader, *cvRange(1, 2), false)
@@ -430,11 +428,11 @@ func TestAfterTheVersionMovesAThisReleaseNodeIsRefusedAtConnection(t *testing.T)
 	}
 }
 
-// TestAHandshakeFromANodeMoreThanOneReleaseNewerIsToldBothWaysOut (spec 7.6, the acceptor's text):
-// a node on the next release at version 7 refuses a peer whose oldest version is above 7 with a text
-// that says why and names the two fixes, one release at a time; with two releases between them the
-// same text holds. Against: today's "newer than this cluster" branch, which ends "or upgrade every
-// member to its build first", a build the cluster cannot reach in one step.
+// TestAHandshakeFromANodeMoreThanOneReleaseNewerIsToldBothWaysOut (the acceptor's text): a node on
+// the next release at version 7 refuses a peer whose oldest version is above 7 with a text that says
+// why and names the two fixes, one release at a time; with two releases between them the same text
+// holds. Against: today's "newer than this cluster" branch, which ends "or upgrade every member to
+// its build first", a build the cluster cannot reach in one step.
 func TestAHandshakeFromANodeMoreThanOneReleaseNewerIsToldBothWaysOut(t *testing.T) {
 	own := StateRange{Min: 7, Max: 8, Writes: 7}
 	for _, peer := range []StateRange{{Min: 8, Max: 9, Writes: 8}, {Min: 8, Max: 10, Writes: 8}} {

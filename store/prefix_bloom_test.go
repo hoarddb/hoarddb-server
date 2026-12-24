@@ -99,22 +99,21 @@ func (p *fieldParent) peekNumber(ref FieldRef) int {
 	return entryNumber(p.t, entry.Value)
 }
 
-// TestPrefixBloomNeverSkipsAPresentElement is the prefix bloom spec's T12: T1's property for
-// store fields. Over 200 seeded rounds of pushes, pops, puts and deletes on fifo, lifo, heap
-// and hash fields of many documents, and on a store declared on an element of a store, every
-// list, peek and pop (which read through the filter: their bounds come from
-// FieldRef.elementBounds) equals a walk of the same range without the filter and equals the
-// model, in the memtable and after every flush and reopen; and, in the second run, after
-// compactions that cut their output into tables of a few keys, so one store's elements sit in
-// several tables of one level.
-// Against: leaving the store's prefix out of the table's filter.
-// What it cannot see: a table whose only key under a store prefix is a delete marker. Every
-// pop and delete here also writes the store's state key under the same prefix in the same
-// batch, so such a table always gets the prefix hash from a live key, and this test passes
-// when delete markers add none. storage's TestDeleteMarkerOnlyTableIsNotSkipped builds that
-// table key by key and covers it. Nor can it see a store prefix hashed without the field id:
-// the builder and the reader take the length from one function and still agree; storage's
-// TestPrefixLenFunctions (T8) pins the length.
+// TestPrefixBloomNeverSkipsAPresentElement: the document property, for store fields. Over
+// 200 seeded rounds of pushes, pops, puts and deletes on fifo, lifo, heap and hash fields of
+// many documents, and on a store declared on an element of a store, every list, peek and pop
+// (which read through the filter: their bounds come from FieldRef.elementBounds) equals a
+// walk of the same range without the filter and equals the model, in the memtable and after
+// every flush and reopen; and, in the second run, after compactions that cut their output
+// into tables of a few keys, so one store's elements sit in several tables of one level.
+// Against: leaving the store's prefix out of the table's filter. What it cannot see: a table
+// whose only key under a store prefix is a delete marker. Every pop and delete here also
+// writes the store's state key under the same prefix in the same batch, so such a table
+// always gets the prefix hash from a live key, and this test passes when delete markers add
+// none. storage's TestDeleteMarkerOnlyTableIsNotSkipped builds that table key by key and
+// covers it. Nor can it see a store prefix hashed without the field id: the builder and the
+// reader take the length from one function and still agree; storage's TestPrefixLenFunctions
+// pins the length.
 func TestPrefixBloomNeverSkipsAPresentElement(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reopens a store 200 times")
@@ -184,7 +183,7 @@ func compactIntoSmallTables(t *testing.T, dir string, nodeOptions badger.Options
 	return cuts
 }
 
-// elementsNeverSkipped runs T12's rounds. With compactEvery above zero the store is closed
+// elementsNeverSkipped runs the rounds. With compactEvery above zero the store is closed
 // and compacted into small tables after every compactEvery-th round, and the run must have
 // cut at least one store field across two tables.
 func elementsNeverSkipped(t *testing.T, compactEvery int) {

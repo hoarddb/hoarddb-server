@@ -13,10 +13,10 @@ import (
 // getManyNote is the sentence every RING_GET_MANY vector's notes carry.
 const getManyNote = "Reads only; keys may differ in bucket; no atomicity, no snapshot."
 
-// getManyVectors are the exchanges and refusals of RING_GET_MANY (0xE1, entry-ring-multiget-spec.md):
-// one prologue, a count byte and that many keys, each a 2-byte big-endian length and a RING_KEYED
-// get or get_fields body. The reply is a RING_REPLY with outcome and one answer per key in request order.
-// Added after incVectors, so no earlier request id moves.
+// getManyVectors are the exchanges and refusals of RING_GET_MANY (0xE1): one prologue, a count byte and
+// that many keys, each a 2-byte big-endian length and a RING_KEYED get or get_fields body. The reply is a
+// RING_REPLY with outcome and one answer per key in request order. Added after incVectors, so no earlier
+// request id moves.
 func (b *ringBuilder) getManyVectors(stamp func(wire.RingReply) wire.RingReply) {
 	encode := func(text string) []byte {
 		encoded, err := store.EncodeComponent(text)

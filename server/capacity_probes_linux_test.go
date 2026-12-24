@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// platformProbeFailureRows are T-9's rows for the /proc/self/status parser,
-// which exists only on Linux: a missing field is a failure, never a zero.
+// platformProbeFailureRows are the sampler test's rows for the
+// /proc/self/status parser, which exists only on Linux: a missing field is a
+// failure, never a zero.
 func platformProbeFailureRows() []probeFailureRow {
 	statusRow := func(name, status string) probeFailureRow {
 		return probeFailureRow{name: name, resource: resourceMemory, inject: func(t *testing.T, p *capacityProbes) {
@@ -29,11 +30,11 @@ func platformProbeFailureRows() []probeFailureRow {
 	}
 }
 
-// TestMemoryRatioRisesAsTheNodeSwaps (spec T-14) makes the node
-// look full by the route a resident-only numerator cannot see. The limit is
-// fixed at 1000 MiB and /proc/self/status is read through the real parser
-// from a sequence of fixtures: the ratio must not fall on a pure swap-out,
-// and it is not clamped at 1.0.
+// TestMemoryRatioRisesAsTheNodeSwaps makes the node look full by the route a
+// resident-only numerator cannot see. The limit is fixed at 1000 MiB and
+// /proc/self/status is read through the real parser from a sequence of
+// fixtures: the ratio must not fall on a pure swap-out, and it is not clamped
+// at 1.0.
 func TestMemoryRatioRisesAsTheNodeSwaps(t *testing.T) {
 	s := newTestServer(t)
 	cs, logs := newLoggedSampler(t, s)
@@ -80,11 +81,11 @@ func TestMemoryRatioRisesAsTheNodeSwaps(t *testing.T) {
 	}
 }
 
-// BenchmarkCapacitySample (spec B-1) records one sample's wall and CPU time.
-// It asserts nothing. The fixture run reads 10^4 descriptors (a directory of
-// 10^4 entries) and 10^4 mappings (a maps file of 10^4 lines) through the
-// real counting functions; the second run reads this process's real /proc.
-// CPU is the process's, so it includes whatever else the test binary does.
+// BenchmarkCapacitySample records one sample's wall and CPU time. It asserts
+// nothing. The fixture run reads 10^4 descriptors (a directory of 10^4
+// entries) and 10^4 mappings (a maps file of 10^4 lines) through the real
+// counting functions; the second run reads this process's real /proc. CPU is
+// the process's, so it includes whatever else the test binary does.
 func BenchmarkCapacitySample(b *testing.B) {
 	qs := newCapacityService(b, nil, nil)
 	b.Cleanup(func() { _ = qs.Stop() })
@@ -147,9 +148,9 @@ func processCPU(b *testing.B) time.Duration {
 	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
 }
 
-// TestAnonMemoryIsRssAnonPlusVmSwap (build doc BT-3) proves the memory
-// numerator is resident plus swapped anonymous memory, and that a missing
-// field is an error rather than a zero that reads healthy.
+// TestAnonMemoryIsRssAnonPlusVmSwap proves the memory numerator is resident
+// plus swapped anonymous memory, and that a missing field is an error rather
+// than a zero that reads healthy.
 func TestAnonMemoryIsRssAnonPlusVmSwap(t *testing.T) {
 	const statusHead = "Name:\thoarddb\nVmRSS:\t  900 kB\n"
 	for _, tt := range []struct {
@@ -196,7 +197,7 @@ func TestHostProbesReadThisProcess(t *testing.T) {
 	}
 	// The walk must resolve on the real kernel, not only on fixtures: a
 	// failure here on an ordinary host would make memory unavailable for
-	// every operator on it (node-capacity-build.md §8 S-5).
+	// every operator on it.
 	limit, err := hostMemoryLimit()
 	if err != nil || limit.bytes <= 0 {
 		t.Fatalf("hostMemoryLimit = %+v, %v", limit, err)

@@ -11,7 +11,7 @@ import (
 // TestNodesShowsWhetherSchemaChangesArePaused: 'nodes' prints, below the
 // member table, the pause and the refusal's paragraph while a join is
 // unsettled, and that schema changes are allowed otherwise; a standalone
-// server sends nothing and nothing is printed (join-freeze spec §7.2).
+// server sends nothing and nothing is printed.
 func TestNodesShowsWhetherSchemaChangesArePaused(t *testing.T) {
 	paused := "Schema changes are paused while n4 joins the cluster: 3 of 10 buckets of this membership change have been copied."
 	for _, tt := range []struct {

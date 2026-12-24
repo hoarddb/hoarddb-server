@@ -15,10 +15,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestInsertRefusesAValueOfTheWrongDeclaredType is the declared-type test: the
-// owner's schema from root AGENTS.md rule 11, with Age int and CreatedDate
-// datetime, refuses "notanint" and 5, naming the field, its declared type
-// and the value's type, and stores nothing; a conforming document is stored.
+// TestInsertRefusesAValueOfTheWrongDeclaredType is the declared-type test: a
+// schema with Age int and CreatedDate datetime, refuses "notanint" and 5,
+// naming the field, its declared type and the value's type, and stores
+// nothing; a conforming document is stored.
 func TestInsertRefusesAValueOfTheWrongDeclaredType(t *testing.T) {
 	s := newTestServer(t)
 	createTypedBucket(t, s, "Age2", bson.A{
@@ -148,7 +148,7 @@ func TestDeclarePreservesEveryCatalogField(t *testing.T) {
 		t.Fatalf("decoding the catalog record: %v", err)
 	}
 	// part and part_of are on a part's entry only; the fixture gives them to
-	// this one so the declare is seen to keep them (spread MVP step 1).
+	// this one so the declare is seen to keep them.
 	typed, err := bson.Marshal(append(record,
 		bson.E{Key: "field_types", Value: "warn"}, bson.E{Key: "part", Value: int32(3)}, bson.E{Key: "part_of", Value: int64(9)}))
 	if err != nil {

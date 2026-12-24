@@ -13,9 +13,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The cluster-mode user store of a ring node (ring user store spec 6.3, 5.5, 7.3; step M2a.1):
-// no users.json, the old file refused at start, and a login checked against the cluster's
-// password key, chosen by the record's origin, with no Argon2 run while the node holds no key.
+// The cluster-mode user store of a ring node: no users.json, the old file refused at start,
+// and a login checked against the cluster's password key, chosen by the record's origin, with
+// no Argon2 run while the node holds no key.
 
 // fakeClusterKey is a cluster password key source: the key and kid it hands out, or err.
 type fakeClusterKey struct {
@@ -63,10 +63,10 @@ func clusterRecord(name, password string, key clusterpepper.Key, kid string, cre
 		createdSeq: createdSeq, changedSeq: createdSeq}
 }
 
-// TestAZeroConfigRecordNeverTakesTheClusterPepperBranch (spec 5.5): the pepper a login checks
-// with is chosen by where the record came from, not by the node's mode. A users.json record is
-// checked under the node's own keyring even on a manager that holds a cluster key, and a record
-// of the cluster's table under the cluster key. Break: choose by the manager's mode; red.
+// TestAZeroConfigRecordNeverTakesTheClusterPepperBranch: the pepper a login checks with is
+// chosen by where the record came from, not by the node's mode. A users.json record is checked
+// under the node's own keyring even on a manager that holds a cluster key, and a record of the
+// cluster's table under the cluster key. Break: choose by the manager's mode; red.
 func TestAZeroConfigRecordNeverTakesTheClusterPepperBranch(t *testing.T) {
 	am := clusterMemberManager(t)
 	pepper, key := clusterPepperForTest(t)
@@ -90,10 +90,10 @@ func TestAZeroConfigRecordNeverTakesTheClusterPepperBranch(t *testing.T) {
 	}
 }
 
-// TestNoArgon2RunsOnAClusterNodeWithoutThePasswordKey (spec 5.5, 6.2): a cluster member that
-// cannot check a password (no users yet, the key not fetched, a witness, or still starting)
-// answers with the case's text before any derivation, for a known account and an unknown one.
-// Break: derive before asking for the key; red (a derivation is counted).
+// TestNoArgon2RunsOnAClusterNodeWithoutThePasswordKey: a cluster member that cannot check a
+// password (no users yet, the key not fetched, a witness, or still starting) answers with the
+// case's text before any derivation, for a known account and an unknown one. Break: derive
+// before asking for the key; red (a derivation is counted).
 func TestNoArgon2RunsOnAClusterNodeWithoutThePasswordKey(t *testing.T) {
 	am := clusterMemberManager(t)
 	pepper, key := clusterPepperForTest(t)
@@ -124,9 +124,9 @@ func TestNoArgon2RunsOnAClusterNodeWithoutThePasswordKey(t *testing.T) {
 	}
 }
 
-// TestALegacyUserChangeOnAClusterMemberIsRefused (spec 6.3): a cluster member's users are the
-// cluster's table, so no path writes the in-memory store directly; the refusal names the ring
-// user commands. Break: let CreateUser through; red.
+// TestALegacyUserChangeOnAClusterMemberIsRefused: a cluster member's users are the cluster's
+// table, so no path writes the in-memory store directly; the refusal names the ring user
+// commands. Break: let CreateUser through; red.
 func TestALegacyUserChangeOnAClusterMemberIsRefused(t *testing.T) {
 	am := clusterMemberManager(t)
 	credential, err := NewCredential("bob-password-1", DefaultArgon2Params())
@@ -155,10 +155,10 @@ func TestALegacyUserChangeOnAClusterMemberIsRefused(t *testing.T) {
 	}
 }
 
-// TestAClusterMemberRefusesToStartWithAUsersFile (spec 7.3, 6.2; cluster-always-on spec section 6):
-// a cluster member never reads users.json, so finding one stops the start with the dump-and-restore
-// fix rather than ignoring accounts the operator may think exist, and never advises mv, which
-// leaves the node locked out. Break: skip the check; red (the service starts).
+// TestAClusterMemberRefusesToStartWithAUsersFile: a cluster member never reads users.json, so
+// finding one stops the start with the dump-and-restore fix rather than ignoring accounts the
+// operator may think exist, and never advises mv, which leaves the node locked out. Break: skip the
+// check; red (the service starts).
 func TestAClusterMemberRefusesToStartWithAUsersFile(t *testing.T) {
 	dir := t.TempDir()
 	usersPath := UsersFilePath(dir)
@@ -202,9 +202,9 @@ func TestAClusterMemberWritesNoUsersFile(t *testing.T) {
 	}
 }
 
-// TestTheNoKeyTextIsChosenByCase (B7, spec 6.2): a password AUTH on a cluster member that cannot
-// check passwords is answered with the case's text, before the connection's attempt is spent:
-// here a cluster with no users yet. (The witness case runs across real members in
+// TestTheNoKeyTextIsChosenByCase: a password AUTH on a cluster member that cannot check
+// passwords is answered with the case's text, before the connection's attempt is spent: here a
+// cluster with no users yet. (The witness case runs across real members in
 // cli.TestAUserCreatedThroughOneMemberLogsInOnAnother; the texts per case are the ring node's,
 // pinned by the pepper tests.) Break: drop the AUTH pre-check; red (the answer is "invalid
 // username or password").

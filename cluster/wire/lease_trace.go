@@ -14,8 +14,8 @@ import (
 
 // This file measures why a lease lapsed; it changes no rule. The renewer books each stretch between
 // two ticks against the phase that spent it, a watchdog notes time the process did not run, and
-// the one log line written when a lapse ends says which of them it was (spec lease-renewer-cadence,
-// section 6; since S2 the renewer, not the supervisor step, owns the gap).
+// the one log line written when a lapse ends says which of them it was (the renewer, not the
+// supervisor step, owns the gap).
 //
 // Cost per node: about 9.3 KB of records, histogram buffers and copies (measured by
 // TestTheMeasurementCostsAreSmall), one goroutine that wakes 100 times a second, about 6 boot-clock
@@ -57,7 +57,7 @@ type gapRecord struct {
 	// SleepAsked is the sleep the loop asked for; Phase[phSleep] is what it took.
 	SleepAsked time.Duration
 	// WakeCut is true when something ended the sleep early. The renewer's wait is never cut, so it
-	// stays false since S2; the line keeps the field.
+	// stays false; the line keeps the field.
 	WakeCut bool
 	// Gap is the time between the two ticks; Unaccounted is what no phase owns.
 	Gap, Unaccounted time.Duration

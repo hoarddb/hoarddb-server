@@ -15,8 +15,8 @@ func blogQuestions(t *testing.T) []planQuestion {
 	return planQuestions(placeKinds(model, signals, nil), signals)
 }
 
-// TestPlanQuestionConflictHasThreeOptions is spec Q6: the conflict offers
-// store-field, bucket and both, in that order.
+// TestPlanQuestionConflictHasThreeOptions: the conflict offers store-field,
+// bucket and both, in that order.
 func TestPlanQuestionConflictHasThreeOptions(t *testing.T) {
 	var found *planQuestion
 	questions := blogQuestions(t)
@@ -106,7 +106,7 @@ func TestPlanAnswersRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPlanAnswersRefuseADuplicateChoice (m4): the second line does not silently win.
+// TestPlanAnswersRefuseADuplicateChoice: the second line does not silently win.
 func TestPlanAnswersRefuseADuplicateChoice(t *testing.T) {
 	src := `{"choice":"a","answer":"x"}` + "\n" + `{"choice":"a","answer":"y"}` + "\n"
 	_, err := LoadPlanAnswers(strings.NewReader(src), []string{"a"})

@@ -13,7 +13,7 @@ import (
 
 // u57herd tests that a restart's herd of hold pairs cannot stall the supervisor: Tick is
 // the supervisor's last step, and a long one delays the failure detector and every later step.
-// (Before lease-renewer-cadence S2 it also delayed the lease renewal; the renewer now runs apart.)
+// (It does not delay the lease renewal: the renewer runs apart.)
 
 // u57herdLink answers position queries like u33Link, except that a silent peer blocks until
 // the caller's context ends, as a peer with open sockets that never answers does.

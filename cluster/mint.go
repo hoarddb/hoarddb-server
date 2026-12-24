@@ -9,12 +9,12 @@ import (
 )
 
 // MintID mints the _id_ of an insert that named none: a UUIDv7 in its canonical
-// 36-character form (decisions §1), unique across processes and increasing within
-// one, so a list by encoded id stays close to insertion order.
+// 36-character form, unique across processes and increasing within one, so a list
+// by encoded id stays close to insertion order.
 //
 // The client mints before its first send so a retry carries the same id and the
-// dedupe key (request id, op index) finds the first attempt (conventions §18). The
-// owner never calls it: applying a logged write generates no value.
+// dedupe key (request id, op index) finds the first attempt. The owner never calls
+// it: applying a logged write generates no value.
 func MintID() (string, error) {
 	id, err := ids.NewDocumentID()
 	if err != nil {

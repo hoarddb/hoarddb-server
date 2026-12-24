@@ -18,8 +18,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The limits the tests use: a "4 GB" VM's MemTotal (the note's example), a
-// "3 GB" VM's, and the 2.8 GiB of the note's WARN example.
+// The limits the tests use: a "4 GB" VM's MemTotal (an example), a "3 GB"
+// VM's, and the 2.8 GiB of the WARN example.
 const (
 	limit4GBVM = int64(4080218112)
 	limit3GBVM = 29 * gib / 10
@@ -439,8 +439,7 @@ func TestAnUnreadableChoiceIsRefusedWithTheFix(t *testing.T) {
 	}
 }
 
-// The visibility strings, word for word (memtable-host-scaled-design.md §5.1,
-// §5.2), under the owner's 64 MiB cap.
+// The visibility strings, word for word, under the owner's 64 MiB cap.
 
 func TestStartLineFirstStart(t *testing.T) {
 	storeDir := filepath.Join(t.TempDir(), nodeStoreDirName)
@@ -572,8 +571,8 @@ func TestFloorWarnsBelowAboutOnePointThreeGiB(t *testing.T) {
 
 // TestShrinkRefusalNamesTheChoiceAsSource: the size a start asks for can now
 // come from the store's choice, so the shrink refusal says which, and its fix
-// is "set it back, start once, stop cleanly, then remove it" — the note's §4
-// example: run at 256 by environment, crash, drop the environment.
+// is "set it back, start once, stop cleanly, then remove it" — for example:
+// run at 256 by environment, crash, drop the environment.
 func TestShrinkRefusalNamesTheChoiceAsSource(t *testing.T) {
 	t.Setenv(memtableEnvVar, "")
 	dataDir := t.TempDir()
@@ -632,11 +631,10 @@ func TestStartLineAfterTheChoiceIsKept(t *testing.T) {
 }
 
 // TestStoreChosenAt64StaysAt64OnALargerHost: the automatic cap rose from 64 to
-// 128 MiB (release burn-down §4d item 23), and a store keeps the size it chose.
-// The choice file is read, never re-derived, so a store created at 64 MiB
-// re-opens at 64 on a 16 GiB host that would now choose 128 for a new store.
-// This guards behaviour that must not change, so it passes before and after
-// the cap change.
+// 128 MiB, and a store keeps the size it chose. The choice file is read, never
+// re-derived, so a store created at 64 MiB re-opens at 64 on a 16 GiB host that
+// would now choose 128 for a new store. This guards behaviour that must not
+// change, so it passes before and after the cap change.
 func TestStoreChosenAt64StaysAt64OnALargerHost(t *testing.T) {
 	const limit16GiB = int64(16) << 30
 	storeDir := filepath.Join(t.TempDir(), nodeStoreDirName)

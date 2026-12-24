@@ -89,7 +89,7 @@ func TestGateRefusesUnruledOpcode(t *testing.T) {
 	}
 }
 
-// TestAuthorizationRoleOutcomes covers the spec 8.3 cases at the predicate.
+// TestAuthorizationRoleOutcomes covers each role's outcome at the predicate.
 // Every identity carries scoped grants because the gate no longer reads the
 // flat role/database lists.
 func TestAuthorizationRoleOutcomes(t *testing.T) {
@@ -174,9 +174,8 @@ func TestGrantPairsDoNotCrossDatabases(t *testing.T) {
 	}
 }
 
-// TestEmptyGrantsFailClosed is acceptance criterion 5: a session identity
-// with no scoped grants refuses a read/write action rather than falling back
-// to the flat lists.
+// TestEmptyGrantsFailClosed: a session identity with no scoped grants refuses
+// a read/write action rather than falling back to the flat lists.
 func TestEmptyGrantsFailClosed(t *testing.T) {
 	// Deliberately populated flat lists with no scoped grants: the old gate
 	// would allow these, and that fallback is how that defect comes back.
@@ -254,15 +253,9 @@ func TestGateDoesNotRunOnWALReplay(t *testing.T) {
 	}
 }
 
-// TestDriverAndMemberSessionsBothRefuseRawCreateDB pins both refusals this
-// test asserts: a driver session without db-manager has a raw CREATE_DB
-// refused, and so does a cluster member that sends the same client opcode raw.
-// The internode exemption is drawn by session and opcode, not by whether the
-// write was forwarded: a member sends no client opcode at all, and a forwarded
-// frame travels inside OpReplPush. That forwarded writes still work
-// is a separate path, proved end to end by
-// TestForwardedClientFramesStillWorkAfterTheInternodeFix.
-func TestDriverAndMemberSessionsBothRefuseRawCreateDB(t *testing.T) {
+// TestDriverSessionRefusesRawCreateDBWithoutRole pins that a driver session
+// without db-manager has a raw CREATE_DB refused.
+func TestDriverSessionRefusesRawCreateDBWithoutRole(t *testing.T) {
 	s := userTestServer(t)
 	handler := NewHandler(s)
 
@@ -276,19 +269,6 @@ func TestDriverAndMemberSessionsBothRefuseRawCreateDB(t *testing.T) {
 	}
 	if driverResp.Opcode != transport.OpError {
 		t.Fatalf("driver create opcode = %s, want ERROR (authorization refused)", driverResp.Opcode)
-	}
-
-	// Peer session: a member sends no raw client opcode (a forwarded frame
-	// travels inside OpReplPush), so the same create is refused.
-	peer := &transport.Session{Peer: true}
-	peer.SetIdentity(transport.Identity{Username: NodeUser})
-	peerCtx := transport.WithSession(context.Background(), peer)
-	peerResp, err := handler(peerCtx, transport.NewFrame(transport.OpCreateDB, mustMarshalBSON(t, &CreateDatabaseRequest{Name: "forwarded"})))
-	if err != nil {
-		t.Fatalf("peer handler: %v", err)
-	}
-	if peerResp.Opcode != transport.OpError {
-		t.Fatalf("peer create opcode = %s, want ERROR (a member does not send raw client opcodes)", peerResp.Opcode)
 	}
 }
 
@@ -362,16 +342,13 @@ func TestDenialMessageNamesTheFix(t *testing.T) {
 
 // TestAuthorizationRefusalAnswersPermissionDenied checks that a request
 // the user is not granted is PERMISSION_DENIED on the wire, not INTERNAL, with
-// the message that names the grant unchanged. The same holds for the internode
-// listener's refusal of a session that is not a cluster member.
+// the message that names the grant unchanged.
 func TestAuthorizationRefusalAnswersPermissionDenied(t *testing.T) {
 	s := userTestServer(t)
 	handler := NewHandler(s)
 
 	reader := &transport.Session{}
 	reader.SetIdentity(transport.Identity{Username: "reader", Roles: []string{"reader"}, Databases: []string{"app"}, Grants: []transport.ScopedGrant{{Role: "reader", DB: "app"}}})
-	nonMember := &transport.Session{Peer: true}
-	nonMember.SetIdentity(transport.Identity{Username: "someone"})
 
 	cases := []struct {
 		name    string
@@ -380,7 +357,6 @@ func TestAuthorizationRefusalAnswersPermissionDenied(t *testing.T) {
 		message string
 	}{
 		{"a read outside the grant", reader, transport.NewFrame(transport.OpBucketStats, mustMarshalBSON(t, &BucketStatsRequest{Database: "other", Bucket: "b"})), "grant role reader@other to reader"},
-		{"an internode session that is not a member", nonMember, transport.NewFrame(transport.OpBucketStats, mustMarshalBSON(t, &BucketStatsRequest{Database: "app", Bucket: "b"})), "internode listener serves cluster members only"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

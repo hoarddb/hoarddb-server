@@ -1,9 +1,11 @@
 package storeimage
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -151,4 +153,60 @@ func TestTakeSkipsAMemtableLogThatVanishesWhileCopying(t *testing.T) {
 	if _, held := image["000001.sst"]; !held {
 		t.Errorf("Take's image is missing 000001.sst, which the store still has")
 	}
+}
+
+// TestWriteKeepsTheHolesOfASparseFile: a store's value log is a file of twice its size limit that
+// holds almost nothing, and an image that writes its zeros out takes that much disk for each
+// image. A test that takes dozens of images at once then fills the temp filesystem. The image
+// must read back byte for byte and take about the space of what the file really holds.
+func TestWriteKeepsTheHolesOfASparseFile(t *testing.T) {
+	const size = 64 << 20
+	content := make([]byte, size)
+	copy(content, "a value log's header")
+	copy(content[size/2:], "an entry in the middle")
+	copy(content[size-9:], "its tail.")
+	dst := filepath.Join(t.TempDir(), "image")
+
+	// The filesystem must keep holes at all, or the measure below says nothing about Write.
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(probe, size); err != nil {
+		t.Fatal(err)
+	}
+	if onDisk(t, probe) > size/8 {
+		t.Skipf("the temp filesystem keeps no holes (an empty %d-byte file takes %d bytes), so the image's size on disk cannot be told from its content", size, onDisk(t, probe))
+	}
+
+	if err := Write(dst, Capture{"000001.vlog": content, "MANIFEST": []byte("the MANIFEST")}); err != nil {
+		t.Fatalf("writing the image: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "000001.vlog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("the image's value log does not read back as the bytes captured (%d bytes read, %d captured)", len(got), len(content))
+	}
+	if manifest, err := os.ReadFile(filepath.Join(dst, "MANIFEST")); err != nil || string(manifest) != "the MANIFEST" {
+		t.Fatalf("the image's MANIFEST reads %q, %v", manifest, err)
+	}
+	if used := onDisk(t, filepath.Join(dst, "000001.vlog")); used > size/8 {
+		t.Fatalf("a %d-byte value log holding under 100 bytes takes %d bytes of disk in the image: its zeros were written out, so every image of a store costs the full size of its value log", size, used)
+	}
+}
+
+// onDisk is the space path takes on its filesystem, which is below its length when it has holes.
+func onDisk(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Skipf("no block count for %s on this platform", path)
+	}
+	return stat.Blocks * 512
 }

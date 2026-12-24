@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// TestFirstStartPromptForASeedlessFounder (A1a-7): a node that founds a cluster of one says so,
-// says who can reach it (derived from the addresses it binds), and gives the connect command and
-// the one-copy limit. It never mentions the single-node user file.
+// TestFirstStartPromptForASeedlessFounder: a node that founds a cluster of one says so, says who
+// can reach it (derived from the addresses it binds), and gives the connect command and the
+// one-copy limit. It never mentions the single-node user file.
 func TestFirstStartPromptForASeedlessFounder(t *testing.T) {
 	cfg := clusterStartConfig(t, "node-a")
 	note := firstStartNote(cfg, "root")

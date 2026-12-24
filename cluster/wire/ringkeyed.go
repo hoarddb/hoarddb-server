@@ -14,9 +14,8 @@ import (
 )
 
 // Read classes of RING_KEYED. Reads take no position and write no log record, so
-// they sit above the nine write classes of conventions section 9.1 (class bytes
-// with the high bit set). entry-ring-client-wire.md section 2 proposes the four
-// bytes; the field layouts after the document id are build SPEC-GAP U65-1 to U65-4.
+// they sit above the nine write classes (class bytes with the high bit set).
+// The field layouts after the document id are this codec's.
 const (
 	// RingClassGet reads one document.
 	RingClassGet byte = 0x81
@@ -31,10 +30,10 @@ const (
 	// RING_COUNT in the authorizer's table and are never on the wire.
 	RingClassLeaseGet byte = 0x87
 	// RingClassStoreGet reads one element of a hashStore, btreeStore or heapStore field
-	// by its key (build SPEC-GAP U85-1).
+	// by its key.
 	RingClassStoreGet byte = 0x88
 	// RingClassGetFields reads one document and returns only the named scalar fields and
-	// _id_ (build SPEC-GAP U87-1).
+	// _id_.
 	RingClassGetFields byte = 0x89
 	// RingClassNearest reads the elements of one store field closest to a query vector. Its
 	// form after the field id is [metric:1][k:1][name len:1][name][vector len:2][vector bytes].
@@ -60,8 +59,8 @@ const (
 )
 
 const (
-	// RingPrologueLen is the client prologue of conventions section 6:
-	// [epoch:8 BE][state_seq:8 BE][deadline_ms:4 BE].
+	// RingPrologueLen is the client prologue: [epoch:8 BE][state_seq:8
+	// BE][deadline_ms:4 BE].
 	RingPrologueLen = 20
 	// ringHeaderLen is Formats 1's payload header: bucket id, declaration
 	// version, schema_version_seen and prevEnd.
@@ -70,7 +69,7 @@ const (
 	// clamps to.
 	ringMaxPage = 1000
 	// ringMaxPeek bounds a peek count: the pop limit cap of 100 that the server
-	// enforces is the contract (build SPEC-GAP U85-4).
+	// enforces is the contract.
 	ringMaxPeek = maxPeekCount
 	// ringMaxAfter bounds a store list cursor. A keyed cursor is the key's
 	// EncodeComponent: a tag, the key with each NUL escaped as two bytes, and a
@@ -145,7 +144,7 @@ type RingNearest struct {
 // (a zero Op) is then unused; otherwise Op carries one of the nine write classes.
 // A client never sends prevEnd (the ordering node stamps epoch openers), so
 // Op.PrevEnd must be zero; Now and Nonce are the owner's to stamp and the codec
-// carries whatever the client wrote there (build SPEC-GAP U65-5).
+// carries whatever the client wrote there.
 type RingKeyedRequest struct {
 	// Prologue is the client prologue.
 	Prologue RingPrologue
@@ -283,7 +282,9 @@ func ringCheckRead(read RingRead) error {
 		return ringRefusal("the store_get key is not valid UTF-8. Nothing was read. Send a key and an entry id as text; encode binary values as hex or base64 first")
 	case !usesKey && read.Key != "":
 		return ringRefusal("read class 0x%02x names no element key; drop %q (only a store_get, 0x%02x, carries one)", read.Class, read.Key, RingClassStoreGet)
-	case !ringClassCarriesOptions(read.Class) && !read.Options.Empty():
+	case read.Options.Pinned() && !ringClassTakesSnapshot(read.Class):
+		return snapshotUnserved(RingClassName(read.Class))
+	case !ringClassCarriesOptions(read.Class) && (read.Options.Local || len(read.Options.Expand) > 0):
 		return ringRefusal("read class 0x%02x takes no options; drop local and expand (only get 0x81, store list 0x83 and get_fields 0x89 carry them)", read.Class)
 	case read.Class == RingClassAggregate && read.Limit > aggregateMaxLimit:
 		return ringRefusal("an aggregate read asks for limit %d and it must be 0 (the default 100) to %d", read.Limit, aggregateMaxLimit)
@@ -581,11 +582,15 @@ func decodeRingRead(body []byte) (RingRead, error) {
 		}
 		read.Nearest, rest = nearest, remaining
 	}
-	if ringClassCarriesOptions(read.Class) {
+	if ringClassTakesSnapshot(read.Class) {
 		options, used, err := DecodeRingReadOptions(rest)
 		if err != nil {
 			return RingRead{}, err
 		}
+		read.Options, rest = options, rest[used:]
+	} else if options, used, err := DecodeRingReadOptions(rest); len(rest) != 0 && err == nil && options.Pinned() {
+		// A class that takes no snapshot is still read for one, so the refusal names the verb
+		// instead of the bytes after its last field.
 		read.Options, rest = options, rest[used:]
 	}
 	if len(rest) != 0 && read.Class == RingClassLeaseGet {

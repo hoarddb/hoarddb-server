@@ -14,9 +14,9 @@ var ringAlterDurabilityReplyFields = []string{"cmd", "database_id", "rf", "was_r
 // ringSyncReplyFields are the members of a sync_database reply.
 var ringSyncReplyFields = []string{"cmd", "database_id", "synced_nodes"}
 
-// syncVectors are the rows of D2: an alter to durable and its reply, sync_database and its reply, and the two
-// refusals a driver must tell apart (a member that did not confirm, and a database that is already buffered
-// asked to become buffered). They come after every row the corpus already has, so no earlier request id moves.
+// syncVectors are an alter to durable and its reply, sync_database and its reply, and the two refusals a
+// driver must tell apart (a member that did not confirm, and a database that is already buffered asked to
+// become buffered). They come after every row the corpus already has, so no earlier request id moves.
 func (b *ringBuilder) syncVectors() {
 	fields := ringFieldTable["admin"]
 	alter := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminAlterDatabase, Database: "log", Durability: hc.DurabilityWordDurable}))

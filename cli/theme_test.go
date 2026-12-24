@@ -12,8 +12,8 @@ import (
 )
 
 // TestThemeDefaultsToTheLogoPalette checks the built-in theme contains the
-// measured logo values (§2.1). It asserts against defaultTheme directly to
-// avoid depending on the developer's home directory.
+// measured logo values. It asserts against defaultTheme directly to avoid
+// depending on the developer's home directory.
 func TestThemeDefaultsToTheLogoPalette(t *testing.T) {
 	theme := defaultTheme
 	if theme.Styles["tile"].FG != "#f1efe8" || theme.Styles["tile"].BG != "#3c3489" {
@@ -335,8 +335,8 @@ func TestPromptHidesEmptyDatabaseSpan(t *testing.T) {
 	}
 }
 
-// TestOSC11ReplyParsing is table-driven over the reply forms in §2.4 plus
-// garbage and an empty read, with no terminal involved.
+// TestOSC11ReplyParsing is table-driven over the reply forms plus garbage and
+// an empty read, with no terminal involved.
 func TestOSC11ReplyParsing(t *testing.T) {
 	cases := []struct {
 		name  string

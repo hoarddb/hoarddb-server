@@ -234,11 +234,10 @@ func (h *CommandHandler) displayDeclaration(database, bucket string) *cachedDecl
 }
 
 // freshDeclaration asks the server now and never reads the cache: the lookup
-// every statement that routes or stores by type or engine makes (owner decision
-// 2026-10-12, option Z). The fresh answer replaces the cache entry, because it
-// is newer than what is there: the display can only see it fresher, never
-// staler. A failed lookup drops the entry instead of leaving an answer the
-// server just contradicted.
+// every statement that routes or stores by type or engine makes (option Z). The
+// fresh answer replaces the cache entry, because it is newer than what is there:
+// the display can only see it fresher, never staler. A failed lookup drops the
+// entry instead of leaving an answer the server just contradicted.
 //
 // On a server that does not know BUCKET_INFO the lookup asks BUCKET_STATS, every
 // time, for every path including get, as the CLI did before BUCKET_INFO; only

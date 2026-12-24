@@ -20,10 +20,10 @@ func bug1043BadIDValue() []byte { return stringValue("\xff\xfe") }
 // read before the prologue's epoch or deadline matters.
 func bug1043Prologue() []byte { return make([]byte, RingPrologueLen) }
 
-// bug1043InsertBody hand-encodes an insert of the non-UTF-8 id, in conventions §9.1's
-// form: class, 40-byte header, encID, the id value's length and value, then no fields.
-// It is built by hand rather than by EncodeRingKeyed because the encoder is the thing
-// under test: a test that used it would fail at the encoder, not at the server.
+// bug1043InsertBody hand-encodes an insert of the non-UTF-8 id, in the form: class,
+// 40-byte header, encID, the id value's length and value, then no fields. It is built
+// by hand rather than by EncodeRingKeyed because the encoder is the thing under test:
+// a test that used it would fail at the encoder, not at the server.
 func bug1043InsertBody(env *u66Env) []byte {
 	body := []byte{cluster.OpInsert}
 	body = appendRingHeader(body, env.ref.entry.Decl.BucketID, env.ref.version, env.ref.entry.Seen)

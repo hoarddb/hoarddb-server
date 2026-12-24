@@ -12,7 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The limits of one BATCH request (batch-request spec §3.4, owner decision D4).
+// The limits of one BATCH request.
 const (
 	// batchMaxItems is the most items one batch carries: a fan-out to 999
 	// followers plus the post is one batch.
@@ -28,7 +28,7 @@ const (
 // code of its own on the wire (BATCH_TOO_LARGE).
 var errBatchTooLarge = errors.New("the batch is over its limits")
 
-// errBatchShape is a batch the decode rules refuse (§3.2): INVALID_ARGUMENT.
+// errBatchShape is a batch the decode rules refuse: INVALID_ARGUMENT.
 var errBatchShape = errors.New("the batch is malformed")
 
 // batchNothingRun ends every whole-batch refusal.
@@ -52,8 +52,8 @@ func (r *batchRefusal) Error() string { return r.message }
 func (r *batchRefusal) Unwrap() error { return r.cause }
 
 // batchItem is one decoded item of a batch. payload is the item's request
-// bytes: as decoded, then as the door's gates leave them (§3.2: the item that
-// runs is the synthetic frame after every gate, stamps included).
+// bytes: as decoded, then as the door's gates leave them (the item that runs
+// is the synthetic frame after every gate, stamps included).
 type batchItem struct {
 	op       transport.Opcode
 	payload  []byte
@@ -72,7 +72,7 @@ type batchRequestDecoded struct {
 	hasWrite     bool
 }
 
-// batchCarried reports whether a batch carries op (owner decision D1).
+// batchCarried reports whether a batch carries op.
 func batchCarried(op transport.Opcode) bool {
 	switch op {
 	case transport.OpFieldPush, transport.OpFieldPut, transport.OpFieldDelete, transport.OpUpdate,
@@ -82,8 +82,8 @@ func batchCarried(op transport.Opcode) bool {
 	return false
 }
 
-// decodeBatch applies §3.2's decode rules and §3.4's limits to a BATCH
-// payload. Any failure refuses the whole batch, naming the item.
+// decodeBatch applies the decode rules and the limits to a BATCH payload. Any
+// failure refuses the whole batch, naming the item.
 func decodeBatch(payload []byte) (*batchRequestDecoded, error) {
 	envelope := bson.Raw(payload)
 	if err := envelope.Validate(); err != nil {
@@ -183,7 +183,7 @@ func decodeBatchItem(i, total int, value bson.RawValue) (batchItem, error) {
 }
 
 // batchOpcodeRefusal refuses an opcode a batch does not carry, and an update
-// that is not of one key (§3.3), with the reason the refusal gives.
+// that is not of one key, with the reason the refusal gives.
 func batchOpcodeRefusal(position string, op transport.Opcode, payload []byte) error {
 	switch {
 	case op == transport.OpBatch:
@@ -403,9 +403,9 @@ func articled(name string) string { return cluster.Articled(name) }
 
 // CheckBatch applies the server's decode rules and limits to a BATCH request
 // a client is about to send, with the server's own refusal texts: the CLI
-// refuses a batch it would not carry before anything is sent
-// (batch-request spec §8.3). nil means the server's decode would accept it;
-// the server's door still runs every item's gates.
+// refuses a batch it would not carry before anything is sent. nil means the
+// server's decode would accept it; the server's door still runs every item's
+// gates.
 func CheckBatch(req BatchRequest) error {
 	payload, err := bson.Marshal(req)
 	if err != nil {

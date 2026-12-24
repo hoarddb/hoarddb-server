@@ -115,9 +115,9 @@ func (s *deliverySubject) liveInPopOrder() []int {
 	return s.pop(100)
 }
 
-// TestRequeueRestoresOrderAndResetsTheCount (CA-25, OQ-C): a dead entry goes back
-// to its origin, so it pops in its old place, and its count starts again: the
-// next claim delivers it for the first time and no 'c' record is left.
+// TestRequeueRestoresOrderAndResetsTheCount: a dead entry goes back to its
+// origin, so it pops in its old place, and its count starts again: the next claim
+// delivers it for the first time and no 'c' record is left.
 func TestRequeueRestoresOrderAndResetsTheCount(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -171,9 +171,9 @@ func TestRequeueRestoresPopOrder(t *testing.T) {
 	}
 }
 
-// TestRequeueOfAnOccupiedHeapKeyIsRefusedByName (CA-25): a heap key a live twin
-// holds is not written over; the refusal names the id and priority and the dead
-// copy stays.
+// TestRequeueOfAnOccupiedHeapKeyIsRefusedByName: a heap key a live twin holds
+// is not written over; the refusal names the id and priority and the dead copy
+// stays.
 func TestRequeueOfAnOccupiedHeapKeyIsRefusedByName(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 1)
@@ -322,11 +322,11 @@ func TestDiscardDeletesTheDeadEntry(t *testing.T) {
 	}
 }
 
-// TestRequeueAllAndDiscardAllStopAtTheBudgetAndReportLeft (CA-25, Edge 3, Badger
-// at the floor): 100 dead entries of 64 KiB do not fit one requeue batch, so
-// the all form stops at the delivery budget and says how many are left; each
-// call commits and the calls add up to every entry. A discard of 250 small ones
-// stops at MaxDeadMoveLimit.
+// TestRequeueAllAndDiscardAllStopAtTheBudgetAndReportLeft (Badger at the floor):
+// 100 dead entries of 64 KiB do not fit one requeue batch, so the all form stops
+// at the delivery budget and says how many are left; each call commits and the
+// calls add up to every entry. A discard of 250 small ones stops at
+// MaxDeadMoveLimit.
 func TestRequeueAllAndDiscardAllStopAtTheBudgetAndReportLeft(t *testing.T) {
 	for _, s := range badgerDeliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -375,8 +375,8 @@ func TestRequeueAllAndDiscardAllStopAtTheBudgetAndReportLeft(t *testing.T) {
 	}
 }
 
-// TestDeadListPagesInKeyOrder (CA-24): pages by after, exclusive, and next is the
-// last id listed when more remain. A heap lists the highest priority first.
+// TestDeadListPagesInKeyOrder: pages by after, exclusive, and next is the last id
+// listed when more remain. A heap lists the highest priority first.
 func TestDeadListPagesInKeyOrder(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -415,8 +415,8 @@ func TestDeadListPagesInKeyOrder(t *testing.T) {
 	}
 }
 
-// TestDeadListStopsWhereTheVisitorRefuses (CA-24, §8.3): a visitor that stops
-// short ends the list before the entry it refused, which the next page starts at.
+// TestDeadListStopsWhereTheVisitorRefuses: a visitor that stops short ends the
+// list before the entry it refused, which the next page starts at.
 func TestDeadListStopsWhereTheVisitorRefuses(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -450,9 +450,9 @@ func TestDeadListStopsWhereTheVisitorRefuses(t *testing.T) {
 	}
 }
 
-// TestRestoreDeadValidatesItsRecord (§4.12, rev 2 A-7): a reason outside the two,
-// fewer than one delivery or data that is not an entry is refused by name and
-// writes nothing; both reasons are accepted.
+// TestRestoreDeadValidatesItsRecord: a reason outside the two, fewer than one
+// delivery or data that is not an entry is refused by name and writes nothing;
+// both reasons are accepted.
 func TestRestoreDeadValidatesItsRecord(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -505,9 +505,9 @@ func mustMarshalRaw(t testing.TB, document any) bson.Raw {
 	return encoded
 }
 
-// TestRestoreDeadFifoTakesAFreshPosition (§4.12): the dead entry's position is
-// Next, which is then spent, so a push after it lands elsewhere and a later
-// requeue has a free origin and writes over nothing.
+// TestRestoreDeadFifoTakesAFreshPosition: the dead entry's position is Next,
+// which is then spent, so a push after it lands elsewhere and a later requeue
+// has a free origin and writes over nothing.
 func TestRestoreDeadFifoTakesAFreshPosition(t *testing.T) {
 	for _, s := range deliverySubjects(t)[:2] {
 		t.Run(s.name, func(t *testing.T) {
@@ -559,7 +559,7 @@ func TestRestoreDeadHeapKeepsEachCopy(t *testing.T) {
 	s.invariants()
 }
 
-// TestDeadVerbsCallTheReclaimHook (F-19): every store verb added here announces
+// TestDeadVerbsCallTheReclaimHook: every store verb added here announces
 // itself, as the reclaimer's test counts them.
 func TestDeadVerbsCallTheReclaimHook(t *testing.T) {
 	var seen []string
@@ -594,10 +594,10 @@ func TestDeadVerbsCallTheReclaimHook(t *testing.T) {
 	}
 }
 
-// TestDeadListFirstVisitRefusalIsNotACompleteList (coordinator decision
-// 2026-10-18): a visitor that refuses the very first record leaves next nil on a
-// first page, which a caller reads as "list complete" while every entry remains.
-// DeadList returns the caller's cursor unchanged and says it stopped short.
+// TestDeadListFirstVisitRefusalIsNotACompleteList: a visitor that refuses the
+// very first record leaves next nil on a first page, which a caller reads as
+// "list complete" while every entry remains. DeadList returns the caller's
+// cursor unchanged and says it stopped short.
 func TestDeadListFirstVisitRefusalIsNotACompleteList(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {

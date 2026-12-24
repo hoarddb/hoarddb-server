@@ -116,7 +116,8 @@ func assertVector(t *testing.T, name string, got, want []byte) {
 	}
 }
 
-// TestFieldStoreKeyEncodingFrozen is spec T-01.
+// TestFieldStoreKeyEncodingFrozen: the key bytes of a field store never
+// change, because they are on disk.
 func TestFieldStoreKeyEncodingFrozen(t *testing.T) {
 	vectors := loadFieldVectors(t)
 	s, id := vectors.Slot, vectors.BucketID

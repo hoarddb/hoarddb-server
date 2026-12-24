@@ -18,13 +18,10 @@ import (
 // client has no built-in idle timeout the way the TCP listener does.
 const defaultRequestTimeout = 30 * time.Second
 
-// DriverClient is a single TCP+TLS connection to hoardDB's driver listener
-// (the tcp-protocol-spec record), used by the CLI and any Go caller that
-// wants a plain client rather than the internode peer pool
-// (TCPPeerClient, which authenticates internally as NodeUser and is wrong
-// for a real user login). DriverClient does not authenticate on its own —
-// the caller sends its own AUTH request after Connect, exactly like every
-// other opcode.
+// DriverClient is a single TCP+TLS connection to hoardDB's driver listener,
+// used by the CLI and any Go caller that wants a plain client. DriverClient
+// does not authenticate on its own — the caller sends its own AUTH request
+// after Connect, exactly like every other opcode.
 type DriverClient struct {
 	conn   *tls.Conn
 	br     *bufio.Reader

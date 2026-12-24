@@ -142,8 +142,8 @@ func TestAForwardedJoinRetriedAfterALostReplyIsAnsweredFromTheLedger(t *testing.
 	}
 }
 
-// TestARequestIdReusedForAnotherCommandIsNotAnsweredFromTheLedger (pi N2): the ledger remembers what
-// a request id was asked, so a member that reuses an id for another node is refused instead of being
+// TestARequestIdReusedForAnotherCommandIsNotAnsweredFromTheLedger: the ledger remembers what a
+// request id was asked, so a member that reuses an id for another node is refused instead of being
 // handed the first command's stored answer. [BREAK: begin ignores the ask]
 func TestARequestIdReusedForAnotherCommandIsNotAnsweredFromTheLedger(t *testing.T) {
 	c := joinCluster(t, 2, 2, nil)
@@ -190,9 +190,9 @@ func TestAnActivateRelayFromAClientIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnActivateAskForAnActiveMemberCommitsNothingNew (pi S2): the joiner's ask changes a member
-// that is joining; an active member that asks again is told so and the state does not move, however
-// fresh the request id. [BREAK: activateOnLeader activates whatever the row says]
+// TestAnActivateAskForAnActiveMemberCommitsNothingNew: the joiner's ask changes a member that is
+// joining; an active member that asks again is told so and the state does not move, however fresh
+// the request id. [BREAK: activateOnLeader activates whatever the row says]
 func TestAnActivateAskForAnActiveMemberCommitsNothingNew(t *testing.T) {
 	c := joinCluster(t, 2, 1, nil)
 	leader := c.AwaitLeader(10 * time.Second)
@@ -210,7 +210,7 @@ func TestAnActivateAskForAnActiveMemberCommitsNothingNew(t *testing.T) {
 	}
 }
 
-// TestAForwardWithNoLeaderRefusesNamingNodes (F1): a member that is not the leader and knows none
+// TestAForwardWithNoLeaderRefusesNamingNodes: a member that is not the leader and knows none
 // refuses with the fix and changes nothing.
 func TestAForwardWithNoLeaderRefusesNamingNodes(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Late: 1, Voters: 3, NoDetection: true})

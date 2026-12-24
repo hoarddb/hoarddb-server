@@ -30,10 +30,10 @@ func runWithProcessStreams(t *testing.T, args ...string) (code int, output strin
 	return code, stdout + stderr + string(written)
 }
 
-// TestTheRetiredTokenFlagNeverEchoesItsValue (final review F7): the value given to the
-// retired -auth-token flag is a credential, so its refusal names the fix and never prints the
-// value, in either spelling, on the session or on a verb. The flag package's own refusal of a
-// bad flag value quotes the value; the retired flag must not reach it.
+// TestTheRetiredTokenFlagNeverEchoesItsValue: the value given to the retired -auth-token flag
+// is a credential, so its refusal names the fix and never prints the value, in either
+// spelling, on the session or on a verb. The flag package's own refusal of a bad flag value
+// quotes the value; the retired flag must not reach it.
 func TestTheRetiredTokenFlagNeverEchoesItsValue(t *testing.T) {
 	const secret = "s3cret-login-token"
 	for _, verb := range [][]string{nil, {"dump"}, {"restore"}, {"ingest"}, {"seed"}, {"plan"}} {

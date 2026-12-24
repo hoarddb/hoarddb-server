@@ -52,12 +52,12 @@ func rawBaseSeq(raw []byte) (stamp uint64, ok bool) {
 // The text names it, and a service manager that restarts on failure is told to exclude it.
 const DivergedExitCode = 70
 
-// FatalText is text 1 of the mixed-build spec: what a node logs at the first divergence. The
-// leader of the entry's term is named only when the caller knows it, and never guessed. Every
-// branch ends in a step: keep the directory, start on the build the proposer runs, follow the start
-// refusal that blocked that build, or replace the node by the procedure on the cluster-add-a-node
-// page. A node blocked at start never logs this line again (its own start refusal is what it
-// prints), so the blocked branch sends its operator to that refusal instead of to a retry.
+// FatalText is what a node logs at the first divergence. The leader of the entry's term is named
+// only when the caller knows it, and never guessed. Every branch ends in a step: keep the
+// directory, start on the build the proposer runs, follow the start refusal that blocked that
+// build, or replace the node by the procedure on the cluster-add-a-node page. A node blocked at
+// start never logs this line again (its own start refusal is what it prints), so the blocked branch
+// sends its operator to that refusal instead of to a retry.
 func FatalText(record Divergence, leader string) string {
 	who := ""
 	if leader != "" {

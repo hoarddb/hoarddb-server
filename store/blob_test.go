@@ -58,10 +58,9 @@ func blobContent(size int, fill byte) []byte {
 	return bytes.Repeat([]byte{fill}, size)
 }
 
-// TestInlineThreshold is T-08's first half and spec §11 Q5: content below 64
-// KiB lives in the metadata value and costs no file; content at or above it is
-// one file two fan-out levels down, whose name parses back to the bucket's
-// recorded slot and id (Part A, spec §3.5).
+// TestInlineThreshold: content below 64 KiB lives in the metadata value and
+// costs no file; content at or above it is one file two fan-out levels down,
+// whose name parses back to the bucket's recorded slot and id.
 func TestInlineThreshold(t *testing.T) {
 	bs, _, root := newTestBlobStore(t)
 
@@ -105,13 +104,13 @@ func TestInlineThreshold(t *testing.T) {
 	}
 }
 
-// TestBlobFanOutIsUniform is T-08's rev 4 half (N-14): a million ids minted as
-// fast as ids.NewDocumentID allows land no more than 4x the mean in any of the
-// 65,536 leaves. A UUIDv7's leading hex digits are a 49.7-day time bucket, so a
-// fan-out on the id's own prefix puts all of them in one leaf.
+// TestBlobFanOutIsUniform: a million ids minted as fast as ids.NewDocumentID
+// allows land no more than 4x the mean in any of the 65,536 leaves. A UUIDv7's
+// leading hex digits are a 49.7-day time bucket, so a fan-out on the id's own
+// prefix puts all of them in one leaf.
 func TestBlobFanOutIsUniform(t *testing.T) {
 	if testing.Short() {
-		t.Skip("a million ids: long, run in §7")
+		t.Skip("a million ids: long")
 	}
 	const blobs = 1_000_000
 	const leaves = 1 << 16
@@ -136,12 +135,12 @@ func TestBlobFanOutIsUniform(t *testing.T) {
 	}
 }
 
-// TestDeleteNeverLeavesMetadataNamingAMissingFile is T-07's second clause and
-// spec §3.5's mirror rule: the metadata goes first and the file second, so a
-// delete stopped between the two leaves an orphan file and never metadata that
-// names a missing one. The power-loss arm is why the metadata delete is synced
-// before the unlink: an unsynced delete can be lost while the unlink, which
-// the filesystem journals on its own, survives.
+// TestDeleteNeverLeavesMetadataNamingAMissingFile is the mirror rule: the
+// metadata goes first and the file second, so a delete stopped between the
+// two leaves an orphan file and never metadata that names a missing one. The
+// power-loss arm is why the metadata delete is synced before the unlink: an
+// unsynced delete can be lost while the unlink, which the filesystem journals
+// on its own, survives.
 func TestDeleteNeverLeavesMetadataNamingAMissingFile(t *testing.T) {
 	t.Run("stopped between the two steps", func(t *testing.T) {
 		bs, _, _ := newTestBlobStore(t)
@@ -186,10 +185,10 @@ func TestDeleteNeverLeavesMetadataNamingAMissingFile(t *testing.T) {
 	})
 }
 
-// TestBlobPutIsFsyncedAndRenamed is spec §3.5's put order: the content goes to
-// a temporary name — the final name plus .tmp (SA-25) — and is renamed into
-// place only once it is whole, so a put stopped before the rename leaves no
-// file under the final name and no metadata.
+// TestBlobPutIsFsyncedAndRenamed is the put order: the content goes to a
+// temporary name — the final name plus .tmp — and is renamed into place only
+// once it is whole, so a put stopped before the rename leaves no file under
+// the final name and no metadata.
 func TestBlobPutIsFsyncedAndRenamed(t *testing.T) {
 	bs, _, _ := newTestBlobStore(t)
 	content := blobContent(InlineThreshold*3, 'r')
@@ -253,9 +252,9 @@ func TestBlobOverwriteReplacesThePayload(t *testing.T) {
 	}
 }
 
-// TestParsePayloadFileName pins the one format the writer and Step 17's orphan
-// pass share: it round-trips, it knows a temporary, and it refuses anything
-// else, because the pass skips — never unlinks — a name it cannot identify.
+// TestParsePayloadFileName pins the one format the writer and the orphan pass
+// share: it round-trips, it knows a temporary, and it refuses anything else,
+// because the pass skips — never unlinks — a name it cannot identify.
 func TestParsePayloadFileName(t *testing.T) {
 	blobID, err := ids.NewDocumentID()
 	if err != nil {

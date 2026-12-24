@@ -39,8 +39,8 @@ func noneApplied(uint16, uint64) Position { return Position{} }
 // that pair 1's last record comes before pair 2's remaining records. A
 // per-pair mark set once a pair's last record is applied would make pair 1
 // current while pair 2's records are still ahead in the log, and pair 1 would
-// then serve from a store that is behind the log it acknowledged from (write
-// spec §3.3). Every callback asserts that neither pair is current.
+// then serve from a store that is behind the log it acknowledged from. Every
+// callback asserts that neither pair is current.
 func TestAPairIsNotCurrentUntilItsReplayReachesTheTail(t *testing.T) {
 	log := appendWrites(t, []loggedWrite{
 		{1, 10, Position{1, 1}}, {2, 10, Position{1, 1}}, {1, 10, Position{1, 2}}, {2, 10, Position{1, 2}}, {2, 10, Position{1, 3}},
@@ -232,9 +232,9 @@ func TestReplayOfAnEmptyLogReachesTheTail(t *testing.T) {
 	}
 }
 
-// TestAVersionOneRecordStopsReplayLoudlyAtTheReplayer is R1 at the replayer: a record of
-// another version stops the replay with the text naming the sequence, the version and the
-// fix, and nothing is delivered.
+// TestAVersionOneRecordStopsReplayLoudlyAtTheReplayer: a record of another version stops
+// the replay with the text naming the sequence, the version and the fix, and nothing is
+// delivered.
 func TestAVersionOneRecordStopsReplayLoudlyAtTheReplayer(t *testing.T) {
 	w, err := storage.OpenWAL(t.TempDir(), nil)
 	if err != nil {
@@ -265,7 +265,7 @@ func TestAVersionOneRecordStopsReplayLoudlyAtTheReplayer(t *testing.T) {
 
 // requireNoReseedAdvice fails when a replay refusal gives advice: the replayer does not know
 // whether its node is a cluster member, and a fresh or empty data directory loses committed
-// cluster state on a member (store-vouched-cut review R-1). The ring node adds the advice.
+// cluster state on a member. The ring node adds the advice.
 func requireNoReseedAdvice(t *testing.T, err error) {
 	t.Helper()
 	var refusal *ReplayRecordError
@@ -294,9 +294,9 @@ func requireNoOtherBuild(t *testing.T, text string) {
 	}
 }
 
-// TestAReservedFlagBitIsRefused is R2's second form at the replayer: a record whose body
-// flags carry a bit this build does not know (a packed body of a newer build) stops the
-// replay naming the sequence and the position, and is never applied as one operation.
+// TestAReservedFlagBitIsRefused: a record whose body flags carry a bit this build does
+// not know (a packed body of a newer build) stops the replay naming the sequence and the
+// position, and is never applied as one operation.
 func TestAReservedFlagBitIsRefused(t *testing.T) {
 	w, err := storage.OpenWAL(t.TempDir(), nil)
 	if err != nil {
@@ -337,7 +337,8 @@ func TestAReservedFlagBitIsRefused(t *testing.T) {
 	}
 }
 
-// TestARecordWhoseBodyClassDiffersStopsReplay is R2's first form at the replayer.
+// TestARecordWhoseBodyClassDiffersStopsReplay: a record that cannot be trusted
+// stops the replay.
 func TestARecordWhoseBodyClassDiffersStopsReplay(t *testing.T) {
 	w, err := storage.OpenWAL(t.TempDir(), nil)
 	if err != nil {

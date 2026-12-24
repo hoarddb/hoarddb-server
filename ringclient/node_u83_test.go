@@ -82,3 +82,36 @@ func TestU83AnAdminReplyToAnotherCommandIsRefused(t *testing.T) {
 		t.Fatalf("ShowBuckets on a show_databases reply gave %v", err)
 	}
 }
+
+// TestDescribeNodeCarriesTheWaitingMembersThroughTheInRepoDecoder: a status reader must see
+// whom the node waits for. The in-repo decoder reads the top-level waiting, waiting_for and
+// waiting_left_ms beside catch_up, with catch_up.held already without the waiting pairs.
+func TestDescribeNodeCarriesTheWaitingMembersThroughTheInRepoDecoder(t *testing.T) {
+	server := startFakeServer(t, func(conn *fakeConn, frame *transport.Frame) {
+		request, err := wire.DecodeRingAdmin(frame.Payload)
+		if err != nil || request.Cmd != wire.AdminDescribeNode {
+			t.Errorf("the request was %+v, %v", request, err)
+			return
+		}
+		node := wire.RingAdminNode{NodeID: "node-a", Version: "1.1.0-dev", MemberState: "active", Members: 3, Voters: 3,
+			Epoch: 4, Leader: "node-b", DefaultRF: 1, Serving: wire.ServingOK,
+			CatchUp: &cluster.CatchUp{PairsBehind: 5, Held: 2, Seeding: 1, Checked: true, Waiting: 1357, WaitingFor: "n1", WaitingLeftMS: 520000}}
+		adminReplyFrame(t, conn, frame, wire.RingAdminReply{Cmd: request.Cmd, Node: &node})
+	})
+	client, err := Dial(testContext(t), server.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	got, err := client.DescribeNode(testContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CatchUp == nil || got.CatchUp.Waiting != 1357 || got.CatchUp.WaitingFor != "n1" || got.CatchUp.WaitingLeftMS != 520000 ||
+		got.CatchUp.Held != 2 || got.CatchUp.PairsBehind != 5 || got.CatchUp.Seeding != 1 || !got.CatchUp.Checked {
+		t.Fatalf("DescribeNode catch_up = %+v, want held 2 and waiting 1357 for n1", got.CatchUp)
+	}
+	if got.CatchUp.CaughtUp() {
+		t.Fatal("a node waiting for n1 is not caught up")
+	}
+}

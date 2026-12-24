@@ -7,12 +7,11 @@ import (
 )
 
 // TestBuildTLSConfigInsecureSkipsVerification pins WithInsecureTLS's
-// contract: it is the named, loud escape hatch (the driver-spec record
-// §3.2) — no VerifyPeerCertificate callback is installed, and the operator
-// is warned by name, every time, not just once. The name in the warning is the
-// flag that caused it, not the address: the address is on the "Connected to"
-// line the session prints on the next line, and repeating it here is what made
-// the notice print twice (2026-10-11).
+// contract: it is the named, loud escape hatch — no VerifyPeerCertificate
+// callback is installed, and the operator is warned by name, every time, not
+// just once. The name in the warning is the flag that caused it, not the
+// address: the address is on the "Connected to" line the session prints on the
+// next line, and repeating it here is what made the notice print twice.
 func TestBuildTLSConfigInsecureSkipsVerification(t *testing.T) {
 	var out bytes.Buffer
 	c := NewCLI(WithAddress("127.0.0.1:0"), WithTerminal(&out), WithInsecureTLS(true))

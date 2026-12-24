@@ -20,8 +20,8 @@ import (
 // on this leader (the leader that was adding it died before REGISTER_MEMBER committed). A witness
 // is a nonvoter in the configuration but has its row, so it is not one.
 //
-// A witness is exempt: it joins as a Raft non-voter and is granted its vote by SET_VOTERS alone
-// (membership-and-failure section 87), so it is a state voter by design and is never removed.
+// A witness is exempt: it joins as a Raft non-voter and is granted its vote by SET_VOTERS alone,
+// so it is a state voter by design and is never removed.
 //
 // A configured voter with no committed member row (a join whose REGISTER_MEMBER was refused after
 // the library added it) cannot be recorded, because SET_VOTERS needs the row. It is returned as an
@@ -266,7 +266,7 @@ func (r *Raft) SignVoteFor(asker string, position int) (LedgerSignature, error) 
 	}
 	// Only a leader records its own vote (recordOwnVote), so only the leader this node follows is
 	// signed for: a voter of the uncommitted configuration that does not lead would otherwise get a
-	// signature it could use in a forged ledger (security pass 3, S3-2).
+	// signature it could use in a forged ledger.
 	if leader := r.Leader(); leader != asker {
 		return LedgerSignature{}, &Error{Code: CodeInvalidArgument, Message: fmt.Sprintf("node %s follows leader %q, and only the leader asks for its own vote, so it signs no vote for %s; ask again once %s leads", r.cfg.NodeID, leader, asker, asker)}
 	}

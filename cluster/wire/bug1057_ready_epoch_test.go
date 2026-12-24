@@ -46,9 +46,18 @@ type bug1057Rig struct {
 	slot  uint16
 }
 
-func newBug1057Rig(t *testing.T) *bug1057Rig {
+func newBug1057Rig(t *testing.T) *bug1057Rig { return newBug1057RigAt(t, 0) }
+
+// newBug1057RigAt is newBug1057Rig with both Handoffs reporting cluster version version. Zero leaves
+// HandoffConfig.ClusterVersion nil, which is the old HANDOFF_READY form (BUG-1057 part 2).
+func newBug1057RigAt(t *testing.T, version uint8) *bug1057Rig {
 	t.Helper()
+	var clusterVersion func() uint8
+	if version != 0 {
+		clusterVersion = func() uint8 { return version }
+	}
 	rig := &bug1057Rig{fx: newFixture(t), oldLink: newU33Link(), newOwner: newU33Node("n2")}
+	rig.newOwner.h.cfg.ClusterVersion = clusterVersion
 	rig.before = u33State(int64(testEpoch), 2, testMembers("n1", "n2"), int64(testDB))
 	rig.after = u33State(int64(testEpoch)+1, 2, []cluster.Member{u33Member("n1", cluster.MemberDown), u33Member("n2", cluster.MemberActive)}, int64(testDB))
 	rig.moved = u33Moved(t, rig.before, rig.after, 2, "n1", "n2")
@@ -77,6 +86,7 @@ func newBug1057Rig(t *testing.T) *bug1057Rig {
 	})
 	rig.oldOwner = NewHandoff(HandoffConfig{
 		Self: "n1", Pairs: fx.pairs, Link: rig.oldLink, CatchUp: &u33Catch{}, Drain: drain, Clock: &u33Clock{}, Retry: u33Retry,
+		ClusterVersion: clusterVersion,
 	})
 	rig.oldOwner.OnEpoch(rig.before)
 	rig.newOwner.h.OnEpoch(rig.before)

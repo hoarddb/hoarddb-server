@@ -9,8 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
-// TestStatusPrintsCapacityRows (node-capacity spec T-13, CLI half) proves
-// status prints one capacity line per resource from a live server.
+// TestStatusPrintsCapacityRows (CLI half) proves status prints one capacity
+// line per resource from a live server.
 func TestStatusPrintsCapacityRows(t *testing.T) {
 	c := newDumpTestServer(t)
 	var terminal bytes.Buffer
@@ -29,10 +29,10 @@ func TestStatusPrintsCapacityRows(t *testing.T) {
 	}
 }
 
-// TestPrintCapacityShowsWhatIsNotFine (build doc BT-11 and spec T-20, CLI
-// halves) proves an unavailable row prints "-" rather than a ratio of 0, a
-// stale sample prints its age, a red row points to the log, and an older
-// server's missing capacity prints nothing.
+// TestPrintCapacityShowsWhatIsNotFine (CLI halves) proves an unavailable row
+// prints "-" rather than a ratio of 0, a stale sample prints its age, a red
+// row points to the log, and an older server's missing capacity prints
+// nothing.
 func TestPrintCapacityShowsWhatIsNotFine(t *testing.T) {
 	ratio := func(v float64) *float64 { return &v }
 	sampledAt := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)

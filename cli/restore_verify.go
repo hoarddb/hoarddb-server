@@ -15,9 +15,9 @@ import (
 // answered by copying it.
 const restoreVerifyUsage = "usage: hoarddb restore <file> --verify"
 
-// restoreVerifyReport is the --json object of restore --verify (section 3.4). The queue
-// text is present only when messages are left out, so a reader that tests for the key
-// gets the same answer as one that tests the flag.
+// restoreVerifyReport is the --json object of restore --verify. The queue text is
+// present only when messages are left out, so a reader that tests for the key gets the
+// same answer as one that tests the flag.
 type restoreVerifyReport struct {
 	File                     string `json:"file"`
 	Consistency              string `json:"consistency"`
@@ -34,9 +34,9 @@ type restoreVerifyReport struct {
 }
 
 // runRestoreVerify is `hoarddb restore <file> --verify`: it reads the whole dump once,
-// checks it (section 3.1) and prints what it holds. It makes no server contact and reads
-// no ring mode, so it works with no server running and cannot send a write. Stdout gets
-// the report only when the file verifies; a refusal goes to stderr and exits ExitUsage.
+// checks it and prints what it holds. It makes no server contact and reads no ring mode,
+// so it works with no server running and cannot send a write. Stdout gets the report
+// only when the file verifies; a refusal goes to stderr and exits ExitUsage.
 func runRestoreVerify(args []string, stdout, stderr io.Writer) int {
 	// Flag errors are reported by this function, with the usage line, so the flag
 	// package's own output is discarded (the dump verb does the same).

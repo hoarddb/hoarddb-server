@@ -11,7 +11,7 @@ import (
 )
 
 // sortedScanPassHook, when set, runs for every entry each pass of a sorted
-// scan visits, with the entry's position in the walk. T-5 uses it to prove
+// scan visits, with the entry's position in the walk. A test uses it to prove
 // the two passes read the same entry at every position. Nil in production.
 var sortedScanPassHook atomic.Pointer[func(bucket string, pass int, position int64, rawEntry []byte)]
 
@@ -31,9 +31,8 @@ type sortPage struct {
 }
 
 // documentSortKey is a stored document's sort key, read from its bytes with
-// the resolver, and what the budget charges for holding it (spec §3.2 as
-// corrected in §13.5): the value's bytes plus 16 for the candidate that holds
-// it. A missing field costs the 16.
+// the resolver, and what the budget charges for holding it: the value's bytes
+// plus 16 for the candidate that holds it. A missing field costs the 16.
 func documentSortKey(document bson.Document, lookup bson.Path) (sortKey, int64, error) {
 	view, found, err := document.Lookup(lookup)
 	if err != nil {
@@ -72,12 +71,11 @@ func sortKeyOfView(view bson.View, found bool) sortKey {
 }
 
 // scanSortedPage answers a sorted scan in two passes over the one snapshot the
-// scan opened (query-pipelining spec §3.2, "Two passes over the one
-// snapshot"). Pass 1 filters every entry on its stored bytes, counts the matches, and
-// keeps only the skip+limit candidates that sort first, as (key, position).
-// Pass 2 walks the same snapshot again and takes the page's documents by
-// position. Sorting used to decode and keep every match and sort them all;
-// this keeps skip+limit small keys and limit documents.
+// scan opened. Pass 1 filters every entry on its stored bytes, counts the matches,
+// and keeps only the skip+limit candidates that sort first, as (key, position). Pass
+// 2 walks the same snapshot again and takes the page's documents by position. Sorting
+// used to decode and keep every match and sort them all; this keeps skip+limit small
+// keys and limit documents.
 //
 // Position is the index of an entry among the non-nil entries the walk
 // visits, counted the same way in both passes. The view's engines read one
@@ -86,8 +84,8 @@ func sortKeyOfView(view bson.View, found bool) sortKey {
 //
 // The budget holds each kept key while pass 1 ranks — its raw value's bytes
 // plus 16, released when a better key evicts it — and then the page's
-// documents as pass 2 takes them. A refusal in pass 1 is the ranking shape of
-// W-2's message; in pass 2, the find shape.
+// documents as pass 2 takes them. A refusal in pass 1 is the ranking shape of the
+// refusal; in pass 2, the find shape.
 func scanSortedPage(bucket *inMemoryBucket, req ScanRequest, order sortPage, budget *resultBudget, walk *queryWalk) (*ScanResponse, error) {
 	passHook := sortedScanPassHook.Load()
 	capacity := int64(order.skip) + int64(order.limit)

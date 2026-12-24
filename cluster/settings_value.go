@@ -24,3 +24,7 @@ func (s Settings) Value(key string) (any, bool) {
 	}
 	return nil, false
 }
+
+// DefaultSettings returns the committed settings a new cluster starts with, which a reply compares a
+// value to when it says whether the value was set.
+func DefaultSettings() Settings { return defaultSettings }

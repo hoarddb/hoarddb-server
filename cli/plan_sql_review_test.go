@@ -145,8 +145,9 @@ func TestPlanSQLVerdictPointsAtAddLog(t *testing.T) {
 	}
 }
 
-// TestSQLTypeMapping covers the review's type findings: bit(1) is a bool, a
-// JSON column is any, an unsigned bigint is noted, and dates keep fractions.
+// TestSQLTypeMapping covers the types that are easy to get wrong: bit(1) is a
+// bool, a JSON column is any, an unsigned bigint is noted, and dates keep
+// fractions.
 func TestSQLTypeMapping(t *testing.T) {
 	schema, err := readSQLSchema(strings.NewReader("CREATE TABLE t (id bigint unsigned NOT NULL, flag bit(1), doc json, PRIMARY KEY (id));\n"), sqlMySQL)
 	if err != nil {
@@ -263,8 +264,8 @@ func TestSQLPolymorphicReferenceIsNamed(t *testing.T) {
 	}
 }
 
-// TestSQLReaderKeepsNoBannedNames: the review found value and item as names in
-// this code; the slop list bans them.
+// TestSQLReaderKeepsNoBannedNames: value and item say nothing about what they
+// hold, so this code does not use them as names.
 func TestSQLReaderKeepsNoBannedNames(t *testing.T) {
 	for _, file := range []string{"plan_sql_lex.go", "plan_sql_ddl.go", "plan_sql_model.go", "plan_sql_input.go", "plan_sql_export.go"} {
 		source, err := os.ReadFile(file)

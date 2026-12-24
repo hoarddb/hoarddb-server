@@ -14,8 +14,7 @@ import (
 // them from its own log from the marker's floor. A table the MANIFEST does not name is then set
 // aside whatever it holds, which loses nothing, where the first-flush rule alone (the logs begin at
 // version 1) cannot confirm it: a power cut during a first flush with nothing synced can leave the
-// logs empty or gone, since nothing fsynced their bytes or their directory entries (review R-3,
-// probe P3).
+// logs empty or gone, since nothing fsynced their bytes or their directory entries.
 
 // driveFirstFlushUnsynced runs a vouched store through its first flush with unsynced commits only,
 // copying the directory at each step of the flush (crashPoints), and returns the first flush's

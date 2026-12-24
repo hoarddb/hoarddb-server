@@ -45,6 +45,10 @@ func TestEveryAdminReplyStartsWithCmd(t *testing.T) {
 		{Cmd: AdminRevokeRole, Users: &RingAdminUsers{Name: "ada", Revision: 5, Result: "revoked"}},
 		{Cmd: AdminShowUsers, Users: &RingAdminUsers{Users: []RingUserRow{row}}},
 		{Cmd: AdminDescribeUser, Users: &RingAdminUsers{DropSeq: 1, User: &row}},
+		{Cmd: AdminDumpOpen, Snapshot: make([]byte, 16), SnapshotEpoch: 1, Nodes: 1, ExpiresMs: 1800000, IdleMs: 60000},
+		{Cmd: AdminDumpKeepalive, Nodes: 1, ExpiresMs: 1800000},
+		{Cmd: AdminDumpClose, Nodes: 1},
+		{Cmd: AdminAlterCluster, Settings: &RingAdminSettings{NodeID: "node-a", StateSeq: 2, Rows: []RingAdminSetting{{Key: "stale_reads", Value: true, Source: "set"}}}},
 	}
 	// The expected set is the server's own list of commands, the one its refusal names, so a command added there
 	// without a sample here fails (the list is joined with ", " and a final " or ").

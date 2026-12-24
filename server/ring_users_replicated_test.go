@@ -20,10 +20,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The replicated binding of the ring user commands (ring user store spec 6.1, 6.2, 4.3; steps
-// M2a.3 and M2a.5): on a cluster member each change becomes a cluster command carrying the
-// client's fences, a retry under the same request id is answered from the cluster's request list,
-// and the texts say whether anything changed.
+// The replicated binding of the ring user commands: on a cluster member each change becomes a
+// cluster command carrying the client's fences, a retry under the same request id is answered
+// from the cluster's request list, and the texts say whether anything changed.
 
 // clusterUsersServer is a one-node cluster member with a root account created through the cluster
 // (the root task, armed as cmd/server arms it), and a session logged in as that root.
@@ -105,9 +104,9 @@ func rowHoldsPassword(t *testing.T, qs *Service, row cluster.UserRow, password s
 	return matches
 }
 
-// TestAClientRetryWithTheSameRequestIDIsAnsweredAsSuccess (F18, B12): a change retried under its
-// request id while the cluster remembers it is answered success and applied once, even with a new
-// salt in the body. Break: drop the list check; red (the create is refused "exists").
+// TestAClientRetryWithTheSameRequestIDIsAnsweredAsSuccess: a change retried under its request id
+// while the cluster remembers it is answered success and applied once, even with a new salt in
+// the body. Break: drop the list check; red (the create is refused "exists").
 func TestAClientRetryWithTheSameRequestIDIsAnsweredAsSuccess(t *testing.T) {
 	qs, root := clusterUsersServer(t)
 	fence := u1DropSeq(t, root)
@@ -143,7 +142,7 @@ func TestAClientRetryWithTheSameRequestIDIsAnsweredAsSuccess(t *testing.T) {
 	}
 }
 
-// TestADropOfAnAbsentNameAnswersNotFound (B9): a typo is never silent success.
+// TestADropOfAnAbsentNameAnswersNotFound: a typo is never silent success.
 func TestADropOfAnAbsentNameAnswersNotFound(t *testing.T) {
 	_, root := clusterUsersServer(t)
 	text := clusterRefusal(t, root, wire.RingAdminRequest{Cmd: wire.AdminDropUser, User: &wire.RingUserRequest{Name: "adaa"}}, cluster.CodeNotFound)
@@ -152,9 +151,9 @@ func TestADropOfAnAbsentNameAnswersNotFound(t *testing.T) {
 	}
 }
 
-// TestAClientRetryOfACreateCarriesItsFirstDropFence (R3): a create applied with its reply lost,
-// the account dropped, 300 other user commands, then the client's retry under the same id with
-// its first fence: refused, never applied. Break: let the binding fill expect_drop_seq from its
+// TestAClientRetryOfACreateCarriesItsFirstDropFence: a create applied with its reply lost, the
+// account dropped, 300 other user commands, then the client's retry under the same id with its
+// first fence: refused, never applied. Break: let the binding fill expect_drop_seq from its
 // table; red (ada is back).
 func TestAClientRetryOfACreateCarriesItsFirstDropFence(t *testing.T) {
 	qs, root := clusterUsersServer(t)
@@ -184,9 +183,9 @@ func TestAClientRetryOfACreateCarriesItsFirstDropFence(t *testing.T) {
 	}
 }
 
-// TestACreateUserFrameWithoutTheFenceIsRefusedByTheBinding (R3): a create with no expect_drop_seq
-// is refused naming the read that gives it, and nothing is proposed. Break: default the field to
-// the table's value; red.
+// TestACreateUserFrameWithoutTheFenceIsRefusedByTheBinding: a create with no expect_drop_seq is
+// refused naming the read that gives it, and nothing is proposed. Break: default the field to the
+// table's value; red.
 func TestACreateUserFrameWithoutTheFenceIsRefusedByTheBinding(t *testing.T) {
 	qs, root := clusterUsersServer(t)
 	before := qs.ringNode.Users().StateSeq
@@ -210,11 +209,11 @@ func TestACreateUserFrameWithoutTheFenceIsRefusedByTheBinding(t *testing.T) {
 	}
 }
 
-// TestAFenceRefusalAfterAnUndecidedCreateReportsItDone (R3-F2): a create whose request id the
-// cluster remembers is answered done from the request list whatever the drop sequence says: the
-// list is read before any fence, so a drop that committed after the create (moving user_drop_seq
-// past the retry's fence) never turns the retry into a refusal or a second apply. Break: judge the
-// fence before the list; red.
+// TestAFenceRefusalAfterAnUndecidedCreateReportsItDone: a create whose request id the cluster
+// remembers is answered done from the request list whatever the drop sequence says: the list is
+// read before any fence, so a drop that committed after the create (moving user_drop_seq past the
+// retry's fence) never turns the retry into a refusal or a second apply. Break: judge the fence
+// before the list; red.
 func TestAFenceRefusalAfterAnUndecidedCreateReportsItDone(t *testing.T) {
 	qs, root := clusterUsersServer(t)
 	fence := u1DropSeq(t, root)
@@ -235,8 +234,8 @@ func TestAFenceRefusalAfterAnUndecidedCreateReportsItDone(t *testing.T) {
 	}
 }
 
-// TestShowUsersAndDescribeUserNeverReturnASaltHashOrPepperKid (spec 4.3): no reply of the
-// replicated binding carries credential material.
+// TestShowUsersAndDescribeUserNeverReturnASaltHashOrPepperKid: no reply of the replicated
+// binding carries credential material.
 func TestShowUsersAndDescribeUserNeverReturnASaltHashOrPepperKid(t *testing.T) {
 	qs, root := clusterUsersServer(t)
 	u1Do(t, root, u1Create(t, "ada", "ada-password-1", u1DropSeq(t, root)))
@@ -251,9 +250,9 @@ func TestShowUsersAndDescribeUserNeverReturnASaltHashOrPepperKid(t *testing.T) {
 	}
 }
 
-// TestARoleGrantBeyondTheCapIsRefusedOnACluster (U1 carried item a): the cluster table never holds
-// a row show_users could not carry: the 65th grant is refused with the zero-config text, and a
-// grant already held is still a no-op success. Break: skip the count; red.
+// TestARoleGrantBeyondTheCapIsRefusedOnACluster: the cluster table never holds a row show_users
+// could not carry: the 65th grant is refused with the zero-config text, and a grant already held
+// is still a no-op success. Break: skip the count; red.
 func TestARoleGrantBeyondTheCapIsRefusedOnACluster(t *testing.T) {
 	qs, root := clusterUsersServer(t)
 	u1Do(t, root, u1Create(t, "ada", "ada-password-1", u1DropSeq(t, root)))
@@ -325,7 +324,7 @@ func scriptedBinding(t *testing.T, propose func(context.Context, byte, []byte) (
 
 func dropAda() wire.RingUserRequest { return wire.RingUserRequest{Name: "ada"} }
 
-// TestAUserChangeWithNoLeaderKnownAnswersNothingChanged (B3): a decided ending (no leader known)
+// TestAUserChangeWithNoLeaderKnownAnswersNothingChanged: a decided ending (no leader known)
 // answers "was not applied ... nothing changed". Break: map every no-quorum ending to the
 // undecided text; red.
 func TestAUserChangeWithNoLeaderKnownAnswersNothingChanged(t *testing.T) {
@@ -346,7 +345,7 @@ func TestAUserChangeWithNoLeaderKnownAnswersNothingChanged(t *testing.T) {
 	}
 }
 
-// TestAUserChangeCutAfterTheSendAnswersMayHaveBeenApplied (B3): an ending after an attempt whose
+// TestAUserChangeCutAfterTheSendAnswersMayHaveBeenApplied: an ending after an attempt whose
 // answer was lost answers "may or may not have been applied". Break: map undecided to the decided
 // text; red.
 func TestAUserChangeCutAfterTheSendAnswersMayHaveBeenApplied(t *testing.T) {
@@ -364,7 +363,7 @@ func TestAUserChangeCutAfterTheSendAnswersMayHaveBeenApplied(t *testing.T) {
 	}
 }
 
-// TestAFenceRefusalAfterAnUndecidedAttemptAnswersMayHaveBeenApplied (B5): a fence refusal that
+// TestAFenceRefusalAfterAnUndecidedAttemptAnswersMayHaveBeenApplied: a fence refusal that
 // follows an undecided attempt is not "was not applied": the lost attempt may be what moved the
 // row. Break: answer the fence's own text; red.
 func TestAFenceRefusalAfterAnUndecidedAttemptAnswersMayHaveBeenApplied(t *testing.T) {
@@ -378,7 +377,7 @@ func TestAFenceRefusalAfterAnUndecidedAttemptAnswersMayHaveBeenApplied(t *testin
 	}
 }
 
-// TestTheUserProposalDeadlineIsBelowTheClientDefault (B4): the binding gives its proposal 20
+// TestTheUserProposalDeadlineIsBelowTheClientDefault: the binding gives its proposal 20
 // seconds, under the client's default request timeout, so a default client reads the server's
 // text rather than its own deadline. Break: set the deadline to 30 s; red.
 func TestTheUserProposalDeadlineIsBelowTheClientDefault(t *testing.T) {
@@ -397,9 +396,8 @@ func TestTheUserProposalDeadlineIsBelowTheClientDefault(t *testing.T) {
 	}
 }
 
-// TestAUserChangeOnANodeWithoutThePasswordKeyIsRefusedBeforeProposing (spec 6.1 step 2, 6.2): a
-// node that holds no cluster key answers the key's text and proposes nothing. Break: propose
-// first; red.
+// TestAUserChangeOnANodeWithoutThePasswordKeyIsRefusedBeforeProposing: a node that holds no
+// cluster key answers the key's text and proposes nothing. Break: propose first; red.
 func TestAUserChangeOnANodeWithoutThePasswordKeyIsRefusedBeforeProposing(t *testing.T) {
 	binding, node, ctx := scriptedBinding(t, func(context.Context, byte, []byte) (cluster.Result, error) {
 		return cluster.Result{StateSeq: 9}, nil
@@ -426,9 +424,9 @@ func (g gatedWait) awaitInstalled(ctx context.Context, _ int64) error {
 	}
 }
 
-// TestAChangeAnswersOnlyOnceThisNodeInstalledIt (spec 6.1 step 5, F5): the binding answers after
-// its own follower installed the commit, so a login on this node right after the answer sees the
-// change. Break: answer when the proposal returns; red (the answer comes before the install).
+// TestAChangeAnswersOnlyOnceThisNodeInstalledIt: the binding answers after its own follower
+// installed the commit, so a login on this node right after the answer sees the change. Break:
+// answer when the proposal returns; red (the answer comes before the install).
 func TestAChangeAnswersOnlyOnceThisNodeInstalledIt(t *testing.T) {
 	binding, _, ctx := scriptedBinding(t, func(context.Context, byte, []byte) (cluster.Result, error) {
 		return cluster.Result{StateSeq: 9}, nil
@@ -451,10 +449,9 @@ func TestAChangeAnswersOnlyOnceThisNodeInstalledIt(t *testing.T) {
 	}
 }
 
-// TestALoginOnASmallNodeNeverRunsAboveTheWindow (F6, spec 4.2): no credential above the window
-// every member accepts reaches the cluster's table, so a login on any member, a small one
-// included, never derives above the window's top. Break: skip the window check; red (the
-// proposal is sent).
+// TestALoginOnASmallNodeNeverRunsAboveTheWindow: no credential above the window every member
+// accepts reaches the cluster's table, so a login on any member, a small one included, never
+// derives above the window's top. Break: skip the window check; red (the proposal is sent).
 func TestALoginOnASmallNodeNeverRunsAboveTheWindow(t *testing.T) {
 	binding, node, ctx := scriptedBinding(t, func(context.Context, byte, []byte) (cluster.Result, error) {
 		return cluster.Result{StateSeq: 9}, nil

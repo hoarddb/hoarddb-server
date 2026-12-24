@@ -11,11 +11,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The copy side of the stream (write path section 4). A WRITE is answered with a receipt as
-// soon as the copy has admitted and queued it; a fixed pool of workers applies each pair's
-// queue in order (append, fsync, Badger batch) and only then sends the cumulative WRITE_ACK
-// on the reverse path. The receipt is never an acknowledgement: the owner counts a copy
-// only on that ack.
+// The copy side of the stream. A WRITE is answered with a receipt as soon as the copy has
+// admitted and queued it; a fixed pool of workers applies each pair's queue in order
+// (append, fsync, Badger batch) and only then sends the cumulative WRITE_ACK on the reverse
+// path. The receipt is never an acknowledgement: the owner counts a copy only on that ack.
 const (
 	defaultCopyQueueBytes = 32 << 20
 	minCopyWorkers        = 16

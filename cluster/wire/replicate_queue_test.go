@@ -682,10 +682,10 @@ func transportReply(kind byte, body []byte) *transport.Message {
 	return &transport.Message{Env: transport.Envelope{Version: transport.EnvelopeVersion, Kind: kind}, Body: body}
 }
 
-// TestAdmissionNeverWaitsForAWorkersFsync (BUG-0745 review D7): admission runs on the copy's one
+// TestAdmissionNeverWaitsForAWorkersFsync (BUG-0745): admission runs on the copy's one
 // connection goroutine, so a refusal for a pair whose worker is inside its append must not take
-// the pair lock. A seeding copy, an old-epoch frame and a full queue all answer at once.
-// [GUARD: read the applied position or feed the refusal to the machine under the pair lock]
+// the pair lock. A seeding copy, an old-epoch frame and a full queue all answer at once. [GUARD:
+// read the applied position or feed the refusal to the machine under the pair lock]
 func TestAdmissionNeverWaitsForAWorkersFsync(t *testing.T) {
 	c := newQueueCopy(t, nil)
 	release := c.log.gate(5, 1)
@@ -775,9 +775,9 @@ func TestAGapClearsTheRecordsQueuedBehindIt(t *testing.T) {
 	}
 }
 
-// TestABusyPairGivesUpItsTurnAfterOneWindow (BUG-0745 review L1): a worker applies at most one
-// window of a pair's frames, then the pair goes to the back, so a small pair queued behind a full
-// one is not made to wait for all of it. One worker, window 2. [GUARD: drain the whole queue]
+// TestABusyPairGivesUpItsTurnAfterOneWindow (BUG-0745): a worker applies at most one window of a
+// pair's frames, then the pair goes to the back, so a small pair queued behind a full one is not
+// made to wait for all of it. One worker, window 2. [GUARD: drain the whole queue]
 func TestABusyPairGivesUpItsTurnAfterOneWindow(t *testing.T) {
 	c := newQueueCopy(t, func(cfg *ReplicatorConfig) { cfg.CopyWorkers, cfg.Window = 1, 2 })
 	hold := c.log.gate(7, 1)

@@ -196,7 +196,7 @@ func runReadPathsUnderLock(t *testing.T, paths []readPath, unlock func()) {
 			deadline = closedTimer()
 			blocked[i] = true
 			t.Errorf("%s did not finish within %v while a writer held the bucket lock: "+
-				"it queues on inMemoryBucket.mu, so one writer stalls every read of the bucket (S-2)",
+				"it queues on inMemoryBucket.mu, so one writer stalls every read of the bucket",
 				path.name, lockFreeReadDeadline)
 		}
 	}
@@ -216,10 +216,9 @@ func closedTimer() <-chan time.Time {
 	return ready
 }
 
-// TestReadPathsTakeNoBucketLock is T-1 (query-pipelining spec §3.5, R-2):
-// with the bucket's lock held exclusively, as a writer holds it for the whole
-// of its apply, every read that resolves through resolveForRead still
-// completes. HEALTH_CHECK is not in the list: R-2 excludes it.
+// TestReadPathsTakeNoBucketLock: with the bucket's lock held exclusively, as
+// a writer holds it for the whole of its apply, every read that resolves
+// through resolveForRead still completes. HEALTH_CHECK is not in the list.
 func TestReadPathsTakeNoBucketLock(t *testing.T) {
 	s := newTestServer(t)
 	createIndexedTestBucket(t, s, "app", "users", []interface{}{"Email"})
@@ -306,10 +305,10 @@ func TestReadPathsTakeNoBucketLock(t *testing.T) {
 	}
 }
 
-// TestReadNotBlockedByMultiUpdate is T-2: a multi-document update holds the
-// bucket's lock across its whole walk and its batch. A scan of the same bucket
-// started while the update is inside its walk completes, and it reads the
-// bucket as it was before the update.
+// TestReadNotBlockedByMultiUpdate: a multi-document update holds the bucket's
+// lock across its whole walk and its batch. A scan of the same bucket started
+// while the update is inside its walk completes, and it reads the bucket as it
+// was before the update.
 func TestReadNotBlockedByMultiUpdate(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "users", BucketTypeHash)
@@ -362,7 +361,7 @@ func TestReadNotBlockedByMultiUpdate(t *testing.T) {
 	case during = <-scanDone:
 	case <-time.After(lockFreeReadDeadline):
 		t.Errorf("a scan did not finish within %v while a multi-update held the bucket inside its walk: "+
-			"reads queue on inMemoryBucket.mu behind the whole update (S-2)", lockFreeReadDeadline)
+			"reads queue on inMemoryBucket.mu behind the whole update", lockFreeReadDeadline)
 	}
 	close(releaseWalk)
 	if err := <-updateDone; err != nil {
@@ -393,13 +392,12 @@ func TestReadNotBlockedByMultiUpdate(t *testing.T) {
 	}
 }
 
-// TestReadViewPublishRace is T-3, the -race guard for I-1: a bucket's type,
-// slot and index declaration are written before its id is published, and a
-// reader that sees the id reads them with no lock. Readers resolve each name
-// throughout its create, so they see the struct unserved, then served. Run
-// under -race; a reader that can see the id before the fields it guards is a
-// data race, and a served view with no type is the same fault seen without
-// the detector.
+// TestReadViewPublishRace is a -race guard: a bucket's type, slot and index
+// declaration are written before its id is published, and a reader that sees
+// the id reads them with no lock. Readers resolve each name throughout its
+// create, so they see the struct unserved, then served. Run under -race; a
+// reader that can see the id before the fields it guards is a data race, and
+// a served view with no type is the same fault seen without the detector.
 func TestReadViewPublishRace(t *testing.T) {
 	s := newTestServer(t)
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {

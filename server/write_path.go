@@ -45,19 +45,7 @@ func replicationRequired(op transport.Opcode) bool {
 	switch op {
 	case transport.OpAuth, transport.OpAuthChallenge, transport.OpAuthProof, transport.OpAuthOK, transport.OpAuthFail,
 		transport.OpPong, transport.OpError,
-		transport.OpStreamOpen, transport.OpStreamData, transport.OpStreamEnd, transport.OpStreamAck,
-		// Dump opcodes are already read-only (IsReadOnly), so they take this
-		// path regardless; restore opcodes are writes but must NOT travel as
-		// a ReplEntry — a restore applies each document through the ordinary
-		// per-document write path (server.InsertCtx etc.), so replaying the
-		// whole restore frame as one WAL entry would double-apply it. Both
-		// sets are exempted here so every one of the six is routed like a
-		// bucket-scoped read (serveRead, forwarding to Cluster.Owner), which
-		// is what makes "every chunk of one bucket served by the same node"
-		// (dump-restore-spec.md §10.1) fall out of the existing routing
-		// instead of needing new code in handleClientFrame.
-		transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone,
-		transport.OpRestoreStart, transport.OpRestoreChunk, transport.OpRestoreDone:
+		transport.OpStreamOpen, transport.OpStreamData, transport.OpStreamEnd, transport.OpStreamAck:
 		return false
 	}
 	return !op.IsReadOnly()
@@ -126,7 +114,7 @@ func restampedAnswer(payload []byte, stamps bson.D) ([]byte, error) {
 // write took off its queue, so that the answer is their only copy: a pop
 // removed them, a claim moved them under a lease nobody else knows. It decides
 // whether BUG-0548's rule answers a write that fell short; isPopOpcode decides
-// whether the words are pop's (claim-ack-spec 5.4).
+// whether the words are pop's.
 func answersWithTakenEntries(op transport.Opcode) bool {
 	return isPopOpcode(op) || op == transport.OpQueueClaim
 }
@@ -481,9 +469,9 @@ type frameMeta struct {
 	ID            bson.RawValue `bson:"id"`
 	WriteConcern  string        `bson:"writeconcern"`
 	WriteConcern2 string        `bson:"write_concern"`
-	// Multi and Filter are an UPDATE's scan request (build step 12c), read
-	// here so the door judges a filtered update with no second decode. Filter
-	// is kept raw: it is only asked whether it holds anything.
+	// Multi and Filter are an UPDATE's scan request, read here so the door judges
+	// a filtered update with no second decode. Filter is kept raw: it is only
+	// asked whether it holds anything.
 	Multi  bool          `bson:"multi"`
 	Filter bson.RawValue `bson:"filter"`
 }

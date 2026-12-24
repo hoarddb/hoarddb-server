@@ -14,16 +14,16 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The manage differential (build doc step 7a, path "manage"). Count with a
-// filter, distinct and the multi-document update each walked the bucket and
-// decoded every document into a map, to match it and, for distinct, to read
-// one field. The oracles below are those functions as they were, copied from
-// server/manage.go before the move (next at 8fc40221), and the tests run
-// them beside the server's over the scan differential's stored documents
-// and filters: the same count, the same distinct values in the same order,
-// and for updates the same answer and the same stored documents afterwards.
-// The ruled duplicate-key difference cannot reach a stored document (every
-// write encodes a map), so the stored buckets here have none.
+// The manage differential (path "manage"). Count with a filter, distinct and
+// the multi-document update each walked the bucket and decoded every document
+// into a map, to match it and, for distinct, to read one field. The oracles
+// below are those functions as they were, copied from server/manage.go before
+// the move, and the tests run them beside the server's over the scan
+// differential's stored documents and filters: the same count, the same
+// distinct values in the same order, and for updates the same answer and the
+// same stored documents afterwards. The accepted duplicate-key difference
+// cannot reach a stored document (every write encodes a map), so the stored
+// buckets here have none.
 
 func oracleCountFilteredEntries(b *inMemoryBucket, filter map[string]interface{}, walk *queryWalk) (int64, error) {
 	var count int64

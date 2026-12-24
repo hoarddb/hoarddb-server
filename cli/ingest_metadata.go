@@ -11,12 +11,12 @@ import (
 )
 
 // A directory ingest reads <stem>.metadata.json beside each <stem>.bson and
-// REPORTS its index definitions; it never creates one (ingest-spec.md §4.5). A
-// foreign definition may carry sparse, partial-filter, collation, text or
-// geospatial parts, and translating a subset would make a bucket whose unique
-// rule differs from the source's while reporting success. An index can only be
-// declared when a bucket is created, so the report comes before any create and
-// names the line that declares what hoardDB can declare.
+// REPORTS its index definitions; it never creates one. A foreign definition
+// may carry sparse, partial-filter, collation, text or geospatial parts, and
+// translating a subset would make a bucket whose unique rule differs from the
+// source's while reporting success. An index can only be declared when a
+// bucket is created, so the report comes before any create and names the line
+// that declares what hoardDB can declare.
 
 // maxMetadataBytes bounds a metadata file. A real one is a few kilobytes; a
 // larger file is not one.
@@ -84,8 +84,7 @@ func readMetadataFor(directory string, file directoryFile) (metadata *foreignMet
 // JSON, so a number may be written 1 or {"$numberInt": "1"}; the key's order is
 // the index's field order, which is why it is read as an ordered document. The
 // whole file is validated as one JSON value first, because the Extended JSON
-// reader stops after the first value and reports success (build doc section 3,
-// item 5).
+// reader stops after the first value and reports success.
 func parseMetadata(name, stem string, contents []byte) (*foreignMetadata, error) {
 	if !json.Valid(contents) {
 		return nil, fmt.Errorf("is not valid JSON")

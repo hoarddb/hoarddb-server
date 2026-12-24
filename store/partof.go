@@ -20,9 +20,8 @@ const maxPartCount = 1 << 16
 // encoded id is encoded: the top log2(k) bits of xxhash64(encoded). The input
 // is EncodeComponent's output, not the raw id, so an id of another type reaches
 // the same function with its own tag and a change of id type never re-parts a
-// string (document placement spread MVP note, B11). k is the collection's
-// parts, read from its template by the caller. The result is computed on
-// every operation and never stored.
+// string. k is the collection's parts, read from its template by the caller.
+// The result is computed on every operation and never stored.
 func PartOf(encoded []byte, k int) (int, error) {
 	if k < 2 || k > maxPartCount || k&(k-1) != 0 {
 		return 0, fmt.Errorf("part count %d: %w", k, ErrBadPartCount)

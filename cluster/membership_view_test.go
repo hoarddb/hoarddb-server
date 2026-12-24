@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-// TestTheMembershipViewCopiesNothingAtAnyDatabaseCount: [admission review finding F3: the health
-// answer reads the membership facts on every call, and /health and /ready answer anyone who can
-// reach the port. The read must not copy the applied state: a whole copy takes every seed bitmap,
-// 1 KiB per member per database (3.3 MB at 1,000 databases). The view hands back the members, the
-// voters and the databases the state holds, and allocates nothing however many databases and
-// bitmaps there are]. Red while the view is built from Raft.State().
+// TestTheMembershipViewCopiesNothingAtAnyDatabaseCount: [the health answer reads the membership
+// facts on every call, and /health and /ready answer anyone who can reach the port. The read must
+// not copy the applied state: a whole copy takes every seed bitmap, 1 KiB per member per database
+// (3.3 MB at 1,000 databases). The view hands back the members, the voters and the databases the
+// state holds, and allocates nothing however many databases and bitmaps there are]. Red while the
+// view is built from Raft.State().
 func TestTheMembershipViewCopiesNothingAtAnyDatabaseCount(t *testing.T) {
 	const databases = 32
 	r := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))

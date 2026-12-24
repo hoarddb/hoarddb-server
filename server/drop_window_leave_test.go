@@ -93,8 +93,8 @@ func recoverDrop(drop func()) (panicked any) {
 
 // requireRangeWhole fails unless bucket id still holds whole keys after a
 // lap: a drop that panicked between its commit and its unlink leaves the name
-// linked, so the reclaimer must keep off the range (the reader rule, spec
-// §5.2.2), and a restart reclaims it (TestADropCrashedAtEachPointRecovers).
+// linked, so the reclaimer must keep off the range (the reader rule), and a
+// restart reclaims it (TestADropCrashedAtEachPointRecovers).
 func requireRangeWhole(t *testing.T, s *Server, kv *kvfault.Store, ref storage.BucketRef, whole int) {
 	slot, databaseID, id := ref.Slot, ref.DatabaseID, ref.BucketID
 	t.Helper()

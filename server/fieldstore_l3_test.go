@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Nested buckets step 13 (S-13): L3 — stores declared on an L2 store's
-// elements, addressed through the L2 element.
+// Nested buckets step 13: L3 — stores declared on an L2 store's elements,
+// addressed through the L2 element.
 
 // newL3Server has Post { Comments fifoStore { Flags fifoStore },
 // Albums hashStore { Pics blobStore } } and document p1.
@@ -66,7 +66,8 @@ func keysUnder(t *testing.T, s *Server, prefix []byte) int {
 	return n
 }
 
-// TestL3DeclarationRoundTrips is spec T-10.
+// TestL3DeclarationRoundTrips: a declaration of nested stores reads back as
+// it was written.
 func TestL3DeclarationRoundTrips(t *testing.T) {
 	s := newL3Server(t)
 	pushComment(t, s, 0)

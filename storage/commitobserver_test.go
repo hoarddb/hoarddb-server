@@ -374,8 +374,8 @@ func TestDropPrefixesBracketsObserver(t *testing.T) {
 	}
 }
 
-// batchAllocsBeforeObserver is what a three-key batch commit allocated on next 00b21f9f0,
-// before the observer existed (testing.AllocsPerRun, 2000 runs; measured 70 or 71).
+// batchAllocsBeforeObserver is what a three-key batch commit allocated before the
+// observer existed (testing.AllocsPerRun, 2000 runs; measured 70 or 71).
 const batchAllocsBeforeObserver = 71
 
 // TestBatchWithoutObserverAllocatesAsBefore: with no observer set, a batch costs what it did

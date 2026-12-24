@@ -9,9 +9,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestCLIDeclarationUsesServerValidator is spec T-11, the CLI half: the CLI
-// refuses what the server refuses, with the server's words, before sending,
-// because it calls the server's validator.
+// TestCLIDeclarationUsesServerValidator: the CLI refuses what the server
+// refuses, with the server's words, before sending, because it calls the
+// server's validator.
 func TestCLIDeclarationUsesServerValidator(t *testing.T) {
 	names := []string{"badger", "segments", "blobs", "indexes", "type", "indices", "acknowledge", "replication_factor", "_id_", "$where", "Comments"}
 	for _, name := range names {

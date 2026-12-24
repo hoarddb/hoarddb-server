@@ -8,8 +8,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/internal/repofile"
 )
 
-// storeTypesPagePath is the "store-types" user-docs page in the private repository
-// (docs/store-types.md in the published tree); repofile finds it in either.
+// storeTypesPagePath is the "store-types" user-docs page in the development
+// repository (docs/store-types.md in the published tree); repofile finds it in
+// either.
 const storeTypesPagePath = "docs/user/store-types.md"
 
 // storeTypeSections maps a "## " heading of the page to the bucket type its

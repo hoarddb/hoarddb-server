@@ -11,8 +11,8 @@ import (
 )
 
 // Hold says which side of a primary-handoff barrier a (slot, database) pair
-// is on (write §8). A hold means no position is assigned and no read is
-// answered for the pair.
+// is on. A hold means no position is assigned and no read is answered for the
+// pair.
 type Hold uint8
 
 // The three hold states.
@@ -63,16 +63,26 @@ type BarrierPair struct {
 	StopProved bool
 	// Rank1At is when this node applied the commit that made it rank 1 for the pair.
 	Rank1At time.Duration
-	// Bound is step_down_ms + heartbeat_ms (conv §15).
+	// Bound is step_down_ms + heartbeat_ms.
 	Bound time.Duration
+	// BoundPending says the barrier opened while this node did not yet know when the leases of
+	// the length before a lowering of the stop bound end (the anchor): Bound elapsing proves
+	// nothing until a BoundSettled names the deadline. SettledAt is the latest deadline a
+	// BoundSettled named, 0 when none did: the stop is proved by elapse only once both
+	// Rank1At+Bound and SettledAt have passed.
+	BoundPending bool
+	SettledAt    time.Duration
 	// ReadySent is true once this node, as the new owner, sent HANDOFF_READY
 	// for ToEpoch. It stays true until the next epoch change, so a
 	// retransmitted HANDOFF_REQ is answered with READY again.
 	ReadySent bool
+	// OpenedAt is the position this node, as the new owner, opened the pair at: the catch-up's applied
+	// position when it decided READY. Meaningful only while ReadySent holds (BUG-1057 part 2b).
+	OpenedAt cluster.Position
 	// ReadyRecv is true once the sending side got the HANDOFF_READY that ended
-	// its hold. Its caller latches a drain for it only when the READY named this
-	// pair alone and its position is not of a later epoch than the one drained
-	// (BUG-1057).
+	// its hold. Its caller latches a drain for it only when the position is this
+	// pair's own (a per-pair position, or a READY that named this pair alone) and
+	// not of a later epoch than the one drained (BUG-1057).
 	ReadyRecv bool
 	// Held is the operations parked by the open hold, in arrival order.
 	Held []HeldOp
@@ -94,6 +104,7 @@ type BarrierEvent interface{ isBarrierEvent() }
 // and OldRank1ID are the pair's rank 1 at the new and the previous epoch;
 // Moved says they differ. Appended is this node's appended seq for the pair
 // at the previous epoch, and Bound is step_down_ms + heartbeat_ms.
+// BoundPending opens an awaiting hold whose bound waits for a BoundSettled.
 type EpochCommitted struct {
 	At                          time.Duration
 	Epoch                       uint64
@@ -101,6 +112,7 @@ type EpochCommitted struct {
 	Moved                       bool
 	Appended                    uint64
 	Bound                       time.Duration
+	BoundPending                bool
 }
 
 // RestartHold is a node that booted into a committed state it did not observe
@@ -109,15 +121,24 @@ type EpochCommitted struct {
 // predecessor of a move this node never saw is not knowable at boot (BUG-0743).
 // At is the process's start, Bound is step_down_ms + heartbeat_ms, Epoch the
 // committed epoch. A lone member opens none (wire.Handoff.RestartHold, BUG-0987).
+// BoundPending opens it with a bound that waits for a BoundSettled, as EpochCommitted's does.
 type RestartHold struct {
-	At    time.Duration
-	Bound time.Duration
-	Epoch uint64
+	At           time.Duration
+	Bound        time.Duration
+	Epoch        uint64
+	BoundPending bool
 }
+
+// BoundSettled names the deadline of an awaiting hold opened with a pending bound: At is when
+// every lease of the length before a lowering has ended, on this node's boot clock (the
+// anchor). It only ever lengthens a hold: the
+// deadline is the later of Rank1At+Bound and the latest At, and a STOPPED from the peer still
+// proves the stop earlier.
+type BoundSettled struct{ At time.Duration }
 
 // HandoffReqArrived is HANDOFF_REQ. Valid is the caller's rank check: the
 // receiver is rank 1 at ToEpoch and the sender was rank 1 at FromEpoch. The
-// frame-epoch rule does not apply to it (conv §7).
+// frame-epoch rule does not apply to it.
 type HandoffReqArrived struct {
 	From, To  string
 	FromEpoch uint64
@@ -142,6 +163,9 @@ type HandoffReadyArrived struct {
 	ToEpoch    uint64
 	Slots      []uint16
 	AppliedPos cluster.Position
+	// Opened says AppliedPos is the position the new owner opened the pair at, not one it holds now
+	// (BUG-1057 part 2b).
+	Opened bool
 }
 
 // CatchUpDone reports the awaiting side's catch-up progress: where it applied
@@ -183,13 +207,14 @@ func (WriteArrived) isBarrierEvent()          {}
 func (ReadArrived) isBarrierEvent()           {}
 func (DrainDeadline) isBarrierEvent()         {}
 func (RetryTick) isBarrierEvent()             {}
+func (BoundSettled) isBarrierEvent()          {}
 
 // BarrierAction is what the caller must do after an event.
 type BarrierAction struct {
 	// SendHandoffReq and SendStopped send the two sending-side messages to Peer.
 	SendHandoffReq bool
 	SendStopped    bool
-	// SendReady sends HANDOFF_READY{ToEpoch, slots, AppliedPos} to Peer.
+	// SendReady sends HANDOFF_READY to Peer for ToEpoch and the slots: the pair's OpenedAt (marked opened) in the new form, its current applied position in the old form.
 	SendReady bool
 	// ClearHold says the pair is out of its hold: the sending side stops
 	// holding, the awaiting side may take its first position.
@@ -223,15 +248,24 @@ type BarrierAction struct {
 //	                 StopProved, READY if current   S3 anything else: ignored
 //	CatchUpDone      C1 awaiting: copied, READY if both facts   C2 else: ignored
 //	DrainDeadline    D1 nothing
-//	HandoffReady     R1 sending, from Peer, same ToEpoch, covers DrainTo: hold
-//	                 ends, held ops forwarded. A position of a later epoch
+//	HandoffReady     R1 sending, from Peer, same ToEpoch, and (Opened, or the
+//	                 position covers DrainTo): hold ends, held ops forwarded.
+//	                 An opened READY carries the position its sender opened the
+//	                 pair at: it orders on top of what it held then and never
+//	                 applies the records above it, so waiting longer changes
+//	                 nothing it holds (BUG-1057 part 2b). A position of a later epoch
 //	                 passes as covering whatever its sender holds of the
-//	                 drained epoch, and a position shared by several pairs
-//	                 may be another pair's: either ends the hold and proves
-//	                 no drain, so the caller latches none for it (BUG-1057)
+//	                 drained epoch, and an old-form position shared by several
+//	                 pairs may be another pair's: either ends the hold and
+//	                 proves no drain, so the caller latches none for it
+//	                 (BUG-1057)
 //	                 R2 anything else: ignored
 //	RetryTick        T1 sending: send both   T2 awaiting, Bound elapsed since
-//	                 Rank1At: StopProved, READY if current   T3 else: nothing
+//	                 Rank1At, no bound pending and SettledAt passed: StopProved,
+//	                 READY if current   T3 else: nothing
+//	BoundSettled     B1 awaiting, opened pending or settled: SettledAt is the
+//	                 later of it and At, the bound no longer pending
+//	                 B2 else: ignored
 //	WriteArrived     W1 hold open: held   W2 else: nothing
 //	ReadArrived      X1 sending: held   X2 awaiting, peer unreachable and the
 //	                 caller will not wait: NOT_OWNER   X3 awaiting: held
@@ -256,6 +290,9 @@ func (b *BarrierPair) Apply(ev BarrierEvent) BarrierAction {
 		return b.onRead(e)
 	case RetryTick:
 		return b.onRetryTick(e)
+	case BoundSettled:
+		b.onBoundSettled(e)
+		return BarrierAction{}
 	case DrainDeadline:
 		// D1: the drain wait is the caller's; the machine already sent
 		// REQ and STOPPED at the commit and never waits past the deadline.
@@ -278,6 +315,7 @@ func (b *BarrierPair) onEpochCommitted(e EpochCommitted) BarrierAction {
 		b.rank1Seen = true
 		b.Rank1At = e.At
 		b.Bound = e.Bound
+		b.BoundPending = e.BoundPending
 		// The announcing REQ was checked before this node could see the ranks;
 		// a proof from anyone but the real predecessor is no proof.
 		if predecessor := b.predecessorOf(e); predecessor != b.Peer {
@@ -334,9 +372,11 @@ func (b *BarrierPair) clearBarrier() {
 	b.Current = false
 	b.StopProved = false
 	b.ReadySent = false
+	b.OpenedAt = cluster.Position{}
 	b.ReadyRecv = false
 	b.rank1Seen = false
 	b.Rank1At, b.Bound = 0, 0
+	b.BoundPending, b.SettledAt = false, 0
 }
 
 func (b *BarrierPair) enterSending(e EpochCommitted, from uint64) {
@@ -355,6 +395,7 @@ func (b *BarrierPair) enterAwaiting(e EpochCommitted) {
 	b.ToEpoch = e.Epoch
 	b.Rank1At = e.At
 	b.Bound = e.Bound
+	b.BoundPending = e.BoundPending
 	b.rank1Seen = true
 }
 
@@ -372,6 +413,7 @@ func (b *BarrierPair) onRestartHold(e RestartHold) BarrierAction {
 	b.rank1Seen = true
 	b.Rank1At = e.At
 	b.Bound = e.Bound
+	b.BoundPending = e.BoundPending
 	return BarrierAction{}
 }
 
@@ -448,6 +490,7 @@ func (b *BarrierPair) maybeReady(act *BarrierAction) {
 		return
 	}
 	b.ReadySent = true
+	b.OpenedAt = b.AppliedPos
 	b.Hold = HoldNone
 	act.SendReady = true
 	act.ClearHold = true
@@ -465,7 +508,7 @@ func (b *BarrierPair) onHandoffReady(e HandoffReadyArrived) BarrierAction {
 	if b.Hold != HoldSending || e.ToEpoch != b.ToEpoch || e.From != b.Peer {
 		return act
 	}
-	if b.DrainTo != 0 && e.AppliedPos.Less(cluster.Position{Epoch: b.fromEpoch, Seq: b.DrainTo}) {
+	if !e.Opened && b.DrainTo != 0 && e.AppliedPos.Less(cluster.Position{Epoch: b.fromEpoch, Seq: b.DrainTo}) {
 		return act
 	}
 	b.Hold = HoldNone
@@ -483,12 +526,23 @@ func (b *BarrierPair) onRetryTick(e RetryTick) BarrierAction {
 		act.SendHandoffReq = true
 		act.SendStopped = true
 	case HoldAwaiting:
-		if !b.StopProved && b.rank1Seen && e.At-b.Rank1At >= b.Bound {
+		if !b.StopProved && b.rank1Seen && !b.BoundPending && e.At-b.Rank1At >= b.Bound && e.At >= b.SettledAt {
 			b.StopProved = true
 			b.maybeReady(&act)
 		}
 	}
 	return act
+}
+
+// onBoundSettled gives a hold opened with a pending bound its deadline. A pair that was never
+// pending has a deadline already and is left alone, and a later settlement never moves a
+// deadline earlier.
+func (b *BarrierPair) onBoundSettled(e BoundSettled) {
+	if b.Hold != HoldAwaiting || (!b.BoundPending && b.SettledAt == 0) {
+		return
+	}
+	b.BoundPending = false
+	b.SettledAt = max(b.SettledAt, e.At)
 }
 
 func (b *BarrierPair) onWrite(e WriteArrived) BarrierAction {

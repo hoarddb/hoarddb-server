@@ -133,8 +133,8 @@ func TestARestartedOwnerLaneReadsAreBoundedByTheLog(t *testing.T) {
 	})
 }
 
-// TestALanePassSeeksTheLogAFewTimesNotOncePerPair (BUG-0865, R2): the pairs of one pass are read
-// in log order on one chained cursor, so the pass seeks the log once however many pairs it holds.
+// TestALanePassSeeksTheLogAFewTimesNotOncePerPair (BUG-0865): the pairs of one pass are read in
+// log order on one chained cursor, so the pass seeks the log once however many pairs it holds.
 // [GUARD: drop the sort / one cursor per pair]
 func TestALanePassSeeksTheLogAFewTimesNotOncePerPair(t *testing.T) {
 	const pairs = 24
@@ -178,8 +178,8 @@ func (l *cancelOnSeekLog) seekCount() int {
 	return l.seeks
 }
 
-// TestALanePassStopsBetweenPairsOnCancel (BUG-0865, R3): a lane whose context ends stops at the
-// next pair, and a read checks the context before it seeks the log, because a seek costs tens of
+// TestALanePassStopsBetweenPairsOnCancel (BUG-0865): a lane whose context ends stops at the next
+// pair, and a read checks the context before it seeks the log, because a seek costs tens of
 // milliseconds on a large segment and a pass holds thousands of pairs (the stop that needed
 // SIGKILL). The pairs are spread past what one chained cursor reaches, so every pair would seek.
 // [GUARD: drop the context check between pairs and before OpenCursor]
@@ -222,11 +222,11 @@ func (l *appendOnFirstReadLog) ReadBatch(cur storage.WALCursor, upTo uint64, max
 	return l.Log.ReadBatch(cur, upTo, maxBytes)
 }
 
-// TestABoundedReadStillShipsARecordAppendedDuringThePass (BUG-0865, the safety of R1): a record
-// the owner appends and queues after the lane took its stop is above the stop, and must reach the
-// copy on the pass its queueing causes, in order after the tail. The bound is safe only because
-// every append of a pair is followed by an Enqueue that raises what the stop is read from.
-// [GUARD: bound at TailCursor alone]
+// TestABoundedReadStillShipsARecordAppendedDuringThePass (BUG-0865, the safety of the bounded
+// read): a record the owner appends and queues after the lane took its stop is above the stop,
+// and must reach the copy on the pass its queueing causes, in order after the tail. The bound is
+// safe only because every append of a pair is followed by an Enqueue that raises what the stop is
+// read from. [GUARD: bound at TailCursor alone]
 func TestABoundedReadStillShipsARecordAppendedDuringThePass(t *testing.T) {
 	eachLaneKind(t, func(t *testing.T, batched bool) {
 		var owner *u32Node
@@ -282,10 +282,10 @@ func TestADeferredPairIsReadToTheEndOfTheLog(t *testing.T) {
 	})
 }
 
-// TestAChainedCursorIsNotWalkedPastItsLead (BUG-0865, R2): a chained cursor is continued only when
-// the next pair starts within maxChainLead entries of it; further away a seek is cheaper than
-// walking, so the pairs here (spaced past the lead) each seek and read one entry.
-// [GUARD: drop the lead check on the chain]
+// TestAChainedCursorIsNotWalkedPastItsLead (BUG-0865): a chained cursor is continued only when the
+// next pair starts within maxChainLead entries of it; further away a seek is cheaper than walking,
+// so the pairs here (spaced past the lead) each seek and read one entry. [GUARD: drop the lead
+// check on the chain]
 func TestAChainedCursorIsNotWalkedPastItsLead(t *testing.T) {
 	const pairs = 5
 	eachLaneKind(t, func(t *testing.T, batched bool) {
@@ -300,9 +300,9 @@ func TestAChainedCursorIsNotWalkedPastItsLead(t *testing.T) {
 	})
 }
 
-// TestAServedCatchUpOnAnEndedContextDoesNotSeekTheLog (BUG-0865, R3): the check before the seek is
-// the only stop a served catch-up has before it reads, and a seek scans a segment.
-// [GUARD: drop the context check before OpenCursor]
+// TestAServedCatchUpOnAnEndedContextDoesNotSeekTheLog (BUG-0865): the check before the seek is the
+// only stop a served catch-up has before it reads, and a seek scans a segment. [GUARD: drop the
+// context check before OpenCursor]
 func TestAServedCatchUpOnAnEndedContextDoesNotSeekTheLog(t *testing.T) {
 	owner, counting := walkOwnerWith(t, false, nil)
 	owner.ownRun(u32Epoch, 1, 3)
@@ -317,9 +317,9 @@ func TestAServedCatchUpOnAnEndedContextDoesNotSeekTheLog(t *testing.T) {
 	}
 }
 
-// TestACancelledBatchedPassSendsNothingItHadRead (BUG-0865, F6): a pass whose context ends while
-// it reads sends none of the shipments it had read, instead of handing a stopped link a frame
-// that only rewinds the pairs.
+// TestACancelledBatchedPassSendsNothingItHadRead (BUG-0865): a pass whose context ends while it
+// reads sends none of the shipments it had read, instead of handing a stopped link a frame that
+// only rewinds the pairs.
 func TestACancelledBatchedPassSendsNothingItHadRead(t *testing.T) {
 	const pairs = 3
 	ctx, cancel := context.WithCancel(context.Background())
@@ -387,7 +387,7 @@ func TestDispatchQueuesEveryPairBeforeItStartsALane(t *testing.T) {
 	}
 }
 
-// TestALaneReadDoesNotWaitForThePairLock (BUG-0865, F1): the owner's write holds the pair's lock
+// TestALaneReadDoesNotWaitForThePairLock (BUG-0865): the owner's write holds the pair's lock
 // through its apply and queues the record inside it, so a lane that took the lock to read the
 // tail cursor would ship only after every apply. The read uses the pair's published view.
 // [GUARD: read TailCursor with PairSet.Snapshot]

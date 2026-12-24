@@ -22,7 +22,7 @@ func kernelBootTime(t *testing.T) time.Duration {
 // TestBootTimeAdvancesThroughSuspend pins the clock id. A unit test cannot suspend the host, and on a host that
 // never suspends CLOCK_MONOTONIC and CLOCK_BOOTTIME read the same value, so the id is the only thing that tells
 // them apart. CLOCK_MONOTONIC freezes through suspend and would let a suspended node wake believing its lease is
-// valid (conventions §15).
+// valid.
 func TestBootTimeAdvancesThroughSuspend(t *testing.T) {
 	if bootClockID != unix.CLOCK_BOOTTIME {
 		t.Fatalf("lease clock id = %d, want CLOCK_BOOTTIME (%d): CLOCK_MONOTONIC freezes through suspend",

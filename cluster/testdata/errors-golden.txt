@@ -1,5 +1,5 @@
 == NOT_FOUND (bucket) 0x01 exit=2
-bucket "users" not found in database "app": the declaration fetch returned no document under that name in app._buckets. Run 'show buckets in app' to list what exists, or 'create bucket users { V_Field string }' to create it
+no bucket named "users" in database "app". Run 'show buckets in app' to list what exists, or 'create bucket users { V_Field string }' to create it
 
 == NOT_FOUND (document) 0x01 exit=2
 document "u-1" is not in app.users. Run 'db.users.list({limit: 10})' to see what exists, or 'db.users.insert({_id_: "u-1", V_field: V_value})' to create it
@@ -46,6 +46,9 @@ replication factor 3 needs at least 3 voters, and this cluster has 3. Nothing wa
 == LEASE_LAPSED 0x18 exit=8
 node n2 stopped serving reads and writes V_lapsed_ms ms ago because it could not renew its lease (step_down_ms V_step_down_ms). Nothing was written. Run 'nodes': the cluster elects an owner for the slot, then retry; 'show placement for u-1 in app.users' names it
 
+== LEASE_LAPSED (never held) 0x18 exit=8
+node n2 has not yet been granted a lease since it started. Nothing was written. Retry in a moment; if this persists, run 'nodes' to see whether the cluster has a leader and this node is active
+
 == EPOCH_FENCED 0x19 exit=—
 refused V_kind from n2 at epoch 3: this node is at epoch 2
 
@@ -53,7 +56,7 @@ refused V_kind from n2 at epoch 3: this node is at epoch 2
 refused position 3:5 for slot 17 of app from n2: this copy is at 3:4, and 3:V_next…3:V_last are missing. Catching up; no client action
 
 == LOG_BELOW_HORIZON 0x1B exit=8
-cannot catch n2 up for slot 17 of app: it needs V_need_pos and the log's oldest record for the slot is V_oldest_pos (V_seconds s kept, V_bytes cap). The copy stays behind until the slot is re-seeded, which this build does not start by itself; the slot is served by its other copies
+cannot catch n2 up for slot 17 of app from the log of V_source: it needs the records from V_need_pos and the log's oldest record for the slot is V_oldest_pos. This log cannot bring n2 level: the slot has to be copied whole to n2 from a member that holds it. Until that is done, a slot n2 holds a copy of is served by its owner, and a slot n2 owns is not served. Run 'status seeding' on n2 to see the copy
 
 == STATE_MOVED 0x1C exit=8
 refused: the cluster state moved to state_seq 5 while this command was built on 4. Nothing was changed. Re-run it ('nodes' prints the current state_seq)
@@ -86,7 +89,7 @@ bucket "users" in database "app" is being dropped: its slots are being swept, an
 cannot read the declaration of bucket "users" in database "app": the node that stores it did not answer in time (it may be busy, or down), and this node holds no cached declaration for that name. Nothing was written. Run 'nodes': if every member is active, run 'status' on each node: Serving: ok means the read was only slow, so send the write again; a member that is not active is the one to bring back
 
 == BUCKET_EXISTS 0x23 exit=2
-bucket "users" already exists in database "app" with id V_id16, state active. Run 'show buckets in app' to see it, or 'describe bucket users in app' to see its fields and the version it was created with; if the field table differs, this retry is old — re-read the declaration before trying again
+bucket "users" already exists in database "app". Run 'show buckets in app' to see it, or 'describe bucket users in app' to see its fields and the version it was created with
 
 == RESERVED_NAME 0x24 exit=2
 "V_name" cannot be a bucket name: names beginning with "_" are reserved for system buckets, and every database has the system bucket _buckets, which holds the declaration of each bucket. Run 'show buckets in app' to list the buckets you can create, or choose a name without a leading underscore
@@ -117,6 +120,9 @@ create user "V_user" was not applied: a user named "V_user" already exists, so n
 
 == STOPPING 0x2C exit=8
 node n2 is stopping and orders no new writes while its copies catch up with what it has already acknowledged (stop_drain_ms V_ms). This attempt was not written. Send the write again with the same request id, which is safe: n2 answers again after it restarts, and the cluster moves its slots to another copy once it is committed down. Run 'nodes' to see where n2 stands
+
+== SNAPSHOT_ENDED 0x2D exit=2
+dump snapshot u-1 is no longer held by node n2: V_reason. Nothing was read. Run the dump againV_fix.
 
 == INVALID_ARGUMENT (document too large) 0x04 exit=2
 document "u-1" in bucket "users" in database "app" is V_size, and the largest document a cluster member can forward or replicate is V_limit. Nothing was written. Keep the file on your own storage and store a pointer document that says where it is (see Large file stores in the user guide)

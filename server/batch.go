@@ -12,12 +12,11 @@ import (
 )
 
 // handleBatch answers a BATCH frame that has passed NewHandler's envelope
-// gates (batch-request spec §4.2): it decodes and validates the batch, runs
-// every gate a lone request meets on each item, and only then runs the items,
-// on a cluster through the coordinator (§5.2) and on a node that does not
-// route under one acknowledgeDurably (§5.1). It is not a localHandlers entry:
-// replicated entries and replay funnel through Server.dispatch, and a batch
-// must never be dispatchable there.
+// gates: it decodes and validates the batch, runs every gate a lone request
+// meets on each item, and only then runs the items, on a cluster through the
+// coordinator and on a node that does not route under one acknowledgeDurably.
+// It is not a localHandlers entry: replicated entries and replay funnel
+// through Server.dispatch, and a batch must never be dispatchable there.
 func (s *Server) handleBatch(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
 	batch, err := decodeBatch(frame.Payload)
 	if err == nil {
@@ -72,8 +71,8 @@ func batchCarriesWrite(payload []byte) bool {
 // the size gates (which stamp an update with this node's document limit), and
 // the read-repair flags. Any refusal refuses the whole batch, naming the item,
 // with the gate's code. The synthetic frame as the gates leave it is the item
-// from here on (§3.2): running the item's original bytes would run an update
-// with no document limit, or with the client's.
+// from here on: running the item's original bytes would run an update with no
+// document limit, or with the client's.
 func (s *Server) admitBatchItems(ctx context.Context, batchFrame *transport.Frame, batch *batchRequestDecoded) error {
 	for i := range batch.items {
 		item := &batch.items[i]
@@ -84,9 +83,9 @@ func (s *Server) admitBatchItems(ctx context.Context, batchFrame *transport.Fram
 		if err := s.authorize(ctx, synthetic); err != nil {
 			return itemGateRefusal(i, batch.items, err)
 		}
-		// NewHandler's part-name door, per item (B7, spread MVP note rev
-		// 2.1): the envelope is unscoped, so it never saw this item's bucket,
-		// and an item naming a part would place a document outside its part.
+		// NewHandler's part-name door, per item: the envelope is unscoped, so it
+		// never saw this item's bucket, and an item naming a part would place a
+		// document outside its part.
 		if err := refuseClientPartName(synthetic); err != nil {
 			return itemGateRefusal(i, batch.items, err)
 		}
@@ -107,9 +106,9 @@ func (s *Server) admitBatchItems(ctx context.Context, batchFrame *transport.Fram
 	return nil
 }
 
-// runStandaloneBatch runs a batch on a node that does not route (§5.1). Each
-// item goes through Server.fencedDispatch, the call a lone frame takes after
-// its gates, and its local step ends when that returns. The whole batch runs
+// runStandaloneBatch runs a batch on a node that does not route. Each item
+// goes through Server.fencedDispatch, the call a lone frame takes after its
+// gates, and its local step ends when that returns. The whole batch runs
 // under one acknowledgeDurably, as a restore chunk runs under one frame's
 // commit note: the items commit concurrently, and one kv.Sync after the last
 // of them, before any answer is sent, makes them durable. If that sync fails,
@@ -131,7 +130,7 @@ func (s *Server) runStandaloneBatch(ctx context.Context, frame *transport.Frame,
 				}
 				// Given back when the answer is produced, not when it is
 				// charged: held to the charge, pool + 1 reads in one batch
-				// would wait on each other for ever (§4.5, F2).
+				// would wait on each other for ever.
 				defer release()
 			}
 			reply, err := s.fencedDispatch(ctx, itemFrame)
@@ -158,8 +157,8 @@ func (s *Server) runStandaloneBatch(ctx context.Context, frame *transport.Frame,
 }
 
 // takeExecuteSlot takes one of the node's query execution slots for a batch's
-// read item, on the node that executes it (§4.5). A coordinator that forwards
-// a read takes none.
+// read item, on the node that executes it. A coordinator that forwards a read
+// takes none.
 func (s *Server) takeExecuteSlot(ctx context.Context) (func(), error) {
 	gate := s.queryGate()
 	return gate.acquire(ctx, gate.executePool())

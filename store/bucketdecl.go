@@ -11,8 +11,8 @@ import (
 // machine.SystemBucketID, and TestSystemBucketVersionIsZero keeps the two equal.
 const BucketsBucketID uint64 = 0xFFFF_FFFF_FFFF_FFFF
 
-// BucketsBucketDecl is the compiled-in declaration of _buckets (conv 19): the eight
-// fields of the declaration and reverse-index families, version 0, active. It mirrors
+// BucketsBucketDecl is the compiled-in declaration of _buckets: the eight fields of
+// the declaration and reverse-index families, version 0, active. It mirrors
 // machine.SystemDeclaration(), which the machine uses because it may not import store.
 // Callers read it and never edit it.
 var BucketsBucketDecl = Declaration{
@@ -34,7 +34,7 @@ var BucketsBucketDecl = Declaration{
 	},
 }
 
-// BucketsFamily names the two kinds of document _buckets holds (conv 19).
+// BucketsFamily names the two kinds of document _buckets holds.
 type BucketsFamily int
 
 const (

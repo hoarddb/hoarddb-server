@@ -11,13 +11,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The tests of the U1 review's findings (F1 to F4, the ceiling and the cluster composition).
+// User commands under retries and races, the grant ceiling, and the same on a cluster.
 
-// TestRingCreateIsFencedByADropThroughTheLegacyPath was deleted with its subject: a member refuses
-// the legacy user opcodes (AuthManager.DropUser), and A4 deletes that path, so a drop can no longer
-// be made outside the ring. The fence's own behaviour is pinned by TestRingCreateIsFencedByTheLastDrop.
+// A member refuses the legacy user opcodes (AuthManager.DropUser), so a drop cannot be made outside the
+// ring. The fence's own behaviour is pinned by TestRingCreateIsFencedByTheLastDrop.
 
-// TestRingChangeUnderAZeroRequestIDIsRefused (F2): an all-zero frame id cannot tell a retry from
+// TestRingChangeUnderAZeroRequestIDIsRefused: an all-zero frame id cannot tell a retry from
 // another change, so every user change sent under it is refused, naming the fix, and nothing is
 // changed; the reads need no id.
 func TestRingChangeUnderAZeroRequestIDIsRefused(t *testing.T) {
@@ -37,13 +36,11 @@ func TestRingChangeUnderAZeroRequestIDIsRefused(t *testing.T) {
 	}
 }
 
-// TestRingDedupeIsBoundToTheCommandAndTheName was deleted with its subject: it pinned U1's
-// zero-config dedupe key, (id, command, name). A member's request list is keyed by the request id
-// alone (ring-user-store.md B12; ring-user-store-m2a-build-report.md item 12 records the trade-off:
-// a reused id for a different change gets a false success). ring_users_replicated_test.go pins the
-// member's behaviour.
+// A member's request list is keyed by the request id alone (the trade-off: a reused id for a
+// different change gets a false success). ring_users_replicated_test.go pins the member's
+// behaviour.
 
-// TestRingRetryRacingItsOriginalAnswersSuccess (F3): a retry that arrives while its original is
+// TestRingRetryRacingItsOriginalAnswersSuccess: a retry that arrives while its original is
 // still being applied waits for it and answers success, never "exists" or "not found".
 func TestRingRetryRacingItsOriginalAnswersSuccess(t *testing.T) {
 	qs, _, _ := ringComposeServer(t)
@@ -107,7 +104,7 @@ func u1Describe(frame *transport.Frame) string {
 	return frame.Opcode.String()
 }
 
-// TestARoleGrantBeyondTheCapIsRefusedWhenMade (F4): an account holds at most wire.MaxUserGrants
+// TestARoleGrantBeyondTheCapIsRefusedWhenMade: an account holds at most wire.MaxUserGrants
 // grants; the grant, the role replacement or the create that would pass it is refused when it
 // is made, with the fix, and show_users and describe_user keep answering.
 func TestARoleGrantBeyondTheCapIsRefusedWhenMade(t *testing.T) {

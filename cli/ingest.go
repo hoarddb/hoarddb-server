@@ -1,6 +1,6 @@
 // Package cli: the helpers `hoarddb ingest` and the other client verbs share.
 //
-// The ingest verb itself is RunRingIngestCommand (ringingest_run.go). This file
+// The ingest verb itself is ingestVerb (ringingest_run.go). This file
 // keeps the connection flags the verbs declare once and two small helpers.
 package cli
 
@@ -14,9 +14,7 @@ import (
 )
 
 // connectionFlags are the flags every verb that dials a server takes, declared
-// once here so ingest does not carry a fourth pasted copy of RunDumpCommand's
-// block. dump and restore are not moved onto it: RunMain is where the four
-// connect sequences come together.
+// once here so ingest does not carry its own pasted copy of the block.
 type connectionFlags struct {
 	address  *string
 	config   *string
@@ -48,8 +46,8 @@ func registerConnectionFlags(fs *flag.FlagSet) *connectionFlags {
 		fingerprints: fingerprints,
 		address:      fs.String("address", "localhost:7433", addressFlagUsage),
 		config:       fs.String("config", "", "path to YAML configuration file"),
-		user:         fs.String("user", "", "root username (env: HOARDDB_ROOT_USER)"),
-		password:     fs.String("password", "", "root password (env: HOARDDB_ROOT_PASSWORD)"),
+		user:         fs.String("user", "", "user name (env: HOARDDB_ROOT_USER)"),
+		password:     fs.String("password", "", "the account's password (env: HOARDDB_ROOT_PASSWORD)"),
 		insecure:     fs.Bool("insecure", false, "skip TLS certificate verification (local development only)"),
 	}
 }

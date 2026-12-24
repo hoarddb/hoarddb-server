@@ -201,10 +201,10 @@ func TestACredentialWithAnotherPepperKidIsRefused(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserAlter, alter.Encode()), CodeConflict, "12345678")
 }
 
-// TestACreateRetriedAfterADropDoesNotBringTheAccountBack (B1): create ada (R1) commits and the
-// reply is lost; another administrator drops ada; R1 arrives again through a new leader. It is
-// refused, the list says R1 was applied (what committedEffect reads), and ada stays gone. Break:
-// remove the user_requests check; red (ada is back with the old password).
+// TestACreateRetriedAfterADropDoesNotBringTheAccountBack: create ada commits and the reply is
+// lost; another administrator drops ada; R1 arrives again through a new leader. It is refused,
+// the list says R1 was applied (what committedEffect reads), and ada stays gone. Break: remove
+// the user_requests check; red (ada is back with the old password).
 func TestACreateRetriedAfterADropDoesNotBringTheAccountBack(t *testing.T) {
 	fx := newUserFixture(t)
 	create := fx.createBody("root", "ada", readerApp)
@@ -220,7 +220,7 @@ func TestACreateRetriedAfterADropDoesNotBringTheAccountBack(t *testing.T) {
 	}
 }
 
-// TestARetriedDropDoesNotDropARecreatedAccount (B10): drop R1 commits and the reply is lost, ada is
+// TestARetriedDropDoesNotDropARecreatedAccount: drop R1 commits and the reply is lost, ada is
 // created again, and 257 later user commands push R1 out of the list; R1 arrives again and is
 // refused by its expect_seq. Break: drop the expect_seq check from the drop applier; red.
 func TestARetriedDropDoesNotDropARecreatedAccount(t *testing.T) {
@@ -239,7 +239,7 @@ func TestARetriedDropDoesNotDropARecreatedAccount(t *testing.T) {
 	}
 }
 
-// TestARetriedRevokeDoesNotRemoveARegrantedRole (B10): the same shape for a revoke and a re-grant.
+// TestARetriedRevokeDoesNotRemoveARegrantedRole: the same shape for a revoke and a re-grant.
 // Break: drop the revoke applier's expect_seq check; red.
 func TestARetriedRevokeDoesNotRemoveARegrantedRole(t *testing.T) {
 	fx := newUserFixture(t)
@@ -254,10 +254,10 @@ func TestARetriedRevokeDoesNotRemoveARegrantedRole(t *testing.T) {
 	}
 }
 
-// TestARetriedPasswordChangeDoesNotUndoALaterOne (F2, B5): alter P1 commits and the reply is
-// lost, alter P2 commits, P1 arrives again through a new leader: refused, the row keeps P2, and
-// the list reports P1 done (not the row, which carries P2). Break: remove the list check and the
-// fence; red (P1 restored).
+// TestARetriedPasswordChangeDoesNotUndoALaterOne: alter P1 commits and the reply is lost, alter
+// P2 commits, P1 arrives again through a new leader: refused, the row keeps P2, and the list
+// reports P1 done (not the row, which carries P2). Break: remove the list check and the fence;
+// red (P1 restored).
 func TestARetriedPasswordChangeDoesNotUndoALaterOne(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "ada")
@@ -368,8 +368,8 @@ func TestTheRequestListKeepsTheLast256(t *testing.T) {
 }
 
 // TestDroppingTheLastUserManagerIsRefusedWhileAClusterManagerRemains is the cluster's half of the
-// one predicate (F3, B8): with root gone, ops (user-manager@*) is the last account that can manage
-// users although infra holds cluster-manager@*. Break: count cluster-manager; red.
+// one predicate: with root gone, ops (user-manager@*) is the last account that can manage users
+// although infra holds cluster-manager@*. Break: count cluster-manager; red.
 func TestDroppingTheLastUserManagerIsRefusedWhileAClusterManagerRemains(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "ops", managerAll, readerApp)
@@ -478,9 +478,9 @@ func TestACredentialOutsideTheWindowIsRefused(t *testing.T) {
 	}
 }
 
-// TestACommandFromADroppedAndRecreatedGrantorIsRefused (B17): a session of bob, made before bob was
-// dropped and created again, carries the old created_seq and may change nothing. Break: compare
-// the grantor by name only; red.
+// TestACommandFromADroppedAndRecreatedGrantorIsRefused: a session of bob, made before bob was
+// dropped and created again, carries the old created_seq and may change nothing. Break: compare the
+// grantor by name only; red.
 func TestACommandFromADroppedAndRecreatedGrantorIsRefused(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "bob", managerAll)
@@ -492,11 +492,11 @@ func TestACommandFromADroppedAndRecreatedGrantorIsRefused(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserCreate, body.Encode()), CodePermissionDenied, "bob")
 }
 
-// TestANonRootManagerCannotDropDemoteOrPromoteRoot (spec 4.2, "by may not ... exceeds its
-// ceiling"): a user-manager on every database that is not root may not drop an account holding
-// root, revoke root from it, give root through an alter, or give itself root. Each is refused
-// PERMISSION_DENIED by the ceiling, judged against the committed rows. Break: skip the ceiling on
-// drop, on revoke, or pass no given grants from alter; red.
+// TestANonRootManagerCannotDropDemoteOrPromoteRoot: a user-manager on every database that is not
+// root may not drop an account holding root, revoke root from it, give root through an alter, or
+// give itself root. Each is refused PERMISSION_DENIED by the ceiling, judged against the
+// committed rows. Break: skip the ceiling on drop, on revoke, or pass no given grants from alter;
+// red.
 func TestANonRootManagerCannotDropDemoteOrPromoteRoot(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "mgr", managerAll)
@@ -588,8 +588,8 @@ func TestGrantIsCheckedAgainstTheGrantorsCommittedRoles(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserCreate, fx.createBody("bob", "dave", writerApp).Encode()), CodePermissionDenied, "writer@app")
 }
 
-// TestThereIsNoUserResetKind is a regression: rev 1's USER_RESET (0x17) was withdrawn by owner
-// ruling 2. Break: add a 0x17 case.
+// TestThereIsNoUserResetKind is a regression: rev 1's USER_RESET (0x17) was withdrawn. Break:
+// add a 0x17 case.
 func TestThereIsNoUserResetKind(t *testing.T) {
 	fx := newUserFixture(t)
 	_, err := fx.st.ApplyCommand(Command{Version: CommandVersion, Kind: 0x17, BaseSeq: uint64(fx.st.StateSeq), Body: fsmDoc(fsmStr("name", "root"))})
@@ -599,8 +599,8 @@ func TestThereIsNoUserResetKind(t *testing.T) {
 	}
 }
 
-// TestAnApplierNormalisesRoles (B11): roles in another order, and repeated, are stored sorted and
-// once, the spelling the snapshot decoder demands, and the state round-trips.
+// TestAnApplierNormalisesRoles: roles in another order, and repeated, are stored sorted and once,
+// the spelling the snapshot decoder demands, and the state round-trips.
 func TestAnApplierNormalisesRoles(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "ada", writerApp, readerApp, writerApp)
@@ -660,7 +660,7 @@ func refusalFixture(t testing.TB) *userFixture {
 	return fx
 }
 
-// userRefusalCases is one command per refusal of spec 4.2, against a state refusalSteps built.
+// userRefusalCases is one command per refusal, against a state refusalSteps built.
 func userRefusalCases(fx *userFixture) map[string]struct {
 	kind byte
 	body []byte
@@ -704,7 +704,7 @@ func userRefusalCases(fx *userFixture) map[string]struct {
 		"grantor ceiling":  {CommandUserCreate, fx.createBody("mgr", "z", rootAll).Encode()},
 		// root is disabled here, so it is not an administrator and the guard would let these
 		// through: only the ceiling refuses a manager that is not root changing an account that
-		// holds root (spec 4.2, "by may not").
+		// holds root.
 		"ceiling drop root":     {CommandUserDrop, fx.dropBody("mgr", "root").Encode()},
 		"ceiling revoke root":   {CommandUserRevoke, fx.roleBody("mgr", "root", rootAll).Encode()},
 		"ceiling alter gives":   {CommandUserAlter, giveRoot.Encode()},
@@ -734,10 +734,10 @@ func TestARefusedUserCommandChangesNothing(t *testing.T) {
 	}
 }
 
-// TestTheDryRunAndApplyAgreeOnEveryUserRefusal (B11): every refusal of spec 4.2 comes back the
-// same from the leader's DryRun (what ProposeContext and relayAuthority call) and from an apply on
-// a copy of the same state, and none reaches the log. Break: give the applier a check the dry run
-// path skips; red.
+// TestTheDryRunAndApplyAgreeOnEveryUserRefusal: every refusal comes back the same from the
+// leader's DryRun (what ProposeContext and relayAuthority call) and from an apply on a copy of the
+// same state, and none reaches the log. Break: give the applier a check the dry run path skips;
+// red.
 func TestTheDryRunAndApplyAgreeOnEveryUserRefusal(t *testing.T) {
 	r := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	fx := &userFixture{t: t, next: 1, st: r.State()}
@@ -857,7 +857,7 @@ func sameDeepUsers(a, b []UserRow) bool {
 	return reflect.DeepEqual(deepUsers(a), b)
 }
 
-// TestAUserApplierNeverWritesIntoTheStateItWasGiven (F9): every user kind, accepted or refused,
+// TestAUserApplierNeverWritesIntoTheStateItWasGiven: every user kind, accepted or refused,
 // applied to a shallow copy of a state (what DryRun and relayAuthority hand ApplyCommand) leaves
 // the original table as it was, down to the bytes past each slice's length; and a reader of the
 // narrow accessor races no applier (run with -race). Break: append into a row's Roles in place;

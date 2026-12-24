@@ -56,9 +56,8 @@ func newRefusalTestServer(t *testing.T, mode string) *Server {
 }
 
 // TestModeOnCreatesQueueBuckets: a fifo or lifo bucket lives on the node's
-// store, which the mode seals, so neither mode refuses one any more (build doc
-// Step 12 item 6). It used to be refused, because its segment store was not
-// sealed.
+// store, which the mode seals, so neither mode refuses one any more. It used
+// to be refused, because its segment store was not sealed.
 func TestModeOnCreatesQueueBuckets(t *testing.T) {
 	for _, mode := range []string{"on", "require"} {
 		for _, bucketType := range []BucketType{BucketTypeFIFO, BucketTypeLIFO} {
@@ -89,9 +88,8 @@ func TestModeOnCreatesQueueBuckets(t *testing.T) {
 }
 
 // TestModeOnCreatesBlobBuckets replaces the Stage 2 refusal: a blob bucket's
-// large payloads are sealed files (at-rest encryption spec §4.2.1), so a mode
-// that encrypts creates one, and the blob store it gets holds the node's key
-// source.
+// large payloads are sealed files, so a mode that encrypts creates one, and
+// the blob store it gets holds the node's key source.
 func TestModeOnCreatesBlobBuckets(t *testing.T) {
 	for _, mode := range []string{"on", "require"} {
 		t.Run(mode, func(t *testing.T) {

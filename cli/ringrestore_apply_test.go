@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +27,7 @@ func restoreTestContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// restoreUserFields is the rule 11 bucket: scalars and every store type, blob included.
+// restoreUserFields is a bucket with every kind of field: scalars and every store type, blob included.
 func restoreUserFields() []ring.FieldDecl {
 	return []ring.FieldDecl{
 		{Name: "Name", Type: "string"},
@@ -43,7 +42,7 @@ func restoreUserFields() []ring.FieldDecl {
 	}
 }
 
-// restoreUserIDs are the entities of the rule 11 ring: ids of every rendering ingest writes
+// restoreUserIDs are the entities of the full ring: ids of every rendering ingest writes
 // (a plain name, an ObjectId in hex, and the two escaped forms), so a restore that changed an
 // id would be seen as a different entity.
 var restoreUserIDs = []string{"ada", "grace", "507f1f77bcf86cd799439011", "~i:1", "~s:507f1f77bcf86cd799439011"}
@@ -131,7 +130,7 @@ func dumpBodies(t *testing.T, path string) [][]byte {
 	}
 }
 
-// TestRoundTripPreservesEveryStoreType is the proof of the slice: the rule 11 ring is dumped,
+// TestRoundTripPreservesEveryStoreType: the full ring is dumped,
 // restored into a second empty ring, and every document and store element is compared; then
 // the second ring is dumped and the two files hold the same records.
 func TestRoundTripPreservesEveryStoreType(t *testing.T) {
@@ -254,7 +253,7 @@ func TestRestoreIntoAnEmptyExistingDatabaseSucceeds(t *testing.T) {
 	}
 }
 
-// TestRestoreKeepsIdsExactly: every id of the rule 11 ring, including the escaped forms,
+// TestRestoreKeepsIdsExactly: every id of the full ring, including the escaped forms,
 // is on the second ring byte for byte, and no other id is.
 func TestRestoreKeepsIdsExactly(t *testing.T) {
 	sourceAddr, source := newRingDriverHost(t)
@@ -316,6 +315,7 @@ func newRestoreHarness(t *testing.T, addr, path string, flags ringRestoreFlags) 
 	flags.file = path
 	harness := &restoreHarness{stderr: &bytes.Buffer{}}
 	harness.run = &ringRestoreRun{ctx: ctx, stderr: harness.stderr, stdout: io.Discard, flags: &flags, verification: verification, client: client, creates: client, started: time.Now()}
+	warmRoutingView(ctx, client)
 	harness.sender = newRestoreSender(client)
 	harness.sender.pause = func(context.Context, int) error { return nil }
 	t.Cleanup(harness.sender.close)
@@ -328,10 +328,10 @@ func newRestoreHarness(t *testing.T, addr, path string, flags ringRestoreFlags) 
 type countingRestoreTransport struct {
 	restoreTransport
 	frames [][]restoreOpKind
-	ids    [][16]byte
+	ids    []*ringFrame
 }
 
-func (c *countingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (c *countingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	kinds := make([]restoreOpKind, len(ops))
 	for index, op := range ops {
 		kinds[index] = op.kind
@@ -632,7 +632,7 @@ func TestRestoreAnswersOfTurnsAnUndecidedWriteIntoARefusalThatClearsByWaiting(t 
 // before its first send so the reply of the first frame is lost.
 type recordingRestoreTransport struct {
 	restoreTransport
-	ids   *[][16]byte
+	ids   *[]*ringFrame
 	relay *droppingRelay
 	// sizes, when set, records how many operations each send carried.
 	sizes *[]int
@@ -641,7 +641,7 @@ type recordingRestoreTransport struct {
 	armAt int
 }
 
-func (r *recordingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (r *recordingRestoreTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	if r.relay != nil && len(*r.ids) == r.armAt {
 		r.relay.DropNextReply()
 	}
@@ -664,7 +664,7 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 	relay := newDroppingRelay(t, targetAddr)
 
 	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
-	var ids [][16]byte
+	var ids []*ringFrame
 	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, relay: relay, armAt: 0}
 	if err := harness.applier.apply(); err != nil {
 		t.Fatalf("the restore with a lost reply failed: %v\n%s", err, harness.stderr.String())
@@ -678,7 +678,7 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 		t.Errorf("the sender resent %d times, want exactly 1", harness.sender.resends)
 	}
 	if len(ids) < 2 || ids[0] != ids[1] {
-		t.Errorf("the resend did not reuse the request id: %x", ids)
+		t.Errorf("the resend did not reuse the frame: %p", ids)
 	}
 	if harness.applier.tally.entities != int64(len(restoreUserIDs)) || harness.applier.tally.elements != 75 {
 		t.Errorf("tally is %d entities and %d elements, want %d and 75", harness.applier.tally.entities, harness.applier.tally.elements, len(restoreUserIDs))
@@ -694,18 +694,12 @@ func TestRestoreWithALostReplyRedialsAndResendsUnderTheSameRequestID(t *testing.
 // not-attempted test needs, because no shipping path sets a write deadline.
 type scriptedRestoreTransport struct {
 	frames [][]restoreOp
-	ids    [][16]byte
+	ids    []*ringFrame
 	// answer returns the answers of frame number frame.
 	answer func(frame int, ops []restoreOp) []ringDocAnswer
 }
 
-func (s *scriptedRestoreTransport) NextRequestID() [16]byte {
-	var id [16]byte
-	binary.BigEndian.PutUint16(id[:2], uint16(len(s.ids)+1))
-	return id
-}
-
-func (s *scriptedRestoreTransport) Send(_ context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (s *scriptedRestoreTransport) Send(_ context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	s.frames = append(s.frames, ops)
 	s.ids = append(s.ids, id)
 	return s.answer(len(s.frames)-1, ops), nil
@@ -738,7 +732,7 @@ func TestNotAttemptedAnswerIsResentNotFatal(t *testing.T) {
 		}
 	}
 	if len(script.frames) != 2 || script.ids[0] != script.ids[1] || len(script.frames[1]) != 2 {
-		t.Fatalf("the sender sent %d frames with ids %x; want the same two-operation frame twice under one id", len(script.frames), script.ids)
+		t.Fatalf("the sender sent %d frames with ids %p; want the same two-operation frame twice under one id", len(script.frames), script.ids)
 	}
 	if sender.resends != 1 {
 		t.Errorf("resends = %d, want 1", sender.resends)
@@ -787,9 +781,8 @@ type orderCheckingTransport struct {
 	t        *testing.T
 }
 
-func (o *orderCheckingTransport) NextRequestID() [16]byte { return o.scripted.NextRequestID() }
-func (o *orderCheckingTransport) close() error            { return nil }
-func (o *orderCheckingTransport) Send(ctx context.Context, ops []restoreOp, id [16]byte) ([]ringDocAnswer, error) {
+func (o *orderCheckingTransport) close() error { return nil }
+func (o *orderCheckingTransport) Send(ctx context.Context, ops []restoreOp, id *ringFrame) ([]ringDocAnswer, error) {
 	sentInserts := []string{}
 	for _, op := range ops {
 		switch op.kind {
@@ -981,7 +974,7 @@ func TestRestoreWithALostReplyOnAStoreFrameOrALaterFrameDoesNotDuplicate(t *test
 			targetAddr, target := newRingDriverHost(t)
 			relay := newDroppingRelay(t, targetAddr)
 			harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
-			var ids [][16]byte
+			var ids []*ringFrame
 			harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, relay: relay, armAt: armAt}
 			if err := harness.applier.apply(); err != nil {
 				t.Fatalf("apply: %v\n%s", err, harness.stderr.String())
@@ -1323,7 +1316,7 @@ func TestARestoreFrameHoldsOneOrderedOperationPerStore(t *testing.T) {
 	targetAddr, _ := newRingDriverHost(t)
 	harness := newRestoreHarness(t, targetAddr, path, ringRestoreFlags{})
 	transient := &ring.Error{Code: ringwire.CodeLeaseLapsed, Message: "the lease lapsed; nothing was written"}
-	appliedByID := map[[16]byte]map[int]bool{}
+	appliedByID := map[*ringFrame]map[int]bool{}
 	landed := map[string][]string{}
 	script := &scriptedRestoreTransport{}
 	script.answer = func(frame int, ops []restoreOp) []ringDocAnswer {
@@ -1413,9 +1406,9 @@ func TestRestoreFrameCountsOfTypicalDumps(t *testing.T) {
 	}
 }
 
-// TestCuttingOneLongQueueScansAFewOperationsPerFrame (BUG-1009 review F1): one queue admits one
-// operation per frame, so cutting 20,000 pushes must not look at a lookahead window of later
-// pushes of the same queue for every frame. It counts the operations scanned, not time.
+// TestCuttingOneLongQueueScansAFewOperationsPerFrame (BUG-1009): one queue admits one operation
+// per frame, so cutting 20,000 pushes must not look at a lookahead window of later pushes of
+// the same queue for every frame. It counts the operations scanned, not time.
 func TestCuttingOneLongQueueScansAFewOperationsPerFrame(t *testing.T) {
 	const elements = 20000
 	ops := make([]restoreOp, elements)
@@ -1438,17 +1431,17 @@ func TestCuttingOneLongQueueScansAFewOperationsPerFrame(t *testing.T) {
 	}
 }
 
-// TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate (BUG-1009 review F2): the first
-// store frame of a three-store entity holds one push per store (three operations of distinct
-// keys). Its reply is lost, the sender redials and resends it under the same request id, and
-// every operation answers Deduped, so no store holds a duplicate.
+// TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate (BUG-1009): the first store
+// frame of a three-store entity holds one push per store (three operations of distinct keys). Its
+// reply is lost, the sender redials and resends it under the same request id, and every operation
+// answers Deduped, so no store holds a duplicate.
 func TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate(t *testing.T) {
 	const elements, heapEntries = 40, 10
 	path := writeThreeStoreRestoreDump(t, elements, heapEntries)
 	targetAddr, target := newRingDriverHost(t)
 	relay := newDroppingRelay(t, targetAddr)
 	harness := newRestoreHarness(t, relay.Addr(), path, ringRestoreFlags{})
-	var ids [][16]byte
+	var ids []*ringFrame
 	var frameSizes []int
 	harness.sender.transport = &recordingRestoreTransport{restoreTransport: harness.sender.transport, ids: &ids, sizes: &frameSizes, relay: relay, armAt: 1}
 	if err := harness.applier.apply(); err != nil {
@@ -1469,10 +1462,10 @@ func TestRestoreWithALostReplyOnAFrameOfSeveralStoresDoesNotDuplicate(t *testing
 	}
 }
 
-// TestARestoreFrameKeepsPutsOfOneKeyApartAndInOrder (BUG-1009 review F3): two entities each hold a
-// queue, a hash and a btree, and each keyed store puts one key twice. No frame holds two
-// operations of one store for a queue, or of one key for a put (the same field and key of
-// another entity is no conflict), and the two puts of the repeated key arrive in dump order.
+// TestARestoreFrameKeepsPutsOfOneKeyApartAndInOrder (BUG-1009): two entities each hold a queue, a
+// hash and a btree, and each keyed store puts one key twice. No frame holds two operations of one
+// store for a queue, or of one key for a put (the same field and key of another entity is no
+// conflict), and the two puts of the repeated key arrive in dump order.
 func TestARestoreFrameKeepsPutsOfOneKeyApartAndInOrder(t *testing.T) {
 	dir := t.TempDir()
 	writer, err := openDumpWriter(dir, "keyed.hoarddump")

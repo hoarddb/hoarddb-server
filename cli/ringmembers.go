@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"sort"
@@ -60,13 +59,11 @@ type ringMemberSet struct {
 }
 
 // ringMemberDial is what a run needs to reach the other members: the open connection, the dial
-// options it was made with (user, Login, trust), the --member addresses and where the insecure
-// warnings go.
+// options it was made with (user, Login, trust) and the --member addresses.
 type ringMemberDial struct {
 	entry     *ring.Client
 	options   ring.Options
 	addresses map[string]string
-	notice    io.Writer
 	// verb is "dump" or "restore", for the texts.
 	verb string
 }
@@ -217,9 +214,6 @@ func dialRingMember(ctx context.Context, dial ringMemberDial, member ring.Member
 		return ringReadMember{}, err
 	}
 	options := ringDumpMemberOptions(dial.options, addr)
-	if options.Insecure {
-		_, _ = fmt.Fprint(dial.notice, insecureWarning(addr))
-	}
 	dialCtx, cancel := context.WithTimeout(ctx, ringDialTimeout)
 	defer cancel()
 	client, err := ring.Dial(dialCtx, options)
@@ -426,13 +420,14 @@ func (s *ringMemberSet) ShowBuckets(ctx context.Context, database string, page r
 	return s.entryClient().ShowBuckets(ctx, database, page)
 }
 
-// ListDocuments is one page of a bucket's documents across every member.
-func (s *ringMemberSet) ListDocuments(ctx context.Context, database, bucket string, page ring.PageRequest) (ring.EntryPage, error) {
+// ListDocuments is one page of a bucket's documents across every member, through a dump snapshot when
+// snapshot is not all zeros.
+func (s *ringMemberSet) ListDocuments(ctx context.Context, database, bucket string, snapshot [16]byte, page ring.PageRequest) (ring.EntryPage, error) {
 	return fanoutPage(ctx, len(s.members), page, page.Cursor, func(p ring.PageRequest, cursor []byte) ring.PageRequest {
 		p.Cursor = cursor
 		return p
 	}, func(ctx context.Context, member int, request ring.PageRequest) (ring.EntryPage, error) {
-		return ringClientSource{client: s.members[member].client}.ListDocuments(ctx, database, bucket, request)
+		return ringClientSource{client: s.members[member].client, snapshot: snapshot}.ListDocuments(ctx, database, bucket, request)
 	}, func(p *ring.EntryPage) (int, bool, *[]byte, *bool) {
 		return len(p.Entries), p.More, &p.Cursor, &p.More
 	})
@@ -473,21 +468,45 @@ func (s ringFanoutSource) ShowBuckets(ctx context.Context, database string, page
 
 // ListDocuments lists every member's documents of the bucket.
 func (s ringFanoutSource) ListDocuments(ctx context.Context, database, bucket string, page ring.PageRequest) (ring.EntryPage, error) {
-	return s.members.ListDocuments(ctx, database, bucket, page)
+	return s.members.ListDocuments(ctx, database, bucket, s.snapshot, page)
+}
+
+// Through reads through the session. The keyed reads and the session's own calls go to a data member,
+// because only a data member holds a snapshot and the member the operator dialled can be a witness.
+func (s ringFanoutSource) Through(id [16]byte) ringDumpSource {
+	s.ringClientSource = ringClientSource{client: s.members.entryClient(), snapshot: id}
+	return s
+}
+
+// OpenSnapshot opens the session through a data member, which then holds a snapshot itself.
+func (s ringFanoutSource) OpenSnapshot(ctx context.Context, databases []string) (dumpSnapshot, error) {
+	return openDriverSnapshot(ctx, s.members.entryClient(), databases)
+}
+
+// KeepSnapshot sends the keepalive through the member that opened the session.
+func (s ringFanoutSource) KeepSnapshot(ctx context.Context, id [16]byte) error {
+	return keepDriverSnapshot(ctx, s.members.entryClient(), id)
+}
+
+// CloseSnapshot ends the session through the member that opened it.
+func (s ringFanoutSource) CloseSnapshot(ctx context.Context, id [16]byte) error {
+	return closeDriverSnapshot(ctx, s.members.entryClient(), id)
 }
 
 // DescribeServers asks every member which member it is and what release it runs, in member id
 // order: the source record names each server the file was read from.
-func (s ringFanoutSource) DescribeServers(ctx context.Context) ([]dumpServer, error) {
+func (s ringFanoutSource) DescribeServers(ctx context.Context) ([]dumpServer, int32, error) {
+	var clusterVersion int32
 	servers := make([]dumpServer, 0, len(s.members.members))
 	for _, member := range s.members.members {
 		node, err := member.client.DescribeNode(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("asking member %s which release it runs: %w", member.id, err)
+			return nil, 0, fmt.Errorf("asking member %s which release it runs: %w", member.id, err)
 		}
 		servers = append(servers, dumpServer{ID: node.NodeID, Version: node.Version})
+		clusterVersion = max(clusterVersion, node.ClusterVersion)
 	}
-	return servers, nil
+	return servers, clusterVersion, nil
 }
 
 // checkCopies refuses, before anything is created, a database of the dump the target cannot hold

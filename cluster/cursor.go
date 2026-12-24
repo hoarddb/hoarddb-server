@@ -11,7 +11,7 @@ const (
 	// cursorFixed is version, database id, bucket id and slot; the uvarint id
 	// length, the id and the 4-byte checksum follow.
 	cursorFixed = 1 + 8 + 8 + 2
-	// maxCursorEncID is the 1024-byte cap of an encoded _id_ (conventions 5).
+	// maxCursorEncID is the 1024-byte cap of an encoded _id_.
 	maxCursorEncID = 1024
 	// cursorMin is the smallest cursor: a one-byte id, the null tag.
 	cursorMin = cursorFixed + 1 + 1 + 4
@@ -21,8 +21,8 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
 // ListCursor says where the last page of a list ended: strictly after the document
 // (Slot, EncID) of the bucket (DatabaseID, BucketID). The server keeps no cursor
-// state; the client carries these bytes (queries section 3, conventions Formats 4).
-// It is not named Cursor because the WAL replay already owns that name.
+// state; the client carries these bytes. It is not named Cursor because the WAL
+// replay already owns that name.
 type ListCursor struct {
 	DatabaseID, BucketID uint64
 	Slot                 uint16

@@ -16,7 +16,7 @@ import (
 // A key file that is absent is not evidence of a first start: the data it
 // protects may still be there. Everything below decides "this directory holds
 // sealed data" from the data, so that a start with a lost key file refuses
-// instead of minting a replacement that cannot open what is beside it (spec §3 step 7 states the same rule for the store key).
+// instead of minting a replacement that cannot open what is beside it (the store key follows the same rule).
 
 const (
 	// walDirName is the WAL's directory under the data directory.
@@ -46,7 +46,7 @@ const (
 //     (credential_files.go)
 //   - the ring's four: ring/keys/store.wrapped or ring/keys/wal.wrapped exists,
 //     ring/badger's KEYREGISTRY is sealed, or a ring/wal segment is sealed
-//     (ring encryption at rest spec §5.4 R-7, ringEvidence.sealedFound)
+//     (ringEvidence.sealedFound)
 //
 // An I/O error other than "does not exist" is returned: a start that cannot
 // tell must not guess "fresh".
@@ -116,12 +116,12 @@ func findSealedWALSegments(walDir, label string) ([]string, error) {
 	}
 	var sealedNames []string
 	for _, segmentPath := range segmentPaths {
-		header, err := readFilePrefix(segmentPath, sealed.FileHeaderLen)
+		header, err := readFilePrefix(segmentPath, storage.WALSegmentHeaderLen)
 		if err != nil {
 			return nil, fmt.Errorf("checking WAL segment %s for sealed data: %w", filepath.Base(segmentPath), err)
 		}
-		// v1 sealed, or segment format 2 with the sealed flag; never a plain
-		// v2 segment, whose header has the same layout (spec §5).
+		// v1 sealed, or segment format 2 or 3 with the sealed flag; never a plain
+		// segment of those formats, whose header has the same layout.
 		if storage.IsSealedWALSegmentHeader(header) {
 			sealedNames = append(sealedNames, filepath.Base(segmentPath))
 		}
@@ -137,7 +137,7 @@ func findSealedWALSegments(walDir, label string) ([]string, error) {
 }
 
 // findPlainWALSegments names the segment files in walDir whose header is a
-// segment format 2 header without the sealed flag, each as label/<file>. A
+// segment format 2 or 3 header without the sealed flag, each as label/<file>. A
 // file with no header says nothing and is not named.
 func findPlainWALSegments(walDir, label string) ([]string, error) {
 	segmentPaths, err := filepath.Glob(filepath.Join(walDir, walSegmentGlob))
@@ -146,7 +146,7 @@ func findPlainWALSegments(walDir, label string) ([]string, error) {
 	}
 	var plainNames []string
 	for _, segmentPath := range segmentPaths {
-		header, err := readFilePrefix(segmentPath, sealed.FileHeaderLen)
+		header, err := readFilePrefix(segmentPath, storage.WALSegmentHeaderLen)
 		if err != nil {
 			return nil, fmt.Errorf("checking WAL segment %s for plaintext entries: %w", filepath.Base(segmentPath), err)
 		}
@@ -180,8 +180,7 @@ func readFilePrefix(path string, length int) ([]byte, error) {
 }
 
 // missingNodeMasterError is the refusal for a node master that is gone from a
-// directory that still holds sealed data. AGENTS.md rule 3: the way out is part
-// of the message.
+// directory that still holds sealed data. The way out is part of the message.
 func missingNodeMasterError(dataDir string, found []string) error {
 	return fmt.Errorf("refusing to start: keys/%[1]s is missing from data directory %[2]q, but the directory holds sealed data "+
 		"that only that node master can open (found: %[3]s). A new node master could not open it, so none was created and nothing was written. "+
@@ -242,7 +241,7 @@ func verifyImportedMaster(dataDir string, master []byte) error {
 
 // verifyImportedMasterOpensRingKeys refuses an imported node master that does
 // not open ring/keys/store.wrapped or ring/keys/wal.wrapped, whichever exist:
-// the ring's data is sealed under them (ring encryption at rest spec §5.6).
+// the ring's data is sealed under them.
 func verifyImportedMasterOpensRingKeys(dataDir string, master []byte) error {
 	keysDir := filepath.Join(dataDir, ringDirName, ringKeysDirName)
 	storeKeyPath := filepath.Join(keysDir, ringStoreKeyFileName)

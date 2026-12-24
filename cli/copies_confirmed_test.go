@@ -8,14 +8,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestTheCLISaysWhenAWriteIsOnFewerCopiesThanItsFactor is T-109 (spec §19.7).
-// A server whose replicas are stopped answers a write with copies_confirmed
-// below a majority of replication_factor (T-104 is that half); the CLI then
-// says so in one line on its commentary stream, which a one-shot run sends to
-// stderr, and the results stream is what it would have been. A write a
-// majority holds (BUG-0691: the default concern's normal answer), a write on
-// every copy, and a write on a single node (no count at all), say nothing. The stub stands in
-// for the cluster: this package cannot start one.
+// TestTheCLISaysWhenAWriteIsOnFewerCopiesThanItsFactor. A server whose replicas are stopped
+// answers a write with copies_confirmed below a majority of replication_factor; the CLI then
+// says so in one line on its commentary stream, which a one-shot run sends to stderr, and the
+// results stream is what it would have been. A write a majority holds (BUG-0691: the default
+// concern's normal answer), a write on every copy, and a write on a single node (no count at
+// all), say nothing. The stub stands in for the cluster: this package cannot start one.
 func TestTheCLISaysWhenAWriteIsOnFewerCopiesThanItsFactor(t *testing.T) {
 	cases := []struct {
 		name    string

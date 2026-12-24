@@ -44,5 +44,5 @@ func TestTheBootLineReportsRetainedBytesAndSegments(t *testing.T) {
 			boot = append(boot, line)
 		}
 	}
-	requireOneLine(t, boot, "INFO", "the log holds", "first log sequence 1", "lies below the position this node's own slots and catch-ups still need", "of database app", "removes no log segment by itself")
+	requireOneLine(t, boot, "INFO", "the log holds", "first log sequence 1", "up to ", " of the log could be freed")
 }

@@ -106,12 +106,12 @@ func (p *restoreProgress) completeDatabase() {
 	p.completeBuckets, p.completeNames, p.partialBucket = 0, nil, ""
 }
 
-// stateReport says what a restore that stopped left behind and what the operator does next
-// (section 3.5). It is built from constant-size state and from a skim of the rest of the
-// dump for the databases not started, so it holds no list that grows with the ring. Running
-// restore again into a name that now holds buckets is refused by design, so the recovery is
-// per database: one command for the database in progress, one for each not started, and none
-// for a finished one (R2-11: --as renames one database, never a whole dump).
+// stateReport says what a restore that stopped left behind and what the operator does next.
+// It is built from constant-size state and from a skim of the rest of the dump for the
+// databases not started, so it holds no list that grows with the ring. Running restore again
+// into a name that now holds buckets is refused by design, so the recovery is per database:
+// one command for the database in progress, one for each not started, and none for a
+// finished one (--as renames one database, never a whole dump).
 func (r *ringRestoreRun) stateReport(applier *restoreApplier) string {
 	progress := applier.progress
 	var text strings.Builder

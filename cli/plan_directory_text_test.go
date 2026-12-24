@@ -93,7 +93,7 @@ func TestPlanDirectoryRefusalsNameCommandsRingIngestAccepts(t *testing.T) {
 
 // TestTooManyFilesRefusalStatesNoBucketCountClaim: the refusal of a directory with more files than
 // the plan reads gives the reason and the way out. It names no number of buckets a node holds,
-// because the server enforces none (owner, 2026-11-21).
+// because the server enforces none.
 func TestTooManyFilesRefusalStatesNoBucketCountClaim(t *testing.T) {
 	directory := t.TempDir()
 	for _, name := range []string{"a.bson", "b.bson"} {

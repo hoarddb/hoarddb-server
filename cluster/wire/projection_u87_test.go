@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// U87 projection: list and get return only the named scalar fields and _id_, and read no
+// Projection: list and get return only the named scalar fields and _id_, and read no
 // store state they do not return. The unit's tests live here; the codec seeds of the
 // existing mutation tests carry a projected request too (ringlist_test.go,
 // ringkeyed_test.go, peercodec_test.go).
@@ -294,7 +294,7 @@ func TestU87ListRefusalsNameTheFieldAndTheFix(t *testing.T) {
 
 // TestU87AProjectionReadsFewerKeys: [GUARD a projection with no store field reads no
 // store state, and skips the stored value of every scalar it neither returns nor
-// filters on]. Rule 11: a projection reads fewer keys than the whole body does.
+// filters on]. Cost: a projection reads fewer keys than the whole body does.
 func TestU87AProjectionReadsFewerKeys(t *testing.T) {
 	env, c, counts := u87Start(t)
 	measure := func(run func()) (gets, values int64) {

@@ -26,11 +26,11 @@ func durabilityAlterBody(id uint64, durability string) []byte {
 	return bsoncore.BuildDocument(nil, joinElements(bsoncore.AppendInt64Element(nil, "id", int64(id)), bsoncore.AppendStringElement(nil, "durability", durability)))
 }
 
-// TestARetriedCreateIsItsOwnEffectOnlyWithItsDurability is T17: a create is its own effect only
-// when a row has the same name, id, copies, storage and durability; an alter naming durability is
-// done only when the row is durable; and the node refuses a raise of a buffered row with the
-// state machine's text. Against: a committedEffect that ignores durability (a retried buffered
-// create reported done against a durable row, and the reverse).
+// TestARetriedCreateIsItsOwnEffectOnlyWithItsDurability: a create is its own effect only when a
+// row has the same name, id, copies, storage and durability; an alter naming durability is done
+// only when the row is durable; and the node refuses a raise of a buffered row with the state
+// machine's text. Against: a committedEffect that ignores durability (a retried buffered create
+// reported done against a durable row, and the reverse).
 func TestARetriedCreateIsItsOwnEffectOnlyWithItsDurability(t *testing.T) {
 	node, _ := u30iFresh(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-// planTraceFixtureKinds are the collections the seven spec section 4.2 lines
-// read. They are not all in blog.model.json, which has users, posts and
-// comments only, so the fixture is read against this list.
+// planTraceFixtureKinds are the collections the seven trace lines read. They
+// are not all in blog.model.json, which has users, posts and comments only,
+// so the fixture is read against this list.
 var planTraceFixtureKinds = []string{"users", "posts", "comments", "scores", "jobs", "avatars"}
 
-// TestLoadTraceBlogFixture guards the happy path: the seven operations of spec
-// section 4.2 load in file order, each with its ordinal, op and collection.
+// TestLoadTraceBlogFixture guards the happy path: the seven operations load in
+// file order, each with its ordinal, op and collection.
 func TestLoadTraceBlogFixture(t *testing.T) {
 	file, err := os.Open("testdata/plan/blog.trace.jsonl")
 	if err != nil {

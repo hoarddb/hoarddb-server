@@ -15,7 +15,7 @@ import (
 // store. It opens nothing and holds no lock of its own: its writes go into the
 // batch of the document write they belong to, under the bucket mutex that
 // write holds, so a document, its version and its index entries commit
-// together (shared-storage spec §3.6, T-11); its reads each take a snapshot.
+// together; its reads each take a snapshot.
 type IndexManager struct {
 	kv         storage.KV
 	slot       uint16
@@ -56,7 +56,7 @@ func NewIndexManager(kv storage.KV, slot uint16, databaseID, id uint64, specs []
 // OnInsert adds a stored document's index entries to b. dbID is the key the
 // document is stored under, and doc the document as stored, decoded once by
 // the caller for every index. A value no index can encode refuses the write —
-// inside its batch, so nothing of it is written (spec §3.8).
+// inside its batch, so nothing of it is written.
 func (im *IndexManager) OnInsert(b storage.KVBatch, dbID []byte, doc map[string]interface{}) error {
 	return im.eachEntry(dbID, doc, func(idx *SecondaryIndex, encoded []byte) error {
 		return idx.Add(b, encoded, dbID)
@@ -139,12 +139,11 @@ func indexFieldNames(spec IndexSpec) []string {
 }
 
 // EntryKey is the encoded key doc has in the index spec describes:
-// EncodeKey over the spec's fields in order. A field that is absent or holds
-// BSON null is null (0x10) under this build's rules (spec §5.5), so every
-// document has an entry. An index declared before this build
-// keeps the old rule — no entry — until the upgrade rebuild rewrites it: null
-// entries in half of it would be a mixture nothing could tell apart (§4 F-9).
-// indexed is false when doc has no entry.
+// EncodeKey over the fields in order. A field that is absent or holds BSON
+// null is null (0x10) under this build's rules, so every document has an
+// entry. An index declared before this build keeps the old rule — no entry —
+// until the upgrade rebuild rewrites it: null entries in half of it would be
+// a mixture nothing could tell apart. indexed is false when doc has no entry.
 func EntryKey(spec IndexSpec, doc map[string]interface{}) (encoded []byte, indexed bool, err error) {
 	for _, part := range spec.Fields {
 		value, present := doc[part.Field]
@@ -163,8 +162,8 @@ func EntryKey(spec IndexSpec, doc map[string]interface{}) (encoded []byte, index
 	return encoded, true, nil
 }
 
-// unindexableValueError is spec §3.8's unindexable-value refusal, composed by
-// the write path because the encoder sees only the value, not the field.
+// unindexableValueError is the unindexable-value refusal, composed by the
+// write path because the encoder sees only the value, not the field.
 type unindexableValueError struct {
 	field string
 	index string
@@ -201,7 +200,7 @@ func bsonTypeName(value interface{}) string {
 // UnreadableIndexError refuses what an index written by a newer binary would
 // be needed for: a search it would serve, or — for a unique index — any write
 // to its bucket, because a write that skips a declared constraint is a
-// downgrade nothing can repair afterwards (spec §3.7).
+// downgrade nothing can repair afterwards.
 type UnreadableIndexError struct {
 	Index   string
 	Version uint8

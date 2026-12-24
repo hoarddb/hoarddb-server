@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// leftOutDumpFile writes a format 2 file through the stub ring of the A2 tests: a queue
-// bucket, a dropping bucket and a whole dump, so its totals list three entries.
+// leftOutDumpFile writes a format 2 file through the stub ring of the left-out tests: a
+// queue bucket, a dropping bucket and a whole dump, so its totals list three entries.
 func leftOutDumpFile(t *testing.T, mutate func(*dumpStub)) string {
 	t.Helper()
 	stub := leftOutStub(t)
@@ -56,7 +56,7 @@ func TestRestorePrintsWhatTheDumpLeftOutTwice(t *testing.T) {
 	if strings.Count(stderr, restoreLeftOutHeading) != 1 {
 		t.Errorf("a restore that never ran printed the list %d times, want once (before the dial):\n%s", strings.Count(stderr, restoreLeftOutHeading), stderr)
 	}
-	if lines := strings.Split(strings.TrimRight(stderr[:heading], "\n"), "\n"); len(lines) != 1 || lines[0] != restoreConsistencyStatement {
+	if lines := strings.Split(strings.TrimRight(stderr[:heading], "\n"), "\n"); len(lines) != 1 || lines[0] != restoreSnapshotStatement {
 		t.Errorf("before the list the run printed %q, want only the consistency statement", lines)
 	}
 

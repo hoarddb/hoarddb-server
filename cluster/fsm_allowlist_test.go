@@ -13,11 +13,11 @@ import (
 
 // applierPackageNames is every package-level variable, constant and function the apply*
 // functions of fsm.go may reference. ApplyCommand is documented as a pure function of the
-// state and the command, and the dry run of premise P1 (section 3 of the mixed-build spec) is
-// sound only if two nodes of one build compute the same answer from the same bytes. A new name
-// here needs a sentence in review saying why it is a constant of the build and not state that
-// can differ between nodes or over time: a package variable that something else writes, a
-// clock, a random source, a map iterated in range order.
+// state and the command, and the leader's dry run is sound only if two nodes of one build
+// compute the same answer from the same bytes. A new name here needs a sentence saying why it
+// is a constant of the build and not state that can differ between nodes or over time: a
+// package variable that something else writes, a clock, a random source, a map iterated in
+// range order.
 var applierPackageNames = allowlisted(map[string][]string{
 	"a command kind, a state word or a numeric limit: a constant of the build, which moves only with a version bump (the Phase 2 vocabulary golden)": {
 		"CommandAlterDatabase", "CommandBootstrap", "CommandBumpSchema", "CommandCreateDatabase", "CommandDropDatabase",
@@ -52,7 +52,7 @@ var applierPackageNames = allowlisted(map[string][]string{
 		"defaultSettings",
 	},
 	"the RU-3 vocabulary gate: the table is a constant of the build and no code outside a test writes it, so two members applying one entry at one version refuse identically, and the walk reads the command's own fields": {
-		"requireVocabulary", "vocabularyLevels", "RequireFeature", "vocabularyWalk", "walkVocabulary", "vocabularyVersion", "declaredClusterVersion",
+		"requireVocabulary", "vocabularyLevels", "RequireFeature", "FeatureHoldFacts", "vocabularyWalk", "walkVocabulary", "vocabularyVersion", "declaredClusterVersion",
 	},
 	"the user commands (ring user store spec 4.2): their kinds, the one algorithm word and the refusal code a grantor's refusal carries, constants of the build recorded in the vocabulary golden": {
 		"CommandUserAlter", "CommandUserBootstrap", "CommandUserCreate", "CommandUserDrop", "CommandUserGrant", "CommandUserRevoke",
@@ -68,7 +68,7 @@ var applierPackageNames = allowlisted(map[string][]string{
 // A package that reads the clock, the environment, the filesystem or a random source (time, os,
 // math/rand, crypto/rand, runtime, net, sync/atomic over shared state) makes ApplyCommand depend
 // on something other than the state and the command, so it is not here and cannot be added
-// without a sentence in review saying why a call into it is deterministic.
+// without a sentence saying why a call into it is deterministic.
 var applierImportedPackages = map[string]bool{
 	"bson": true, "bsoncore": true, "bsontype": true, "binary": true, "bytes": true, "cmp": true,
 	"errors": true, "fmt": true, "namepolicy": true, "slices": true, "sort": true, "strconv": true, "strings": true,
@@ -123,16 +123,15 @@ func allowlisted(groups map[string][]string) map[string]string {
 	return flat
 }
 
-// TestApplyCommandReadsOnlyAnAllowlistOfPackageState is the static half of the purity premise
-// (round-5 M4): it parses the package, finds every package-level var, const and func the
-// apply* methods of fsm.go reference, and fails on one outside applierPackageNames. It cannot
-// prove that two builds apply alike (the Phase 2 state golden and the Phase 3 digest do that);
-// it stops a build from making an applier read a new global without somebody saying why.
-// It follows the receiver-less functions of the package that the appliers reach, transitively,
-// and checks their bodies against the same two lists. Its limit: a METHOD an applier calls on the
-// state or the command (st.memberIndex, cmd.field) is not followed, so a clock read in such a
-// method (the commandFields method case) is not seen; the Phase 2 state golden and the Phase 3 digest are the net for those.
-// Break: make an applier read a new package variable, or make an allowlisted helper call time.Now.
+// TestApplyCommandReadsOnlyAnAllowlistOfPackageState is the static half of the purity premise: it parses the
+// package, finds every package-level var, const and func the apply* methods of fsm.go reference, and fails on
+// one outside applierPackageNames. It cannot prove that two builds apply alike (the Phase 2 state golden and
+// the Phase 3 digest do that); it stops a build from making an applier read a new global without somebody
+// saying why. It follows the receiver-less functions of the package that the appliers reach, transitively, and
+// checks their bodies against the same two lists. Its limit: a METHOD an applier calls on the state or the
+// command (st.memberIndex, cmd.field) is not followed, so a clock read in such a method (the commandFields
+// method case) is not seen; the Phase 2 state golden and the Phase 3 digest are the net for those. Break: make
+// an applier read a new package variable, or make an allowlisted helper call time.Now.
 func TestApplyCommandReadsOnlyAnAllowlistOfPackageState(t *testing.T) {
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
@@ -201,8 +200,8 @@ func TestApplyCommandReadsOnlyAnAllowlistOfPackageState(t *testing.T) {
 	}
 	appliers := 0
 	for _, file := range parsed {
-		// fsm_users.go holds the user commands' appliers (ring user store spec 4.2): the same
-		// purity rule, so the same scan.
+		// fsm_users.go holds the user commands' appliers: the same purity rule, so the same
+		// scan.
 		if name := fset.Position(file.Pos()).Filename; name != "fsm.go" && name != "fsm_users.go" {
 			continue
 		}

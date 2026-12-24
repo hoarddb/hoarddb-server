@@ -832,8 +832,8 @@ func TestSendingSideStopsAtTheCommitAndWaitsForTheDrain(t *testing.T) {
 		t.Fatalf("drainTo %d, want the appended seq 7", got)
 	}
 
-	// One READY for both slots carries the minimum applied position (build SPEC-GAP G2): the
-	// pair whose drainTo is above it stays in sending.
+	// One READY for both slots carries the minimum applied position: the pair whose drainTo
+	// is above it stays in sending.
 	u33Ready(t, node, "B", 2, cluster.Position{Epoch: 1, Seq: 5}, slot, other)
 	if node.pairs.Snapshot(slot, u33DB).Flags&flagSending == 0 {
 		t.Fatal("READY at 1:5 ended the hold of a pair whose drainTo is 1:7")
@@ -960,13 +960,13 @@ func TestTargetShortfallTextsNameTheirCause(t *testing.T) {
 	}
 }
 
-// TestDedupeSurvivesAHandoffForANonIdempotentOpcode is write path §5 test 2 (BUG-0749).
-// Substitute for an owner kill: the unit-test rig cannot kill an owner, so the copy is a
-// Replicator that applies the owner's pop record through the real applier over a real
-// fifoStore (exactly what the copy holds once it has acked), the handoff is the committed
-// epoch moving on with this node as the owner, and the new owner is a Writer over that same
-// store and pair set that receives the client's retry under the same request id. The end to
-// end version, with a killed owner, is TestAnOwnerKillDoesNotLetARetriedPopApplyTwice.
+// TestDedupeSurvivesAHandoffForANonIdempotentOpcode (BUG-0749). Substitute for an owner
+// kill: the unit-test rig cannot kill an owner, so the copy is a Replicator that applies
+// the owner's pop record through the real applier over a real fifoStore (exactly what the
+// copy holds once it has acked), the handoff is the committed epoch moving on with this
+// node as the owner, and the new owner is a Writer over that same store and pair set that
+// receives the client's retry under the same request id. The end to end version, with a
+// killed owner, is TestAnOwnerKillDoesNotLetARetriedPopApplyTwice.
 func TestDedupeSurvivesAHandoffForANonIdempotentOpcode(t *testing.T) {
 	fx := newFixture(t)
 	fx.schema.decl.Fields.Entries = append(fx.schema.decl.Fields.Entries, machine.FieldEntry{ID: claim34Field, Type: "fifoStore", Name: "Queue"})
@@ -1087,11 +1087,11 @@ func TestDedupeSurvivesAHandoffForAClaim(t *testing.T) {
 	}
 }
 
-// TestARestartedCopyDoesNotPopAgainWhenItReplaysItsLog (BUG-0749 review S2): a copy
-// persists no applied position (its applier has no pair recorder in production), so after
-// a restart its pair set is empty and boot replays every record in the log. The replay
-// must not take a second element for a pop the copy already applied, and must leave the
-// first pop's result in the entry.
+// TestARestartedCopyDoesNotPopAgainWhenItReplaysItsLog (BUG-0749): a copy persists no
+// applied position (its applier has no pair recorder in production), so after a restart
+// its pair set is empty and boot replays every record in the log. The replay must not
+// take a second element for a pop the copy already applied, and must leave the first
+// pop's result in the entry.
 func TestARestartedCopyDoesNotPopAgainWhenItReplaysItsLog(t *testing.T) {
 	t.Skip("FINDING: a restarted copy persists no applied position, so boot replay re-applies a pop it already applied (a second element is lost and the dedupe entry takes the second value); see BUG-0752")
 	fx := newFixture(t)

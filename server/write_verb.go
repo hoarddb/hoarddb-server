@@ -3,11 +3,11 @@ package server
 import "fmt"
 
 // writeVerb is the intent of a document write, taken from the opcode of the
-// handler that decoded the request and never from the wire (document-placement
-// spec §1.3). It lives in an unexported field of InsertRequest and
-// BatchInsertRequest, which BSON neither encodes nor decodes, so no client byte
-// can set it and it never reaches the log: a replica and a replay derive it
-// again from the logged opcode, through the same handler.
+// handler that decoded the request and never from the wire. It lives in an
+// unexported field of InsertRequest and BatchInsertRequest, which BSON neither
+// encodes nor decodes, so no client byte can set it and it never reaches the
+// log: a replica and a replay derive it again from the logged opcode, through
+// the same handler.
 type writeVerb uint8
 
 const (
@@ -21,9 +21,9 @@ const (
 )
 
 // refuseUpsertOn is the refusal of an upsert into a store type that has no
-// document to replace by key (document-placement spec §6.3): a queue or a heap
-// has no key, and a blob bucket's replace verb is put. It names the verb that
-// does work. It is nil for hash and btree buckets, which upsert.
+// document to replace by key: a queue or a heap has no key, and a blob
+// bucket's replace verb is put. It names the verb that does work. It is nil
+// for hash and btree buckets, which upsert.
 func refuseUpsertOn(bucket string, kind BucketType) error {
 	switch kind {
 	case BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap:
@@ -36,9 +36,8 @@ func refuseUpsertOn(bucket string, kind BucketType) error {
 }
 
 // refuseInsertOnBlob is the refusal of an insert (PUT, BTREE_INSERT) into a
-// blob bucket (document-placement spec §6.3, build doc BD-7). A blob bucket's
-// write is put (BLOB_WRITE), which replaces; it has no insert, as it has no
-// upsert. It is nil for every other type.
+// blob bucket. A blob bucket's write is put (BLOB_WRITE), which replaces; it
+// has no insert, as it has no upsert. It is nil for every other type.
 func refuseInsertOnBlob(bucket string, kind BucketType) error {
 	if kind != BucketTypeBlob {
 		return nil

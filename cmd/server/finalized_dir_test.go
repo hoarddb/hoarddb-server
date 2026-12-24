@@ -60,15 +60,14 @@ func dataDirFacts(t *testing.T, dir string) map[string]fileFacts {
 	return facts
 }
 
-// TestAStartOnADirectoryALaterReleaseFinalizedChangesNothing (rolling-upgrades contract G8, owner
-// ruling 2026-11-23 on review H6): a node's data directory that this build started once, whose
-// ring a later release then finalized (CLUSTER_VERSION and FORMAT both above this build's), is
-// refused by the start before the node store, the keys, the credential files or anything else is
-// opened or written: every file and directory under the data directory keeps its mode, size,
-// modification time and content. The refusal is the cluster version's 4.4 text and the start exits
-// 70, the "wrong build, do not restart" status. Against: the check left to wire.OpenNode, which
-// runs only after prepare has opened store/ and rewritten its Badger files, with prepare's failure
-// at exit 1.
+// TestAStartOnADirectoryALaterReleaseFinalizedChangesNothing: a node's data directory that this
+// build started once, whose ring a later release then finalized (CLUSTER_VERSION and FORMAT both
+// above this build's), is refused by the start before the node store, the keys, the credential
+// files or anything else is opened or written: every file and directory under the data directory
+// keeps its mode, size, modification time and content. The refusal is the cluster version's 4.4
+// text and the start exits 70, the "wrong build, do not restart" status. Against: the check left
+// to wire.OpenNode, which runs only after prepare has opened store/ and rewritten its Badger
+// files, with prepare's failure at exit 1.
 func TestAStartOnADirectoryALaterReleaseFinalizedChangesNothing(t *testing.T) {
 	cfg := loadStartConfigWithRoot(t)
 	srv, err := prepare(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), io.Discard, noTerminal())

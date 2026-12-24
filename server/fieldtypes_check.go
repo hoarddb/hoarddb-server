@@ -2,8 +2,8 @@ package server
 
 import "fmt"
 
-// typeNode is the declared type of one field, member or element. TF-5 fills
-// members and elem from the declaration; the check reads them from TF-9 on.
+// typeNode is the declared type of one field, member or element. members and
+// elem come from the declaration; the check does not read them yet.
 type typeNode struct {
 	kind fieldKind
 	// members are an object's declared members and elem an array's element
@@ -34,8 +34,8 @@ type declaredSchema struct {
 
 // bucketFieldTypes is the per-bucket holder: the schema a check reads, and,
 // only for a declaration this binary cannot read whole, the declaration as
-// the catalog recorded it. It carries no sequence (spec §5.1): the
-// declaration in force is the one in the entry's catalog position.
+// the catalog recorded it. It carries no sequence: the declaration in force
+// is the one in the entry's catalog position.
 type bucketFieldTypes struct {
 	schema *declaredSchema
 	// unusable is nil for every declaration this binary enforces. It is a
@@ -49,8 +49,8 @@ type bucketFieldTypes struct {
 type unusableDeclaration struct {
 	// recorded is the catalog's declaration, in order, when one of its fields
 	// (or its mode) is one this binary cannot read: every rewrite of the entry
-	// writes it back byte for byte (spec §8.4), and the schema then holds only
-	// the fields this binary can read. Nil for a readable declaration.
+	// writes it back byte for byte, and the schema then holds only the fields
+	// this binary can read. Nil for a readable declaration.
 	recorded []catalogField
 	// invalid is the validator's refusal of a recorded declaration,
 	// nil when it passes. A create never makes one.
@@ -69,8 +69,8 @@ func (ft *bucketFieldTypes) recordedFields() []catalogField {
 // typeMismatch is the first declared field a document does not satisfy. It is
 // built only on failure, so an accepted write allocates nothing.
 type typeMismatch struct {
-	// path is the full path of the value: a member name today, and with TF-9
-	// members joined by "." and positions as [i], assembled while unwinding.
+	// path is the full path of the value: a member name, or members joined by "."
+	// and positions as [i], assembled while unwinding.
 	path     string
 	declared typeNode
 	// required is the declared field's modifier: the alter a refusal offers
@@ -78,13 +78,13 @@ type typeMismatch struct {
 	required bool
 	received string
 	// receivedKind is the word that declares the received value's type, which
-	// a refusal on an empty bucket suggests (spec §6.2).
+	// a refusal on an empty bucket suggests.
 	receivedKind fieldKind
 	reason       mismatchReason
 }
 
-// Error is a stand-in sentence: spec §6.2's refusal texts name the bucket and
-// the database, which the check does not know, and are TF-6's.
+// Error is a stand-in sentence: the refusal texts name the bucket and the
+// database, which the check does not know.
 func (m *typeMismatch) Error() string {
 	if m.reason == mismatchRequired {
 		return fmt.Sprintf("field %q is required and the document has none (or it is null). Add it, or make the field optional in the declaration", m.path)
@@ -100,10 +100,9 @@ func (m *typeMismatch) Unwrap() error { return ErrFieldType }
 // checkDocument checks a document's declared fields against the bucket's
 // declaration, and returns the first field in declaration order that does not
 // fit, or nil. A bucket that declares nothing pays the nil test and nothing
-// else (spec §9.1): the nil test is the first statement and the rest is a
-// separate function, so this one inlines into its caller and the 2 ns gate
-// holds. The E-18 name scan is not here; it runs on every bucket, outside this
-// gate.
+// else: the nil test is the first statement and the rest is a separate
+// function, so this one inlines into its caller and the 2 ns gate holds. The
+// E-18 name scan is not here; it runs on every bucket, outside this gate.
 func checkDocument(ft *bucketFieldTypes, doc map[string]interface{}) *typeMismatch {
 	if ft == nil {
 		return nil
@@ -112,8 +111,7 @@ func checkDocument(ft *bucketFieldTypes, doc map[string]interface{}) *typeMismat
 }
 
 // check does one map lookup and one acceptance test per declared field. Null
-// and missing satisfy an optional field and fail a required one (spec §4.1 to
-// §4.3).
+// and missing satisfy an optional field and fail a required one.
 func (schema *declaredSchema) check(doc map[string]interface{}) *typeMismatch {
 	for index := range schema.fields {
 		member := &schema.fields[index]

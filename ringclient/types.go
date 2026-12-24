@@ -57,7 +57,7 @@ type Doc map[string]any
 
 // WriteResult is what the owner said about a write.
 type WriteResult struct {
-	// Outcome is applied, applied_degraded or unknown (conventions section 17).
+	// Outcome is applied, applied_degraded or unknown.
 	Outcome string
 	// Copies is how many copies confirmed the write.
 	Copies int
@@ -347,6 +347,9 @@ type NodeDescription struct {
 	// PasswordKey is a cluster member's password key status: "held", "fetching", "none_yet" or
 	// "witness"; empty on a node that is not a cluster member. A script after 'join' waits for "held".
 	PasswordKey string
+	// CatchUp is how far this node is from holding everything its place in the cluster asks of it,
+	// including the pairs it owns that wait for a down member; nil when the server sends none.
+	CatchUp *cluster.CatchUp
 	// Host is the machine the node runs on; nil when the server could not read it.
 	Host *HostDescription
 }

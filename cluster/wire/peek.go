@@ -21,11 +21,11 @@ type PeekField struct {
 }
 
 // Peek returns the elements a pop would take next, in pop order, from the owner's own
-// store. It takes no position and writes nothing (write section 10: reads never appear in
-// the log). The gate is the one a document read goes through, checked before and after the
-// snapshot, so a lease, hold, owner or declaration that moved under the read is refused. A
-// node that is not the owner forwards the read to the owner and a held pair parks it, as a
-// document read does (BUG-0766).
+// store. It takes no position and writes nothing (reads never appear in the log). The gate
+// is the one a document read goes through, checked before and after the snapshot, so a
+// lease, hold, owner or declaration that moved under the read is refused. A node that is
+// not the owner forwards the read to the owner and a held pair parks it, as a document
+// read does (BUG-0766).
 func (r *Reader) Peek(ctx context.Context, field PeekField) (FieldElements, error) {
 	return routeField(ctx, r, fieldTarget{Request: field.Request, FieldID: field.FieldID, Engine: field.Engine},
 		func(snapshot storage.KVSnapshot, ref store.FieldRef, admitted ReadVerdict) (FieldElements, error) {

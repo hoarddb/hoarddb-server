@@ -31,24 +31,70 @@ type ringDumpSource interface {
 	// the dump follows its cursor until More is false.
 	StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ring.ElementPage, error)
 	// GetDocument reads one document by id, in one frame. The dump uses it only for a page
-	// whose list was refused as over the ceiling (spec 4.2).
+	// whose list was refused as over the ceiling.
 	GetDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error)
 	// StoreCount is how many elements a store field holds now; --settle-queues reads it
 	// after each ack.
 	StoreCount(ctx context.Context, database, bucket, id, field string) (int64, error)
 	// AckLease acknowledges a lease id nobody issued on a queue field. The ring answers
 	// "unknown" and removes nothing, but runs the field's return step first, which is the
-	// only way a 1.1 client can make due leases give their messages back (spec 4.1).
+	// only way a 1.1 client can make due leases give their messages back.
 	AckLease(ctx context.Context, database, bucket, id, field string, lease [16]byte) error
 	// DescribeServers is every member the dump reads, in member id order, with the release
-	// each runs: the source record's servers (spec 3.2). describe_node answers for the member
-	// it is sent to, so a cluster needs one call per member.
-	DescribeServers(ctx context.Context) ([]dumpServer, error)
+	// each runs: the source record's servers. describe_node answers for the member it is sent to,
+	// so a cluster needs one call per member. clusterVersion is the highest any of them has
+	// applied: a version is committed before a member applies it, and it never goes back.
+	DescribeServers(ctx context.Context) (servers []dumpServer, clusterVersion int32, err error)
+	// OpenSnapshot opens a dump session on every data member over databases, or over every database
+	// the user can read when it is nil.
+	OpenSnapshot(ctx context.Context, databases []string) (dumpSnapshot, error)
+	// KeepSnapshot resets the session's idle time on every member that holds it.
+	KeepSnapshot(ctx context.Context, id [16]byte) error
+	// CloseSnapshot ends the session.
+	CloseSnapshot(ctx context.Context, id [16]byte) error
+	// Through is the same source with ListDocuments, StoreList and GetDocument answered from the
+	// session's snapshot. Declarations have no snapshot and are read as they are now.
+	Through(id [16]byte) ringDumpSource
+}
+
+// dumpBucketReads is the three reads of a bucket that a snapshot can answer.
+type dumpBucketReads interface {
+	List(ctx context.Context, filter any, page ring.PageRequest) (ring.EntryPage, error)
+	Get(ctx context.Context, id string) (bson.Raw, error)
+	StoreList(ctx context.Context, id, field string, limit int, after []byte) (ring.ElementPage, error)
 }
 
 // ringClientSource is the ring itself: one client, one line per method.
 type ringClientSource struct {
 	client *ring.Client
+	// snapshot is the session the reads go through, all zeros for none.
+	snapshot [16]byte
+}
+
+// reads is a bucket through the source's snapshot, when it has one.
+func (s ringClientSource) reads(database, bucket string) dumpBucketReads {
+	return bucketReads(s.client.Bucket(database, bucket), s.snapshot)
+}
+
+// OpenSnapshot opens a dump session through the client.
+func (s ringClientSource) OpenSnapshot(ctx context.Context, databases []string) (dumpSnapshot, error) {
+	return openDriverSnapshot(ctx, s.client, databases)
+}
+
+// KeepSnapshot sends one keepalive.
+func (s ringClientSource) KeepSnapshot(ctx context.Context, id [16]byte) error {
+	return keepDriverSnapshot(ctx, s.client, id)
+}
+
+// CloseSnapshot ends the session.
+func (s ringClientSource) CloseSnapshot(ctx context.Context, id [16]byte) error {
+	return closeDriverSnapshot(ctx, s.client, id)
+}
+
+// Through is the source reading through the session.
+func (s ringClientSource) Through(id [16]byte) ringDumpSource {
+	s.snapshot = id
+	return s
 }
 
 // ShowDatabases is one page of the databases this session may see. The server leaves out
@@ -83,28 +129,28 @@ func (s ringClientSource) DescribeBucket(ctx context.Context, database, bucket s
 // every field", cluster/wire/projection.go:checkFieldNames), so a request that names no
 // scalar field is sent with the member left out. The node then answers every field, store
 // markers included, and the dump drops those members by name from the declaration
-// (cli/ringdump_docs.go:ringDumpDocumentBody): the fallback of section 3.2 item 4.
+// (cli/ringdump_docs.go:ringDumpDocumentBody): the fallback.
 func (s ringClientSource) ListDocuments(ctx context.Context, database, bucket string, page ring.PageRequest) (ring.EntryPage, error) {
 	if len(page.Fields) == 0 {
 		page.Fields = nil
 	}
-	return s.client.Bucket(database, bucket).List(ctx, nil, page)
+	return s.reads(database, bucket).List(ctx, nil, page)
 }
 
 // DescribeServers is the one server the client is connected to.
-func (s ringClientSource) DescribeServers(ctx context.Context) ([]dumpServer, error) {
+func (s ringClientSource) DescribeServers(ctx context.Context) ([]dumpServer, int32, error) {
 	node, err := s.client.DescribeNode(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("asking the server which member it is: %w", err)
+		return nil, 0, fmt.Errorf("asking the server which member it is: %w", err)
 	}
-	return []dumpServer{{ID: node.NodeID, Version: node.Version}}, nil
+	return []dumpServer{{ID: node.NodeID, Version: node.Version}}, node.ClusterVersion, nil
 }
 
 // StoreList is one page of a store field of a document, read through the bucket the dump
-// enumerated. The store's own order is the order the dump records (section 3.1, "Order of
-// elements"); a fifoStore and a lifoStore list in arrival order.
+// enumerated. The store's own order is the order the dump records; a fifoStore and a
+// lifoStore list in arrival order.
 func (s ringClientSource) StoreList(ctx context.Context, database, bucket, id, field string, limit int, after []byte) (ring.ElementPage, error) {
-	return s.client.Bucket(database, bucket).StoreList(ctx, id, field, limit, after)
+	return s.reads(database, bucket).StoreList(ctx, id, field, limit, after)
 }
 
 // StoreCount is the field's element count, read through the connection the operator dialled:
@@ -122,5 +168,5 @@ func (s ringClientSource) AckLease(ctx context.Context, database, bucket, id, fi
 // GetDocument reads one document by key through the connection the operator dialled, which
 // forwards it to the owner.
 func (s ringClientSource) GetDocument(ctx context.Context, database, bucket, id string) (bson.Raw, error) {
-	return s.client.Bucket(database, bucket).Get(ctx, id)
+	return s.reads(database, bucket).Get(ctx, id)
 }

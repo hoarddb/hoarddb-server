@@ -75,9 +75,9 @@ func dumpChunkInt32(t *testing.T, chunks []*dumpElems, member string) []int32 {
 
 // TestDumpCarriesEveryStoreTypeInStoreOrder: every non-blob store field of an entity is in
 // the file with its own kind, in the declaration's order and in the store's own StoreList
-// order (section 3.1, "Order of elements"). A fifoStore and a lifoStore list in arrival
-// order, oldest first, whatever a pop takes; a hashStore and a btreeStore list in element
-// key order. The heap is on the stub, because a heap push client call does not exist yet.
+// order. A fifoStore and a lifoStore list in arrival order, oldest first, whatever a pop
+// takes; a hashStore and a btreeStore list in element key order. The heap is on the stub,
+// because a heap push client call does not exist yet.
 func TestDumpCarriesEveryStoreTypeInStoreOrder(t *testing.T) {
 	t.Run("fifo, lifo, hash and btree on the ring", func(t *testing.T) {
 		addr, client := newRingDriverHost(t)
@@ -275,7 +275,7 @@ func TestDumpCarriesEveryStoreTypeInStoreOrder(t *testing.T) {
 
 // TestDumpChunksALargeStore: one store field of 2,500 small elements is three elems
 // records, seq 0, 1 and 2, holding 1000, 1000 and 500 elements, and the summary counts
-// every element once (section 3.1, the 1000-element cap).
+// every element once (the 1000-element cap).
 func TestDumpChunksALargeStore(t *testing.T) {
 	const elementCount = 2500
 	elements := make([]bson.Raw, elementCount)
@@ -352,8 +352,7 @@ func TestDumpChunksALargeStore(t *testing.T) {
 
 // TestDumpChunksOneElementLargerThanTheByteCap: the first element of a chunk always goes in,
 // however large, so a 20 MiB element (under the node's 24 MiB document default, over the
-// 12 MiB elems byte cap) is a chunk by itself and the elements after it fill the next one
-// (section 3.1).
+// 12 MiB elems byte cap) is a chunk by itself and the elements after it fill the next one.
 func TestDumpChunksOneElementLargerThanTheByteCap(t *testing.T) {
 	large, err := bson.Marshal(bson.D{{Key: "Blob", Value: strings.Repeat("x", 20<<20)}})
 	if err != nil {
@@ -425,11 +424,10 @@ func TestDumpChunksOneElementLargerThanTheByteCap(t *testing.T) {
 	t.Logf("the 20 MiB element is %d bytes and the two small ones are %d and %d bytes", len(large), len(small[0]), len(small[1]))
 }
 
-// TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo (plan rev 7, section 3.2 item 5):
-// a queue is read through StoreList like every store and nothing else is called for it, so
-// the messages a consumer holds under a lease are in no list reply and are absent from the
-// file. The dump says so. This pins today's limitation: bringing a queue-state read back
-// has to change this test.
+// TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo: a queue is read through
+// StoreList like every store and nothing else is called for it, so the messages a consumer
+// holds under a lease are in no list reply and are absent from the file. The dump says so.
+// This pins today's limitation: bringing a queue-state read back has to change this test.
 func TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -497,12 +495,12 @@ func TestDumpOfAQueueWithAClaimedMessageLeavesItOutAndSaysSo(t *testing.T) {
 	}
 }
 
-// TestDumpOfADocumentDeletedAfterItsListEntryKeepsItAndGoesOn: a dump runs while the
-// database serves, so a document can be deleted between the page that listed it and the
+// TestDumpOfADocumentDeletedAfterItsListEntryKeepsItAndGoesOn: a dump of a cluster below
+// version 8 reads without a snapshot while the database serves, so a document can be deleted between the page that listed it and the
 // read of its stores. The ring answers NOT_FOUND for the store read; the dump keeps the doc
-// record it already wrote (a document deleted after the dump passed is still in, section
-// 3.6), writes no elements for it and carries on, instead of failing the whole run on one
-// delete. Any other refusal still stops the run (TestDumpFailureLeavesNoFinalFile).
+// record it already wrote (a document deleted after the dump passed is still in), writes no elements for it and
+// carries on, instead of failing the whole run on one delete. Any other refusal still stops the run
+// (TestDumpFailureLeavesNoFinalFile).
 func TestDumpOfADocumentDeletedAfterItsListEntryKeepsItAndGoesOn(t *testing.T) {
 	feed, err := bson.Marshal(bson.D{{Key: "N", Value: int32(1)}})
 	if err != nil {
@@ -517,7 +515,8 @@ func TestDumpOfADocumentDeletedAfterItsListEntryKeepsItAndGoesOn(t *testing.T) {
 		entries = append(entries, ring.Entry{ID: id, Body: bson.Raw(body)})
 	}
 	stub := &dumpStub{
-		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
+		clusterVersion: belowDumpSnapshotVersion,
+		databasePages:  dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 500),
 		bucketPages: map[string][]ring.BucketPage{
 			"app": dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}}, 500),
 		},

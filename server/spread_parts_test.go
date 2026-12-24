@@ -16,12 +16,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests for step 1 of the spread MVP (document placement spread MVP note, rev
-// 2.1, section 5 row 1): the part name and its one display function, the
-// catalog fields parts, part and part_of, the boot refusal of a data directory
-// from before spread collections (B6), the 0x1F name rule (B7) and parts kept
-// out of listings and counts (N9). There is no router yet, so a part is made
-// by hand, with the create the router will send.
+// Tests of part name and its one display function, the catalog fields parts,
+// part and part_of, the boot refusal of a data directory from before spread
+// collections, the 0x1F name rule and parts kept out of listings and counts.
+// There is no router yet, so a part is made by hand, with the create the
+// router will send.
 
 const unitSeparator = "\x1f"
 
@@ -245,9 +244,9 @@ func TestPartCreateRefusals(t *testing.T) {
 	}
 }
 
-// TestBootRefusesOnlyPreSpreadEntries is B6: a hash entry whose name has no
-// 0x1F and that has no placement, or is spread with no parts, stops the load
-// with the one-line message. A whole hash entry, a spread entry with parts, a
+// TestBootRefusesOnlyPreSpreadEntries: a hash entry whose name has no 0x1F
+// and that has no placement, or is spread with no parts, stops the load with
+// the one-line message. A whole hash entry, a spread entry with parts, a
 // part, and an entry of another type never match. This replaces 12a's reading
 // of a hash entry with no placement as whole.
 func TestBootRefusesOnlyPreSpreadEntries(t *testing.T) {
@@ -297,10 +296,9 @@ func TestBootRefusesOnlyPreSpreadEntries(t *testing.T) {
 	}
 }
 
-// TestNewHandlerRefusesAnyClientFrameNamingAPartName is B7's door: a client
-// frame whose bucket holds 0x1F is NOT FOUND of the displayed name, whatever
-// it carries, and a create that claims to be a part is refused before anything
-// is made.
+// TestNewHandlerRefusesAnyClientFrameNamingAPartName: a client frame whose
+// bucket holds 0x1F is NOT FOUND of the displayed name, whatever it carries,
+// and a create that claims to be a part is refused before anything is made.
 func TestNewHandlerRefusesAnyClientFrameNamingAPartName(t *testing.T) {
 	s := newTestServer(t)
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
@@ -367,10 +365,10 @@ func refusalTextOrEmpty(t *testing.T, frame *transport.Frame) string {
 	return string(frame.Payload)
 }
 
-// TestPartsStayOutOfListingsAndCounts is N9: LIST_BUCKETS, the LIST_DATABASES
-// count and hoarddb_node_buckets count a collection once, whatever parts it
-// has, at create, after a restart and after a drop. The template, which is
-// the user's bucket, is listed.
+// TestPartsStayOutOfListingsAndCounts: LIST_BUCKETS, the LIST_DATABASES count
+// and hoarddb_node_buckets count a collection once, whatever parts it has, at
+// create, after a restart and after a drop. The template, which is the user's
+// bucket, is listed.
 func TestPartsStayOutOfListingsAndCounts(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -471,11 +469,10 @@ func TestPartFieldsAreReadForAMovingPart(t *testing.T) {
 	}
 }
 
-// TestEveryCatalogEntryWriterCopiesThePartFields is T-63 for the fields of
-// this step: the literal that writes a hash entry from a request sets Parts,
-// Part and PartOf. A dropped field fails the next start
-// (a template without parts is a pre-spread entry) or turns a part into a
-// plain bucket that nothing lists.
+// TestEveryCatalogEntryWriterCopiesThePartFields, for the part fields: the
+// literal that writes a hash entry from a request sets Parts, Part and
+// PartOf. A dropped field fails the next start (a template without parts is a
+// pre-spread entry) or turns a part into a plain bucket that nothing lists.
 func TestEveryCatalogEntryWriterCopiesThePartFields(t *testing.T) {
 	writers := map[string]bool{"service.go:createBucketLocked": false}
 	fset := token.NewFileSet()
@@ -507,7 +504,7 @@ func TestEveryCatalogEntryWriterCopiesThePartFields(t *testing.T) {
 					}
 				}
 				if !set["Placement"] {
-					return true // a carrier that is never written (T-63 lists it)
+					return true // a carrier that is never written
 				}
 				writers[key] = true
 				for _, field := range []string{"Parts", "Part", "PartOf"} {

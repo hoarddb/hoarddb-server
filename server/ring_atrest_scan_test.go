@@ -141,7 +141,7 @@ func checkRingScan(t *testing.T, leg, mode, ringDir, storeSuffix string) {
 // writes a document into neither ring/badger nor ring/wal in the clear, while running (copied
 // live, memtable logs included), after its process is killed, and after Close; each leg's
 // plaintext control finds the marker in the store and in the log separately; red when AtRest is
-// not passed to the store, and separately to the log]. Ring encryption at rest spec §9.1 step 3.
+// not passed to the store, and separately to the log].
 func TestARingNodeWithEncryptionOnLeavesNoPlaintextMarkerInItsStoreOrLog(t *testing.T) {
 	for _, mode := range []string{"on", "off"} {
 		t.Run(mode, func(t *testing.T) {

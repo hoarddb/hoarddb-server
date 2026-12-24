@@ -53,7 +53,7 @@ func (f *fakeTopology) Committed() uint64 {
 }
 func (f *fakeTopology) Self() string { return f.self }
 
-// StepDownMs implements StepDownReporter.
+// StepDownMs implements Topology.
 func (f *fakeTopology) StepDownMs() int64 { return f.stepDownMs }
 func (f *fakeTopology) Members() int {
 	f.mu.Lock()
@@ -156,6 +156,9 @@ type fakeSchema struct {
 	beforeView func(n int, s *fakeSchema)
 	// refetchErr, when set, is what every Refetch answers: the declaration could not be read.
 	refetchErr error
+	// cold, when set, makes View report no cache entry until the first Refetch: an owner that never
+	// read this bucket's declaration.
+	cold bool
 }
 
 func (f *fakeSchema) View(db, bucketID uint64) SchemaView {
@@ -165,13 +168,14 @@ func (f *fakeSchema) View(db, bucketID uint64) SchemaView {
 	if f.beforeView != nil {
 		f.beforeView(f.views, f)
 	}
-	return SchemaView{Present: true, Decl: f.decl, Name: f.name, Seen: f.seen, Published: f.published}
+	return SchemaView{Present: !f.cold, Decl: f.decl, Name: f.name, Seen: f.seen, Published: f.published, Stale: f.seen < f.published}
 }
 
 func (f *fakeSchema) Refetch(context.Context, uint64, uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refetches++
+	f.cold = false
 	if f.refetchErr != nil {
 		return f.refetchErr
 	}
@@ -411,7 +415,7 @@ func (f *failLog) AppendFrom(bucket string, op byte, key, payload []byte, origin
 	return f.WAL.AppendFrom(bucket, op, key, payload, origin)
 }
 
-// pairRecorder writes a small stand-in for the conv §12 pair record into the batch.
+// pairRecorder writes a small stand-in for the pair record into the batch.
 type pairRecorder struct{}
 
 func pairRecordKey(slot uint16, db uint64) []byte {
@@ -1274,7 +1278,7 @@ func TestConcurrentWritersToManyPairsGetContiguousPositions(t *testing.T) {
 }
 
 // restartedFrom is a node that restarted with its pair record current: the pair state
-// starts at the recorded applied position and ordinal, as a reload of conv §12 gives.
+// starts at the recorded applied position and ordinal, as a reload gives.
 func (fx *fixture) restartedFrom(applied cluster.Position, ordinal uint64) *cluster.PairSet {
 	restarted := &cluster.PairSet{}
 	restarted.With(testSlot, testDB, func(p *cluster.Pair) {
@@ -1377,7 +1381,7 @@ func TestEpochIsCheckedBeforeTheBatchCapAndTheClass(t *testing.T) {
 			fx := newFixture(t)
 			_, err := fx.w.Write(context.Background(), stale(tc.shape(fx.request(testSlot, "p1"))))
 			if err == nil || codeOf(t, err) != cluster.CodeStaleEpoch {
-				t.Fatalf("on a stale epoch err = %v, want STALE_EPOCH (conv §8 check 1 comes first)", err)
+				t.Fatalf("on a stale epoch err = %v, want STALE_EPOCH (the epoch check comes first)", err)
 			}
 			_, err = fx.w.Write(context.Background(), tc.shape(fx.request(testSlot, "p1")))
 			if err == nil || codeOf(t, err) != cluster.CodeInvalidArgument || !strings.Contains(err.Error(), tc.wantText) {

@@ -65,11 +65,6 @@ func TestRingUserClassesNeedUnscopedUserManager(t *testing.T) {
 				}
 			}
 		}
-		peer := &transport.Session{Peer: true}
-		peer.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
-		if err := authz.Authorize(transport.WithSession(context.Background(), peer), wire.RingAccess{Class: class}); err == nil {
-			t.Errorf("%s: a session on the internode listener was authorized", cmd)
-		}
 		err := authz.Authorize(u70Ctx(transport.ScopedGrant{Role: roleReader, DB: "*"}), wire.RingAccess{Class: class})
 		if err == nil || !strings.Contains(err.Error(), ActionUserAdmin.String()) {
 			t.Errorf("%s: the denial %v does not name the action it lacks", cmd, err)

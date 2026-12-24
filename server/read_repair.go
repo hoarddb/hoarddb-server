@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Versions and quorum reads (item #4). Design: the read-repair-design record.
+// Versions and quorum reads.
 //
 // A write is stamped with a version packed from the bucket's term and the
 // origin's log sequence of the entry that produced it (packVersion), so a
@@ -46,8 +46,8 @@ type replayCtxKey struct{}
 // withApplySeq attaches this node's own WAL sequence for the entry being
 // applied: what the bucket's applied_seq, the create floor and the DDL gate
 // compare against. On an owner it is the write's sequence; on a replica it is
-// the sequence this node's own log gave the entry, which is not the owner's
-// (build doc SA-17) — that one is the write version, withWriteVersion's.
+// the sequence this node's own log gave the entry, which is not the owner's —
+// that one is the write version, withWriteVersion's.
 func withApplySeq(ctx context.Context, seq uint64) context.Context {
 	return context.WithValue(ctx, applySeqCtxKey{}, seq)
 }
@@ -137,10 +137,10 @@ type incarnationMismatch struct {
 }
 
 // withApplyOutcome attaches a sink noteApplyOutcome fills when the store
-// failed the apply. The replica path reads it: spec §4.4 rule 5 has a replica
-// answer the owner's push with Success false for a store failure, so that the
-// owner re-sends the entry, and a failure reported only inside the handler's
-// response frame would be acknowledged as applied.
+// failed the apply. The replica path reads it: a replica answers the owner's
+// push with Success false for a store failure, so that the owner re-sends the
+// entry, and a failure reported only inside the handler's response frame
+// would be acknowledged as applied.
 func withApplyOutcome(ctx context.Context) (context.Context, *applyOutcome) {
 	outcome := &applyOutcome{}
 	return context.WithValue(ctx, applyOutcomeCtxKey{}, outcome), outcome

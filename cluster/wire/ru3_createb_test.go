@@ -13,9 +13,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// RU-3 acceptance test for the statement site of the feature gate; each case names the mutation it
-// must catch. A statement that ships a clause writing vocabulary above the cluster version declares
-// the feature, and the create refuses it until the cluster runs the version that carries it.
+// Acceptance test for the statement site of the feature gate; each case names the mutation it must
+// catch. A statement that ships a clause writing vocabulary above the cluster version declares the
+// feature, and the create refuses it until the cluster runs the version that carries it.
 
 // ru3CreateFeature is the test-only create clause: this release has none, so the gate is exercised
 // with a row a test supplies.
@@ -91,12 +91,12 @@ func TestACreateBucketStatementRefusesAFeatureTheClusterVersionDoesNotCarry(t *t
 // TestACreateBucketStatementReadsThePublishedVersion pins where the statement's version comes from:
 // the one the node has published, not the one its state has applied. The node is opened on a
 // directory written at this build's version, stands in for a finalize to the next version whose
-// CLUSTER_VERSION marker write fails (RU-2's documented lag: the state moves, the published version
+// CLUSTER_VERSION marker write fails (the documented lag: the state moves, the published version
 // stays), and a create clause of the next version must still be refused, because a published version
 // at or behind the applied one refuses a moment longer and never admits early. Once an applied entry
 // retries the marker and the version is published, the same clause applies. Against: a site that
 // reads the state's ClusterVersion (it admits the clause while the node publishes the old version,
-// which is the RU-2 window a snapshot restore or a failed marker opens).
+// which is the window a snapshot restore or a failed marker opens).
 func TestACreateBucketStatementReadsThePublishedVersion(t *testing.T) {
 	ctx := context.Background()
 	dir := ru1Written(t)

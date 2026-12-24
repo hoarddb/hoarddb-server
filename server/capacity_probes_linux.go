@@ -125,8 +125,8 @@ func readIntFile(intPath string) (int64, error) {
 // readAnonMemory reads RssAnon + VmSwap from one read of a
 // /proc/<pid>/status file, in bytes: the anonymous memory the process owns,
 // resident or swapped. A swap-out moves a page from one term to the other,
-// so the sum cannot fall while the node degrades (node-capacity-spec.md
-// §3.1). Both fields are required; a missing one is an error, never a zero.
+// so the sum cannot fall while the node degrades. Both fields are required; a
+// missing one is an error, never a zero.
 func readAnonMemory(statusPath string) (int64, error) {
 	lines, err := readLines(statusPath)
 	if err != nil {

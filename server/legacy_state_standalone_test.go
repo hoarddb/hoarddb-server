@@ -10,8 +10,7 @@ import (
 
 // legacyStateFileName is the file the previous build kept a node's positions in. Its fate is a
 // property of the data directory, not of the cluster (BUG-0216), so every start pays it attention:
-// these two tests run a start the way this release starts a node, as a one-member cluster
-// (cluster-always-on spec 7.3, step A3; the names are the ones A3's deletion inventory knows).
+// these two tests run a start the way this release starts a node, as a one-member cluster.
 
 const legacyStateFileName = "replication_state.bson"
 
@@ -35,7 +34,7 @@ func TestAStandaloneStartImportsAndDeletesTheLegacyStateFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a start over a readable legacy state file: %v", err)
 	}
-	first.driverListener, first.internodeListener = firstPorts.driver, firstPorts.internode
+	first.driverListener = firstPorts.driver
 	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the start left the legacy state file in place: %v", err)
 	}
@@ -53,7 +52,7 @@ func TestAStandaloneStartImportsAndDeletesTheLegacyStateFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the second start: %v", err)
 	}
-	second.driverListener, second.internodeListener = secondPorts.driver, secondPorts.internode
+	second.driverListener = secondPorts.driver
 	stopService(t, second)
 	if _, err := os.Stat(statePath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the second start found a legacy state file: %v", err)
@@ -76,7 +75,7 @@ func TestAStandaloneStartStopsOverAnUnreadableLegacyStateFile(t *testing.T) {
 	cfg.Storage.DataDir = dataDir
 	service, err := NewService(cfg, quietLogger())
 	if err == nil {
-		service.driverListener, service.internodeListener = ports.driver, ports.internode
+		service.driverListener = ports.driver
 		if stopErr := service.Stop(); stopErr != nil {
 			t.Logf("stopping the node that should not have started: %v", stopErr)
 		}

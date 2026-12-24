@@ -1,10 +1,10 @@
-.PHONY: all build-cli build-server build clean run-cli run-server lint golangci fmt vet test docs-links e2e-preflight e2e-stop encryption-acceptance ring-encryption-acceptance ci build-matrix
+.PHONY: all build-cli build-server build clean run-cli run-server lint golangci fmt vet test docs-links e2e-preflight e2e-stop ring-encryption-acceptance ci build-matrix
 
-# One Makefile, two trees. In the private repository this file sits in hoardDB/
+# One Makefile, two trees. In the development repository this file sits in hoardDB/
 # and the scripts are one level up (../scripts). In the published tree
-# (scripts/publish-tree.sh, REL-13) the module is the tree root and the scripts
+# the module is the tree root and the scripts
 # are in ./scripts. SCRIPTS resolves to whichever exists; override it with
-# `make SCRIPTS=...` if you keep them elsewhere. The private-only targets
+# `make SCRIPTS=...` if you keep them elsewhere. The development-only targets
 # (the gate list, the doc index and audience checks, the selftests) are defined
 # only when the scripts they call are present, so they simply do not exist in
 # the published tree.
@@ -25,7 +25,7 @@ VERSION_LDFLAGS := -X github.com/hoarddb/hoarddb-server/version.Version=$(shell 
 # .golangci.yml is a v2-schema config, so a v1 binary a developer may already
 # have on PATH fails outright ("configuration file for golangci-lint v2 with
 # golangci-lint v1") rather than reporting a lint finding.
-# The lint pin lives in scripts/lint-tool.sh (one source of truth, REL-1) and is resolved
+# The lint pin lives in scripts/lint-tool.sh (one source of truth) and is resolved
 # through it rather than restated here. `--lint-bin` bootstraps the pinned binary
 # on first use and prints its path; the recipe deliberately does NOT fall back to
 # an unpinned `golangci-lint` on PATH, because that fallback is the v1-vs-v2 schema
@@ -66,8 +66,8 @@ test:
 
 lint: fmt vet test golangci
 
-# The pinned linter alone, without lint's fmt/vet/test chain: agents on the
-# shared host may not run the full suite locally (scripts/ci.sh is that run).
+# The pinned linter alone, without lint's fmt/vet/test chain, for a
+# host that should not run the whole suite.
 golangci:
 	@bin="$(GOLANGCI_LINT)"; \
 	if [ -z "$$bin" ] || [ ! -x "$$bin" ]; then \
@@ -77,7 +77,7 @@ golangci:
 	fi; \
 	"$$bin" run
 
-# The platform matrix alone (GAP-25, gate 11 of scripts/ci.sh): cross-builds
+# The platform matrix alone: cross-builds
 # hoarddb-server and hoarddb for linux/amd64, linux/arm64, darwin/arm64
 # and darwin/amd64, asserts each artifact's architecture with `file`, and
 # writes dist/checksums.txt. Useful on its own without running the full
@@ -90,7 +90,7 @@ docs-links:
 	@bash $(SCRIPTS)/docs-link-check.sh
 
 ifneq ($(PRIVATE_TREE),)
-.PHONY: perf-gate leak-lint install-path docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest encryption-acceptance-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
+.PHONY: ai-tables ai-tables-check perf-gate leak-lint install-path docs-fast docs-check docs-sync docs-selftest docs-audience docs-defaults docs-defaults-selftest docs-env docs-metric-names docs-metric-names-selftest docs-names docs-store-layout binary-names docs-all hygiene docker-smoke-selftest publish-tree-check export-tool-selftest ring-encryption-acceptance-selftest durability-drill durability-drill-selftest durability-powercut-drill-selftest test-shards test-shards-selftest check check-selftest vectors vectors-check bson-vectors bson-vectors-check trust-vectors trust-vectors-check routing-vectors routing-vectors-check scram-vectors scram-vectors-check bug-close-check bug-close-check-selftest changelog-check changelog-selftest spec-absent-claim-check spec-absent-claim-check-selftest cluster-fault-seeds cluster-fault-nightly cluster-fault-seeds-selftest touches-cluster touches-cluster-selftest ringroll-selftest
 
 # The driver wire vectors (clients/handbook/testing.md section 1): regenerate
 # clients/testdata/driver-vectors/v1.json: the ring vectors are built from the
@@ -98,7 +98,7 @@ ifneq ($(PRIVATE_TREE),)
 # PING exchanges and the connection refusals (about a minute).
 # Review the diff before committing it: a payload change is a change to every
 # driver. vectors-check compares without writing; go test ./cmd/gen-testvectors
-# (part of `make test`) runs the same comparison. Private tree only: clients/
+# (part of `make test`) runs the same comparison. Development tree only: clients/
 # is not part of the published server tree.
 vectors:
 	go run ./cmd/gen-testvectors -out ../clients/testdata/driver-vectors
@@ -109,7 +109,7 @@ vectors-check:
 # The BSON codec corpus (clients/handbook/testing.md section 1.3): bytes the
 # server's own encoder writes, which the in-tree codecs of the Python and C++
 # drivers are held to byte for byte. Needs no server, so it takes a second.
-# go test ./cmd/gen-testvectors (part of `make test`, so ci.sh gate 3) runs the
+# go test ./cmd/gen-testvectors (part of `make test`) runs the
 # same comparison as bson-vectors-check.
 bson-vectors:
 	go run ./cmd/gen-testvectors -bson-out ../clients/testdata/bson-vectors
@@ -127,10 +127,10 @@ trust-vectors:
 trust-vectors-check:
 	go run ./cmd/gen-testvectors -trust-check ../clients/testdata/trust-vectors/v1.json
 
-# The ring routing vectors (client-side-routing-v13 build document, step V1): the
+# The ring routing vectors: the
 # placements and frame plans of clients/testdata/driver-vectors/ring-routing.json,
 # every number produced by hoardDB/storage, hoardDB/store and hoardDB/cluster and
-# every plan by rules 1 to 6 of that document. Needs no server, and it never
+# every plan by the routing rules every driver follows. Needs no server, and it never
 # touches v1.json. go test ./cmd/gen-testvectors runs the same comparison as
 # routing-vectors-check.
 routing-vectors:
@@ -148,9 +148,9 @@ scram-vectors:
 scram-vectors-check:
 	go run ./cmd/gen-testvectors -scram-check ../clients/testdata/driver-vectors/scram-argon2id.json
 
-# --- Private tree only: the gate list and the internal doc gates ---
+# --- Development tree only: the gate list and the internal doc gates ---
 
-# The full gate set (REL-1). scripts/ci.sh is the normative definition -
+# The full gate set. scripts/ci.sh is the normative definition -
 # this target, and .github/workflows/ci.yml, both just call it. Runnable
 # with no GitHub account and no push: `cd hoardDB && make ci`.
 ci:
@@ -167,13 +167,13 @@ test-shards:
 test-shards-selftest:
 	@bash $(SCRIPTS)/test-shards-selftest.sh
 
-# The rolling-upgrade rehearsal's acceptance test (docs/specs/ru6-note.md; gate 18's first
-# step): three local runs of scripts/ringroll/roll.sh side by side, the store anchors, the
-# tamper cases and the mutation table. ~15 to 20 minutes; no VM.
+# The rolling-upgrade leg's acceptance test: three local runs of scripts/ringroll/roll.sh side by side (v1.3.0 built from its
+# tag here, rolled to this tree and finalized), the store anchors, the tamper cases and the
+# mutation table. ~25 to 35 minutes; no VM.
 ringroll-selftest:
 	@bash $(SCRIPTS)/ringroll-selftest.sh
 
-# The fast check (docs/internals/process/fast-check-tier.md): what the change since
+# The fast check: what the change since
 # the base can have broken, in a minute or two. NOT a push gate; scripts/ci.sh is.
 #   make check                     base = merge-base with upstream / the work branch
 #   make check ARGS="--base REF"   or ARGS="--list" to print the plan only
@@ -185,14 +185,32 @@ check-selftest:
 	@bash $(SCRIPTS)/check-selftest.sh
 
 # The org-repo export tool (scripts/export-repo.sh) on a throwaway fixture repository:
-# local only, no network, a fake noreply identity. See docs/internals/process/export-tool.md.
+# local only, no network, a fake noreply identity.
 export-tool-selftest:
 	@bash $(SCRIPTS)/export-repo-selftest.sh
 
 # The doc index is generated from each document's **Status:** line, so it cannot
-# drift. See docs/specs/README.md for the scheme.
+# drift.
+# docs/user/ai/protocol.json and errors.json are generated from transport/opcodes.go and
+# cluster/code.go (cmd/gen-aitables). The driver vectors stay the wire authority.
+ai-tables:
+	go run ./cmd/gen-aitables
+
+ai-tables-check:
+	go test -count=1 -run 'TestCommittedTablesMatchTheGoTables' ./cmd/gen-aitables
+
 docs-check:
 	@bash $(SCRIPTS)/docs-status.sh --check
+
+# Every user-visible change adds one fragment under docs/changelog.d/; this check
+# refuses an empty or unfinished fragment. It never edits or compares CHANGELOG.md,
+# so a branch adding only a fragment passes. At release time run
+# scripts/changelog-assemble.sh --write.
+changelog-check:
+	@bash $(SCRIPTS)/changelog-assemble.sh --check
+
+changelog-selftest:
+	@bash $(SCRIPTS)/changelog-assemble-selftest.sh
 
 docs-sync:
 	@bash $(SCRIPTS)/docs-status.sh --sync
@@ -210,6 +228,10 @@ docs-audience:
 docs-defaults:
 	@bash $(SCRIPTS)/docs-defaults-check.sh
 
+# The defaults gate fails when the metrics listen default and its docs differ.
+docs-defaults-selftest:
+	@bash $(SCRIPTS)/docs-defaults-check-selftest.sh
+
 # Every metric, HOARDDB_ variable and db.<bucket>.<verb>() a user page names
 # must exist in the code. Hard; about 4 s; the same check the site runs, alone.
 docs-names:
@@ -220,9 +242,17 @@ docs-names:
 docs-env:
 	@bash $(SCRIPTS)/docs-env-check.sh
 
+# Every hoarddb_ metric name in docs/user/ must have a Go descriptor under
+# hoardDB/.
+docs-metric-names:
+	@bash $(SCRIPTS)/docs-metric-names-check.sh
+
+# The metric-name gate fails on a dead name in docs/user/ and names the file.
+docs-metric-names-selftest:
+	@bash $(SCRIPTS)/docs-metric-names-check-selftest.sh
+
 # A user page must not describe the retired per-bucket layout (BUG-0281). A
-# warning, not a gate: three words, quiet since the rewrite (docs gate
-# slimming, 2026-10-29).
+# warning, not a gate: three words, quiet since the rewrite.
 docs-store-layout:
 	@bash $(SCRIPTS)/docs-store-layout-check.sh || echo "docs-store-layout: WARNING (not blocking): see the lines above"
 
@@ -241,8 +271,8 @@ docker-smoke-selftest:
 	@bash $(SCRIPTS)/first-five-gate-selftest.sh
 
 # The install path is `git clone` + `make build` + a Docker image the user
-# builds: no served install script and no registry image (owner, 2026-12-09,
-# INSTALL-PATH). Milliseconds, and it lives in hygiene for the same reason the
+# builds: no served install script and no registry image.
+# Milliseconds, and it lives in hygiene for the same reason the
 # leak lint does — a leftover is caught in the author's worktree.
 install-path:
 	@bash $(SCRIPTS)/install-path-check-selftest.sh
@@ -284,7 +314,7 @@ cluster-sleep-lint:
 
 # The cluster fault matrix and the seeded random schedule with the acknowledged-write audit
 # (scripts/cluster-fault-seeds.sh; they skip unless HOARDDB_HARNESS_FAULT is set). The per-merge
-# form is 3 seeds and the matrix rows (about 3.5 minutes measured on a VM, longer on a loaded host: run it with scripts/vm-run.sh);
+# form is 3 seeds and the matrix rows (about 3.5 minutes measured, longer on a loaded host);
 # the nightly form is 20 or more seeds and is the entry point for a cron or VM job:
 #   make cluster-fault-seeds ARGS="--seeds 5 --seeds-only"
 #   make cluster-fault-nightly                       (HOARDDB_FAULT_NIGHTLY_SEEDS=40 for more)
@@ -297,8 +327,8 @@ cluster-fault-nightly:
 cluster-fault-seeds-selftest:
 	@bash $(SCRIPTS)/cluster-fault-seeds-selftest.sh
 
-# Does this branch touch cluster code, and so owe the fault gate (scripts/touches-cluster.sh;
-# docs/specs/fault-gates-note.md, "Pre-merge use")? Exits 0 and prints the paths when it does:
+# Does this branch touch cluster code, and so owe the fault gate (scripts/touches-cluster.sh)?
+# Exits 0 and prints the paths when it does:
 #   make touches-cluster ARGS=next
 touches-cluster:
 	@bash $(SCRIPTS)/touches-cluster.sh $(ARGS)
@@ -314,7 +344,7 @@ perf-gate:
 # The closing rule as a check: a bug cannot read as closed without its evidence:
 # an S1/S2 at fixed with no verification, a fix part with no bug of its own, a
 # t.Skip whose bug is not open. Warn mode: the script prints findings and exits 0, so the target
-# never fails until the owner has verified the backlog (see --strict below).
+# never fails (see --strict below).
 bug-close-check:
 	@bash $(SCRIPTS)/bug-close-check.sh
 
@@ -323,24 +353,26 @@ bug-close-check:
 bug-close-check-selftest:
 	@bash $(SCRIPTS)/bug-close-check-selftest.sh
 
-# The per-change docs gate: the four fast checks, about 22 s on this host (measured
-# 2026-11-20). docs-all adds hygiene (125 s) and six more checks, 3m01s in total, and
-# stays the pre-push and CI gate; docs-fast is deliberately not a prerequisite of it.
-# bug-close-check is warn only (its findings print, a build never fails on them);
-# its selftest gates; the pair costs about 3 s here (check 2.8 s, selftest 0.5 s, 2026-12-02).
-docs-fast: docs-check docs-links docs-audience docs-selftest bug-close-check-selftest bug-close-check
+# A document that says a file does not exist while it does (BUG-1257).
+spec-absent-claim-check:
+	@bash $(SCRIPTS)/spec-absent-claim-check.sh
 
-docs-all: docs-check docs-links docs-audience docs-defaults docs-env docs-names docs-store-layout binary-names docker-smoke-selftest docs-selftest hygiene
+spec-absent-claim-check-selftest:
+	@bash $(SCRIPTS)/spec-absent-claim-check-selftest.sh
+
+# The per-change docs gate: the four fast checks, about 22 s. docs-all is docs-fast plus hygiene (125 s) and the slower checks, 3m01s in
+# total, and stays the pre-push and CI gate. docs-fast is a prerequisite so that a check
+# added to it cannot be missing from docs-all, which the merge gate runs in its place.
+# bug-close-check is warn only (its findings print, a build never fails on them);
+# its selftest gates; the pair costs about 3 s here (check 2.8 s, selftest 0.5 s).
+docs-fast: docs-check docs-links docs-audience docs-selftest docs-defaults-selftest docs-metric-names-selftest changelog-selftest changelog-check bug-close-check-selftest bug-close-check spec-absent-claim-check-selftest spec-absent-claim-check
+
+docs-all: docs-fast ai-tables-check docs-defaults docs-env docs-metric-names docs-names docs-store-layout binary-names docker-smoke-selftest hygiene
 
 # Assemble the public tree and prove it builds, lints and tests on its own
-# (REL-13, docs/internals/process/publish-tree.md). Publishes nothing.
+# Publishes nothing.
 publish-tree-check:
 	@bash $(SCRIPTS)/publish-tree-check.sh
-
-# Proves the script below is safe to run twice at once and reports a failed
-# write as one (about 30 s; it starts real servers, so it is not in docs-all).
-encryption-acceptance-selftest:
-	@bash $(SCRIPTS)/encryption-acceptance-selftest.sh
 
 # Proves the checks of the ring encryption acceptance run can fail: a marker
 # planted in a ring store, a ring log or the rest of a data directory is found
@@ -348,10 +380,10 @@ encryption-acceptance-selftest:
 ring-encryption-acceptance-selftest:
 	@bash $(SCRIPTS)/ring-encryption-acceptance-selftest.sh
 
-# The durability drill (release checklist VER-2): kill -9 a node in the middle
+# The durability drill: kill -9 a node in the middle
 # of a write load, restart it on the same data directory, and count every
 # acknowledged write back. It starts real servers and takes minutes, so it is
-# run by hand or on the test VMs, not by ci.sh.
+# run by hand, not by ci.sh.
 durability-drill:
 	@bash $(SCRIPTS)/durability-drill.sh
 
@@ -360,6 +392,12 @@ durability-drill:
 # server is started). Gate 7 of ci.sh runs it.
 durability-drill-selftest:
 	@bash $(SCRIPTS)/durability-drill-selftest.sh
+
+# Proves the power-cut drill's argument checks, local-host refusal, exact
+# client commands and verdict counts with a stub ssh (seconds; no VM).
+# Gate 7 of ci.sh runs it.
+durability-powercut-drill-selftest:
+	@bash $(SCRIPTS)/durability-powercut-drill-selftest.sh
 else
 # The published tree has no gate list; "ci" is the public subset: format,
 # vet, tests and the pinned linter (lint runs all four), then the doc links.
@@ -381,22 +419,12 @@ e2e-preflight:
 e2e-stop:
 	@bash $(SCRIPTS)/e2e-preflight.sh $(ARGS) --stop
 
-# At-rest encryption, Stage 1 acceptance (spec rev 4 section 7): a sealed and a
-# plaintext node, written through the CLI and checked with the servers stopped.
-# It builds its own binaries into its own scratch directory and never touches
-# ./data:
-#
-#   make encryption-acceptance                        every Stage 1 leg
-#   make encryption-acceptance ARGS="--base 27433"    a port triple of your choosing (default: free ports are picked)
-encryption-acceptance:
-	@bash $(SCRIPTS)/encryption-acceptance.sh $(ARGS)
-
-# Ring encryption at rest acceptance (ring encryption spec section 9.3): a sealed
+# Ring encryption at rest acceptance: a sealed
 # single node with its refusals and mode switch, a plaintext control, the escrow
 # rehearsal (a sealed node recovered from its exported node master), and three
 # sealed nodes in a cluster, written through the CLI and grepped raw. About a
 # minute; it builds its own binaries into its own scratch directory and never
-# touches ./data. It replaces encryption-acceptance when the earlier engine goes.
+# touches ./data.
 #
 #   make ring-encryption-acceptance                        every leg, free ports chosen
 #   make ring-encryption-acceptance ARGS="--leg escrow"    one leg (single, escrow or cluster)

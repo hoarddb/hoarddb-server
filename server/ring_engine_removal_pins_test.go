@@ -1,15 +1,12 @@
 package server
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/prometheus/client_golang/prometheus"
@@ -45,8 +42,7 @@ func ringPinNodes(t *testing.T) map[string]*Service {
 
 // TestRingNodeRefusesNodeAuth: the username-and-password AUTH of the node
 // identity is refused by every ring node, whatever password it carries, and
-// the session it arrived on holds no identity afterwards, so a connection to
-// the internode port gains nothing from presenting the node's name.
+// the session it arrived on holds no identity afterwards.
 func TestRingNodeRefusesNodeAuth(t *testing.T) {
 	for layout, qs := range ringPinNodes(t) {
 		t.Run(layout, func(t *testing.T) {
@@ -57,8 +53,7 @@ func TestRingNodeRefusesNodeAuth(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, password := range []string{"", "any-cluster-token", leftover} {
-				// At the handler the internode listener serves, on a session of that listener.
-				sess := &transport.Session{Peer: true}
+				sess := &transport.Session{}
 				payload, err := bson.Marshal(&AuthRequest{Username: NodeUser, Password: password})
 				if err != nil {
 					t.Fatal(err)
@@ -68,71 +63,25 @@ func TestRingNodeRefusesNodeAuth(t *testing.T) {
 					t.Fatalf("node AUTH with password %q: handler error %v", password, err)
 				}
 				fail := authFailOf(t, reply)
-				if transport.AuthFailReason(fail.Reason) != transport.AuthFailCredentials || fail.Message != "invalid cluster token" {
-					t.Errorf("node AUTH with password %q was refused as reason %d %q, want CREDENTIALS %q",
-						password, fail.Reason, fail.Message, "invalid cluster token")
+				if transport.AuthFailReason(fail.Reason) != transport.AuthFailExchange || !strings.Contains(fail.Message, "carries a password") {
+					t.Errorf("node AUTH with password %q was refused as reason %d %q, want EXCHANGE saying the AUTH frame carries a password",
+						password, fail.Reason, fail.Message)
 				}
 				if identity, authenticated := sess.Identity(); authenticated {
 					t.Fatalf("node AUTH with password %q left the session authenticated as %q with grants %+v: "+
 						"a ring node gives nobody the node identity", password, identity.Username, identity.Grants)
 				}
 
-				// And over the internode listener itself.
-				conn := dialInternode(t, qs)
-				wireReply := conn.callRaw(transport.OpAuth, &AuthRequest{Username: NodeUser, Password: password})
-				if wireReply.Opcode != transport.OpAuthFail {
-					t.Fatalf("node AUTH with password %q on the internode listener was answered %s %q, want AUTH_FAIL",
-						password, wireReply.Opcode, wireReply.Payload)
-				}
-				if answer, served := conn.tryCall(transport.OpListDBs, &ListDatabasesRequest{}); served && answer.Opcode != transport.OpError {
-					t.Fatalf("after a refused node AUTH the internode connection was served a database listing (%s %q)",
-						answer.Opcode, answer.Payload)
-				}
 			}
 		})
 	}
-}
-
-// dialInternode connects to qs's internode listener.
-func dialInternode(t *testing.T, qs *Service) *tcpServerClient {
-	t.Helper()
-	addr := qs.internodeTCPLn.Addr().String()
-	tlsCfg, err := transport.MakeClientTLSConfig("", "", transport.TrustPolicy{Insecure: &transport.InsecureTrust{Reason: "server test internode client"}}, addr)
-	if err != nil {
-		t.Fatalf("client TLS config: %v", err)
-	}
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		t.Fatalf("dial the internode listener %s: %v", addr, err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return &tcpServerClient{t: t, conn: conn, br: bufio.NewReader(conn)}
-}
-
-// tryCall sends one frame and returns the answer, or false when the server
-// closed the connection instead of answering.
-func (c *tcpServerClient) tryCall(op transport.Opcode, req any) (*transport.Frame, bool) {
-	c.t.Helper()
-	payload, err := bson.Marshal(req)
-	if err != nil {
-		c.t.Fatalf("marshal %s request: %v", op, err)
-	}
-	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if _, err := c.conn.Write(transport.NewFrame(op, payload).Encode()); err != nil {
-		return nil, false
-	}
-	answer, err := transport.DecodeFrame(c.br)
-	if err != nil {
-		return nil, false
-	}
-	return answer, true
 }
 
 // oldModeProbe is one frame of the earlier cluster mode and the session it is
 // sent on.
 type oldModeProbe struct {
 	op      transport.Opcode
-	session string // "member": an internode session holding the node identity; "root": a user session holding root
+	session string // "member": a session holding the node identity; "root": a user session holding root
 	request map[string]interface{}
 }
 
@@ -184,7 +133,6 @@ func TestRingNodeRefusesEveryOldModeOpcode(t *testing.T) {
 				sess := &transport.Session{}
 				switch probe.session {
 				case "member":
-					sess.Peer = true
 					sess.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
 				case "root":
 					sess.SetIdentity(transport.Identity{Username: "root", Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
@@ -361,6 +309,7 @@ var ringNodeSeries = []string{
 	"hoarddb_apply_failures_not_replayed_total",
 	"hoarddb_apply_failures_owed",
 	"hoarddb_auth_config_version",
+	"hoarddb_auth_failures_total",
 	"hoarddb_batch_answers_trimmed_total",
 	"hoarddb_batch_forwards_total",
 	"hoarddb_batch_items",
@@ -428,10 +377,14 @@ var ringNodeSeries = []string{
 	"hoarddb_request_in_flight",
 	"hoarddb_requests_total",
 	"hoarddb_response_frame_too_large_total",
+	"hoarddb_ring_dump_snapshot_oldest_seconds",
+	"hoarddb_ring_dump_snapshots_ended_total",
+	"hoarddb_ring_dump_snapshots_open",
 	"hoarddb_ring_operations_total",
 	"hoarddb_ring_pairs_behind",
 	"hoarddb_ring_pairs_catching_up",
 	"hoarddb_ring_pairs_shipping",
+	"hoarddb_ring_pairs_waiting_for_down_member",
 	"hoarddb_ring_refusals_total",
 	"hoarddb_ring_store_many_elements_total",
 	"hoarddb_ring_store_many_ops_total",
@@ -440,7 +393,17 @@ var ringNodeSeries = []string{
 	"hoarddb_ring_wal_buffered_flush_failures_total",
 	"hoarddb_ring_wal_buffered_flushes_total",
 	"hoarddb_ring_wal_buffered_unsynced_seconds",
+	"hoarddb_cluster_version",
+	"hoarddb_ring_format",
+	"hoarddb_ring_is_leader",
+	"hoarddb_ring_leader_changes_total",
+	"hoarddb_ring_members",
+	"hoarddb_ring_state_level",
+	"hoarddb_ring_term",
+	"hoarddb_ring_worst_catch_up_seconds",
 	"hoarddb_store_damaged_reads_total",
+	"hoarddb_tls_certificate_expiry_timestamp_seconds",
+	"hoarddb_tls_handshake_failures_total",
 	"hoarddb_ttl_backlog_estimate",
 	"hoarddb_ttl_sweep_budget_exhausted_total",
 	"hoarddb_ttl_sweep_documents_total",

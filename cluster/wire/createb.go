@@ -21,10 +21,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// maxUserFields is the entry cap of a field table less the implicit _id_ (conv 19).
+// maxUserFields is the entry cap of a field table less the implicit _id_.
 const maxUserFields = store.MaxFieldTableEntries - 1
 
-// maxIDAttempts is how many ids a create tries before BUCKET_ID_COLLISION (conv 21).
+// maxIDAttempts is how many ids a create tries before BUCKET_ID_COLLISION.
 const maxIDAttempts = 3
 
 // createBucketFeatures is what a create-bucket statement needs from the cluster version. It is
@@ -46,7 +46,7 @@ func requireCreateBucketFeatures(version uint8) error {
 	return nil
 }
 
-// The _buckets field ids a create writes (conv 19).
+// The _buckets field ids a create writes.
 const (
 	createFieldState uint16 = 4
 	createFieldName  uint16 = 7
@@ -77,8 +77,8 @@ type CreateBucketConfig struct {
 	DrawID func() (uint64, error)
 }
 
-// CreateBucket runs conv 21's create: two ring documents on two slots, written in order
-// and never in one batch, with no Raft entry. Every step is a state check followed by a
+// CreateBucket runs the create: two ring documents on two slots, written in order and
+// never in one batch, with no Raft entry. Every step is a state check followed by a
 // write, so a retry after a crash resumes where the first run stopped.
 type CreateBucket struct {
 	cfg CreateBucketConfig
@@ -154,7 +154,7 @@ func (r *createRun) referencesFor(id uint64) []machine.Reference {
 // entry 1 of every table) and returns its bucket id. It is idempotent: a retry with the
 // same fields completes whatever a crashed run left undone and returns the same id. The
 // reverse-index document is written first, because its insert claims the id, and the
-// declaration second, so a declaration never holds an id its creator does not own (conv 21).
+// declaration second, so a declaration never holds an id its creator does not own.
 func (c *CreateBucket) Run(ctx context.Context, dbID uint64, name string, fields []FieldEntry, aggregates ...AggregateDecl) (BucketID uint64, err error) {
 	return c.RunWithReferences(ctx, dbID, name, fields, nil, ExpireSpec{}, aggregates...)
 }
@@ -241,10 +241,10 @@ func buildFieldTable(dbName, bucket string, fields []FieldEntry) (machine.FieldT
 	return machine.FieldTable{NextFieldID: uint16(len(entries) + 1), Entries: entries}, nil
 }
 
-// create is conv 21's create, reverse first. The reverse-index insert claims the id, and
-// only then is the declaration written, so a declaration never holds an id this create does
-// not own and no declaration is ever rewritten. The one deletion is the loser of a lost race removing
-// its own unused reverse-index document.
+// create is the create, reverse first. The reverse-index insert claims the id, and only then is the
+// declaration written, so a declaration never holds an id this create does not own and no declaration
+// is ever rewritten. The one deletion is the loser of a lost race removing its own unused
+// reverse-index document.
 func (r *createRun) create() (uint64, error) {
 	existing, found, err := r.readDeclaration()
 	if err != nil {
@@ -422,7 +422,7 @@ func (r *createRun) requestID(step ringWrite) [16]byte {
 
 // write orders one ring document at majority and refuses anything less. An
 // applied_degraded declaration is not a success: a schema change must be durable on
-// every copy that will serve it (conv 20), so the create stops and a retry repairs it.
+// every copy that will serve it, so the create stops and a retry repairs it.
 func (r *createRun) write(step ringWrite) error {
 	op, what := step.op, step.what
 	slot := storage.SlotOf(storage.PlacementKey(r.dbName, systemBucketName, op.EncID))
@@ -494,10 +494,10 @@ func (r *createRun) namedRefusal(err error) error {
 		r.name, r.dbName, r.name, r.dbName)}
 }
 
-// refuse is a coded refusal whose text names the fix. SEMANTICS: the specs do not decide
-// these conditions, so they take the nearest code (a missing database is NOT_FOUND, a bad
-// name or table INVALID_ARGUMENT, an unordered or unknown write UNAVAILABLE), as MongoDB
-// and MySQL do for the same mistakes, and U52 maps the code to an exit status.
+// refuse is a coded refusal whose text names the fix. SEMANTICS: these conditions take
+// the nearest code (a missing database is NOT_FOUND, a bad name or table
+// INVALID_ARGUMENT, an unordered or unknown write UNAVAILABLE), as MongoDB and MySQL do
+// for the same mistakes, and the CLI maps the code to an exit status.
 func refuse(code cluster.Code, format string, args ...any) error {
 	return &cluster.Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }

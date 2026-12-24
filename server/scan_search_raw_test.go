@@ -315,12 +315,11 @@ func TestSearchDecodesNothing(t *testing.T) {
 // TestQualifiedScanDecodesOnlyWhatItReturns is the other half of the
 // decision to hand documents over as BSON. A filtered or sorted scan reads
 // the fields its filter and its sort key name from the stored bytes, with the
-// resolver, and a projected one decodes only the documents on its page
-// (bson-codec-spec 7.2), so an extra walked document costs less than one map
-// decode of it. Each still answers correctly through the raw wire shape.
+// resolver, and a projected one decodes only the documents on its page, so an
+// extra walked document costs less than one map decode of it. Each still
+// answers correctly through the raw wire shape.
 //
-// Before step 7a this test, as TestScanStillDecodesWhenQualified, asserted
-// the opposite: that each walked document cost at least a map decode.
+// Each walked document once cost at least a map decode.
 func TestQualifiedScanDecodesOnlyWhatItReturns(t *testing.T) {
 	s := newTestServer(t)
 	seedIndexedBand(t, s, "app", "small", BucketTypeHash, scanSmallEntries)
@@ -408,11 +407,11 @@ func lookupAllocations(t *testing.T, stored []byte, path bson.Path) float64 {
 }
 
 // TestFilteredScanAllocatesPerVisitedDocumentOnlyWhatItReturns holds the
-// filter to its claim (bson-codec-spec 7.2, build doc step 7a): beyond the
-// walk's own copy, a visited document costs a filtered scan fewer
-// allocations than one Lookup plus one, so the filter allocates nothing of
-// its own per document; a document on the page adds only the page's
-// growth. Allocation counts move under the race detector, so it skips there.
+// filter to its claim: beyond the walk's own copy, a visited document costs a
+// filtered scan fewer allocations than one Lookup plus one, so the filter
+// allocates nothing of its own per document; a document on the page adds only
+// the page's growth. Allocation counts move under the race detector, so it
+// skips there.
 func TestFilteredScanAllocatesPerVisitedDocumentOnlyWhatItReturns(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector changes allocation counts")
@@ -501,11 +500,11 @@ func TestScanAndSearchReturnStoredBytesUnchanged(t *testing.T) {
 }
 
 // TestSortedScanAllocatesPerVisitedDocumentOnlyWhatItKeeps is the sorted
-// scan's bound (build doc step 7a): beyond the walk's own copy, which each of
-// its two passes makes, a visited document costs fewer allocations than one
-// Lookup plus one, for a number key and a missing one. A string key's text
-// is the candidate's own, the one allocation a kept key may add. It skips
-// under the race detector, which changes allocation counts.
+// scan's bound: beyond the walk's own copy, which each of its two passes
+// makes, a visited document costs fewer allocations than one Lookup plus one,
+// for a number key and a missing one. A string key's text is the candidate's
+// own, the one allocation a kept key may add. It skips under the race
+// detector, which changes allocation counts.
 func TestSortedScanAllocatesPerVisitedDocumentOnlyWhatItKeeps(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector changes allocation counts")

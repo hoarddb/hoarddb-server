@@ -10,9 +10,9 @@ import (
 )
 
 // goldenInsertRequestFields is every exported field of InsertRequest with its
-// struct tag, reviewed one by one: none of them can carry the insert intent.
-// A new exported field fails TestClientCannotSetInsertIntent until someone
-// has read it for that and added it here (document-placement build doc T-64).
+// struct tag, listed one by one: none of them can carry the insert intent. A
+// new exported field fails TestClientCannotSetInsertIntent until someone has
+// read it for that and added it here.
 var goldenInsertRequestFields = map[string]string{
 	"Database":     `json:"database"`,
 	"Bucket":       `json:"bucket"`,
@@ -32,11 +32,11 @@ var goldenBatchInsertRequestFields = map[string]string{
 	"WriteConcern": `json:"write_concern,omitempty"`,
 }
 
-// TestClientCannotSetInsertIntent is T-64. The insert intent (refuse an
-// existing _id_) comes from the opcode of the handler that decoded the
-// request and is carried in an unexported field, which BSON never decodes, so
-// no client byte can set it (spec §1.3). Part (a) holds the exported surface
-// to a reviewed allowlist; part (b) sends the field names a client might try.
+// TestClientCannotSetInsertIntent. The insert intent (refuse an existing
+// _id_) comes from the opcode of the handler that decoded the request and is
+// carried in an unexported field, which BSON never decodes, so no client byte
+// can set it. Part (a) holds the exported surface to an allowlist; part (b)
+// sends the field names a client might try.
 func TestClientCannotSetInsertIntent(t *testing.T) {
 	t.Run("exported fields are the reviewed list", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -86,7 +86,7 @@ func TestClientCannotSetInsertIntent(t *testing.T) {
 
 	t.Run("a request a Go caller builds has no intent", func(t *testing.T) {
 		// Direct callers (95 test files) keep upsert semantics: the zero value
-		// is verbUnset, and only a handler sets another (build doc BD-2, SA-9).
+		// is verbUnset, and only a handler sets another.
 		if got := (InsertRequest{}).verb; got != verbUnset {
 			t.Errorf("a zero InsertRequest has verb %d, want verbUnset", got)
 		}

@@ -73,9 +73,9 @@ func u84Greeting(session *RingSession, boxed bool) string {
 	return strings.ReplaceAll(out.String(), "hoardDB CLI "+version.Version, "hoardDB CLI 1.1.0-dev")
 }
 
-// TestBannerGoldens pins the screens of the review document: one node, a cluster, a node that is not serving
-// (no quorum, lease lapsed), a reply without host, and the older server. [GUARD every row, its wording and
-// the order of the lines under the box.]
+// TestBannerGoldens pins the screens: one node, a cluster, a node that is not serving (no quorum, lease
+// lapsed), a reply without host, and the older server. [GUARD every row, its wording and the order of the
+// lines under the box.]
 func TestBannerGoldens(t *testing.T) {
 	older, olderFake := u84Session(ring.NodeDescription{})
 	olderFake.failures["DescribeNode"] = &ring.Error{Code: ringwire.CodeInvalidArgument, Message: `cmd "describe_node" is not an admin command`}

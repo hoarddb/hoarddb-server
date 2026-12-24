@@ -43,12 +43,17 @@ func bug1051HoldSweep(t *testing.T, node *Node) {
 }
 
 // TestAMemberAheadOfTheOwnerRefetchesOnceTheAlterIsAcknowledged (BUG-1051, bounding BUG-1050):
-// the order of BUG-1050's test. A member one bump ahead of the owner caches the declaration
-// under the version the owner then writes the pending table at, and another bucket's bump takes
-// that version. The stale entry may be served until the alter's extra bump; once the alter is
-// acknowledged the database's version has moved past the entry's tag, so the member refetches
-// and serves the new table.
+// the order of BUG-1050's test. A member one bump ahead of the owner reads the declaration at the
+// version the owner then writes the pending table at, and another bucket's bump takes that version.
+// Before the vouched read the member cached that entry and served it until the alter's extra bump;
+// now its first read is refused, because the owner has not published the member's version, so it
+// holds no entry at all. Once the alter is acknowledged the database's version has moved past the
+// version it asked at, so the member reads again and serves the new table.
 func TestAMemberAheadOfTheOwnerRefetchesOnceTheAlterIsAcknowledged(t *testing.T) {
+	previous := vouchWait
+	vouchWait = 30 * time.Millisecond
+	t.Cleanup(func() { vouchWait = previous })
+
 	r := newU40Rig(t)
 	ctx := context.Background()
 	ownerAt := r.node.topology.Published(r.dbID)
@@ -58,13 +63,10 @@ func TestAMemberAheadOfTheOwnerRefetchesOnceTheAlterIsAcknowledged(t *testing.T)
 	memberConfig := r.node.fetcher.cfg
 	memberConfig.Published = memberAt
 	member := NewFetcher(memberConfig)
-	early, err := member.Lookup(ctx, r.dbID, "User", ownerAt+1)
-	if err != nil {
-		t.Fatalf("the member's first read of the declaration: %v", err)
+	if _, err := member.Lookup(ctx, r.dbID, "User", ownerAt+1); !errors.Is(err, ErrDeclUnavailable) {
+		t.Fatalf("the member's first read of the declaration from an owner one bump behind: %v, want DECL_UNAVAILABLE", err)
 	}
-	if early.Decl.Pending != nil || early.Seen != ownerAt+1 {
-		t.Fatalf("the member's first entry is tagged %d with pending %+v, want tag %d and no pending table", early.Seen, early.Decl.Pending, ownerAt+1)
-	}
+	earlyTag := ownerAt + 1
 
 	late := &bug1051Bumper{node: r.node}
 	config := r.node.alterer.cfg
@@ -83,9 +85,9 @@ func TestAMemberAheadOfTheOwnerRefetchesOnceTheAlterIsAcknowledged(t *testing.T)
 
 	// The alter's acknowledgement has returned: from here on the old table must not be served.
 	published := memberAt(r.dbID)
-	if published <= early.Seen {
-		t.Fatalf("the alter was acknowledged at published version %d, the version the member cached the old table under (tag %d): no bump followed the table, so nothing makes the member read again",
-			published, early.Seen)
+	if published <= earlyTag {
+		t.Fatalf("the alter was acknowledged at published version %d, the version the member first asked at (%d): no bump followed the table, so nothing makes the member read again",
+			published, earlyTag)
 	}
 	served, err := member.Lookup(ctx, r.dbID, "User", published)
 	if err != nil {

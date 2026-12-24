@@ -11,13 +11,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The local declaration read of a boot replay (the deferred pair gate spec section 5,
-// invariant G-5). A pair deferred at a restart answers no peer with its position, so the node
-// that took over a declaration's slot can wait for this node while this node's replay waits
-// for that node's answer, which its store lacks. When the declaration lives in the very pair
-// being replayed it is on this node: the replay applies the pair's records in log order, so
-// the store holds every change of the document that precedes the record. Only that pair:
-// a declaration in another pair this node holds may be behind the owner's.
+// The local declaration read of a boot replay. A pair deferred at a restart answers no peer
+// with its position, so the node that took over a declaration's slot can wait for this node
+// while this node's replay waits for that node's answer, which its store lacks. When the
+// declaration lives in the very pair being replayed it is on this node: the replay applies
+// the pair's records in log order, so the store holds every change of the document that
+// precedes the record. Only that pair: a declaration in another pair this node holds may be
+// behind the owner's.
 
 // pairEngineSource is the face of a FieldEngineSource that can answer for one record of a boot
 // replay, knowing the pair the record belongs to.
@@ -30,7 +30,11 @@ var _ pairEngineSource = declaredEngines{}
 
 // inPair implements pairEngineSource.
 func (e declaredEngines) inPair(rec AppliedRecord) FieldEngineSource {
-	return replayEngines{engines: e, slot: rec.Slot, db: rec.DB, declVersion: rec.Op.DeclVersion}
+	engines := replayEngines{engines: e, slot: rec.Slot, db: rec.DB, declVersion: rec.Op.DeclVersion}
+	if rec.DeclMemo != nil {
+		engines.memo = &replayMemo{memo: rec.DeclMemo, slot: rec.Slot, declVersion: rec.Op.DeclVersion}
+	}
+	return engines
 }
 
 // replayEngines is declaredEngines for the apply of one record of a boot replay of pair (slot,
@@ -41,6 +45,8 @@ type replayEngines struct {
 	slot        uint16
 	db          uint64
 	declVersion int64
+	// memo is the pass's memo of declarations read; nil when the record's apply has none.
+	memo *replayMemo
 }
 
 var (
@@ -77,7 +83,7 @@ func (r replayEngines) ExpireNames(db, bucketID uint64, fieldID uint16) (databas
 // declaration from this node's own store, if it lives in the pair being replayed. A drop is
 // never decided from the local document: only the routed read and the drop's own record do.
 func (r replayEngines) view(db, bucketID uint64) (SchemaView, error) {
-	routed, err := r.engines.view(db, bucketID)
+	routed, err := r.engines.viewMemoised(db, bucketID, r.memo)
 	if err == nil || !errors.Is(err, ErrDeclUnavailable) || db != r.db {
 		return routed, err
 	}
@@ -177,7 +183,7 @@ func (f *Fetcher) nameInPair(ctx context.Context, req pairReadRequest) (name str
 	if read.Slot == req.slot {
 		name, found, err = req.local.ReadBucketName(ctx, req.self, read)
 	} else {
-		name, found, err = f.readName(ctx, req.db, req.bucketID)
+		name, found, err = f.readNameInSection(ctx, req.db, req.bucketID)
 	}
 	return name, err == nil && found
 }

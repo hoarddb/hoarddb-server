@@ -6,7 +6,7 @@
 # fails silently for the reader, and nothing else in the toolchain notices.
 #
 # DOCS_LINK_EXTRA="README.md SECURITY.md" also checks those files (paths relative
-# to the tree root). The published tree uses it for its root files; the private
+# to the tree root). The published tree uses it for its root files; the development
 # repository leaves it unset.
 set -uo pipefail
 
@@ -31,7 +31,9 @@ while IFS= read -r doc; do
       printf '%s -> %s\n' "$doc" "$target" >>"$broken"
     fi
   done < <(grep -oE '\]\([^)]+\)' "$doc" 2>/dev/null | sed -e 's/^](//' -e 's/)$//' || true)
-done < <({ find docs -name '*.md'; for extra in ${DOCS_LINK_EXTRA:-}; do [ -f "$extra" ] && echo "$extra"; done; } | sort)
+# docs/changelog.d/ holds fragments joined into the root CHANGELOG.md, so their
+# links are written relative to the repository root, not to the fragment file.
+done < <({ find docs -name '*.md' ! -path 'docs/changelog.d/*'; for extra in ${DOCS_LINK_EXTRA:-}; do [ -f "$extra" ] && echo "$extra"; done; } | sort)
 
 if [ -s "$broken" ]; then
   printf 'broken links:\n'

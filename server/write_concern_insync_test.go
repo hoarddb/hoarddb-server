@@ -6,8 +6,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Step 7.1: `majority` and `all` are counted over the copies that are in sync
-// (spec §19.3.11).
+// `majority` and `all` are counted over the copies that are in sync.
 
 // markerOf is the n of an entry document, or "" when it has none.
 func markerOf(entry bson.Raw) string {

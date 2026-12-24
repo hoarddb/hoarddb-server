@@ -20,36 +20,34 @@ const (
 	ErrEarlyDataRejected  ErrorCode = 0x0B // Mutating op rejected from 0-RTT
 	ErrNotAuthenticated   ErrorCode = 0x0C // Stream rejected: connection not yet authenticated
 	// ErrOverloaded is sent when the server is at its connection limit and
-	// refuses a new connection (tcp-protocol-spec.md 5.6).
+	// refuses a new connection.
 	ErrOverloaded ErrorCode = 0x0D // Connection refused: server at its connection limit
 	// ErrResultTooLarge is sent when a response would not fit in one frame:
 	// a query result over the node's ceiling (the error carries
 	// max_result_bytes and retained_bytes), or, as a server bug, any response
-	// over MaxFrameLength (query-pipelining spec W-2, §3.3). The connection
-	// and its other requests are unaffected.
+	// over MaxFrameLength. The connection and its other requests are unaffected.
 	ErrResultTooLarge ErrorCode = 0x0E // Response too large for one frame
 	// ErrDuplicateKey is sent when a write would give a unique index a second
-	// document with the same key (index-parity spec §4.6). Nothing of the
-	// write was stored. It has its own code because it is the refusal an
-	// application most often branches on — insert, and on a duplicate update
-	// instead — and ALREADY_EXISTS would make "the value is taken" and "the
-	// bucket exists" one answer, while CONFLICT invites a retry that can never
-	// succeed.
+	// document with the same key. Nothing of the write was stored. It has its own
+	// code because it is the refusal an application most often branches on —
+	// insert, and on a duplicate update instead — and ALREADY_EXISTS would make
+	// "the value is taken" and "the bucket exists" one answer, while CONFLICT
+	// invites a retry that can never succeed.
 	ErrDuplicateKey ErrorCode = 0x0F // Unique index already holds the value
 	// ErrFieldType is sent when a document is refused for one of its fields:
 	// a top-level field name no path can reach (it contains ".", "[" or "]"),
 	// and, on a bucket that declares field types, a value the declaration
-	// refuses (typed-fields spec §6.1). Nothing of the write was stored. It has
-	// its own code for the reason DUPLICATE_KEY does: an application branches
-	// on it, and INVALID_ARGUMENT would make "your request is malformed" and
-	// "this document's field is refused" one answer.
+	// refuses. Nothing of the write was stored. It has its own code for the
+	// reason DUPLICATE_KEY does: an application branches on it, and
+	// INVALID_ARGUMENT would make "your request is malformed" and "this
+	// document's field is refused" one answer.
 	ErrFieldType ErrorCode = 0x10 // A field of the document is refused by the bucket's rules
 	// ErrBatchTooLarge is sent when a batch put is over the largest batch the
-	// store commits atomically, by bytes or by entry count (BUG-0467 G11).
-	// Nothing of the batch was stored (write_outcome not_applied). It has its
-	// own code so a driver halves the batch on the code, not on a phrase of the
-	// message, and because INVALID_ARGUMENT would make "split this batch" and
-	// "this request is malformed" one answer.
+	// store commits atomically, by bytes or by entry count (BUG-0467). Nothing of
+	// the batch was stored (write_outcome not_applied). It has its own code so a
+	// driver halves the batch on the code, not on a phrase of the message, and
+	// because INVALID_ARGUMENT would make "split this batch" and "this request is
+	// malformed" one answer.
 	ErrBatchTooLarge ErrorCode = 0x11 // A batch exceeds the store's atomic bound; nothing was stored
 	// ErrDocumentExists is sent when an insert names an _id_ that is already
 	// taken: today, one _id_ repeated inside a single BATCH_PUT, which is
@@ -110,10 +108,9 @@ func (c ErrorCode) String() string {
 // (reasons 2 to 4, which named login tokens and are retired) from "back off" (RATE_LIMITED) from
 // "stop, do not retry" (CREDENTIALS/PROTOCOL_MISMATCH). Without it every
 // failure becomes a password retry, which is the credential-stuffing pattern
-// the rate limiter exists to stop (spec 3.3c).
+// the rate limiter exists to stop.
 //
-// The zero value is deliberately not a valid reason: 0 must never be emitted
-// (spec 10.3 is the same class of bug one layer up).
+// The zero value is deliberately not a valid reason: 0 must never be emitted.
 type AuthFailReason uint8
 
 const (

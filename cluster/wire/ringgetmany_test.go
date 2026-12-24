@@ -303,11 +303,11 @@ func TestGetManyAllowsTheSameKeyTwice(t *testing.T) {
 
 // TestGetManyAddsNoVocabularyAndNoStateLevel: [GUARD a green-stays-green pin, it cannot fail without the
 // feature]. RING_GET_MANY is client-only: it replicates nothing and writes no record, so the on-disk
-// vocabulary golden does not change and cluster.StateLevel does not change with it (spec section 2.4).
-// The golden's first line is the level it was recorded at, so the one comparison pins both: the day
-// someone adds a word a node writes, or bumps the level, the golden differs and this fails until the
-// golden is regenerated with the reason. The level is read from the constant, not written here, so a
-// later bump for another feature does not edit this test.
+// vocabulary golden does not change and cluster.StateLevel does not change with it. The golden's first
+// line is the level it was recorded at, so the one comparison pins both: the day someone adds a word a
+// node writes, or bumps the level, the golden differs and this fails until the golden is regenerated
+// with the reason. The level is read from the constant, not written here, so a later bump for another
+// feature does not edit this test.
 func TestGetManyAddsNoVocabularyAndNoStateLevel(t *testing.T) {
 	want, err := os.ReadFile(onDiskGolden)
 	if err != nil {

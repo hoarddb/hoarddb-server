@@ -14,10 +14,10 @@ import (
 // The model test drives the window the way the wiring unit will: a node holds a
 // Window and a key-value map standing in for the pair's range; a write looks
 // the key up, applies the operation if the window says so, and stores the
-// entry the decision hands back. A reference model written from the prose of
-// conv §18 (a map keyed by request id and op index, one counter of applied
-// records, a plain age comparison) is run beside it, and both must give the
-// same answer to every operation.
+// entry the decision hands back. A reference model written from the prose (a
+// map keyed by request id and op index, one counter of applied records, a plain
+// age comparison) is run beside it, and both must give the same answer to every
+// operation.
 
 // dedupeModelOutcome is the client-visible answer to one operation.
 type dedupeModelOutcome struct {

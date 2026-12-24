@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/hoarddb/hoarddb-server/internal/dialtrust"
 	"io"
 	"net"
 	"os"
@@ -54,6 +55,11 @@ func (t *target) validate(command string) error {
 	case !t.insecure && t.fingerprint == "":
 		return errors.New("pass --fingerprint SHA256:... from the node's startup log, or --insecure for a node you started yourself on loopback")
 	}
+	if t.insecure {
+		if err := dialtrust.Check("--addr", "--fingerprint", t.addr, t.fingerprint); err != nil {
+			return err
+		}
+	}
 	t.login = ring.NewLogin(t.user, t.password)
 	return nil
 }
@@ -62,7 +68,7 @@ func (t *target) dial(ctx context.Context) (*ring.Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
 	client, err := ring.Dial(dialCtx, ring.Options{
-		Addr: t.addr, Login: t.login, Fingerprint: t.fingerprint, Insecure: t.insecure,
+		Addr: t.addr, Login: t.login, Fingerprints: dialtrust.Pins(t.fingerprint), Insecure: t.insecure,
 		DialTimeout: t.timeout, RequestTimeout: t.timeout,
 	})
 	if err != nil {

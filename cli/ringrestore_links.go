@@ -37,7 +37,7 @@ type restoreLinkPlan struct {
 	groupDatabases []*dumpDB
 	// dead names the fields whose link points at nothing, by "<db>.<bucket>.<field>": the
 	// file's dead-link entry and the fields a version 1 file marks <unavailable>. They are
-	// created without their link (spec 4.3 item 3).
+	// created without their link.
 	dead map[string]bool
 }
 
@@ -132,8 +132,8 @@ func (c *linkCollector) addDatabase(record *dumpDB) {
 }
 
 // addBucket notes a bucket of a selected database. A link written <unavailable> points at a
-// bucket that is gone or hidden, so its field is created without the link (spec 4.3); every
-// other link is kept for resolve.
+// bucket that is gone or hidden, so its field is created without the link; every other link
+// is kept for resolve.
 func (c *linkCollector) addBucket(record *dumpBucket) {
 	for _, field := range record.Fields {
 		if field.Of == linkUnavailableWord {
@@ -176,11 +176,11 @@ func (c *linkCollector) linksOf(record *dumpBucket) []restoreLink {
 	return links
 }
 
-// resolve decides every link before the first create (section 3.4, pass 2). A target in a
-// database this run restores must be in the dump, and in the same database or in one that
-// the file holds earlier, so that it exists when the link is created; a target anywhere else
-// must be an existing bucket of the target ring. It returns the order the linked buckets of
-// each database are created in, or the refusal that names the fix.
+// resolve decides every link before the first create (pass 2). A target in a database this
+// run restores must be in the dump, and in the same database or in one that the file holds
+// earlier, so that it exists when the link is created; a target anywhere else must be an
+// existing bucket of the target ring. It returns the order the linked buckets of each
+// database are created in, or the refusal that names the fix.
 func (c *linkCollector) resolve(ctx context.Context, source restoreTargetSource, path string) (*restoreLinkPlan, error) {
 	declaring := c.sortedDeclaring()
 	wanted := map[linkBucketKey]bool{}

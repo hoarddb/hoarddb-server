@@ -264,7 +264,7 @@ func TestDeleteDropsTheExpiryEntry(t *testing.T) {
 }
 
 // TestDeleteOfADocumentWithExpiringQueuesDropsTheirElementEntries: a store-form delete leaves no
-// orphan queue-element entry for the elements it covers (build E2a: a delete stamps every item).
+// orphan queue-element entry for the elements it covers (a delete stamps every item).
 func TestDeleteOfADocumentWithExpiringQueuesDropsTheirElementEntries(t *testing.T) {
 	rig := newExpiryRig(t)
 	rig.apply(expiryInsert(1_000))

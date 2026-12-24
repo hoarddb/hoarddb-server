@@ -21,7 +21,7 @@ func q9FullMask() *cluster.SlotMask {
 	return &full
 }
 
-// BenchmarkAdmitMaskPerSlotReference is the full-mask scan answered by the pre-Q9 per-slot
+// BenchmarkAdmitMaskPerSlotReference is the full-mask scan answered by the earlier per-slot
 // loop, so one run on one machine prints the before next to BenchmarkAdmitMaskFullMask's after.
 func BenchmarkAdmitMaskPerSlotReference(b *testing.B) {
 	board := q9NewBoard(b, 1)
@@ -36,9 +36,9 @@ func BenchmarkAdmitMaskPerSlotReference(b *testing.B) {
 	}
 }
 
-// q9MaxAllocsPerScan bounds what a clean full-mask scan may allocate. Before Q9 it was one
-// ReadRequest, verdict and evaluation per slot, 8,192 allocations; admitting per owned range
-// costs a handful per scan, never a number that grows with the slots.
+// q9MaxAllocsPerScan bounds what a clean full-mask scan may allocate. Before range admission
+// it was one ReadRequest, verdict and evaluation per slot, 8,192 allocations; admitting per
+// owned range costs a handful per scan, never a number that grows with the slots.
 const q9MaxAllocsPerScan = 64
 
 func TestAdmitMaskCleanScanAllocationsDoNotGrowWithSlots(t *testing.T) {

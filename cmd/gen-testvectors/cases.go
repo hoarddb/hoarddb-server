@@ -39,8 +39,7 @@ var emptyRequests = []transport.Opcode{transport.OpPing}
 
 // internalRequestFields are wire names a request type carries that a client
 // never sends: node-to-node stamps a client's value is ignored in or
-// overwritten, and the ones a client sending is refused (handbook wire.md
-// section 3).
+// overwritten, and the ones a client sending is refused.
 var internalRequestFields = []string{
 	"admitted", "term", "db_gen", "generation", "generations",
 	"dropped_generations", "previous_factor", "max_document_bytes",
@@ -85,8 +84,8 @@ func wireNames(structType reflect.Type) []string {
 			continue
 		}
 		// The codec's own parser in the v1 codec the server encodes with:
-		// it is what decides a wire name, and reading tags by hand is what
-		// driver-spec 1.9 forbids. Deprecated only for codec 2.0.
+		// it is what decides a wire name, and reading tags by hand is how a driver
+		// gets one wrong. Deprecated only for codec 2.0.
 		tags, err := bsoncodec.DefaultStructTagParser.ParseStructTags(field) //nolint:staticcheck // SA1019: deliberate, see above
 		if err != nil || tags.Skip {
 			continue
@@ -131,8 +130,8 @@ func wirePaths(structType reflect.Type, prefix string) []string {
 			continue
 		}
 		// The codec's own parser in the v1 codec the server encodes with:
-		// it is what decides a wire name, and reading tags by hand is what
-		// driver-spec 1.9 forbids. Deprecated only for codec 2.0.
+		// it is what decides a wire name, and reading tags by hand is how a driver
+		// gets one wrong. Deprecated only for codec 2.0.
 		tags, err := bsoncodec.DefaultStructTagParser.ParseStructTags(field) //nolint:staticcheck // SA1019: deliberate, see above
 		if err != nil || tags.Skip {
 			continue
@@ -195,9 +194,12 @@ func sessionCases() []func(db string) exchangeCase {
 		func(db string) exchangeCase {
 			return exchangeCase{
 				name: "ping before authentication", group: "session", connection: connFresh,
-				notes:      "PING is served before AUTH, so it is a pre-authentication liveness probe. The PONG is answered by the transport layer with no payload.",
-				request:    call{op: transport.OpPing},
-				wantOpcode: transport.OpPong,
+				notes: "Before a login succeeds only the two login frames are served, so PING is refused NOT_AUTHENTICATED like any " +
+					"other request and the connection stays open until the server's login deadline. A driver pings only connections it has logged in.",
+				request:     call{op: transport.OpPing},
+				wantOpcode:  transport.OpError,
+				wantCode:    transport.ErrNotAuthenticated,
+				wantMessage: []string{"send AUTH first"},
 			}
 		},
 		func(db string) exchangeCase {
@@ -319,6 +321,14 @@ func sessionCases() []func(db string) exchangeCase {
 				wantOpcode: transport.OpAuthChallenge,
 				proofWant: proofAnswer{opcode: transport.OpAuthFail, reason: transport.AuthFailExchange,
 					message: []string{"the client-final nonce is not the one this server sent"}},
+			}
+		},
+		func(db string) exchangeCase {
+			return exchangeCase{
+				name: "ping after authentication", group: "session",
+				notes:      "PING on a connection that has logged in is a liveness probe. The PONG is answered by the transport layer with no payload.",
+				request:    call{op: transport.OpPing},
+				wantOpcode: transport.OpPong,
 			}
 		},
 	}

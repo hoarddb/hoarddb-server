@@ -6,7 +6,7 @@ package machine
 
 import "slices"
 
-// State words of a declaration (conv 19, 21).
+// State words of a declaration.
 const (
 	// StateActive is a bucket that accepts reads and writes.
 	StateActive = "active"
@@ -15,11 +15,11 @@ const (
 )
 
 // SystemBucketID is the id of the _buckets system bucket in every database. Nothing is
-// ever minted into it and it needs no reverse-index document (conv 19).
+// ever minted into it and it needs no reverse-index document.
 const SystemBucketID uint64 = 0xFFFFFFFFFFFFFFFF
 
-// FieldEntry is one declared field: its id, its canonical type word (a typed-fields-spec
-// 3.1 scalar word or a conv 17 store word) and its name.
+// FieldEntry is one declared field: its id, its canonical type word (a scalar word or a
+// store word) and its name.
 type FieldEntry struct {
 	ID         uint16
 	Type, Name string
@@ -32,8 +32,8 @@ type RetiredID struct {
 	Epoch uint64
 }
 
-// FieldTable is the decoded packed field table of conv 19. A table is a value: the
-// machines copy it by assignment and never edit its slices in place.
+// FieldTable is the decoded packed field table. A table is a value: the machines
+// copy it by assignment and never edit its slices in place.
 type FieldTable struct {
 	NextFieldID uint16
 	Entries     []FieldEntry
@@ -52,15 +52,15 @@ type Pending struct {
 	Expire *ExpireTable
 }
 
-// MaxIndexComponents is the component cap of an ordered index (ordered-index spec Q1).
+// MaxIndexComponents is the component cap of an ordered index.
 const MaxIndexComponents = 4
 
 // MaxOrderedIndexes is the largest ordered index id: ids are 1 to 127, and the top bit of
-// a stored id marks an ordered entry (ordered-index spec §2.2).
+// a stored id marks an ordered entry.
 const MaxOrderedIndexes = 127
 
-// Lifecycle states of an ordered index, the values of IndexEntry.State (ordered-index
-// spec §2.2: 0 ready, 1 building, 2 conflicted).
+// Lifecycle states of an ordered index, the values of IndexEntry.State (0 ready, 1
+// building, 2 conflicted).
 const (
 	IndexStateReady uint8 = iota
 	IndexStateBuilding
@@ -73,7 +73,7 @@ type IndexComponent struct {
 	Desc    bool
 }
 
-// IndexEntry is one ordered index of a bucket (ordered-index spec §2.2).
+// IndexEntry is one ordered index of a bucket.
 type IndexEntry struct {
 	ID         uint8 // 1 to MaxOrderedIndexes, never reused
 	Name       string
@@ -97,7 +97,7 @@ type Declaration struct {
 	Indexes  IndexTable  // field 10: ordered composite indexes; zero value when none
 	Expire   ExpireTable // field 11: the bucket's expiry declaration; the zero value is no expiry
 	// Aggregates is field 12: the maintained aggregates of the bucket's store fields; the
-	// zero value is none (aggregate spec 2.2).
+	// zero value is none.
 	Aggregates AggregateTable
 	// References are the fields declared 'of' another bucket (field 13), in field-id order;
 	// none when no field refers to anything.
@@ -121,7 +121,7 @@ func (d Declaration) ReferenceOf(fieldID uint16) (uint64, bool) {
 	return 0, false
 }
 
-// Kinds of a maintained aggregate (aggregate spec 2.1), the values of AggregateEntry.Kind.
+// Kinds of a maintained aggregate, the values of AggregateEntry.Kind.
 const (
 	AggSum     uint8 = 1 // sum of one element field
 	AggSumBy   uint8 = 2 // sum of one element field, per value of another
@@ -136,7 +136,7 @@ const (
 )
 
 const (
-	// MaxAggregates is how many aggregates one store field may declare (spec Q1).
+	// MaxAggregates is how many aggregates one store field may declare.
 	MaxAggregates = 8
 	// MaxAggregatePath is the deepest dotted element path an aggregate names.
 	MaxAggregatePath = 3
@@ -188,9 +188,9 @@ type ExpireStore struct {
 	Path    string // 1 to 255 bytes, at most 3 dot-separated keys
 }
 
-// SystemDeclaration returns the compiled-in declaration of the _buckets system bucket
-// (conv 19): all eight fields, ids 1 to 8, Version 0 and StateActive. Each call returns
-// a fresh value, so a caller cannot change what the next caller sees.
+// SystemDeclaration returns the compiled-in declaration of the _buckets system bucket:
+// all eight fields, ids 1 to 8, Version 0 and StateActive. Each call returns a fresh
+// value, so a caller cannot change what the next caller sees.
 func SystemDeclaration() Declaration {
 	return Declaration{
 		BucketID: SystemBucketID,
@@ -212,9 +212,9 @@ func SystemDeclaration() Declaration {
 	}
 }
 
-// EffectiveTable is the one implementation of the effective-table rule (conv 19, 20):
-// field 8 is in force if and only if pending.Version <= published, and then its version
-// is the effective version.
+// EffectiveTable is the one implementation of the effective-table rule: field 8 is in
+// force if and only if pending.Version <= published, and then its version is the
+// effective version.
 func EffectiveTable(d Declaration, published int64) (FieldTable, int64) {
 	if d.Pending != nil && d.Pending.Version <= published {
 		return d.Pending.Table, d.Pending.Version
@@ -306,9 +306,9 @@ func PruneReferences(references []Reference, table FieldTable) []Reference {
 // Entry is one cached declaration.
 type Entry struct {
 	DBID uint64
-	Name string // an operation arrives with a name, so a name is the key (conv 20)
-	// Seen is schema_version_seen: the PUBLISHED schema_version when the fetch was issued
-	// (the brief calls this field IssuedAt). Lookup compares it with the published version.
+	Name string // an operation arrives with a name, so a name is the key
+	// Seen is schema_version_seen: the PUBLISHED schema_version when the fetch was issued.
+	// Lookup compares it with the published version.
 	Seen int64
 	Decl Declaration
 	Size int64
@@ -334,7 +334,7 @@ type cacheKey struct {
 
 // InFlight reports the published version at which a fetch for (dbID, name) was issued and
 // has not yet completed, failed or been dropped with its database. The caller uses it to
-// collapse a burst of misses into one fetch (conv 20).
+// collapse a burst of misses into one fetch.
 func (c *CacheState) InFlight(dbID uint64, name string) (int64, bool) {
 	at, ok := c.flights[cacheKey{dbID, name}]
 	return at, ok
@@ -363,10 +363,18 @@ type FetchFailed struct {
 	Name string
 }
 
-// Fetched delivers a fetched declaration. Entry.Seen is ignored: the tag is IssuedAt.
+// NoVouch is the Vouched word of a read that carried no vouch: a sub-kind 1 read, which a member below the
+// vouched declaration read's level sends. It is below every real version, so nothing may compare it as one.
+const NoVouch int64 = -1
+
+// Fetched delivers a fetched declaration. Entry.Seen is ignored: the tag is IssuedAt. Vouched is the
+// schema version the declaration's owner had published when it read the document, or NoVouch for a read
+// that carried none. The zero value is version 0, not NoVouch, so a literal that leaves it out stores
+// nothing: every constructor sets it.
 type Fetched struct {
 	Entry               Entry
 	IssuedAt, Published int64
+	Vouched             int64
 }
 
 // Bumped reports that the published version of a database moved to To.
@@ -447,6 +455,10 @@ func (c *CacheState) fetched(ev Fetched, cfg CacheConfig) CacheDecision {
 	delete(c.flights, cacheKey{ev.Entry.DBID, ev.Entry.Name})
 	switch {
 	case ev.IssuedAt != ev.Published:
+		return CacheDecision{}
+	case ev.Vouched != NoVouch && ev.Vouched < ev.IssuedAt:
+		// The owner had not published the version this fetch was issued at, so a table it was still to
+		// write at that version could be missing from the document (BUG-1050).
 		return CacheDecision{}
 	case ev.Entry.Decl.State == StateDropping:
 		return CacheDecision{}

@@ -22,14 +22,14 @@ const (
 	probeBlobMarker   = "tangerine-9e06c1f7"
 )
 
-// TestEncryptedNodeLeavesNoPlaintext is T-14: with encryption.mode on, a node
-// that has written a hash key, a btree key and an indexed value is stopped, and
-// every file under its data directory is searched for each. None may be found,
+// TestEncryptedNodeLeavesNoPlaintext: with encryption.mode on, a node that has
+// written a hash key, a btree key and an indexed value is stopped, and every
+// file under its data directory is searched for each. None may be found,
 // whichever engine wrote it: they all live in the node's one sealed store.
 //
 // The fourth clause is the blob payload: a payload above the inline threshold
 // is a file outside the store, so it is the one that would be in the clear if
-// the sealed blob path (inventory D2b) regressed.
+// the sealed blob path regressed.
 func TestEncryptedNodeLeavesNoPlaintext(t *testing.T) {
 	dataDir := t.TempDir()
 	keyPath := makeKeyFile(t, t.TempDir(), 0x40)

@@ -30,7 +30,7 @@ var versionChoosingCalls = map[string]bool{
 	"CommitAt":             true,
 	"SetDiscardTs":         true,
 	// NewKVLoader writes at the versions its caller hands it (KVLoader.Set) and is not refused
-	// under the cut (review R2 F-12).
+	// under the cut.
 	"NewKVLoader": true,
 }
 
@@ -46,9 +46,9 @@ var testOnlyFlushSeams = map[string]bool{
 // versionChoosingCallsIn returns where source names a call of versionChoosingCalls or a seam of
 // testOnlyFlushSeams, as "file:line name". Every selector with a listed name is reported, called or
 // not: a method value (db.RunValueLogGC) or a method expression ((*badger.DB).DropAll) is a call
-// whose later invocation names nothing (review R-6). A bare identifier is reported when called.
-// DB.Load takes a reader and a count; a call named Load with two arguments is reported (an atomic's
-// Load takes none), and a method value of Load is not, since it cannot be told from an atomic's.
+// whose later invocation names nothing. A bare identifier is reported when called. DB.Load takes a
+// reader and a count; a call named Load with two arguments is reported (an atomic's Load takes
+// none), and a method value of Load is not, since it cannot be told from an atomic's.
 func versionChoosingCallsIn(fileName string, source any) ([]string, error) {
 	fileSet := token.NewFileSet()
 	parsed, err := parser.ParseFile(fileSet, fileName, source, 0)
@@ -83,11 +83,11 @@ func versionChoosingCallsIn(fileName string, source any) ([]string, error) {
 	return found, nil
 }
 
-// TestNoProductionCodeCallsAVersionChoosingBadgerCall is the gate of the version-order reliance
-// (design note 2026-11-18, section 6): it fails when production code outside third_party calls
-// a call that breaks the order the open step relies on. The first part shows the checker sees a
-// planted call and passes DropPrefix, an atomic's Load and a comment; the second reads every
-// non-test Go file of the module.
+// TestNoProductionCodeCallsAVersionChoosingBadgerCall is the gate of the version-order
+// reliance: it fails when production code outside third_party calls a call that breaks the
+// order the open step relies on. The first part shows the checker sees a planted call and
+// passes DropPrefix, an atomic's Load and a comment; the second reads every non-test Go file of
+// the module.
 func TestNoProductionCodeCallsAVersionChoosingBadgerCall(t *testing.T) {
 	t.Run("the checker sees a planted call", func(t *testing.T) {
 		planted := `package planted

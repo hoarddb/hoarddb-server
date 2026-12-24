@@ -42,7 +42,7 @@ type spreadDoor interface {
 	// precheck runs; known is false where the part's owner judges it.
 	recordedPartOf(database, part string) (partOf uint64, known bool, err error)
 	// lostPart is the refusal of an operation on a part the born set records
-	// created and its owner does not hold (B9), in this door's words.
+	// created and its owner does not hold, in this door's words.
 	lostPart(database, bucket, part string, write bool) error
 	// awaitsTakeOver refuses, with the hand-off, a write at a router that has
 	// not taken its template over: its copy of the born set may lag the
@@ -60,8 +60,8 @@ type spreadRouter struct {
 // routerInternalContext is the context of the router's own writes: the
 // template's gate is held (so a mark reaches the template instead of being
 // routed again), and a batch item's chain owner and local step are cleared,
-// so a part on another owner is not refused as outside the chain (N1) and a
-// mark does not end the item's local step before its document is written.
+// so a part on another owner is not refused as outside the chain and a mark
+// does not end the item's local step before its document is written.
 func routerInternalContext(ctx context.Context, template placementKey) context.Context {
 	ctx = context.WithValue(ctx, batchChainOwnerCtxKey{}, nil)
 	ctx = context.WithValue(ctx, localStepCtxKey{}, nil)
@@ -69,8 +69,8 @@ func routerInternalContext(ctx context.Context, template placementKey) context.C
 }
 
 // withoutBatchChainOwner clears a batch item's chain owner for the item's
-// write to its part, which another node may own (N1). The local step stays:
-// the part's owner, when it is this node, ends it after its apply.
+// write to its part, which another node may own. The local step stays: the
+// part's owner, when it is this node, ends it after its apply.
 func withoutBatchChainOwner(ctx context.Context) context.Context {
 	return context.WithValue(ctx, batchChainOwnerCtxKey{}, nil)
 }
@@ -104,9 +104,9 @@ func (r *spreadRouter) displayed(err error, part string) error {
 	return &displayedError{err: err, part: part, collection: r.t.name}
 }
 
-// routeWrite routes a client's write of the template (section 2.1, steps 1 to
-// 3). Nothing is logged under the template's name for it: a refusal is
-// answered here, and the document goes to its part only.
+// routeWrite routes a client's write of the template. Nothing is logged under
+// the template's name for it: a refusal is answered here, and the document
+// goes to its part only.
 func (r *spreadRouter) routeWrite(ctx context.Context, entry ReplEntry, wc WriteConcernLevel) (ReplResponse, error) {
 	op := transport.Opcode(entry.Op)
 	class := spreadClassOf(op)
@@ -157,8 +157,8 @@ func (r *spreadRouter) routeWrite(ctx context.Context, entry ReplEntry, wc Write
 	state := born.state(p)
 	if state != partCreated {
 		if !createsParts(op) {
-			// R3: an unborn part, or one only marked, holds no document;
-			// nothing is asked and nothing is marked.
+			// An unborn part, or one only marked, holds no document; nothing is asked and
+			// nothing is marked.
 			answer, err := r.unbornAnswer(ctx, transport.NewFrame(op, entry.Payload), key)
 			if err != nil {
 				return ReplResponse{}, err
@@ -173,8 +173,7 @@ func (r *spreadRouter) routeWrite(ctx context.Context, entry ReplEntry, wc Write
 }
 
 // writeToPart sends entry to part p, rewritten to name it. A created part
-// whose owner holds no such bucket is a lost part (B9): never re-created
-// (B4.3), refused.
+// whose owner holds no such bucket is a lost part: never re-created, refused.
 func (r *spreadRouter) writeToPart(ctx context.Context, entry ReplEntry, p int, wc WriteConcernLevel) (ReplResponse, error) {
 	part := partName(r.t.name, p)
 	op := transport.Opcode(entry.Op)
@@ -197,7 +196,7 @@ func (r *spreadRouter) writeToPart(ctx context.Context, entry ReplEntry, p int, 
 
 // routeRead routes a client's read of the template. A keyed read is routed
 // to its part, a read of the fan-out class covers every created part
-// (spread_fanout.go, spread_dump.go), a pass-through opcode is dispatched
+// (spread_fanout.go), a pass-through opcode is dispatched
 // here as for any bucket, and every other read is refused, never answered
 // from the template's store.
 func (r *spreadRouter) routeRead(ctx context.Context, frame *transport.Frame) (*transport.Frame, error) {
@@ -257,7 +256,7 @@ func (r *spreadRouter) routeRead(ctx context.Context, frame *transport.Frame) (*
 }
 
 // unbornAnswer is a keyed operation's answer for a key whose part holds no
-// document (R3): the part is unborn or only marked. It is the answer the
+// document: the part is unborn or only marked. It is the answer the
 // collection would give for an absent key, built from the user's name and
 // asking no node. A read is answered by the template itself, which holds no
 // document but the born set, so its answer for any other key is exactly the
@@ -348,10 +347,10 @@ func spreadFieldVerb(op transport.Opcode) (verb, action string) {
 	return fieldVerbGet, "read"
 }
 
-// ensureCreated makes part p exist before the first write that creates it
-// (section 2.2): mark it at 1, create it carrying the template's incarnation,
-// mark it at 2. Each mark is idempotent ($max), so concurrent first writes to
-// one part converge, and a later write re-runs whatever a failed one left.
+// ensureCreated makes part p exist before the first write that creates it:
+// mark it at 1, create it carrying the template's incarnation, mark it at 2.
+// Each mark is idempotent ($max), so concurrent first writes to one part
+// converge, and a later write re-runs whatever a failed one left.
 func (r *spreadRouter) ensureCreated(ctx context.Context, p int) error {
 	internal := routerInternalContext(ctx, r.t.key)
 	if err := r.mark(internal, p, partMarked); err != nil {
@@ -364,9 +363,9 @@ func (r *spreadRouter) ensureCreated(ctx context.Context, p int) error {
 }
 
 // mark raises part p to state in the born set, at majority, and requires a
-// majority of the template's declared factor to confirm it (R2): with a
-// replica stalled, majority counts the copies in sync, which can be the router
-// alone. Short, the client's write is refused before its document is sent.
+// majority of the template's declared factor to confirm it: with a replica
+// stalled, majority counts the copies in sync, which can be the router alone.
+// Short, the client's write is refused before its document is sent.
 func (r *spreadRouter) mark(ctx context.Context, p int, state int32) error {
 	update, err := r.templateFrame(transport.OpUpdate, &UpdateRequest{Database: r.t.database, Bucket: r.t.name, Key: bornDocumentID,
 		Max: map[string]interface{}{bornField(p): state}, Admitted: true})
@@ -379,10 +378,10 @@ func (r *spreadRouter) mark(ctx context.Context, p int, state int32) error {
 }
 
 // writeBorn applies one update of the born set at majority and requires
-// QuorumSize of the template's declared factor to confirm it (R2); short is
-// the refusal in the words of the caller's operation. A born set that does not
-// exist yet (the collection's first mark) is made empty and the update
-// applied again.
+// QuorumSize of the template's declared factor to confirm it; short is the
+// refusal in the words of the caller's operation. A born set that does not
+// exist yet (the collection's first mark) is made empty and the update applied
+// again.
 func (r *spreadRouter) writeBorn(ctx context.Context, update *transport.Frame, short func(confirmed, factor int, cause error) error) error {
 	resp, confirmed, factor, err := r.applyMark(ctx, update)
 	if err == nil && bornSetMissing(resp) {
@@ -472,9 +471,9 @@ func (r *spreadRouter) templateFrame(op transport.Opcode, request any) (*transpo
 
 // createPart creates part p with the template's declaration, carrying its
 // incarnation as part_of. A part the owner already holds is adopted only when
-// its part_of is this incarnation's (B4.2). Any other is an orphan of a
-// dropped or lost incarnation: it is dropped through its owner, an ordinary
-// logged drop, and created again, once.
+// its part_of is this incarnation's. Any other is an orphan of a dropped or
+// lost incarnation: it is dropped through its owner, an ordinary logged drop,
+// and created again, once.
 func (r *spreadRouter) createPart(ctx context.Context, p int) error {
 	part := partName(r.t.name, p)
 	create, err := r.templateFrame(transport.OpCreateBucket, r.partCreateRequest(p))
@@ -551,20 +550,20 @@ func (r *spreadRouter) partCreateRequest(p int) CreateBucketRequest {
 	entry := r.t.entry
 	options := map[string]interface{}{"placement": placementWhole}
 	if len(entry.Indices) > 0 {
-		specs := make([]DumpIndexSpec, 0, len(entry.Indices))
+		specs := make([]PartIndexSpec, 0, len(entry.Indices))
 		for position, recorded := range entry.Indices {
 			spec := indexSpecOf(position, recorded)
 			if len(usableIndexSpecs([]store.IndexSpec{spec})) == 0 {
 				continue
 			}
-			carried := DumpIndexSpec{ID: int32(spec.ID), Name: spec.Name, Fields: spec.FieldNames(), Unique: spec.Unique}
+			carried := PartIndexSpec{ID: int32(spec.ID), Name: spec.Name, Fields: spec.FieldNames(), Unique: spec.Unique}
 			if spec.TTL != nil {
 				expireAfter := spec.TTL.ExpireAfterSeconds
 				carried.ExpireAfterSeconds = &expireAfter
 			}
 			specs = append(specs, carried)
 		}
-		for key, value := range restoreIndexOptions(nil, specs) {
+		for key, value := range partIndexOptions(nil, specs) {
 			options[key] = value
 		}
 	}
@@ -573,11 +572,11 @@ func (r *spreadRouter) partCreateRequest(p int) CreateBucketRequest {
 		for _, recorded := range entry.Stores {
 			names[recorded.ID] = recorded.Name
 		}
-		stores := make([]DumpStore, 0, len(entry.Stores))
+		stores := make([]PartStore, 0, len(entry.Stores))
 		for _, recorded := range entry.Stores {
-			stores = append(stores, DumpStore{Name: recorded.Name, Engine: recorded.Engine, Parent: names[recorded.Parent]})
+			stores = append(stores, PartStore{Name: recorded.Name, Engine: recorded.Engine, Parent: names[recorded.Parent]})
 		}
-		options["stores"] = restoreStoreDeclarations(stores, "")
+		options["stores"] = partStoreDeclarations(stores, "")
 	}
 	if fields := declarationsOf(readableFields(entry.Fields)); len(fields) > 0 || entry.FieldTypes != "" {
 		options["fields"] = fields
@@ -619,10 +618,9 @@ type ReplEntry struct {
 	// before it ships, so it knows. It is not in the WAL: a replica compares
 	// it once, on its live apply.
 	OwnerOutcome int32 `bson:"owner_outcome,omitempty"`
-	// Term is the term of the bucket's copy on the node that ships the entry
-	// (replication spec §20.8.3): the epoch its owner opened it at. It is
-	// absent for a bucket that predates this build, whose entries are the
-	// bytes they were. Nothing reads it until the hand-off of dispatch 10.
+	// Term is the term of the bucket's copy on the node that ships the entry: the
+	// epoch its owner opened it at. It is absent for a bucket that predates this
+	// build, whose entries are the bytes they were.
 	Term uint64 `bson:"term,omitempty"`
 	// TypeLimitDeferred says the entering node could not resolve the bucket's
 	// type when it measured a client's OpPut, so the owner must apply the
@@ -634,9 +632,8 @@ type ReplEntry struct {
 	TypeLimitDeferred bool `bson:"type_limit_deferred,omitempty"`
 	// FilterDeferred says the entering node could not tell whether the bucket
 	// is spread when it met a client's filtered UPDATE, so the owner judges
-	// it when it applies the entry (build step 12c). Only a client update at
-	// its door sets it; a replica and a replay never do. Optional, and not in
-	// the WAL.
+	// it when it applies the entry. Only a client update at its door sets it; a
+	// replica and a replay never do. Optional, and not in the WAL.
 	FilterDeferred bool `bson:"filter_deferred,omitempty"`
 }
 
@@ -651,12 +648,12 @@ type ReplResponse struct {
 
 // batchChainOwnerCtxKey carries the owner a batch chain's first item was
 // placed on: Cluster.write refuses, never forwards, a chain item that finds
-// another owner (batch-request spec §4.3, rev 2.1 F3).
+// another owner.
 type batchChainOwnerCtxKey struct{}
 
 // batchChainStoppedAnswer is item i's answer when item root, an earlier item
 // of its bucket, was not applied: rootNotApplied says it is known not to be
-// stored, else it may be (§4.3, OC-1).
+// stored, else it may be.
 func batchChainStoppedAnswer(items []batchItem, i, root int, rootNotApplied bool) batchAnswer {
 	position := fmt.Sprintf("item %s of %s (%s)", groupThousands(root+1), groupThousands(len(items)), describeBatchItem(items[root].op, items[root].payload))
 	message := fmt.Sprintf("Not run: %s, an earlier item for the same bucket, was not applied, and items of one bucket apply in order. Resend from item %s.",

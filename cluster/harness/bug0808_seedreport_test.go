@@ -30,7 +30,7 @@ const oldReporterBatchBits = 64
 // TestANewDatabaseCommitsAFewSeededEntriesPerNode is BUG-0808's cause on a real cluster: the
 // seed bits of a new database filled the Raft log with one entry per 64 slots, 207 to 264
 // entries per database on the three-node rig, and the log's fsyncs pushed the quorum rounds
-// past their 300 ms bound. The count is read from a node's Raft log itself, every command
+// past their bound, 300 ms at the time. The count is read from a node's Raft log itself, every command
 // entry decoded by kind, after every pair of the database has its committed bit.
 // [BREAK: drain at most 64 slots per command in seedReporter.takeBatch]
 func TestANewDatabaseCommitsAFewSeededEntriesPerNode(t *testing.T) {

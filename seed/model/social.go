@@ -6,8 +6,8 @@ import (
 )
 
 // followerTemplate is the number of followers of 40 users, sorted: the busiest has 8 and the
-// median (the 20th and 21st value) is 2, as section 2.1 of the layouts document states. Larger
-// scales repeat it per block of 40 users, so the shape holds at every scale.
+// median (the 20th and 21st value) is 2. Larger scales repeat it per block of 40 users, so the
+// shape holds at every scale.
 var followerTemplate = [40]int{8, 5, 4, 4, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
 	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0}
 
@@ -15,7 +15,7 @@ func userID(rank int) string  { return fmt.Sprintf("u%d", rank) }
 func postID(rank int) string  { return fmt.Sprintf("p%d", rank) }
 func groupID(rank int) string { return fmt.Sprintf("g%d", rank) }
 
-// socialSchema is section 2.1: four buckets, the widened social layout.
+// socialSchema: four buckets, the widened social layout.
 func socialSchema() []BucketDecl {
 	return []BucketDecl{
 		{Name: "User", Fields: decl("Name", "string", "Handle", "string", "JoinedAt", "int", "Bio", "string",
@@ -29,15 +29,15 @@ func socialSchema() []BucketDecl {
 }
 
 // postsPerUser is how many posts each user writes. A user's inbox holds the posts of the users
-// they follow and the follow graph (section 2.1: median 2 followers, so under 2 followees per
-// user on average) gives some users a single followee, so a single author's 40 posts are what
+// they follow and the follow graph (median 2 followers, so under 2 followees per user on
+// average) gives some users a single followee, so a single author's 40 posts are what
 // guarantee every inbox the 2 x 20 elements a page and a page offset need. It also seeds every
 // feed with 40, twice the 2 x 10 it needs.
 const postsPerUser = 40
 
 // buildSocial makes 40 users, 10 groups, a follow graph and 1,600 posts (40 per user) per scale step. The
-// Drafts heapStore is declared and left empty: the ring client has no push that takes a
-// priority, so a heap cannot be seeded (the layouts document drops that row too).
+// Drafts heapStore is declared and left empty by choice: the seed does not seed heaps (the
+// layouts document drops that row too).
 func buildSocial(g *Generator) ([]BucketDecl, []Unit) {
 	users, groups, posts := 40*g.scale, 10*g.scale, postsPerUser*40*g.scale
 	words := newVocabulary(g.seed)
@@ -145,8 +145,8 @@ func buildSocial(g *Generator) ([]BucketDecl, []Unit) {
 }
 
 // ensureEveryUserFollows gives every user at least one followee without changing how many
-// followers any user has, so the follower shape of section 2.1 holds and every inbox can fill.
-// A user who follows nobody takes over a follower slot of a user who follows two or more.
+// followers any user has, so the follower shape holds and every inbox can fill. A user who
+// follows nobody takes over a follower slot of a user who follows two or more.
 func ensureEveryUserFollows(followers, following [][]int) ([][]int, [][]int) {
 	users := len(followers)
 	for lonely := range users {

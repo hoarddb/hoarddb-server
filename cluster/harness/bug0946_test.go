@@ -213,11 +213,11 @@ func (c *oversizeClient) updateOp(id, text string) cluster.Op {
 	}
 }
 
-// TestAnOversizeUpdateIsRefusedAtTheEntryWithTheDocumentUntouched (BUG-0946, review finding 1):
-// the bound is on what a write carries, not only on an insert. A 17 MiB $set through a member
-// that does not own the slot, and through the owner, is refused with INVALID_ARGUMENT, and a small
-// update afterwards is confirmed by both other copies, so no copy turned suspect. The test does
-// not read the stored value back from the copies.
+// TestAnOversizeUpdateIsRefusedAtTheEntryWithTheDocumentUntouched (BUG-0946): the bound is on what
+// a write carries, not only on an insert. A 17 MiB $set through a member that does not own the
+// slot, and through the owner, is refused with INVALID_ARGUMENT, and a small update afterwards is
+// confirmed by both other copies, so no copy turned suspect. The test does not read the stored
+// value back from the copies.
 func TestAnOversizeUpdateIsRefusedAtTheEntryWithTheDocumentUntouched(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true, WCTimeout: 2 * time.Second})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))

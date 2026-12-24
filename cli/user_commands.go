@@ -17,7 +17,7 @@ import (
 // It never accepts a password on the command line. A terminal is prompted
 // twice with no echo; a piped session takes the password from the lines that
 // follow the statement in the script (one line with --password-stdin, two
-// otherwise); --password-file (0600 expected) works everywhere (spec 6.3).
+// otherwise); --password-file (0600 expected) works everywhere.
 func (h *CommandHandler) resolveNewPassword() (string, error) {
 	switch {
 	case h.passwordStdin:
@@ -309,9 +309,9 @@ func (h *CommandHandler) handleUserAlter(cmd *Cmd) error {
 	// A server that does not know a field cannot name it in Changed. An older
 	// server ignores the unknown credentials field and answers success, so a
 	// password change would no-op silently during a rolling upgrade; requiring
-	// our own field in the echo is what makes that visible (spec 6.1 item 3).
-	// The duplicate-request-id response is the one legitimate case where the
-	// fields are not re-applied.
+	// our own field in the echo is what makes that visible. The
+	// duplicate-request-id response is the one legitimate case where the fields
+	// are not re-applied.
 	if !strings.HasPrefix(resp.Message, "duplicate request ignored") {
 		if missing := missingFields(resp.Changed, wanted); len(missing) > 0 {
 			return refusedf("altering user %q: the server did not confirm changing %s (it reported %v); this server may predate the field, so nothing was applied",
@@ -324,7 +324,7 @@ func (h *CommandHandler) handleUserAlter(cmd *Cmd) error {
 
 // missingFields returns the wanted fields absent from changed. A server that
 // does not know a field cannot name it, so a missing entry means the change
-// was not applied (spec 6.1 item 3).
+// was not applied.
 func missingFields(changed, wanted []string) []string {
 	present := make(map[string]struct{}, len(changed))
 	for _, field := range changed {

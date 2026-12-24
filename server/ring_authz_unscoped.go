@@ -8,13 +8,12 @@ import (
 )
 
 // authorizeUnscoped is the rule of every ring command that is node-wide and not a database's:
-// the seeding commands and the five membership commands. Cluster roles are cluster-wide (owner
-// ruling, 2026-11-01), so the legacy operation op stands for (its opRules row must be action
-// with no database) is asked on "*": only an unscoped grant (cluster-manager@* or root@*)
-// allows it, and a grant on one database is denied. The database a request names is never asked,
-// so the answer cannot depend on anything the request names, and identityAllows is called once.
-// A denial is audited as the legacy gate audits it, under op. It is default-deny if the legacy
-// rule stops being that rule.
+// the seeding commands and the five membership commands. Cluster roles are cluster-wide, so the
+// legacy operation op stands for (its opRules row must be action with no database) is asked on
+// "*": only an unscoped grant (cluster-manager@* or root@*) allows it, and a grant on one
+// database is denied. The database a request names is never asked, so the answer cannot depend
+// on anything the request names, and identityAllows is called once. A denial is audited as the
+// legacy gate audits it, under op. It is default-deny if the legacy rule stops being that rule.
 func (a ringAuthorizer) authorizeUnscoped(ctx context.Context, action Action, op transport.Opcode) error {
 	rule, ok := opRules[op]
 	if !ok || rule.Action != action || rule.Scope != ScopeNone {
@@ -32,7 +31,7 @@ func (a ringAuthorizer) authorizeUnscoped(ctx context.Context, action Action, op
 }
 
 // authorizeRingUnscoped is authorizeUnscoped for a ring class that stands for no legacy opcode
-// ('status upgrade' and 'finalize to <n>' are ring-only statements, so opRules has no row for them
+// ('status upgrade', 'finalize to <n>' and 'alter cluster { stale_reads: on }' are ring-only statements, so opRules has no row for them
 // and none is added): only an unscoped grant that satisfies action allows it, the database a
 // request names is never asked, and a denial is audited under RING_ADMIN.
 func (a ringAuthorizer) authorizeRingUnscoped(ctx context.Context, action Action) error {

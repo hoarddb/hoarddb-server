@@ -200,9 +200,8 @@ func TestOversizedWriteCarriesNotApplied(t *testing.T) {
 
 // TestReadAndDDLRefusalsCarryNoWriteOutcome: write_outcome belongs to the
 // data writes. A read's refusal and a DDL request's refusal carry none
-// (handbook section 4: absent means a read, a DDL request or an older server).
-// This passes before the fix too; it guards the fix from stamping every error
-// frame.
+// (absent means a read, a DDL request or an older server). This passes before
+// the fix too; it guards the fix from stamping every error frame.
 func TestReadAndDDLRefusalsCarryNoWriteOutcome(t *testing.T) {
 	_, handler := standaloneOutcomeServer(t)
 	frame := func(op transport.Opcode, req any) *transport.Frame {

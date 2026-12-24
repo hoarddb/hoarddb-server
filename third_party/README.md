@@ -5,7 +5,7 @@ exception to "prefer boring, well-documented technology" (the project's Develope
 "never vendor unless reproducibility demands it", and each has an exit condition. Nothing else belongs
 here.
 
-## badger: Badger v4.9.6 with fifteen changes
+## badger: Badger v4.9.6 with sixteen changes
 
 1. `DB.Sync` also syncs the immutable memtables.
 2. A table block that cannot be read is an error, not a missing key.
@@ -18,7 +18,7 @@ here.
 9. `DB.Sync` syncs the active memtable's log outside the DB lock too, so writes and reads do not wait for it.
 10. `DB.Sync` syncs the rotated-out memtables' logs, oldest first, before the active one; after a log fails, that call syncs no later log.
 11. A table's bloom filter also holds a hash of each key's prefix, and an iterator over one prefix leaves out the
-    tables whose filter does not hold it. The only change of the fifteen to the on-disk format.
+    tables whose filter does not hold it. The only change of the sixteen to the on-disk format.
 12. An opt-in vouched cut: `DB.SyncVouched` returns the highest commit version a sync made durable, and a store
     opened with `WithVouchedCut(version)` discards every memtable-log entry above it, durably, before the first
     commit; the calls that write out of version order are refused under it. With or without the cut, a flush
@@ -32,6 +32,8 @@ here.
     the store is reopened, so the store reopens whichever state of the change reached the disk (hoardDB's BUG-0875).
 15. A memtable flush calls a caller's barrier (`DB.SetFlushBarrier`) before it builds its table, so before the MANIFEST
     can name it; a barrier error is a failed flush (buffered durability, the flush barrier).
+16. `DB.ResidentBytes` reports what an in-memory store holds (memtable arenas plus table sizes), because `DB.Size` is 0
+    in InMemory mode; hoardDB's memory-database cap reads it.
 
 Each change's reasoning, tradeoff and exit condition are summarised in its section below.
 
@@ -306,7 +308,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   table that carries the id and whose filter does not hold the hash. Measured on the read path, 2026-11-15, five
   paired rounds against `next` on the test VMs: a median of +4.97 % requests per second, 57 % of a document read's
   candidate tables left out (the decision record's "Measured" has the run and its limits).
-- **It changes the on-disk format, the only one of the fifteen that does.** A table's index has one more field and
+- **It changes the on-disk format, the only one of the sixteen that does.** A table's index has one more field and
   its filter more entries. With no rules (`DefaultOptions`, the zero `Options`) a table is byte for byte
   upstream's. hoardDB sets two rules for every instance it opens (`storage/badger.go:badgerOptions`), so the ring
   format moved to 6 and a ring directory of an earlier build is refused at start
@@ -395,8 +397,8 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   modification notice; one new file, `flushed_log.go` (`DB.retireMemTableLog`, the seams `retireRemoveLog` and
   `retireSyncDir`, `DB.removeLogsOfNamedTables`, `DB.releaseNamedTables`, `logFile.closeRetired`, a second
   exported test seam, `SetFlushTestHook`, a third, `SetFlushStepHook` (called at the five steps of a flush so a test
-  can copy the directory at each crash point), and the package variable `openCompactionsHook`); three new test files,
-  `flushed_log_retire_test.go`, `flushed_log_retire_linux_test.go` and `flushed_log_order_test.go`; and seven sync tests adapted (`TestSyncCoversImmutableMemtables`, the two
+  can copy the directory at each crash point), and the package variable `openCompactionsHook`); four new test files,
+  `flushed_log_retire_test.go`, `flushed_log_retire_linux_test.go`, `flushed_log_order_test.go` and `drop_prefix_flush_failure_test.go`; and seven sync tests adapted (`TestSyncCoversImmutableMemtables`, the two
   rotated-log order tests' setups, `TestSyncActiveWALKeepsTheLogThroughAFlush`,
   `TestSyncActiveWALReturnsWhenCloseRacesIt`, `TestSyncActiveWALCoversARotationDuringTheSync`,
   `TestSyncActiveWALCaptureIsOneSnapshot`), which held the flusher at the level-0 stall or looked for a flushed log
@@ -435,6 +437,7 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
   `TestAManifestSyncFailingOnceInAFlushLeavesAStoreThatReopens` (below),
   `TestAFailedUnlinkIsRetriedWithoutASecondTable`,
   `TestARetiredLogServesItsReaderAndAParkedSync`, `TestAFailedRemovalInsideDropPrefixLosesNoAcknowledgedWrite`,
+  `TestDropPrefixFlushFailureDoesNotCrashNextWrite`,
   `TestTheOpenSyncsTheDirectoryBeforeCompactionsStart` (which also fails when the step moves after the compactions start),
   `TestAFailedOpenStepReturnsNoStoreAndItsCause`, `TestManagedModeKeepsTheLogOfACommitBelowTheTables`,
   `TestALegacyDropPrefixKeepsTheVersionOrderTheOpenStepRelies`, every one in
@@ -619,6 +622,20 @@ Each change's reasoning, tradeoff and exit condition are summarised in its secti
 - **Exit:** an upstream release that offers a pre-flush callback with the same placement, or the removal of buffered
   durability: drop the patch from the procedure below and run the four tests against the release.
 
+### Change 16: `DB.ResidentBytes` for the memory-database cap
+
+- **What changed:** `db.go` (`DB.ResidentBytes`: the filled part of the active and immutable memtables' arenas plus the
+  uncompressed size of every table), with a modification notice; one new test file, `db_resident_test.go`. The whole
+  change is [`badger-v4.9.6-resident-bytes.patch`](badger-v4.9.6-resident-bytes.patch), a `patch -p1` diff **after the
+  other fifteen**.
+- **Why:** `DB.Size` returns 0 in InMemory mode, so a cap built on it would never trip.
+- **Cost:** none until called; a read of the memtable list and the table infos per call. No per-bucket cost.
+- **Tests:** `TestResidentBytesCountsMemtableAndTables`, in `scripts/badger-patch-tests.sh`.
+- **Upstream status:** none; nothing has been sent.
+- **Why a patch:** the arenas and table sizes are unexported.
+- **Exit:** an upstream release whose `DB.Size` (or another call) covers an in-memory store: drop the patch from the
+  procedure below and read that instead.
+
 ### Re-applying on a Badger upgrade
 
 Whoever bumps Badger owns this. Until upstream has the change:
@@ -643,6 +660,7 @@ Whoever bumps Badger owns this. Until upstream has the change:
     (cd third_party/badger && patch -p1 < ../badger-v4.9.6-sync-value-log-at-flush.patch)
     (cd third_party/badger && patch -p1 < ../badger-v4.9.6-compaction-manifest-failure.patch)
     (cd third_party/badger && patch -p1 < ../badger-v4.9.6-flush-barrier.patch)
+    (cd third_party/badger && patch -p1 < ../badger-v4.9.6-resident-bytes.patch)
     # set the require line in go.mod to vNEW, keep the replace, then:
     go test -count=1 -run TestBadgerSyncCoversARotatedMemtable ./storage/
     go test -count=1 -run TestACorruptTableBlockIsAnErrorNotAMiss ./storage/
@@ -667,10 +685,10 @@ test there once.**
 If a patch does not apply, read the functions it changes in the new version before forcing it: for the
 first, `DB.Sync` and `DB.ensureRoomForWrite`; for the second, `levelHandler.get`, `ConcatIterator.Next`,
 `MergeIterator.fix` and `Table.block`; for the third, `logFile.doneWriting` and `logFile.Truncate`; for the
-fourth, `DB.flushMemtable`, `DB.ensureRoomForWrite` and `DB.close`; for the fifth, `DB.close`, `levelsController.addLevel0Table` and `levelsController.doCompact`; for the sixth, `DB.ensureRoomForWrite` and `DB.WriteRefusal`; for the seventh, `logFile.open`, `logFile.Truncate`, and any new place that maps a log file; for the eighth, `table.CreateTable` and each caller of it (`DB.handleMemTableFlush`, `levelsController.subcompact`, `sortedWriter.createTable`), every one of which must still fsync the MANIFEST before the table is used; for the ninth, `DB.Sync`, `DB.close`, and every place that sets `db.mt` or removes a memtable from `db.imm` (each must hold `db.lock.Lock`, and `close` must set `isClosed` under it before `db.mt` goes nil); for the tenth, `DB.Sync` and every place that adds to `db.imm` (each must append, so that `db.imm` stays in rotation order, oldest first); for the eleventh, `Builder.addHelper`, `Builder.Done`, `Builder.buildIndex`, `Table.initIndex`, `IteratorOptions.pickTable`, `IteratorOptions.pickTables`, `levelHandler.appendIterators`, `fb/flatbuffer.fbs` (a field upstream added to `TableIndex` goes before `bloom_prefix_rules`, and that moves the ring format), and any new place where a key enters a table or a table is picked for an iterator; for the twelfth, `memTable.replayFunction`, `memTable.UpdateSkipList`, `DB.openMemTables`, `DB.writeRequests` (where `writtenVersion` is raised: after the request is in the memtable, before its waiters are released), `DB.Sync` and `DB.SyncVouched` (the version is read before the capture), `Open`'s setting of `nextTxnTs`, `DB.newMemTable` and `valueLog.createVlogFile` (each must move `logFilesCreated` before a commit is written to the file it creates), and each refused call (`DB.RunValueLogGC`, `DB.Load`, `DB.DropAll`, `DB.DropPrefix`, `StreamWriter.Prepare`, `StreamWriter.PrepareIncremental`, `DB.BanNamespace`, managed mode in `Open`), plus any new call that writes at a version it chooses or drops data outside a commit, which must be refused under the cut too, and, for its flushed log's retirement, `DB.handleMemTableFlush`, `levelsController.addLevel0Table` (the MANIFEST change must stay synced before the log's removal, and the level-0 insert after its directory fsync), the skiplist `OnClose` in `DB.openMemTable`, `Open` between `newLevelsController` and the start of compactions, and `DB.close` after `stopMemoryFlush`, and `DB.DropPrefix`, which must rotate the active memtable out before it flushes it; for the thirteenth, `DB.handleMemTableFlush` and `DB.flushToNamedTable` (the value log is synced before the table is built, and so before the MANIFEST names it), `valueLog.sync`, `logFile.doneWriting` and any new place that msyncs a value-log file (each goes through `syncValueLogFile`, which keeps a failure), any new place that rotates a value-log file (the rotated file must be synced before the newest id moves), and `Open` (`DB.syncValueLogFilesAtOpen` before the flusher starts; `DB.valueLogOpen` closed after `valueLog.open`; a flush must never wait for it, since `Open` blocks handing replayed memtables to the flusher). for the fourteenth, `levelsController.runCompactDef` (the MANIFEST change must stay before `replaceTables`, and a failure must not delete the new tables), `levelsController.runCompactor`, `levelsController.damagedStallRefusal` and every other caller of `manifestFile.addChanges`; for the fifteenth, `DB.handleMemTableFlush`, `DB.flushToNamedTable` and `DB.flushMemtable` (the barrier must run before anything names a table built from a memtable, on every path that does, and a new such path must call it). Upstream may have fixed the hole another way, which is that change's exit
+fourth, `DB.flushMemtable`, `DB.ensureRoomForWrite` and `DB.close`; for the fifth, `DB.close`, `levelsController.addLevel0Table` and `levelsController.doCompact`; for the sixth, `DB.ensureRoomForWrite` and `DB.WriteRefusal`; for the seventh, `logFile.open`, `logFile.Truncate`, and any new place that maps a log file; for the eighth, `table.CreateTable` and each caller of it (`DB.handleMemTableFlush`, `levelsController.subcompact`, `sortedWriter.createTable`), every one of which must still fsync the MANIFEST before the table is used; for the ninth, `DB.Sync`, `DB.close`, and every place that sets `db.mt` or removes a memtable from `db.imm` (each must hold `db.lock.Lock`, and `close` must set `isClosed` under it before `db.mt` goes nil); for the tenth, `DB.Sync` and every place that adds to `db.imm` (each must append, so that `db.imm` stays in rotation order, oldest first); for the eleventh, `Builder.addHelper`, `Builder.Done`, `Builder.buildIndex`, `Table.initIndex`, `IteratorOptions.pickTable`, `IteratorOptions.pickTables`, `levelHandler.appendIterators`, `fb/flatbuffer.fbs` (a field upstream added to `TableIndex` goes before `bloom_prefix_rules`, and that moves the ring format), and any new place where a key enters a table or a table is picked for an iterator; for the twelfth, `memTable.replayFunction`, `memTable.UpdateSkipList`, `DB.openMemTables`, `DB.writeRequests` (where `writtenVersion` is raised: after the request is in the memtable, before its waiters are released), `DB.Sync` and `DB.SyncVouched` (the version is read before the capture), `Open`'s setting of `nextTxnTs`, `DB.newMemTable` and `valueLog.createVlogFile` (each must move `logFilesCreated` before a commit is written to the file it creates), and each refused call (`DB.RunValueLogGC`, `DB.Load`, `DB.DropAll`, `DB.DropPrefix`, `StreamWriter.Prepare`, `StreamWriter.PrepareIncremental`, `DB.BanNamespace`, managed mode in `Open`), plus any new call that writes at a version it chooses or drops data outside a commit, which must be refused under the cut too, and, for its flushed log's retirement, `DB.handleMemTableFlush`, `levelsController.addLevel0Table` (the MANIFEST change must stay synced before the log's removal, and the level-0 insert after its directory fsync), the skiplist `OnClose` in `DB.openMemTable`, `Open` between `newLevelsController` and the start of compactions, and `DB.close` after `stopMemoryFlush`, and `DB.DropPrefix`, which must rotate the active memtable out before it flushes it; for the thirteenth, `DB.handleMemTableFlush` and `DB.flushToNamedTable` (the value log is synced before the table is built, and so before the MANIFEST names it), `valueLog.sync`, `logFile.doneWriting` and any new place that msyncs a value-log file (each goes through `syncValueLogFile`, which keeps a failure), any new place that rotates a value-log file (the rotated file must be synced before the newest id moves), and `Open` (`DB.syncValueLogFilesAtOpen` before the flusher starts; `DB.valueLogOpen` closed after `valueLog.open`; a flush must never wait for it, since `Open` blocks handing replayed memtables to the flusher). for the fourteenth, `levelsController.runCompactDef` (the MANIFEST change must stay before `replaceTables`, and a failure must not delete the new tables), `levelsController.runCompactor`, `levelsController.damagedStallRefusal` and every other caller of `manifestFile.addChanges`; for the fifteenth, `DB.handleMemTableFlush`, `DB.flushToNamedTable` and `DB.flushMemtable` (the barrier must run before anything names a table built from a memtable, on every path that does, and a new such path must call it); for the sixteenth, `DB.getMemTables` and `DB.Tables`. Upstream may have fixed the hole another way, which is that change's exit
 condition. Regenerate the patch file under the new version's name and update its decision record.
 
-`scripts/badger-patch-check.sh` applies the fifteen patches, in the order above, to upstream v4.9.6 from the
+`scripts/badger-patch-check.sh` applies the sixteen patches, in the order above, to upstream v4.9.6 from the
 module cache and fails unless the result is `third_party/badger` (upstream's `.vscode` aside). Run it after
 any edit under `third_party/badger`; when it fails, regenerate the patch of the change you edited as the diff
 from upstream plus the patches before it to the tree, and the patches after it if they no longer apply (added

@@ -459,9 +459,9 @@ func TestAPoolOlderThanTheOwnersIdleLimitIsRedialledNotWrittenInto(t *testing.T)
 	}
 }
 
-// TestACountLaneConnectionIsNotAForwardConnection (review F2 of BUG-0849): a count is a long scan on
-// the owner, so it has a lane of its own. With every forward connection held by a slow call, a
-// count-lane call still goes through, and forwarded calls are not queued behind a held count.
+// TestACountLaneConnectionIsNotAForwardConnection (BUG-0849): a count is a long scan on the owner,
+// so it has a lane of its own. With every forward connection held by a slow call, a count-lane call
+// still goes through, and forwarded calls are not queued behind a held count.
 func TestACountLaneConnectionIsNotAForwardConnection(t *testing.T) {
 	release := make(chan struct{})
 	h := newPoolHarness(t, func(ctx context.Context, body string) error {

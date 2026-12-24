@@ -6,9 +6,9 @@ import (
 )
 
 // compiledProjection is a projection whose keys are parsed into paths once
-// per query (typed-fields spec §4.9.6). Projection is a map of key to 1
-// (include) or 0 (exclude); a projection mixing the two is read as the
-// inclusion of its 1s, as it always was.
+// per query. Projection is a map of key to 1 (include) or 0 (exclude); a
+// projection mixing the two is read as the inclusion of its 1s, as it always
+// was.
 //
 // An included path is copied with its parents: {Address: {City: …}}. An
 // excluded path removes that member only. Several positions of one array

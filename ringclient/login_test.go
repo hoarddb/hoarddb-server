@@ -57,8 +57,8 @@ func TestRingLoginLogsInThroughTheExchange(t *testing.T) {
 	}
 }
 
-// TestRingClientRefusesForgedServerFinal (M6): a server-final that does not check is refused, and
-// it ends the login: the next Dial fails with the same error and never reaches the network.
+// TestRingClientRefusesForgedServerFinal: a server-final that does not check is refused, and it
+// ends the login: the next Dial fails with the same error and never reaches the network.
 func TestRingClientRefusesForgedServerFinal(t *testing.T) {
 	server := startFakeServerAuth(t, fakeAuth{forgeServerFinal: true}, noHandler)
 	login := NewLogin(fakeUser, fakePassword)
@@ -74,7 +74,7 @@ func TestRingClientRefusesForgedServerFinal(t *testing.T) {
 	requireEndedWithoutDial(t, server, login, ErrServerProofFailed)
 }
 
-// TestRingClientRefusesAuthOKWithoutServerFinal (M7): an AUTH_OK that proves nothing is refused.
+// TestRingClientRefusesAuthOKWithoutServerFinal: an AUTH_OK that proves nothing is refused.
 func TestRingClientRefusesAuthOKWithoutServerFinal(t *testing.T) {
 	server := startFakeServerAuth(t, fakeAuth{omitServerFinal: true}, noHandler)
 	login := NewLogin(fakeUser, fakePassword)
@@ -85,7 +85,7 @@ func TestRingClientRefusesAuthOKWithoutServerFinal(t *testing.T) {
 	requireEndedWithoutDial(t, server, login, ErrServerProofFailed)
 }
 
-// TestServerFinalVerifiedBeforeAuthOKFieldsAdopted (M26): nothing of an AUTH_OK is read into the
+// TestServerFinalVerifiedBeforeAuthOKFieldsAdopted: nothing of an AUTH_OK is read into the
 // client before its server-final checks.
 func TestServerFinalVerifiedBeforeAuthOKFieldsAdopted(t *testing.T) {
 	var serverKey [authscram.KeyLen]byte
@@ -115,7 +115,7 @@ func TestServerFinalVerifiedBeforeAuthOKFieldsAdopted(t *testing.T) {
 	}
 }
 
-// TestRingClientRefusesForeignNoncePrefix (M25): a server-first whose nonce does not extend the
+// TestRingClientRefusesForeignNoncePrefix: a server-first whose nonce does not extend the
 // client's is refused before any proof is sent.
 func TestRingClientRefusesForeignNoncePrefix(t *testing.T) {
 	server := startFakeServerAuth(t, fakeAuth{foreignNonce: true}, noHandler)
@@ -128,7 +128,7 @@ func TestRingClientRefusesForeignNoncePrefix(t *testing.T) {
 	}
 }
 
-// TestRingClientRefusesChallengeOutsideWindow (M18): a challenge outside the credential window is
+// TestRingClientRefusesChallengeOutsideWindow: a challenge outside the credential window is
 // refused before Argon2id runs and before any proof is sent.
 func TestRingClientRefusesChallengeOutsideWindow(t *testing.T) {
 	derivations := countDerivations(t)
@@ -151,8 +151,8 @@ func TestRingClientRefusesChallengeOutsideWindow(t *testing.T) {
 	}
 }
 
-// TestRingLoginDerivesOncePerProcess (M17): one Login dialled many times at once, to three nodes,
-// runs one derivation.
+// TestRingLoginDerivesOncePerProcess: one Login dialled many times at once, to three nodes, runs
+// one derivation.
 func TestRingLoginDerivesOncePerProcess(t *testing.T) {
 	derivations := countDerivations(t)
 	login := NewLogin(fakeUser, fakePassword)
@@ -182,8 +182,8 @@ func TestRingLoginDerivesOncePerProcess(t *testing.T) {
 	}
 }
 
-// TestRingLoginWipesPasswordAfterDerivation (M16): once the keys are derived the login holds no
-// copy of the password: its bytes are zeroed and dropped.
+// TestRingLoginWipesPasswordAfterDerivation: once the keys are derived the login holds no copy
+// of the password: its bytes are zeroed and dropped.
 func TestRingLoginWipesPasswordAfterDerivation(t *testing.T) {
 	login := NewLogin(fakeUser, fakePassword)
 	held := login.password
@@ -234,8 +234,8 @@ func withClock(login *Login) *stepClock {
 	return clock
 }
 
-// TestLaggingNodeSaltDoesNotEndSession (M27): a node that challenges with another salt than the
-// one the login derived at fails that dial only, without a derivation, inside the grace.
+// TestLaggingNodeSaltDoesNotEndSession: a node that challenges with another salt than the one
+// the login derived at fails that dial only, without a derivation, inside the grace.
 func TestLaggingNodeSaltDoesNotEndSession(t *testing.T) {
 	derivations := countDerivations(t)
 	login := NewLogin(fakeUser, fakePassword)
@@ -262,8 +262,8 @@ func TestLaggingNodeSaltDoesNotEndSession(t *testing.T) {
 	}
 }
 
-// TestSaltMismatchAfterGraceEndsWithPasswordChanged (M27): the same foreign salt seen again after
-// five seconds, or from a second node, ends the login with ErrPasswordChanged.
+// TestSaltMismatchAfterGraceEndsWithPasswordChanged: the same foreign salt seen again after five
+// seconds, or from a second node, ends the login with ErrPasswordChanged.
 func TestSaltMismatchAfterGraceEndsWithPasswordChanged(t *testing.T) {
 	t.Run("after the grace", func(t *testing.T) {
 		login := NewLogin(fakeUser, fakePassword)
@@ -285,7 +285,7 @@ func TestSaltMismatchAfterGraceEndsWithPasswordChanged(t *testing.T) {
 			t.Fatalf("five seconds after the first sighting: %v, want ErrPasswordChanged", err)
 		}
 		if !strings.Contains(err.Error(), `the password for user "root" changed; reconnect with the new password`) {
-			t.Fatalf("the refusal %q does not carry the spec's text", err)
+			t.Fatalf("the refusal %q does not carry the text", err)
 		}
 		requireEndedWithoutDial(t, changed, login, ErrPasswordChanged)
 	})
@@ -335,7 +335,7 @@ func TestEndedSessionFailsEveryDialWithoutRoundTrip(t *testing.T) {
 }
 
 // TestRingLoginRefusalEndsOrHoldsTheSession: CREDENTIALS, EXCHANGE and PROTOCOL_MISMATCH end the
-// login (§6.1); RATE_LIMITED and INTERNAL fail that dial only.
+// login; RATE_LIMITED and INTERNAL fail that dial only.
 func TestRingLoginRefusalEndsOrHoldsTheSession(t *testing.T) {
 	for _, test := range []struct {
 		name string

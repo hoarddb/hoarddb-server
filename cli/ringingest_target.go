@@ -206,9 +206,9 @@ func prepareTarget(ctx context.Context, target ringIngestTarget, params ringInge
 	return prepared, ringCreatesBucket(ctx, target, params, scan, &prepared)
 }
 
-// ringDurableTargetRefusal is R15: --buffered cannot make an existing durable database buffered, and
-// the refusal names both ways out. The new database name is the target's with _buffered added, so
-// the command can be run as printed.
+// ringDurableTargetRefusal: --buffered cannot make an existing durable database buffered, and the
+// refusal names both ways out. The new database name is the target's with _buffered added, so the
+// command can be run as printed.
 func ringDurableTargetRefusal(params ringIngestParams) *ingestRefusal {
 	return &ingestRefusal{Message: fmt.Sprintf("--buffered: database %q already exists and is durable, so this ingest cannot make it buffered. Nothing was written. "+
 		"Load it durable: hoarddb ingest %s --into %s.%s, or load into a new database: hoarddb ingest %s --into %s_buffered.%s --buffered",
@@ -263,11 +263,11 @@ func ringCreatesBucket(ctx context.Context, target ringIngestTarget, params ring
 }
 
 // ringAcceptedWords is, for each declared type word, the words pass 1 uses for the BSON
-// types it accepts (typed-fields-spec 3.1). Null is accepted by every field and is not
-// listed. The match is by word, so a value a word cannot tell apart is left to the server: an
-// int64 over the int32 range in an int32 field is refused for that document alone and reported
-// then. (typed-fields-spec 3.1 says a double field refuses an integer above 2^53, but a live
-// server accepted an int64 of 1<<60 in one, so nothing here relies on that rule.)
+// types it accepts. Null is accepted by every field and is not listed. The match is by word,
+// so a value a word cannot tell apart is left to the server: an int64 over the int32 range in
+// an int32 field is refused for that document alone and reported then. Nothing here relies on
+// a double field refusing an integer above 2^53: a live server accepted an int64 of 1<<60 in
+// one.
 var ringAcceptedWords = map[string][]string{
 	"string": {"string"}, "int32": {"int"}, "int": {"int"}, "double": {"double", "int"},
 	"decimal": {"128-bit decimal"}, "number": {"int", "double", "128-bit decimal"},

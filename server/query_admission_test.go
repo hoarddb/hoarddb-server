@@ -16,8 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// QP-1's tests (query-pipelining spec §8 T-8, T-9, T-10, T-10b, T-10c) and the
-// build doc's TestQuerySlotReleasedOnEveryPath.
+// The tests of the query slots.
 
 // setQueryConcurrency sets the node's query slots on a test configuration.
 // It is set after the clamp, so a test may use fewer than the four a
@@ -146,10 +145,10 @@ func (p *peakSampler) finish() []int64 {
 	return peaks
 }
 
-// pipelinedQueryLoad is T-10's and T-10b's client side: conns connections
-// each pipeline one request per frame, and a reader answers each in turn,
-// sleeping between reads when slow. abandon connections close after sending
-// without reading, so their answers' writes fail on the server.
+// pipelinedQueryLoad is the client side of the bounded-memory tests: conns
+// connections each pipeline one request per frame, and a reader answers each
+// in turn, sleeping between reads when slow. abandon connections close after
+// sending without reading, so their answers' writes fail on the server.
 type pipelinedQueryLoad struct {
 	addr, user, password string
 	abandon              int
@@ -273,9 +272,9 @@ const (
 	boundedCeiling = 1 << 20
 )
 
-// TestQueryMemoryBoundedAtCeiling is T-10, the boundedness test: S = 4 slots,
-// C = 1 MiB, 32 connections × W = 4 pipelined sorted and filtered scans of a
-// 20,000 × 1 KiB bucket, some pages over C, some connections abandoned.
+// TestQueryMemoryBoundedAtCeiling is the boundedness test: S = 4 slots, C = 1
+// MiB, 32 connections × W = 4 pipelined sorted and filtered scans of a 20,000
+// × 1 KiB bucket, some pages over C, some connections abandoned.
 func TestQueryMemoryBoundedAtCeiling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("128 scans of a 20,000-document bucket")
@@ -321,7 +320,7 @@ func TestQueryMemoryBoundedAtCeiling(t *testing.T) {
 	}
 
 	if peaks[0] > boundedSlots {
-		t.Errorf("%d queries held slots at once; at most %d may (QP-1)", peaks[0], boundedSlots)
+		t.Errorf("%d queries held slots at once; at most %d may", peaks[0], boundedSlots)
 	}
 	if worstHighWater.Load() > boundedCeiling {
 		t.Errorf("a query's budget held %d bytes, over the %d-byte ceiling", worstHighWater.Load(), boundedCeiling)

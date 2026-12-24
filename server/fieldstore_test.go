@@ -44,9 +44,8 @@ func servedBucket(t *testing.T, s *Server, database, bucket string) *inMemoryBuc
 
 var twoStores = []catalogStore{{Name: "Comments", ID: 1, Engine: "fifo"}, {Name: "Photos", ID: 2, Engine: "blob"}}
 
-// TestCatalogRecordsStoreFieldsWithStableIds is spec T-14, reshaped: there is
-// no catalog version set, and an entry without stores is every existing
-// bucket.
+// TestCatalogRecordsStoreFieldsWithStableIds: there is no catalog version
+// set, and an entry without stores is every existing bucket.
 func TestCatalogRecordsStoreFieldsWithStableIds(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)
@@ -99,8 +98,8 @@ func TestStoreIdsAreNeverReused(t *testing.T) {
 	}
 }
 
-// TestDropBucketForgetsStoreDeclarations is spec T-15, a pin: drop already
-// deletes the catalog key, and bucket ids are never reused.
+// TestDropBucketForgetsStoreDeclarations: drop already deletes the catalog
+// key, and bucket ids are never reused.
 func TestDropBucketForgetsStoreDeclarations(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)
@@ -170,9 +169,9 @@ func TestCreateRecordsDeclaredStoresWithIdsFromOne(t *testing.T) {
 	}
 }
 
-// TestFieldNameValidatorHasOneOwner is spec T-11, the server half: the
-// validator and the create path refuse the same names with the same words,
-// because the create path calls the validator.
+// TestFieldNameValidatorHasOneOwner: the validator and the create path refuse
+// the same names with the same words, because the create path calls the
+// validator.
 func TestFieldNameValidatorHasOneOwner(t *testing.T) {
 	s := newTestServer(t)
 	names := append([]string{"", "a.b", "a\x00b", "$where"}, reservedStoreFieldNames...)
@@ -203,9 +202,9 @@ func TestFieldNameValidatorHasOneOwner(t *testing.T) {
 	}
 }
 
-// specDepthMessage is spec §10.3's depth refusal as the spec prints it, for
-// field Reasons in database PhotoJournal. The test fills its values by
-// replacing those names, so it compares the code with the spec's own bytes.
+// specDepthMessage is the depth refusal as the spec prints it, for field
+// Reasons in database PhotoJournal. The test fills its values by replacing
+// those names, so it compares the code with the own bytes.
 const specDepthMessage = `Field "Reasons" is declared 4 levels deep; hoardDB nests declarations at most 3
 (a bucket, a store on its documents, a store on those elements).
 Give "Reasons" its own top-level bucket instead:
@@ -213,7 +212,8 @@ Give "Reasons" its own top-level bucket instead:
 and reference it from the element by its key. A fourth level is usually a sign that
 the deepest level grows on its own, which is what a top-level bucket is for.`
 
-// TestDeclarationDepthLimitRefusedWithTheFix is spec T-09.
+// TestDeclarationDepthLimitRefusedWithTheFix: a declaration past the depth
+// limit is refused, and the refusal names the fix.
 func TestDeclarationDepthLimitRefusedWithTheFix(t *testing.T) {
 	s := newTestServer(t)
 	deep := StoreDeclaration{Name: "Comments", Engine: "fifoStore", Fields: []StoreDeclaration{
@@ -225,7 +225,7 @@ func TestDeclarationDepthLimitRefusedWithTheFix(t *testing.T) {
 	}
 	want := strings.NewReplacer(`"Reasons"`, `"Why"`, "PhotoJournal Reasons", "app Why").Replace(specDepthMessage)
 	if got := strings.TrimPrefix(resp.Message, ErrStoreDeclarationInvalid.Error()+": "); got != want {
-		t.Fatalf("the depth refusal reads\n%s\nwant spec §10.3's\n%s", got, want)
+		t.Fatalf("the depth refusal reads\n%s\nwant\n%s", got, want)
 	}
 	if _, found, _ := s.readCatalogEntry("app", "Post"); found {
 		t.Fatalf("a refused declaration left a catalog entry")

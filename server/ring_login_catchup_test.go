@@ -50,11 +50,11 @@ func (tr *trio) scramLogin(id, user, password string) error {
 	return client.Close()
 }
 
-// TestAFirstLoginAtALaggingFollowerSeesTheLeadersChange (§17 item 1, the ruling's acceptance
-// test): a user created on the leader, and separately a password change there, followed at once
-// by a first login through a follower whose apply of user commands is delayed, logs in. Break:
-// skip the read-index round, or the wait for the install; red (the follower challenges with the
-// salt it holds, the client derives the wrong keys and the proof is refused as CREDENTIALS).
+// TestAFirstLoginAtALaggingFollowerSeesTheLeadersChange: a user created on the leader, and
+// separately a password change there, followed at once by a first login through a follower
+// whose apply of user commands is delayed, logs in. Break: skip the read-index round, or the
+// wait for the install; red (the follower challenges with the salt it holds, the client
+// derives the wrong keys and the proof is refused as CREDENTIALS).
 func TestAFirstLoginAtALaggingFollowerSeesTheLeadersChange(t *testing.T) {
 	delayed, delays := delayUserApplies(t)
 	tr, _ := threeMembers(t, 0)

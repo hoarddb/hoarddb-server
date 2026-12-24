@@ -13,10 +13,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The on-disk entry of conv §18 and the storage-format spec §2.1: a 36-byte key and a
-// format-0x03 value of canonical varints. Format 0x02 (fixed-width fields, 35-byte header)
-// is the build before the marker and is refused naming itself; before v1.1 nothing is
-// migrated.
+// The on-disk entry: a 36-byte key and a format-0x03 value of canonical varints. Format
+// 0x02 (fixed-width fields, 35-byte header) is the build before the marker and is
+// refused naming itself; before v1.1 nothing is migrated.
 const (
 	dedupeKeyLen      = 36
 	dedupeEntryFormat = 0x03
@@ -32,8 +31,8 @@ const (
 var ErrDedupeResultTooLarge = errors.New("dedupe result too large")
 
 // DedupeEntryKey is the 36-byte key of one operation's dedupe entry:
-// Scope ‖ 0x0E ‖ request id ‖ op index (conv §18). The identity is exact: the whole
-// request id is in the key, so no two operations share an entry.
+// Scope ‖ 0x0E ‖ request id ‖ op index. The identity is exact: the whole request id
+// is in the key, so no two operations share an entry.
 func DedupeEntryKey(ref storage.BucketRef, key machine.DedupeKey) []byte {
 	return storage.Key(ref.Slot, ref.DatabaseID, ref.BucketID, storage.NSDedupe, key.RequestID[:], []byte{key.OpIndex})
 }
@@ -209,9 +208,9 @@ type sweepPair struct {
 }
 
 // DedupeSweeper deletes the dedupe entries that have left the record window. It is the
-// bounded background pass of conv §18: no goroutine of its own (the caller schedules
-// Pass against the reclaim budget), and its only state is one cursor of at most 36
-// bytes per pair it is sweeping, never one per bucket.
+// bounded background pass: no goroutine of its own (the caller schedules Pass against
+// the reclaim budget), and its only state is one cursor of at most 36 bytes per pair
+// it is sweeping, never one per bucket.
 type DedupeSweeper struct {
 	kv    storage.KV
 	pairs *cluster.PairSet
@@ -343,9 +342,9 @@ func (s *DedupeSweeper) scan(slot uint16, db uint64, from []byte, budget int) (s
 	return out, nil
 }
 
-// candidate reads the entry under the iterator. One that does not decode is reported with
-// the storage-format spec's R4 text and left in place: an entry of an older format or a
-// damaged one is never deleted by a sweep, and never read as "no entry" by a lookup.
+// candidate reads the entry under the iterator. One that does not decode is reported and
+// left in place: an entry of an older format or a damaged one is never deleted by a
+// sweep, and never read as "no entry" by a lookup.
 func (s *DedupeSweeper) candidate(slot uint16, db uint64, iter storage.KVIterator) (sweepCandidate, error) {
 	key := append([]byte(nil), iter.Key()...)
 	value, err := iter.Value()
@@ -433,10 +432,9 @@ func keyRangeEnd(prefix []byte) []byte {
 	return nil
 }
 
-// damagedDedupeEntry is the storage-format spec's R4 report of a dedupe entry that does not decode.
-// It names the damage; advice, the node's ringDirAdvice, says what to do about a damaged store,
-// since a reseed is not safe advice for a cluster member (store-vouched-cut review R-1). An empty
-// advice adds nothing.
+// damagedDedupeEntry is the report of a dedupe entry that does not decode. It names the damage;
+// advice, the node's ringDirAdvice, says what to do about a damaged store, since a reseed is not
+// safe advice for a cluster member. An empty advice adds nothing.
 func damagedDedupeEntry(key []byte, slot uint16, db uint64, err error, advice string) error {
 	if advice != "" {
 		advice = ". " + advice

@@ -8,8 +8,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// GetStatement is the one statement that reads a document: db.<bucket>["<id>"].get()
-// (queries §1). Nothing else reads one document.
+// GetStatement is the one statement that reads a document:
+// db.<bucket>["<id>"].get(). Nothing else reads one document.
 type GetStatement struct {
 	// Bucket is the bucket name.
 	Bucket string

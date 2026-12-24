@@ -31,6 +31,5 @@
 // refreshes the cached header and sends the request once more under the same request id.
 //
 // The package imports hoardDB/cluster, hoardDB/cluster/wire, hoardDB/store, hoardDB/storage
-// and hoardDB/transport, all BSL 1.1. See the build report's SPEC-GAP RC-1 for what that
-// means for the Apache-2.0 rule on clients/.
+// and hoardDB/transport, all BSL 1.1. Nothing under clients/, which is Apache-2.0, may import it.
 package ringclient

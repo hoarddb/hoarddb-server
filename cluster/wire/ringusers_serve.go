@@ -19,10 +19,10 @@ type UserOutcome struct {
 }
 
 // UserAdmin is what the server end of the user commands calls once the session is authorized.
-// request is the RING frame's own 16-byte request id (ring-user-store.md 4.3): a change retried
-// under it while it is remembered answers success and is applied once. A method returns a
-// *cluster.Error, which the session sees unchanged, for a refusal it can explain; any other error
-// becomes UNAVAILABLE with its text. An implementation must:
+// request is the RING frame's own 16-byte request id: a change retried under it while it is
+// remembered answers success and is applied once. A method returns a *cluster.Error, which the
+// session sees unchanged, for a refusal it can explain; any other error becomes UNAVAILABLE with
+// its text. An implementation must:
 //
 //   - check a present expect_seq against the account's revision, and take its own when absent;
 //   - never fill create_user's expect_drop_seq from its own table: the client carries it, so a

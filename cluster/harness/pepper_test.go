@@ -28,10 +28,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The cluster pepper across real nodes (ring user store spec 5, step P): pinned TLS, the control
-// channel, Raft, the file. The root bootstrap task and the user binding are later merges (M2b,
-// M2a), so these tests do what those will: take the bootstrap pepper from a node, pepper an
-// Argon2id client hash with it, and propose the user command through ProposeUserCommand.
+// The cluster pepper across real nodes: pinned TLS, the control channel, Raft, the file.
+// These tests do by hand what a login does: take the bootstrap pepper from a node, pepper
+// an Argon2id client hash with it, and propose the user command through ProposeUserCommand.
 
 const pepperTestPassword = "correct horse battery staple, 2026"
 
@@ -124,8 +123,8 @@ func awaitHeld(t *testing.T, c *harness.Cluster, id string, timeout time.Duratio
 	})
 }
 
-// derivedKeyBytes recomputes the pepper key (spec 5.1) outside clusterpepper, so the scans look for
-// the key's bytes without the package having to hand them out.
+// derivedKeyBytes recomputes the pepper key outside clusterpepper, so the scans look for the key's
+// bytes without the package having to hand them out.
 func derivedKeyBytes(t *testing.T, pepper clusterpepper.Pepper, clusterID [16]byte) []byte {
 	t.Helper()
 	key, err := hkdf.Key(sha256.New, pepper.Bytes(), []byte("hoarddb-cluster-pepper-v1"), "cluster-pepper-v1:"+hex.EncodeToString(clusterID[:]), clusterpepper.Len)
@@ -176,10 +175,10 @@ func scanDirForSecrets(t *testing.T, dir string, secrets map[string][]byte) int 
 	return files
 }
 
-// TestAJoinerHoldsTheClustersPepperAndAWitnessHoldsNone (step P harness test): the bootstrap
-// proposer's key reaches the other data member, a node joined later fetches it once its row is
-// committed and verifies the root hash with it, and the witness neither asks for nor holds it. The
-// whole run's log, every background error and every refusal text hold no form of the key.
+// TestAJoinerHoldsTheClustersPepperAndAWitnessHoldsNone: the bootstrap proposer's key reaches the
+// other data member, a node joined later fetches it once its row is committed and verifies the
+// root hash with it, and the witness neither asks for nor holds it. The whole run's log, every
+// background error and every refusal text hold no form of the key.
 func TestAJoinerHoldsTheClustersPepperAndAWitnessHoldsNone(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{ClusterPepper: true, NoDetection: true, Witnesses: []string{"n3"}, Late: 1, CaptureLog: true})
 	for id, want := range map[string]string{"n1": wire.PasswordKeyNoneYet, "n2": wire.PasswordKeyNoneYet, "n3": wire.PasswordKeyWitness} {
@@ -260,9 +259,9 @@ func containsSubstring(lines []string, want string) bool {
 	return false
 }
 
-// TestEveryDataMemberHoldsThePepperWithinOneRoundOfUserBootstrap (spec 5.3, B2): the fetchers of
-// the two other data members wait for the state's kid; the USER_BOOTSTRAP commit wakes them, and
-// both hold the key within 2 s. Break: remove the kid-change wake from the apply hook; red.
+// TestEveryDataMemberHoldsThePepperWithinOneRoundOfUserBootstrap: the fetchers of the two other
+// data members wait for the state's kid; the USER_BOOTSTRAP commit wakes them, and both hold the
+// key within 2 s. Break: remove the kid-change wake from the apply hook; red.
 func TestEveryDataMemberHoldsThePepperWithinOneRoundOfUserBootstrap(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{ClusterPepper: true, NoDetection: true})
 	time.Sleep(1500 * time.Millisecond) // past the fetchers' first round, so only the wake can bring them
@@ -273,11 +272,11 @@ func TestEveryDataMemberHoldsThePepperWithinOneRoundOfUserBootstrap(t *testing.T
 	}
 }
 
-// TestAJoinerWithoutThePepperCannotLogAnyoneIn (spec 5.5, 6.6): while a joiner's fetch is held it
-// reports fetching and its PasswordKey refuses with the fetching text, before any derivation can
-// run; once the fetch goes through, the key it holds verifies the root hash. Deviation: the AUTH
-// path that calls PasswordKey is M2a's (spec 12, M2a.1); this test stops at the key. Break: let
-// PasswordKey answer while the node holds no key; red.
+// TestAJoinerWithoutThePepperCannotLogAnyoneIn: while a joiner's fetch is held it reports
+// fetching and its PasswordKey refuses with the fetching text, before any derivation can run;
+// once the fetch goes through, the key it holds verifies the root hash. The AUTH path that calls
+// PasswordKey has its own tests; this test stops at the key. Break: let PasswordKey answer while
+// the node holds no key; red.
 func TestAJoinerWithoutThePepperCannotLogAnyoneIn(t *testing.T) {
 	var held atomic.Bool
 	held.Store(true)
@@ -306,12 +305,12 @@ func TestAJoinerWithoutThePepperCannotLogAnyoneIn(t *testing.T) {
 	}
 }
 
-// TestAPepperIsRefusedToAMemberRemovedWhileItsConnectionStaysOpen (spec 5.3, F12): one control
-// connection, pinned and admitted while n3 was an active member, asks once (ok), stays open while
-// n3 is committed dead, and asks again: the holder reads n3's committed row per request and
-// refuses. Deviation: remove-node and leave are not built at this base (cluster/wire/membership.go
-// notBuiltYet), so the membership change is the failure detector's dead commit, which the same
-// check refuses. Break: drop the per-request row check; red.
+// TestAPepperIsRefusedToAMemberRemovedWhileItsConnectionStaysOpen: one control connection, pinned
+// and admitted while n3 was an active member, asks once (ok), stays open while n3 is committed
+// dead, and asks again: the holder reads n3's committed row per request and refuses. Deviation:
+// remove-node and leave are not built at this base (cluster/wire/membership.go notBuiltYet), so
+// the membership change is the failure detector's dead commit, which the same check refuses.
+// Break: drop the per-request row check; red.
 func TestAPepperIsRefusedToAMemberRemovedWhileItsConnectionStaysOpen(t *testing.T) {
 	profile := maps.Clone(harness.P0)
 	profile["dead_ms"] = 3000
@@ -384,8 +383,8 @@ func TestAPepperIsHandedOnlyToACommittedMember(t *testing.T) {
 	}
 }
 
-// TestTwoBootstrappersEndWithOnePepperOnEveryNode (spec 5.2): two data members generate two keys
-// and propose USER_BOOTSTRAP at once; one commits, the other is refused, and the loser moves its
+// TestTwoBootstrappersEndWithOnePepperOnEveryNode: two data members generate two keys and
+// propose USER_BOOTSTRAP at once; one commits, the other is refused, and the loser moves its
 // file aside and fetches the cluster's, so every data member ends holding the committed kid.
 func TestTwoBootstrappersEndWithOnePepperOnEveryNode(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{ClusterPepper: true, NoDetection: true})
@@ -443,10 +442,10 @@ func TestTwoBootstrappersEndWithOnePepperOnEveryNode(t *testing.T) {
 	}
 }
 
-// TestAClusterWhoseFirstNodeIsLostBeforeUserBootstrapCanStillBootstrap (spec 5.2, F1): the node
-// that committed BOOTSTRAP is gone before any user exists; another data member generates the key,
-// its USER_BOOTSTRAP commits and the third member fetches the key. Break: restrict generation to
-// the node that committed BOOTSTRAP; red.
+// TestAClusterWhoseFirstNodeIsLostBeforeUserBootstrapCanStillBootstrap: the node that committed
+// BOOTSTRAP is gone before any user exists; another data member generates the key, its
+// USER_BOOTSTRAP commits and the third member fetches the key. Break: restrict generation to the
+// node that committed BOOTSTRAP; red.
 func TestAClusterWhoseFirstNodeIsLostBeforeUserBootstrapCanStillBootstrap(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{ClusterPepper: true, NoDetection: true})
 	c.Kill("n1")
@@ -516,9 +515,9 @@ func scenarioWithUsers(t *testing.T) (*harness.Cluster, map[string][]byte, map[s
 	return c, keys, passwords
 }
 
-// TestThePepperNeverAppearsInTheRaftDirectory (spec 9, P): after bootstrap, creates, a password
-// change and a snapshot, no file in any node's data directory (the Raft log, its snapshots, the
-// store) holds the pepper or the derived key, raw, hex or base64. Break: put the pepper in the
+// TestThePepperNeverAppearsInTheRaftDirectory (P): after bootstrap, creates, a password change
+// and a snapshot, no file in any node's data directory (the Raft log, its snapshots, the store)
+// holds the pepper or the derived key, raw, hex or base64. Break: put the pepper in the
 // USER_BOOTSTRAP body; red.
 func TestThePepperNeverAppearsInTheRaftDirectory(t *testing.T) {
 	c, keys, _ := scenarioWithUsers(t)
@@ -533,9 +532,9 @@ func TestThePepperNeverAppearsInTheRaftDirectory(t *testing.T) {
 	}
 }
 
-// TestTheRaftDirectoryHoldsNoPasswordAndNoUnpepperedHash (spec 3 requirement 2, P): the same run
-// leaves no password and no unpeppered client hash in any node's data directory; only peppered
-// hashes are replicated. Break: propose the unpeppered hash; red.
+// TestTheRaftDirectoryHoldsNoPasswordAndNoUnpepperedHash (P): the same run leaves no password
+// and no unpeppered client hash in any node's data directory; only peppered hashes are
+// replicated. Break: propose the unpeppered hash; red.
 func TestTheRaftDirectoryHoldsNoPasswordAndNoUnpepperedHash(t *testing.T) {
 	c, _, passwords := scenarioWithUsers(t)
 	for _, id := range c.IDs() {

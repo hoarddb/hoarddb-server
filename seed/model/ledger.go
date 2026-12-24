@@ -4,7 +4,7 @@ import "fmt"
 
 func accountID(rank int) string { return fmt.Sprintf("a%d", rank) }
 
-// ledgerSchema is section 2.3: one bucket, a btree of expenses and a hash of invoices.
+// ledgerSchema: one bucket, a btree of expenses and a hash of invoices.
 func ledgerSchema() []BucketDecl {
 	return []BucketDecl{
 		{Name: "Account", Fields: decl("Name", "string", "Currency", "string", "Expenses", "btreeStore", "Invoices", "hashStore")},

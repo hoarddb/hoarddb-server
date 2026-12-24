@@ -28,9 +28,9 @@ func waitFor(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-// deleteRangeInBatches stands in for the reclaimer (Step 15): it deletes every
-// key of bucket id in slot with the store's plain Delete, a few keys a batch,
-// so a reader that looks at the range mid-way sees part of it.
+// deleteRangeInBatches stands in for the reclaimer: it deletes every key of
+// bucket id in slot with the store's plain Delete, a few keys a batch, so a
+// reader that looks at the range mid-way sees part of it.
 func deleteRangeInBatches(t *testing.T, kv storage.KV, slot uint16, databaseID, id uint64) {
 	t.Helper()
 	snap := kv.NewSnapshot()
@@ -71,10 +71,10 @@ func newKVFaultServer(dataDir string, kv storage.KV) *Server {
 	}
 }
 
-// TestHideIsSyncedBeforeReturn is N-05: the drop's batch is synced before the
-// drop returns. On the fault store a power loss discards every batch
-// committed without a sync; after one, the name still does not resolve and
-// the reclaim record — with the slot the reclaimer walks by — is there.
+// TestHideIsSyncedBeforeReturn: the drop's batch is synced before the drop
+// returns. On the fault store a power loss discards every batch committed
+// without a sync; after one, the name still does not resolve and the reclaim
+// record — with the slot the reclaimer walks by — is there.
 func TestHideIsSyncedBeforeReturn(t *testing.T) {
 	dataDir := t.TempDir()
 	kv := kvfault.New()
@@ -148,11 +148,11 @@ func checkAllOrNothing(t *testing.T, outcome scanOutcome, whole int) {
 	}
 }
 
-// TestReaderAcrossADropSeesAllOrNothing is the reader rule (spec §5.2.2): a
-// read resolves the name and opens its snapshot under one db.mu read hold, so
-// it reads the whole bucket as of before the drop, or does not find it — never
-// part of a range the reclaimer is deleting. The reclaimer is stood in for by
-// deleting the range at the drop's hand-off.
+// TestReaderAcrossADropSeesAllOrNothing is the reader rule: a read resolves
+// the name and opens its snapshot under one db.mu read hold, so it reads the
+// whole bucket as of before the drop, or does not find it — never part of a
+// range the reclaimer is deleting. The reclaimer is stood in for by deleting
+// the range at the drop's hand-off.
 func TestReaderAcrossADropSeesAllOrNothing(t *testing.T) {
 	const database, whole = "app", 100
 	setup := func(t *testing.T, bucket string) *Server {
@@ -266,10 +266,10 @@ func TestReaderAcrossADropSeesAllOrNothing(t *testing.T) {
 	})
 }
 
-// TestNoIDOutlivesTheFence is the build doc's §1 trap 2: a writer that
-// resolved the bucket before a drop, and reaches it only after the drop has
-// removed the name, fails with ErrBucketNotFound instead of writing into the
-// range the drop handed to the reclaimer.
+// TestNoIDOutlivesTheFence: a writer that resolved the bucket before a drop,
+// and reaches it only after the drop has removed the name, fails with
+// ErrBucketNotFound instead of writing into the range the drop handed to the
+// reclaimer.
 func TestNoIDOutlivesTheFence(t *testing.T) {
 	const database, bucket = "app", "cached"
 	s := newTestServer(t)

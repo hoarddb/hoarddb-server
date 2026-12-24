@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
 # durability-drill.sh - kill -9 a node in the middle of a write load, restart it
-# on the same data directory, and prove every ACKNOWLEDGED write is still there
-# (release checklist VER-2).
+# on the same data directory, and prove every ACKNOWLEDGED write is still there.
 #
 # It builds the server and the drill client (hoardDB/cmd/durabilitydrill),
 # starts one real hoarddb-server process on loopback with its data directory on
@@ -256,7 +255,6 @@ fi
 
 root_password=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)
 ring_port() { echo $((base + 10 * $1)); }
-internode_port() { echo $((base + 10 * $1 + 1)); }
 client_port() { echo $((base + 10 * $1 + 2)); }
 
 # start_node NAME N DATA_DIR LOG [KEY=VALUE ...]: start leg N's server in the
@@ -265,7 +263,7 @@ start_node() {
   local name=$1 n=$2 data_dir=$3 log=$4
   shift 4
   env -i PATH="$PATH" HOME="$HOME" HOARDDB_DATA_DIR="$data_dir" \
-    HOARDDB_LISTEN="127.0.0.1:$(ring_port "$n")" HOARDDB_TCP_INTERNODE_LISTEN="127.0.0.1:$(internode_port "$n")" \
+    HOARDDB_LISTEN="127.0.0.1:$(ring_port "$n")" \
     HOARDDB_TCP_LISTEN="127.0.0.1:$(client_port "$n")" HOARDDB_ROOT_USER=admin HOARDDB_ROOT_PASSWORD="$root_password" \
     HOARDDB_LOG_FORMAT=text "$@" "$server_bin" >>"$log" 2>&1 &
   pids[$name]=$!

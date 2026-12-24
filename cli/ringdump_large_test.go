@@ -57,10 +57,10 @@ func tooLargeGet() error {
 	return &ring.Error{Code: ringwire.CodeResultTooLarge, Message: "the document is too large for one frame"}
 }
 
-// TestDumpReadsADocumentOverTheListPageCeiling is T12: a page the list refuses as too large
-// is read again with the id only and each document by key (spec 4.2), on a stub and on a real
-// server with two documents of 15 MiB (the most a ring node takes in one write, about 15.9 MiB; together over the 16 MiB list page) and a small one, which restore puts back byte
-// for byte.
+// TestDumpReadsADocumentOverTheListPageCeiling: a page the list refuses as too large is read again with the id
+// only and each document by key, on a stub and on a real server with two documents of 15 MiB (the most a ring
+// node takes in one write, about 15.9 MiB; together over the 16 MiB list page) and a small one, which restore
+// puts back byte for byte.
 func TestDumpReadsADocumentOverTheListPageCeiling(t *testing.T) {
 	t.Run("stub", func(t *testing.T) {
 		stub := largeDocsStub(t)
@@ -192,7 +192,7 @@ func TestRingRefusesA17MiBWriteAndTheDumpIsUnaffected(t *testing.T) {
 }
 
 // TestDumpRefusesADocumentNoFrameCanCarry: a document whose get is itself refused as too
-// large cannot be in the file, so the run stops by name and writes nothing (spec 4.2 step 4).
+// large cannot be in the file, so the run stops by name and writes nothing.
 func TestDumpRefusesADocumentNoFrameCanCarry(t *testing.T) {
 	stub := largeDocsStub(t)
 	stub.failures = map[string]error{"GetDocument app/Docs/b": tooLargeGet()}
@@ -209,8 +209,8 @@ func TestDumpRefusesADocumentNoFrameCanCarry(t *testing.T) {
 	requireNoDumpFile(t, outPath)
 }
 
-// TestDumpInterruptedMidEntityLeavesNoFile is T5: Ctrl-C while the fallback reads a document
-// by key leaves no final file and no .partial, and exits 4.
+// TestDumpInterruptedMidEntityLeavesNoFile: Ctrl-C while the fallback reads a document by
+// key leaves no final file and no .partial, and exits 4.
 func TestDumpInterruptedMidEntityLeavesNoFile(t *testing.T) {
 	stub := largeDocsStub(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -234,7 +234,7 @@ func TestDumpInterruptedMidEntityLeavesNoFile(t *testing.T) {
 // the document's owner over a link that cannot carry a frame of 16 MiB or more (measured: 7 of
 // 12 writes of 16 MiB through one member of three were refused UNAVAILABLE, none of 15 MiB), so
 // such a document can be written only through the member that owns it, and the test picks ids
-// that member owns. The limit is the server's and outside the dump (build report, finding).
+// that member owns. The limit is the server's and outside the dump.
 func upsertDocumentOverTheForwardLimit(ctx context.Context, t *testing.T, bucket *ring.Bucket, prefix string, size int) string {
 	t.Helper()
 	text := strings.Repeat("q", size)
@@ -248,9 +248,9 @@ func upsertDocumentOverTheForwardLimit(ctx context.Context, t *testing.T, bucket
 	return ""
 }
 
-// TestDumpReadsOversizeDocumentsThroughEveryMember is T12's cluster leg: the by-key fallback
-// lists the projected page through the member set, with the fan-out cursor. Read through the
-// entry member alone it would hold that member's share only, and every single-node test passes.
+// TestDumpReadsOversizeDocumentsThroughEveryMember, on a cluster: the by-key fallback lists the
+// projected page through the member set, with the fan-out cursor. Read through the entry member
+// alone it would hold that member's share only, and every single-node test passes.
 func TestDumpReadsOversizeDocumentsThroughEveryMember(t *testing.T) {
 	if testing.Short() {
 		t.Skip("moves 45 MiB of documents through three in-process members")

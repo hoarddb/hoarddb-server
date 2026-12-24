@@ -15,7 +15,7 @@ import (
 // is already an engine read result, so a declared field is reached as
 // machine.FieldEntry through FieldTable.Entries.
 type (
-	// FieldTable is the decoded packed field table of conv 19.
+	// FieldTable is the decoded packed field table.
 	FieldTable = machine.FieldTable
 	// Pending is an alter's table (field 8), inert until its version is published.
 	Pending = machine.Pending
@@ -25,14 +25,14 @@ type (
 	RetiredID = machine.RetiredID
 )
 
-// MaxFieldTableEntries is the entry cap of a field table, `_id_` included (conv 19).
+// MaxFieldTableEntries is the entry cap of a field table, `_id_` included.
 const MaxFieldTableEntries = 1000
 
 // SweptBytes is the size of the field 6 drop-progress bitmap: one bit per slot, 8192 slots.
 const SweptBytes = 1024
 
-// Declaration field ids (conv 19). Field 1 is `_id_` and has only the header key; field 7
-// belongs to the reverse-index family.
+// Declaration field ids. Field 1 is `_id_` and has only the header key; field 7 belongs
+// to the reverse-index family.
 const (
 	declFieldBucketID uint16 = 2
 	declFieldVersion  uint16 = 3
@@ -41,8 +41,8 @@ const (
 	declFieldSwept    uint16 = 6
 	declFieldPending  uint16 = 8
 	declFieldIndexes  uint16 = 10
-	// declFieldExpire is the bucket's expiry declaration (expiry spec §2.2). Absent means
-	// no expiry, so a declaration written before expiry existed decodes unchanged.
+	// declFieldExpire is the bucket's expiry declaration. Absent means no expiry, so a
+	// declaration written before expiry existed decodes unchanged.
 	declFieldExpire uint16 = 11
 	// declFieldReferences holds the fields declared 'of' another bucket (fetch-through).
 	// Absent means none, so a declaration written without references decodes unchanged.
@@ -75,11 +75,11 @@ const (
 	pendingHeader = 8
 )
 
-// idEntry is entry 1 of every non-empty table: `_id_` is declared `any` in every bucket
-// (conv 19). The decoder insists on it so a mutated name is refused rather than carried.
+// idEntry is entry 1 of every non-empty table: `_id_` is declared `any` in every bucket.
+// The decoder insists on it so a mutated name is refused rather than carried.
 var idEntry = machine.FieldEntry{ID: 1, Type: "any", Name: "_id_"}
 
-// BSON element type bytes of the stored value envelope (placement 3).
+// BSON element type bytes of the stored value envelope.
 const (
 	bsonString byte = 0x02
 	bsonBinary byte = 0x05
@@ -94,9 +94,9 @@ func malformed(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrMalformedDeclaration, fmt.Sprintf(format, args...))
 }
 
-// EncodeFieldTable packs table as conv 19 lays it out. The caller has checked the table
-// with the limits EncodeDeclaration enforces (entries, string lengths, retired count); a
-// table beyond them does not round trip.
+// EncodeFieldTable packs table as the declaration document stores it. The caller has
+// checked the table with the limits EncodeDeclaration enforces (entries, string lengths,
+// retired count); a table beyond them does not round trip.
 func EncodeFieldTable(table FieldTable) []byte {
 	size := 1 + 2 + 2 + 2 + len(table.Retired)*retiredBytes
 	for _, entry := range table.Entries {
@@ -298,7 +298,7 @@ func EncodeDeclarationWithSwept(decl Declaration, swept []byte) (map[uint16][]by
 		stored[declFieldSwept] = storedBinary(swept)
 	}
 	// An empty table with no history writes nothing, so a bucket without an ordered index
-	// keeps the 436-byte declaration of conventions §19.
+	// keeps the 436-byte declaration.
 	if len(decl.Indexes.Entries) > 0 || decl.Indexes.NextIndexID > 1 {
 		if len(decl.Indexes.Entries) > 0 {
 			if err := checkIndexTable(decl.Indexes, decl.Fields); err != nil {
@@ -650,10 +650,10 @@ func requireInt64(stored map[uint16][]byte, fieldID uint16) (int64, error) {
 	return number, nil
 }
 
-// EncodeIndexTable packs an ordered-index table as field 10 lays it out (ordered-index
-// spec §2.2): [v:1][count:1][entry × count][next_index_id:1], each entry
-// [index_id:1][nameLen:1][name][ncomp:1][(field_id:2 BE ‖ dir:1) × ncomp][state:1].
-// The caller has checked the table with checkIndexTable; DecodeIndexTable checks the bytes.
+// EncodeIndexTable packs an ordered-index table as field 10 lays it out:
+// [v:1][count:1][entry × count][next_index_id:1], each entry
+// [index_id:1][nameLen:1][name][ncomp:1][(field_id:2 BE ‖ dir:1) × ncomp][state:1]. The
+// caller has checked the table with checkIndexTable; DecodeIndexTable checks the bytes.
 func EncodeIndexTable(table machine.IndexTable) []byte {
 	out := []byte{indexTableFormat, byte(len(table.Entries))}
 	for _, entry := range table.Entries {
@@ -767,10 +767,10 @@ func decodeIndexEntry(rest []byte) (machine.IndexEntry, []byte, error) {
 	return entry, rest[1:], nil
 }
 
-// indexableWords are the declared type words an ordered index may key (index spec §1.2):
-// the scalar words whose `_id_` tag has an encoding, and any. decimal, bsontimestamp,
-// object, array, regex and the six store words are refused, because no total order the
-// scan agrees with exists for them, or because a store holds elements, not one value.
+// indexableWords are the declared type words an ordered index may key: the scalar words
+// whose `_id_` tag has an encoding, and any. decimal, bsontimestamp, object, array,
+// regex and the six store words are refused, because no total order the scan agrees with
+// exists for them, or because a store holds elements, not one value.
 var indexableWords = map[string]bool{
 	"null": true, "bool": true, "int32": true, "int": true, "double": true, "number": true,
 	"datetime": true, "string": true, "binary": true, "uuid": true, "objectid": true, "any": true,

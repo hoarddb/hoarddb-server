@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// SlotStates reports the persisted state of a (slot, database) pair record (conv §12).
+// SlotStates reports the persisted state of a (slot, database) pair record.
 type SlotStates interface {
 	// State is the pair's record state; machine.SlotAbsent when this node holds none.
 	State(slot uint16, db uint64) machine.SlotState
@@ -30,9 +31,12 @@ type ReadGateConfig struct {
 	Pairs *cluster.PairSet
 	// Clock is the boot clock the lease re-check reads.
 	Clock machine.Clock
-	// Lease is the node's lease (conv §15).
+	// Wall is the wall reading the serve-time lease cross-check compares with Clock (BUG-1178).
+	// Nil sends no reading, which skips the cross-check.
+	Wall func() time.Duration
+	// Lease is the node's lease.
 	Lease ServeChecker
-	// Schema is the declaration cache (conv §20).
+	// Schema is the declaration cache.
 	Schema Schema
 	// Slots is the pair records' state, so a pair that is seeding or retired serves nothing.
 	Slots SlotStates
@@ -47,11 +51,11 @@ type ReadGateConfig struct {
 	Demand func(slot uint16, db uint64)
 }
 
-// ReadGate is the admission of a read: conv §8 checks 1, 2, 3, 3a and 4 through
-// machine.Check, the one re-admission of check 4, the pair-record state, and the
-// lease re-check of §15. It takes no position and no pair lock, so a read never
-// delays a write. The keyed Reader and the SLOT_LIST/SLOT_COUNT scanner share it,
-// so the two read paths cannot disagree about when a pair may be read.
+// ReadGate is the admission of a read: 2, 3, 3a and 4 through machine.Check, the
+// one re-admission of check 4, the pair-record state, and the lease re-check. It
+// takes no position and no pair lock, so a read never delays a write. The keyed
+// Reader and the SLOT_LIST/SLOT_COUNT scanner share it, so the two read paths
+// cannot disagree about when a pair may be read.
 type ReadGate struct{ cfg ReadGateConfig }
 
 // NewReadGate returns a gate over cfg.
@@ -63,7 +67,7 @@ type ReadRequest struct {
 	Slot uint16
 	// DBID and BucketID name the bucket.
 	DBID, BucketID uint64
-	// EncID is the document's encoded _id_ (placement §3).
+	// EncID is the document's encoded _id_.
 	EncID []byte
 	// ID is the id as the caller spelled it, for the refusal texts; empty prints the encoding.
 	ID string
@@ -84,7 +88,15 @@ type ReadRequest struct {
 	// allowed) is the scalar field ids to return besides _id_, ascending, and no store
 	// field is read.
 	Fields []uint16
+	// Snapshot is the dump session the read goes through, all zeros for none (online dump 4.4).
+	Snapshot [16]byte
+	// User is the session user of a pinned read at its entry, checked against the pin's; a
+	// member's frame (FromNode) carries none, the entry having checked it.
+	User string
 }
+
+// Pinned reports whether the read goes through a dump snapshot.
+func (r ReadRequest) Pinned() bool { return r.Snapshot != [16]byte{} }
 
 // ReadVerdict is what the gate decided for a read it did not refuse.
 type ReadVerdict struct {
@@ -130,17 +142,41 @@ func (g *ReadGate) MissCause(slot uint16, db uint64) string {
 	return cause
 }
 
+// notReplayedCause is the hold cause of a rank-1 pair whose log tail is not marked replayed.
+const notReplayedCause = "its log tail has not been replayed since the restart"
+
+// MissCauseInSection is MissCause for a caller that holds a pair's lock: it reads the pair's
+// published view and the slot's record and never asks the Handoff, whose lock is held while pair
+// locks are taken (BUG-1332). So it neither names the restart's undecided window, which is read
+// under that lock, nor raises the pair's demand; the caller makes the touch that does both once it
+// is outside the lock (Node.missRefusalInSection).
+func (g *ReadGate) MissCauseInSection(slot uint16, db uint64) string {
+	dbRow, ok := g.cfg.Topology.Database(db)
+	if !ok {
+		return ""
+	}
+	owner, held := g.owner(slot, dbRow.RF)
+	rank1 := held && owner.ID == g.cfg.Topology.Self()
+	settled := g.cfg.Settled == nil || g.cfg.Settled(g.cfg.Topology.Committed())
+	pair := g.cfg.Pairs.ReadView(slot, db)
+	// The one case of holdCause that asks the Handoff: every case before it is ruled out here.
+	if rank1 && settled && pair.Flags&(flagAwaiting|flagSending|flagBootReplay|flagReplayNeeded|flagReplayed) == 0 {
+		return notReplayedCause
+	}
+	return g.holdCause(pair, rank1, settled, ReadRequest{Slot: slot, DBID: db})
+}
+
 // leaseDecision is one serve check; a refusal that names the lapse is given this decision.
 func (g *ReadGate) leaseDecision() machine.LeaseDecision {
-	return g.cfg.Lease.Serve(machine.ServeCheck{At: g.cfg.Clock.BootNow(), CommittedEpoch: g.cfg.Topology.Committed()})
+	return g.cfg.Lease.Serve(serveCheckNow(g.cfg.Clock, g.cfg.Wall, g.cfg.Topology.Committed()))
 }
 
 func (g *ReadGate) owner(slot uint16, rf int) (cluster.Member, bool) {
 	return g.cfg.Topology.Table().Owner(slot, rf)
 }
 
-// readBudget counts the re-admissions conv §8 check 4 allows a read (machine.MaxReAdmissions),
-// spent by whichever admission or confirmation needs them. It lives as long as the read does.
+// readBudget counts the re-admissions allowed a read (machine.MaxReAdmissions), spent by
+// whichever admission or confirmation needs them. It lives as long as the read does.
 type readBudget struct{ readmits int }
 
 // evaluation is one run of machine.Check with what the verdict needs of its inputs.
@@ -156,6 +192,11 @@ type evaluation struct {
 
 // holdCause says why a pair this node would read is held, in words a developer can act
 // on. It is empty when no hold applies.
+//
+// A dump snapshot's open check relies on every input here either being fixed for the epoch or
+// clearing only in a publish the PairSet's release count sees (the input table). A new hold
+// reason added here must be added to that table, and must either bump the count (pairHoldMask,
+// pairCleanMask) or be shown never to clear inside an epoch.
 func (g *ReadGate) holdCause(pair cluster.Pair, rank1, settled bool, req ReadRequest) string {
 	switch {
 	case pair.Flags&flagAwaiting != 0:
@@ -177,7 +218,7 @@ func (g *ReadGate) holdCause(pair cluster.Pair, rank1, settled bool, req ReadReq
 			return cause
 		}
 		noteNotReplayed(req.Slot, req.DBID, pair)
-		return "its log tail has not been replayed since the restart"
+		return notReplayedCause
 	case pair.Flags&flagStopProved == 0:
 		return "the previous owner has not yet been proved stopped"
 	case pair.AppliedPos.Less(g.cfg.Topology.Target(req.Slot, req.DBID)):
@@ -351,6 +392,9 @@ func (g *ReadGate) verdict(req ReadRequest, run evaluation) (ReadVerdict, error)
 		return ReadVerdict{}, g.refusalFor(run.decision.Code, req, run.lease)
 	case run.decision.Hold:
 		return ReadVerdict{Held: true, HoldCause: run.cause}, nil
+	case run.decision.Forward && run.owner == "":
+		// Every copy is down: there is nobody to forward to, and refusal names the slot (BUG-1166).
+		return ReadVerdict{}, g.refusal(cluster.CodeNotOwner, req)
 	case run.decision.Forward:
 		return ReadVerdict{Forward: true, Owner: run.owner}, nil
 	}
@@ -493,9 +537,8 @@ func (g *ReadGate) slotIsClean(table *cluster.SlotTable, rf int, self string, db
 		return false
 	}
 	pair := g.cfg.Pairs.ReadView(slot, db)
-	const mustBeClear = flagAwaiting | flagSending | flagBootReplay | flagReplayNeeded
-	const mustBeSet = flagReplayed | flagStopProved
-	if pair.Flags&mustBeClear != 0 || pair.Flags&mustBeSet != mustBeSet {
+	// The same masks the release count is judged with, so a new hold flag joins both.
+	if pair.Flags&pairHoldMask != 0 || pair.Flags&pairCleanMask != pairCleanMask {
 		return false
 	}
 	return g.holdCause(pair, true, true, ReadRequest{Slot: slot, DBID: db}) == ""
@@ -621,8 +664,7 @@ func (g *ReadGate) refusalFor(code cluster.Code, req ReadRequest, lease machine.
 	if code == cluster.CodeLeaseLapsed {
 		// A read gets the read's own text: the figures are the same and a read wrote
 		// nothing (BUG-0787).
-		condition = cluster.CondLeaseLapsedRead
-		fillLeaseLapsed(args, lease, g.cfg.Clock.BootNow(), g.cfg.Topology)
+		condition = fillLeaseLapsed(args, lease, g.cfg.Clock.BootNow(), g.cfg.Topology, true)
 	}
 	return &cluster.Error{Code: code, Message: code.Text(condition, args)}
 }

@@ -62,7 +62,7 @@ func TestWALPreallocateKey(t *testing.T) {
 			want := `storage.wal_preallocate (HOARDDB_WAL_PREALLOCATE) is "` + tc.shown + `", but it must be "off", "on" or "auto"` + "\n" +
 				`       remove it to use the default, "auto"; it is not a switch: "on" preallocates on every filesystem, "auto" on ext2/3/4 only`
 			if !strings.Contains(err.Error(), want) {
-				t.Errorf("refusal %q does not contain the spec text %q", err, want)
+				t.Errorf("refusal %q does not contain the text %q", err, want)
 			}
 		})
 	}

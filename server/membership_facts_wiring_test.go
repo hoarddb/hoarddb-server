@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// TestTheNodesMembershipFactsDoNotCopyTheClusterState: [admission review finding F3, the wiring
-// half: cluster.Raft.MembershipView shares the committed slices
+// TestTheNodesMembershipFactsDoNotCopyTheClusterState: [the wiring half:
+// cluster.Raft.MembershipView shares the committed slices
 // (TestTheMembershipViewCopiesNothingAtAnyDatabaseCount), and the health answer is only as cheap as
 // the call that reads it. cluster/wire.Node.MembershipFacts is what HealthCheck calls on every
-// request, the unauthenticated /health and /ready probes included, so it must read the view and
-// not Raft.State(): a state copy takes every seed bitmap, one allocation of 1 KiB per member per
+// request, the unauthenticated /health and /ready probes included, so it must read the view and not
+// Raft.State(): a state copy takes every seed bitmap, one allocation of 1 KiB per member per
 // database. The cost of the facts must therefore not grow with the database count]. Red while
 // Node.MembershipFacts builds its view from n.raft.State().
 func TestTheNodesMembershipFactsDoNotCopyTheClusterState(t *testing.T) {

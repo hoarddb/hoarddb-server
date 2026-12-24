@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,9 +18,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The deferred-pair gate (the deferred pair gate spec): a pair whose boot replay has
-// not finished (PairOwnership.isDeferred) holds acknowledged records above its applied
-// position, so every answer to a peer that carries or rests on that position is an error.
+// The deferred-pair gate: a pair whose boot replay has not finished
+// (PairOwnership.isDeferred) holds acknowledged records above its applied position, so
+// every answer to a peer that carries or rests on that position is an error.
 
 // gateNode is a restarted cluster node with one pair deferred, made with the BUG-0760 seam:
 // the pair's store and record are put back behind its log, the node boots with its Raft apply
@@ -164,7 +165,7 @@ func replayRefusalText(node string, slot uint16, db uint64) string {
 }
 
 // wantReplayRefusal fails unless err is the gate's refusal for the pair on node: the coded
-// UNAVAILABLE with the exact text of the spec's section 2.
+// UNAVAILABLE with its exact text.
 func wantReplayRefusal(t *testing.T, what string, err error, node string, slot uint16, db uint64) {
 	t.Helper()
 	var refusal *cluster.Error
@@ -178,10 +179,10 @@ func wantReplayRefusal(t *testing.T, what string, err error, node string, slot u
 	}
 }
 
-// TestADeferredPairGivesNoPosition is G1 (row 1): a position query for a deferred pair is
-// answered with the error and no position, so no asker can take the low position for an
-// answer, and a node choosing a catch-up source gets no offer from it.
-// [BREAK: drop the check in servePosition; answer state "seeding" with the position]
+// TestADeferredPairGivesNoPosition: a position query for a deferred pair is answered with
+// the error and no position, so no asker can take the low position for an answer, and a
+// node choosing a catch-up source gets no offer from it. [BREAK: drop the check in
+// servePosition; answer state "seeding" with the position]
 func TestADeferredPairGivesNoPosition(t *testing.T) {
 	g := newGateNode(t)
 	reply, err := g.askPosition(g.slot, g.db)
@@ -194,7 +195,7 @@ func TestADeferredPairGivesNoPosition(t *testing.T) {
 	if source, chosen := chooseCatchUpSource(cluster.Position{}, g.offers()); chosen {
 		t.Fatalf("a node that holds nothing chose %s, whose pair is deferred, as its catch-up source", source)
 	}
-	// The pair beside it is answered as ever (G-4).
+	// The pair beside it is answered as ever.
 	if calm := g.position(g.calmSlot, g.calmDB); calm.State != PositionStateReady || calm.AppliedPos.Zero() {
 		t.Fatalf("the pair that is not deferred answered state %d position %s, want ready and its position", calm.State, calm.AppliedPos)
 	}
@@ -259,11 +260,11 @@ func wantShortfall(t *testing.T, what string, owner *u33Node, slot uint16, fromE
 	}
 }
 
-// TestHandoffTargetHoldsOverADeferredCopy is G2 (rows 1 and 2, invariant G-2): Target never
-// publishes while a deferred copy is the only live copy not counted, in the branch with
-// enough copies alive and in the degraded branch, whether the copy is a peer or this node.
-// [BREAK: answer "not ready" instead of an error: (b) publishes; return errCopyNotReady for
-// this node's own deferred pair: (c) publishes]
+// TestHandoffTargetHoldsOverADeferredCopy: Target never publishes while a deferred copy is
+// the only live copy not counted, in the branch with enough copies alive and in the
+// degraded branch, whether the copy is a peer or this node. [BREAK: answer "not ready"
+// instead of an error: (b) publishes; return errCopyNotReady for this node's own deferred
+// pair: (c) publishes]
 func TestHandoffTargetHoldsOverADeferredCopy(t *testing.T) {
 	g := newGateNode(t)
 	first := u33State(1, 3, u33Active("A", "C", "D"))
@@ -317,10 +318,10 @@ func TestHandoffTargetHoldsOverADeferredCopy(t *testing.T) {
 	}
 }
 
-// TestHandoffTargetHoldsOverItsOwnDeferredPair is G2 (c) (row 2): the only old copy alive is
-// this node, and its own pair is deferred. Its own low position is not an answer, and the
-// refusal is a plain error: "not ready" would account for the copy and open the pair degraded.
-// [BREAK: drop the check in positionOf; return errCopyNotReady for it; check Ready first]
+// TestHandoffTargetHoldsOverItsOwnDeferredPair: the only old copy alive is this node, and its
+// own pair is deferred. Its own low position is not an answer, and the refusal is a plain
+// error: "not ready" would account for the copy and open the pair degraded. [BREAK: drop the
+// check in positionOf; return errCopyNotReady for it; check Ready first]
 func TestHandoffTargetHoldsOverItsOwnDeferredPair(t *testing.T) {
 	applied := cluster.Position{Epoch: 1, Seq: 7}
 	node, slot := u5717Survivor(t, applied, false)
@@ -388,11 +389,11 @@ func deferredSource(t *testing.T, deferred *atomic.Bool) *u32Node {
 	return source
 }
 
-// TestADeferredSourceNeverAnswersDivergent is G3 (row 4): the deferred pair's unapplied tail is
-// in an older epoch than the committed one, and the requester holds more than the source has
-// applied. The catch-up is answered with the error before anything is read: never Divergent,
-// which makes the requester reset a good copy, and never CaughtUp.
-// [BREAK: gate only servePosition; drop the check in serveCatchUp]
+// TestADeferredSourceNeverAnswersDivergent: the deferred pair's unapplied tail is in an older
+// epoch than the committed one, and the requester holds more than the source has applied. The
+// catch-up is answered with the error before anything is read: never Divergent, which makes the
+// requester reset a good copy, and never CaughtUp. [BREAK: gate only servePosition; drop the
+// check in serveCatchUp]
 func TestADeferredSourceNeverAnswersDivergent(t *testing.T) {
 	var deferred atomic.Bool
 	deferred.Store(true)
@@ -455,9 +456,9 @@ func TestADeferredSourceNeverAnswersDivergent(t *testing.T) {
 	}
 }
 
-// TestADeferredNodeRefusesACatchUp is G3's wiring half: the node hands its deferred set to the
-// replicator, so the data channel refuses a catch-up of the deferred pair and serves the pair
-// beside it. [BREAK: leave ReplicatorConfig.Deferred unset in Node.peers]
+// TestADeferredNodeRefusesACatchUp: the node hands its deferred set to the replicator, so the
+// data channel refuses a catch-up of the deferred pair and serves the pair beside it. [BREAK:
+// leave ReplicatorConfig.Deferred unset in Node.peers]
 func TestADeferredNodeRefusesACatchUp(t *testing.T) {
 	g := newGateNode(t)
 	request := CatchUpRequest{Slot: g.slot, DB: g.db, Node: "peer", Epoch: g.node.topology.Committed(), From: positionAfter(g.low)}
@@ -472,11 +473,10 @@ func TestADeferredNodeRefusesACatchUp(t *testing.T) {
 	}
 }
 
-// TestADeferredPairAcceptsNoSeedRegistration is G4 (row 5): a new registration and a resume
-// are refused with the error and leave no pin and no open snapshot. The puller reads an error
-// as a call that failed: it keeps its attempt and asks again (Puller.callFailed), where a
-// SEED_RESTART would make it reset its range.
-// [BREAK: drop the check in register; check after pinFor]
+// TestADeferredPairAcceptsNoSeedRegistration: a new registration and a resume are refused
+// with the error and leave no pin and no open snapshot. The puller reads an error as a call
+// that failed: it keeps its attempt and asks again (Puller.callFailed), where a SEED_RESTART
+// would make it reset its range. [BREAK: drop the check in register; check after pinFor]
 func TestADeferredPairAcceptsNoSeedRegistration(t *testing.T) {
 	rig := newT2Rig(t, SeedOptions{})
 	rig.write([]byte("a"))
@@ -517,8 +517,8 @@ func TestADeferredPairAcceptsNoSeedRegistration(t *testing.T) {
 	}
 }
 
-// TestADeferredNodeAcceptsNoSeedRegistration is G4's wiring half: the node hands its deferred
-// set to its seed source. [BREAK: leave SeedSourceConfig.Deferred unset in newSeedSource]
+// TestADeferredNodeAcceptsNoSeedRegistration: the node hands its deferred set to its seed
+// source. [BREAK: leave SeedSourceConfig.Deferred unset in newSeedSource]
 func TestADeferredNodeAcceptsNoSeedRegistration(t *testing.T) {
 	g := newGateNode(t)
 	reply, err := g.registerSeed(g.slot, g.db, 1)
@@ -531,14 +531,24 @@ func TestADeferredNodeAcceptsNoSeedRegistration(t *testing.T) {
 	}
 }
 
-// TestNoHandoffReadyForADeferredPair is G5 (row 3): the awaiting side sends no HANDOFF_READY
-// naming a pair that is deferred on it, because the message carries the pair's applied
-// position and the old owner latches its drain there. The READY goes out, with the real
-// position, on the old owner's next request after the release.
-// [BREAK: drop the check in Handoff.queue]
+// TestNoHandoffReadyForADeferredPair: the awaiting side sends no HANDOFF_READY naming a pair that
+// is deferred on it, because the message carries the pair's applied position and the old owner
+// latches its drain there. The READY goes out on the old owner's next request after the release:
+// in the old form with the replayed position, and at cluster version 8 with the position the pair
+// opened at (the catch-up's, from before the replay finished), marked opened: a lower position
+// vouches for less, never for more (BUG-1057 part 2b). [BREAK: drop the check in Handoff.queue]
 func TestNoHandoffReadyForADeferredPair(t *testing.T) {
+	for _, version := range []uint8{0, 8} {
+		t.Run(fmt.Sprintf("version %d", version), func(t *testing.T) { noHandoffReadyForADeferredPair(t, version) })
+	}
+}
+
+func noHandoffReadyForADeferredPair(t *testing.T, version uint8) {
 	low := cluster.Position{Epoch: 1, Seq: 10}
 	node, slots := u33Awaiting(t, low)
+	if version != 0 {
+		node.h.cfg.ClusterVersion = func() uint8 { return version }
+	}
 	held, free := slots[0], slots[1]
 	var deferred atomic.Bool
 	deferred.Store(true)
@@ -551,6 +561,12 @@ func TestNoHandoffReadyForADeferredPair(t *testing.T) {
 				if named == slot {
 					count++
 					applied = ready.msg.AppliedPos
+					if ready.msg.Positions != nil {
+						applied = positionOf(t, ready.msg, slot)
+						if !ready.msg.Opened {
+							t.Errorf("the READY naming slot %d is not marked opened", slot)
+						}
+					}
 				}
 			}
 		}
@@ -585,14 +601,18 @@ func TestNoHandoffReadyForADeferredPair(t *testing.T) {
 	if err := node.h.OnHandoffReq("A", u33Env(kindHandoffReq, 2, u33DB), request); err != nil {
 		t.Fatal(err)
 	}
-	if count, applied := names(held); count != 1 || applied != replayed {
-		t.Fatalf("after the release the old owner's next request was answered with %d HANDOFF_READY messages naming the pair (position %s), want one at %s", count, applied, replayed)
+	want := replayed
+	if version != 0 {
+		want = low
+	}
+	if count, applied := names(held); count != 1 || applied != want {
+		t.Fatalf("after the release the old owner's next request was answered with %d HANDOFF_READY messages naming the pair (position %s), want one at %s", count, applied, want)
 	}
 }
 
-// TestTheNodeHandsItsDeferredSetToTheHandoff is the wiring half of G2 (c) and G5 (rows 2 and
-// 3): the Handoff of a node asks the node's own deferred set, while the pair is deferred and
-// after its release. [BREAK: leave HandoffConfig.Deferred unset in Node.wire]
+// TestTheNodeHandsItsDeferredSetToTheHandoff: the Handoff of a node asks the node's own
+// deferred set, while the pair is deferred and after its release. [BREAK: leave
+// HandoffConfig.Deferred unset in Node.wire]
 func TestTheNodeHandsItsDeferredSetToTheHandoff(t *testing.T) {
 	g := newGateNode(t)
 	hook := g.node.handoff.cfg.Deferred
@@ -613,17 +633,17 @@ func TestTheNodeHandsItsDeferredSetToTheHandoff(t *testing.T) {
 	}
 }
 
-// TestTheGateEndsWithTheDeferral is G6 (invariants G-3 and G-4): after the release rows 1 to 5
-// answer as before the change; a pair that is fenced without being deferred was never gated;
-// and the rows the gate leaves alone still behave as they did for the deferred pair.
-// [BREAK: never clear the gate; key the gate on flagReplayNeeded; gate the stored read]
+// TestTheGateEndsWithTheDeferral: after the release rows 1 to 5 answer as before the change; a
+// pair that is fenced without being deferred was never gated; and the rows the gate leaves
+// alone still behave as they did for the deferred pair. [BREAK: never clear the gate; key the
+// gate on flagReplayNeeded; gate the stored read]
 func TestTheGateEndsWithTheDeferral(t *testing.T) {
 	g := newGateNode(t)
 	ctx := context.Background()
 	target := StoreTarget{Database: u30iDB, Bucket: "Box", ID: "b1", Field: "Queue"}
 
 	// A pair fenced at run time by a failed apply (flagReplayNeeded without a deferral) is not
-	// the gate's: its low position is honest about what it acknowledged (spec section 8).
+	// the gate's: its low position is honest about what it acknowledged.
 	g.node.pairs.With(g.calmSlot, g.calmDB, func(p *cluster.Pair) { p.Flags |= flagReplayNeeded })
 	fenced := g.position(g.calmSlot, g.calmDB)
 	g.node.pairs.With(g.calmSlot, g.calmDB, func(p *cluster.Pair) { p.Flags &^= flagReplayNeeded })
@@ -689,10 +709,10 @@ func TestTheGateEndsWithTheDeferral(t *testing.T) {
 	}
 }
 
-// TestTheGateLeavesAcksAndTailShippingAlone is G6's part for rows 6 and 7, which read the
-// applied position of a deferred pair and are deliberately unchanged: a refused frame's ack
-// carries the low position with "not applied" (conservative), and the tail is shipped from the
-// low position (a copy refuses a duplicate by position).
+// TestTheGateLeavesAcksAndTailShippingAlone: the two paths that read the applied position of a
+// deferred pair are deliberately unchanged: a refused frame's ack carries the low position
+// with "not applied" (conservative), and the tail is shipped from the low position (a copy
+// refuses a duplicate by position).
 func TestTheGateLeavesAcksAndTailShippingAlone(t *testing.T) {
 	low := u32Pos(u32Epoch, 3)
 
@@ -721,5 +741,36 @@ func TestTheGateLeavesAcksAndTailShippingAlone(t *testing.T) {
 	}
 	if frames := owner.link.sent("copy"); len(frames) != 1 || frames[0].Pos != low {
 		t.Fatalf("row 7: ShipTail of a deferred pair sent %v, want its one tail frame at %s as before the change", frames, low)
+	}
+}
+
+// TestBelowTheHoldFactsLevelAShortfallIsReportedBeforeASilentPredecessor pins the order of
+// Target's two holds below FeatureHoldFacts, with a plain silent predecessor: with too few
+// ready answers and the required predecessor silent, Target reports the quorum shortfall, as
+// on the base. The returned-holder build moved the predecessor's hold ahead of the shortfall
+// for its own rule; below the level every existing unit test runs as before, so the move must
+// not reach a Handoff with no cluster version. [BREAK: report the silent predecessor before
+// the shortfall at every level]
+func TestBelowTheHoldFactsLevelAShortfallIsReportedBeforeASilentPredecessor(t *testing.T) {
+	first := u33State(1, 3, u33Active("A", "C", "D"))
+	moved := u33State(2, 3, u33Active("A", "B", "C", "D"))
+	slot := u33Moved(t, first, moved, 3, "A", "B")[0]
+	owner := newU33Node("B")
+	owner.h.OnEpoch(first)
+	owner.h.OnEpoch(moved)
+	u33Stopped(t, owner, "A", 2, slot)
+	owner.link.silent["A"] = true
+	owner.link.replies["C"] = PositionReply{State: PositionStateReady, AppliedPos: cluster.Position{Epoch: 1, Seq: 4}}
+	owner.link.silent["D"] = true
+
+	target, err := owner.h.Target(context.Background(), slot, u33DB, 1)
+	if err == nil {
+		t.Fatalf("Target published %s with one ready answer of the two needed and the predecessor silent", target)
+	}
+	if !strings.Contains(err.Error(), "needs ready answers from") {
+		t.Fatalf("Target failed with %v, want the shortfall error: below the hold-facts level the shortfall is reported before a silent predecessor, as on the base", err)
+	}
+	if cached, known := owner.h.CachedTarget(slot, u33DB); known {
+		t.Fatalf("a target (%s) is published although Target reported a shortfall", cached)
 	}
 }

@@ -51,10 +51,10 @@ func dispatchDelete(t *testing.T, s *Server, payload []byte) bson.Raw {
 	return bson.Raw(frame.Payload)
 }
 
-// TestExpiryDeleteSparesARefreshedDocument (§4 F-7, S-7): the sweep scans a
-// snapshot, a client refreshes the session's CreatedAt, and the sweep's
-// delete applies — it must spare the document it no longer applies to, and
-// say so. A document still expired is deleted by the same condition.
+// TestExpiryDeleteSparesARefreshedDocument: the sweep scans a snapshot, a
+// client refreshes the session's CreatedAt, and the sweep's delete applies —
+// it must spare the document it no longer applies to, and say so. A document
+// still expired is deleted by the same condition.
 func TestExpiryDeleteSparesARefreshedDocument(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "sessions", "CreatedAt")
@@ -120,8 +120,8 @@ func countOf(t *testing.T, s *Server, bucket string) int64 {
 	return counted.Count
 }
 
-// TestTTLExpiresWithinOneSweep (spec §10): one sweep deletes what has expired
-// and nothing else.
+// TestTTLExpiresWithinOneSweep: one sweep deletes what has expired and
+// nothing else.
 func TestTTLExpiresWithinOneSweep(t *testing.T) {
 	s := newTestServer(t)
 	now := time.Now()
@@ -132,9 +132,9 @@ func TestTTLExpiresWithinOneSweep(t *testing.T) {
 	}
 }
 
-// TestSweepDrainsBacklogWithoutWaitingForTheNextTick (spec §10): a backlog
-// larger than one round of the walk drains in the one pass, round after
-// round, while the budget lasts.
+// TestSweepDrainsBacklogWithoutWaitingForTheNextTick: a backlog larger than
+// one round of the walk drains in the one pass, round after round, while the
+// budget lasts.
 func TestSweepDrainsBacklogWithoutWaitingForTheNextTick(t *testing.T) {
 	previous := ttlSweepBatch
 	ttlSweepBatch = 7
@@ -148,10 +148,10 @@ func TestSweepDrainsBacklogWithoutWaitingForTheNextTick(t *testing.T) {
 	}
 }
 
-// TestSweeperEnumeratesOnlyTTLBuckets (the rule-11 guard, S-9): a pass visits
-// the buckets that declare a TTL index, never every bucket — at a million
-// buckets and a 60 s interval a walk of the bucket registry is ~16,700 visits
-// a second to decide there is nothing to do.
+// TestSweeperEnumeratesOnlyTTLBuckets (a guard): a pass visits the buckets
+// that declare a TTL index, never every bucket — at a million buckets and a
+// 60 s interval a walk of the bucket registry is ~16,700 visits a second to
+// decide there is nothing to do.
 func TestSweeperEnumeratesOnlyTTLBuckets(t *testing.T) {
 	s := newTestServer(t)
 	if _, err := s.CreateDatabase("app"); err != nil {
@@ -171,10 +171,9 @@ func TestSweeperEnumeratesOnlyTTLBuckets(t *testing.T) {
 	}
 }
 
-// TestSweeperHoldsNoBucketLockWhileDeleting (spec §10, §4 F-8): each delete
-// re-enters the write path and takes the bucket's lock itself; a sweeper
-// holding it would wait on itself forever. The failure is a hang, so the
-// sweep runs under a deadline.
+// TestSweeperHoldsNoBucketLockWhileDeleting: each delete re-enters the write
+// path and takes the bucket's lock itself; a sweeper holding it would wait on
+// itself forever. The failure is a hang, so the sweep runs under a deadline.
 func TestSweeperHoldsNoBucketLockWhileDeleting(t *testing.T) {
 	s := newTestServer(t)
 	now := time.Now()
@@ -226,16 +225,15 @@ func startedTTLServer(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	return qs
 }
 
-// TestSweeperStandaloneNodeExpires (spec §10, §4 F-8): a one-node cluster is what a standalone
-// start is now, and a sweeper hung off a multi-node path would pass every cluster test
-// and expire nothing here.
+// TestSweeperStandaloneNodeExpires: a one-node cluster is what a standalone start is now, and
+// a sweeper hung off a multi-node path would pass every cluster test and expire nothing here.
 func TestSweeperStandaloneNodeExpires(t *testing.T) {
 	qs := startedTTLServer(t)
 	defer func() { _ = qs.Stop() }()
@@ -288,11 +286,10 @@ func sweepOnce(t *testing.T, now time.Time, documents map[string]map[string]inte
 	return documentKeysOf(t, scanned.Documents)
 }
 
-// TestTTLNeverExpiresADocumentMissingTheField (spec §10, §6.2.1; guard 4,
-// behavioural; the S1). One bucket, one sweep. Row 3 is the one a partial
-// implementation deletes: documents 1 and 3 carry one 64-bit integer and
-// differ only in the tag byte. The survivors are asserted by identity, not
-// count.
+// TestTTLNeverExpiresADocumentMissingTheField. One bucket, one sweep. Row 3
+// is the one a partial implementation deletes: documents 1 and 3 carry one
+// 64-bit integer and differ only in the tag byte. The survivors are asserted
+// by identity, not count.
 func TestTTLNeverExpiresADocumentMissingTheField(t *testing.T) {
 	now := time.Now()
 	expired := primitive.NewDateTimeFromTime(now.Add(-2 * time.Hour))
@@ -307,8 +304,8 @@ func TestTTLNeverExpiresADocumentMissingTheField(t *testing.T) {
 	}
 }
 
-// TestTTLIgnoresNonTemporalValues (spec §10): a boolean, a string, a binary
-// beside an expired date — only the date's document goes.
+// TestTTLIgnoresNonTemporalValues: a boolean, a string, a binary beside an
+// expired date — only the date's document goes.
 func TestTTLIgnoresNonTemporalValues(t *testing.T) {
 	now := time.Now()
 	left := sweepOnce(t, now, map[string]map[string]interface{}{
@@ -322,9 +319,8 @@ func TestTTLIgnoresNonTemporalValues(t *testing.T) {
 	}
 }
 
-// TestTTLExpiresNumericAndDateValuesInTheSameBucket (spec §10): expired and
-// live of both kinds in one bucket — the expired of both go, the live of
-// both stay.
+// TestTTLExpiresNumericAndDateValuesInTheSameBucket: expired and live of both
+// kinds in one bucket — the expired of both go, the live of both stay.
 func TestTTLExpiresNumericAndDateValuesInTheSameBucket(t *testing.T) {
 	now := time.Now()
 	left := sweepOnce(t, now, map[string]map[string]interface{}{

@@ -79,8 +79,8 @@ func (c *Control) RelayMembership(ctx context.Context, leader string, req transp
 	return answer, nil
 }
 
-// RequestPepper asks member for the cluster's password key (ring user store spec 5.3). The key's
-// bytes cross only the pinned session of the connection this call opens and closes.
+// RequestPepper asks member for the cluster's password key. The key's bytes cross only the
+// pinned session of the connection this call opens and closes.
 func (c *Control) RequestPepper(ctx context.Context, member string, req transport.PepperRequest) (transport.PepperReply, error) {
 	reply, err := c.callOnOwnConnection(ctx, member, "PEPPER_REQUEST", "asking "+member+" for the cluster's password key", req)
 	if err != nil {

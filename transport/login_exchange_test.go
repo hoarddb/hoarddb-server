@@ -71,8 +71,8 @@ func clientIP(t *testing.T, conn *tls.Conn) string {
 	return ip
 }
 
-// TestAChallengeLeavesTheLedgerUntouched (M11): client-first checks no credential, so a challenge
-// reply counts nothing, however many an address asks for.
+// TestAChallengeLeavesTheLedgerUntouched: client-first checks no credential, so a challenge reply
+// counts nothing, however many an address asks for.
 func TestAChallengeLeavesTheLedgerUntouched(t *testing.T) {
 	handler := &exchangeAuthHandler{}
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{AuthMaxFails: 2}), handler.handle, nil)
@@ -90,9 +90,9 @@ func TestAChallengeLeavesTheLedgerUntouched(t *testing.T) {
 	}
 }
 
-// TestAProofIsALoginFrame (§4.1, §4.6): OpAuthProof reaches the handler before login, a refused
-// one counts in the ledger and a locked-out address is refused it, and an accepted one logs the
-// connection in.
+// TestAProofIsALoginFrame: OpAuthProof reaches the handler before login, a refused one counts
+// in the ledger and a locked-out address is refused it, and an accepted one logs the connection
+// in.
 func TestAProofIsALoginFrame(t *testing.T) {
 	handler := &exchangeAuthHandler{}
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{AuthMaxFails: 2}), handler.handle, nil)

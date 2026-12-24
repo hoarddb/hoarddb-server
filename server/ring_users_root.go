@@ -17,28 +17,27 @@ import (
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 )
 
-// The root task (ring user store spec 6.5, step M2b.1): a cluster member started with a root
-// password (HOARDDB_ROOT_PASSWORD, its file, or the first start's prompt) creates the cluster's
-// first administrator through the cluster, once, whatever the order of starts:
+// The root task: a cluster member started with a root password (HOARDDB_ROOT_PASSWORD, its file, or
+// the first start's prompt) creates the cluster's first administrator through the cluster, once,
+// whatever the order of starts:
 //
 //   - at start the password is turned into the credential a client derives (a fresh salt, inside
 //     the window every member accepts) and forgotten; only the name and the derived bytes are kept;
 //   - once the ring node is open, one goroutine waits until this node knows a leader and is a
 //     committed data member, then reads the cluster's user table: when it is empty and names no
-//     key, the task takes this node's bootstrap pepper (made and written durably first, spec 5.2),
-//     peppers the client hash once and proposes USER_BOOTSTRAP under one request id, retrying with
-//     backoff inside a proposal budget;
-//   - a cluster that has users (or a key) ends the task with the warning of spec 6.2, and a table
-//     that holds the task's own request (a lost reply, B14) ends it as its success;
-//   - it never runs on a witness, which warns at start instead (F16), and it ends when the node
-//     closes.
+//     key, the task takes this node's bootstrap pepper (made and written durably first), peppers
+//     the client hash once and proposes USER_BOOTSTRAP under one request id, retrying with backoff
+//     inside a proposal budget;
+//   - a cluster that has users (or a key) ends the task with the warning, and a table that holds
+//     the task's own request (a lost reply) ends it as its success;
+//   - it never runs on a witness, which warns at start instead, and it ends when the node closes.
 //
 // Two nodes started with a root password both reach the proposal only when both are committed
 // data members of a cluster with no users; the first USER_BOOTSTRAP to commit wins, the other is
 // refused by the leader's dry run and its task, reading the table again, warns; its pepper is
-// replaced by the cluster's (spec 5.4).
+// replaced by the cluster's.
 //
-// Rule 11: per node at most one goroutine, which exits once the administrator exists or the
+// Cost: per node at most one goroutine, which exits once the administrator exists or the
 // cluster has users, and about 100 bytes of derived credential while it runs; nothing per bucket,
 // store or user; no metric. Each round reads the user table without copying it and the member list
 // (O(members)); a membership change costs nothing here.
@@ -200,7 +199,7 @@ func (t *rootTask) round(ctx context.Context) bool {
 // created reports the administrator this task's bootstrap made, once this node installed it, so a
 // login here works when the line is read.
 func (t *rootTask) created(ctx context.Context, seq int64) {
-	// Audited when the commit is known, not when this node shows it (M2a review F7).
+	// Audited when the commit is known, not when this node shows it.
 	if t.audit != nil {
 		t.audit(AuditEntry{Event: EventUserCreate, User: "(" + t.root.setting + ")", Target: "user:" + t.root.username,
 			Result: fmt.Sprintf("ok: the cluster's first administrator, state_seq %d", seq)})
@@ -239,13 +238,13 @@ func writeOperatorLine(operator io.Writer, logger *slog.Logger, text string) {
 }
 
 // SetOperatorOutput is where this node tells its operator what it did with a root password given
-// at start (spec 6.2: a warning goes to stderr as well as the log). cmd/server passes stderr.
+// at start (a warning goes to stderr as well as the log). cmd/server passes stderr.
 func (qs *Service) SetOperatorOutput(w io.Writer) {
 	qs.operator = w
 }
 
 // armClusterRoot is BootstrapUsers on a cluster member: it keeps the credential of password
-// for the root task, which starts when the ring node opens (spec 6.5).
+// for the root task, which starts when the ring node opens.
 func (qs *Service) armClusterRoot(username, password string, allowSeed bool, setting string) error {
 	if password == "" || username == "" {
 		return nil

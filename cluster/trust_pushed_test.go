@@ -30,10 +30,10 @@ func helloAs(id string, channel byte) transport.Handshake {
 	return hello
 }
 
-// TestAJoinerVerifiesAMemberFromTheLedgerAlone: [admission spec S2a, 4.5: a joiner started with no
-// key of any member is pushed the ledger by the leader that joins it, and from that alone believes a
-// member that is not the founder, under the key the ledger commits for it, and nobody else].
-// Red while a joiner believes only the keys it was started with.
+// TestAJoinerVerifiesAMemberFromTheLedgerAlone: [4.5: a joiner started with no key of any member is
+// pushed the ledger by the leader that joins it, and from that alone believes a member that is not
+// the founder, under the key the ledger commits for it, and nobody else]. Red while a joiner
+// believes only the keys it was started with.
 func TestAJoinerVerifiesAMemberFromTheLedgerAlone(t *testing.T) {
 	leader := clusterOf(t, "n1")
 	commitMember(t, leader, "n2", MemberActive)
@@ -55,9 +55,8 @@ func TestAJoinerVerifiesAMemberFromTheLedgerAlone(t *testing.T) {
 	}
 }
 
-// TestAJoinerRefusesTheSameIdWithADifferentKey: [admission spec S2a: the ledger's public_key and the
-// key the asker's connection authenticated with disagree: the ledger is refused and nothing is
-// believed or bound].
+// TestAJoinerRefusesTheSameIdWithADifferentKey: [the ledger's public_key and the key the asker's
+// connection authenticated with disagree: the ledger is refused and nothing is believed or bound].
 func TestAJoinerRefusesTheSameIdWithADifferentKey(t *testing.T) {
 	leader := clusterOf(t, "n1")
 	dir := t.TempDir()

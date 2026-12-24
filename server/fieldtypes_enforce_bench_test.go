@@ -11,9 +11,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// The enforcement's cost per write (rule 11; build doc TF-6 step 6.1): what
-// an insert pays for the check on a bucket that declares nothing, and on one
-// that declares five of a 20-field document's fields.
+// The enforcement's cost per write: what an insert pays for the check on a
+// bucket that declares nothing, and on one that declares five of a 20-field
+// document's fields.
 
 // enforcementServer is a cluster-mode node holding app.plain, undeclared, and
 // app.typed, declaring the first five of benchFields in strict.
@@ -25,7 +25,7 @@ func enforcementServer(tb testing.TB) *Server {
 	if err != nil {
 		tb.Fatalf("creating server: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	tb.Cleanup(func() {
 		if err := qs.Stop(); err != nil {
 			tb.Logf("stopping server: %v", err)
@@ -87,10 +87,10 @@ func BenchmarkInsertDeclaredVsUndeclared(b *testing.B) {
 	}
 }
 
-// TestUndeclaredBucketPaysNoEnforcementAllocation (spec §9.1, §9.2): the
-// handler's check allocates nothing on a bucket that declares nothing, nor
-// for a conforming document in a typed one (the one-document slice the check
-// walks stays on the stack).
+// TestUndeclaredBucketPaysNoEnforcementAllocation: the handler's check
+// allocates nothing on a bucket that declares nothing, nor for a conforming
+// document in a typed one (the one-document slice the check walks stays on
+// the stack).
 func TestUndeclaredBucketPaysNoEnforcementAllocation(t *testing.T) {
 	s := enforcementServer(t)
 	document := benchDocument(t)
@@ -109,7 +109,7 @@ func TestUndeclaredBucketPaysNoEnforcementAllocation(t *testing.T) {
 }
 
 // TestTypedBucketHolderIsTwoPointers: every declared bucket holds
-// one holder, so what TF-6 adds for the rare unenforceable declaration (its
+// one holder, so what is kept for the rare unenforceable declaration (its
 // recorded fields and the validator's refusal) sits behind one pointer that
 // is nil for every other bucket, and the holder stays in the 16-byte size
 // class: 16 MB at a million declared buckets, not 48 MB.

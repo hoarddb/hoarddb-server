@@ -174,7 +174,7 @@ var dottedResidualRows = []struct {
 
 // TestDottedResidualOnAnIndexedSearchEqualsTheScan: index-served search
 // re-applies a dotted predicate through the raw resolver and answers what a
-// scan answers (spec §4.9.6, T-12).
+// scan answers.
 func TestDottedResidualOnAnIndexedSearchEqualsTheScan(t *testing.T) {
 	s := newTestServer(t)
 	seedPathDocuments(t, s, "orders", "Status")
@@ -192,7 +192,7 @@ func TestDottedResidualOnAnIndexedSearchEqualsTheScan(t *testing.T) {
 
 // TestNameSegmentOnAnArrayIsAbsentOnEveryPlan: a name segment on an array, a
 // path through a string and a missing member are absent — never an error — on
-// index-served search, scanned search and find alike (K4).
+// index-served search, scanned search and find alike.
 func TestNameSegmentOnAnArrayIsAbsentOnEveryPlan(t *testing.T) {
 	s := newTestServer(t)
 	seedPathDocuments(t, s, "orders", "Status")
@@ -233,7 +233,7 @@ func TestNameSegmentOnAnArrayIsAbsentOnEveryPlan(t *testing.T) {
 
 // TestNoPathEntersAStoreField: a store field's elements live outside the
 // document, so Comments[0] names position 0 of a document field the document
-// does not have (spec §4.9.1, review A N-4). It is absent, and not an error.
+// does not have. It is absent, and not an error.
 func TestNoPathEntersAStoreField(t *testing.T) {
 	s := newPostServer(t)
 	fieldOK(t)(s.FieldPushCtx(context.Background(), FieldRequest{Database: "app", Bucket: "Post", Key: "p1", Field: "Comments",

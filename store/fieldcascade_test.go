@@ -40,7 +40,8 @@ func (p *fieldParent) populate(documentKey string, n int) {
 	}
 }
 
-// TestDeletingDocumentRemovesItsFieldEntries is spec T-07, the store half.
+// TestDeletingDocumentRemovesItsFieldEntries: no element outlives its
+// document.
 func TestDeletingDocumentRemovesItsFieldEntries(t *testing.T) {
 	p := newFieldParent(t)
 	for _, key := range []string{"p1", "p10"} {

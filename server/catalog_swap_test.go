@@ -15,10 +15,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// The swap's gates (catalog-gc spec §8, build doc CG-13): an idle bucket is a
-// record in a pointer-free chunk, so a catalog of them adds almost nothing
-// the collector traces. Both are measured over the production create path,
-// because a fixture that built records directly would measure the fixture.
+// The swap's gates: an idle bucket is a record in a pointer-free chunk, so a
+// catalog of them adds almost nothing the collector traces. Both are measured
+// over the production create path, because a fixture that built records
+// directly would measure the fixture.
 
 // idleBucketGateFirst and idleBucketGateTotal are the spec's 1,000 then 21,000:
 // the first thousand absorb what a database's first buckets allocate once
@@ -28,9 +28,9 @@ const (
 	idleBucketGateTotal = 21_000
 )
 
-// idleBucketShapes are the bucket kinds the gates hold for: the spec's empty
-// LIFO, and a hash bucket that declares typed fields and nothing else, which
-// shares its declaration with every bucket that declares the same fields.
+// idleBucketShapes are the bucket kinds the gates hold for: the empty LIFO,
+// and a hash bucket that declares typed fields and nothing else, which shares
+// its declaration with every bucket that declares the same fields.
 var idleBucketShapes = []catalogGCShape{catalogGCShapes[0], catalogGCShapes[len(catalogGCShapes)-1]}
 
 // idleBucketDelta creates idleBucketGateTotal buckets of shape in one
@@ -88,8 +88,8 @@ func TestIdleBucketsAddNoGCTracedObjects(t *testing.T) {
 }
 
 // TestIdleBucketsAddNoGCTracedObjectsWithTheDocumentCacheOn is the same gate on a server
-// configured with a document cache budget (read-cache spec §6): the cache is one per node and
-// adds nothing a bucket count multiplies.
+// configured with a document cache budget: the cache is one per node and adds nothing a
+// bucket count multiplies.
 func TestIdleBucketsAddNoGCTracedObjectsWithTheDocumentCacheOn(t *testing.T) {
 	if testing.Short() {
 		t.Skip("creates 21,000 buckets per shape; skipped under -short")
@@ -120,10 +120,9 @@ func TestIdleBucketsAddNoScannableHeap(t *testing.T) {
 	}
 }
 
-// TestTypedOnlyBucketsShareOneDeclaration is the 2026-10-05 addition to
-// CG-13: buckets that declare the same typed fields and nothing else hold no
-// declaration table entry of their own; they share one declaration, and they
-// still enforce it.
+// TestTypedOnlyBucketsShareOneDeclaration: buckets that declare the same
+// typed fields and nothing else hold no declaration table entry of their own;
+// they share one declaration, and they still enforce it.
 func TestTypedOnlyBucketsShareOneDeclaration(t *testing.T) {
 	s := newTestServer(t)
 	typed := idleBucketShapes[1]
@@ -154,11 +153,11 @@ func TestTypedOnlyBucketsShareOneDeclaration(t *testing.T) {
 	}
 }
 
-// TestOneMutexPerBucket (spec §5.1 item 1): every writer of a bucket meets on
-// the one mutex its record owns, while other names are created and dropped
-// so that slots are recycled around it. Each insert rewrites the bucket's
-// state document (read, add its bytes, write), so a second mutex for the
-// bucket would lose some of those additions. Run it under -race.
+// TestOneMutexPerBucket: every writer of a bucket meets on the one mutex its
+// record owns, while other names are created and dropped so that slots are
+// recycled around it. Each insert rewrites the bucket's state document (read,
+// add its bytes, write), so a second mutex for the bucket would lose some of
+// those additions. Run it under -race.
 func TestOneMutexPerBucket(t *testing.T) {
 	const writers, writesEach = 8, 60
 	s := newTestServer(t)
@@ -224,11 +223,11 @@ func TestOneMutexPerBucket(t *testing.T) {
 	}
 }
 
-// TestStaleHandleAfterSlotReuse (spec §5.3 "stale holders"): a writer that
-// resolved a bucket, lost the race to its drop, and reaches the record after
-// a create of another name was given the same slot, answers not found and
-// writes nothing — not into the new bucket, whose record is now open with an
-// id, which closed alone cannot tell.
+// TestStaleHandleAfterSlotReuse: a writer that resolved a bucket, lost the
+// race to its drop, and reaches the record after a create of another name was
+// given the same slot, answers not found and writes nothing — not into the
+// new bucket, whose record is now open with an id, which closed alone cannot
+// tell.
 func TestStaleHandleAfterSlotReuse(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "victim", BucketTypeHash)
@@ -273,10 +272,9 @@ func TestStaleHandleAfterSlotReuse(t *testing.T) {
 	}
 }
 
-// TestDropClosesTheRecordItResolved (spec §5.3, N-2): a drop holds its slot
-// from the unlink to the close, so a create that arrives between the two is
-// given another slot, and the close lands on the dropped bucket, never on
-// the new one.
+// TestDropClosesTheRecordItResolved: a drop holds its slot from the unlink to
+// the close, so a create that arrives between the two is given another slot,
+// and the close lands on the dropped bucket, never on the new one.
 func TestDropClosesTheRecordItResolved(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "leaving", BucketTypeHash)
@@ -321,11 +319,11 @@ func TestDropClosesTheRecordItResolved(t *testing.T) {
 	}
 }
 
-// TestReaderCopiesUnderTheHold (spec N-7): a reader copies what it builds its
-// view from inside the hold it took its snapshot in. Parked after that hold,
-// across a drop of the bucket and a create of the same name that reuses the
-// slot, it reads the old bucket as of its snapshot — never the new bucket's id
-// over the old snapshot, which would answer an empty bucket.
+// TestReaderCopiesUnderTheHold: a reader copies what it builds its view from
+// inside the hold it took its snapshot in. Parked after that hold, across a
+// drop of the bucket and a create of the same name that reuses the slot, it
+// reads the old bucket as of its snapshot — never the new bucket's id over the
+// old snapshot, which would answer an empty bucket.
 func TestReaderCopiesUnderTheHold(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "shelf", BucketTypeHash)
@@ -381,10 +379,10 @@ func TestReaderCopiesUnderTheHold(t *testing.T) {
 	}
 }
 
-// TestUncommittedClaimIsFoundByName (spec §5.1 item 4): a record claimed and
-// not yet committed is in the table from its claim. bucketStoreOpen waits out
-// its attach, a peek reports it held and not served, and a drop that names
-// no generation leaves a create's record for the create.
+// TestUncommittedClaimIsFoundByName: a record claimed and not yet committed
+// is in the table from its claim. bucketStoreOpen waits out its attach, a
+// peek reports it held and not served, and a drop that names no generation
+// leaves a create's record for the create.
 func TestUncommittedClaimIsFoundByName(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "settled", BucketTypeHash)
@@ -419,11 +417,11 @@ func TestUncommittedClaimIsFoundByName(t *testing.T) {
 	}
 }
 
-// TestDropOfPlainAndFlaggedKeepsGauges (spec §5.1 item 6, §5.8): dropping a
-// plain, an indexed and a typed-only bucket brings hoarddb_node_buckets,
-// hoarddb_indexes and the interned typed-field set back to where they were. A
-// create refused after its registry claim takes the claim back (BUG-0257), so
-// it leaves no ghost record: it moves no gauge and there is nothing to drop.
+// TestDropOfPlainAndFlaggedKeepsGauges: dropping a plain, an indexed and a
+// typed-only bucket brings hoarddb_node_buckets, hoarddb_indexes and the
+// interned typed-field set back to where they were. A create refused after
+// its registry claim takes the claim back (BUG-0257), so it leaves no ghost
+// record: it moves no gauge and there is nothing to drop.
 func TestDropOfPlainAndFlaggedKeepsGauges(t *testing.T) {
 	s := newTestServer(t)
 	ready := func() float64 { return gatheredGauge(t, "hoarddb_indexes", "state", "ready") }

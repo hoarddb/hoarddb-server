@@ -14,17 +14,17 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// This file is T-5 of the query-pipelining spec (§8): the property test for
-// the sort order of §3.2 and the bounded two-pass sort that relies on it.
+// This file: the property test for the sort order and the bounded two-pass
+// sort that relies on it.
 //
-// The reference order below is written from the spec's table, independently
-// of server/sort_order.go, so a fault in the production comparator cannot hide
-// in the reference too. Assertions (a) and (b) are put to the production
+// The reference order below is written from the table, independently of
+// server/sort_order.go, so a fault in the production comparator cannot hide in
+// the reference too. Assertions (a) and (b) are put to the production
 // comparator itself; (c) and (d) compare what Scan returns with the reference;
 // (e) compares the two passes' walks through sortedScanPassHook.
 
-// referenceClass is the spec's type rank (§3.2, "The sort order", step 1),
-// with rank 7 sub-ranked by the BSON type byte of the value.
+// referenceClass is the type rank, with rank 7 sub-ranked by the BSON type
+// byte of the value.
 func referenceClass(value interface{}) (rank, subRank int) {
 	switch value.(type) {
 	case nil:
@@ -72,7 +72,7 @@ func referenceNumber(value interface{}) (float64, bool) {
 }
 
 // referenceCompare is the ascending comparison of steps 1 and 2: negative,
-// zero or positive. Ties (zero) are left to position, step 3.
+// zero or positive. Ties (zero) are left to position.
 func referenceCompare(left, right interface{}) int {
 	leftRank, leftSub := referenceClass(left)
 	rightRank, rightSub := referenceClass(right)
@@ -125,8 +125,8 @@ func referenceCompare(left, right interface{}) int {
 }
 
 // referenceSort returns the ids of documents, given in natural walk order,
-// ordered by the spec's order. The stable sort over natural order is what
-// makes ties come back by position ascending, in both directions (step 3).
+// ordered by the order. The stable sort over natural order is what makes ties
+// come back by position ascending, in both directions.
 func referenceSort(documents []map[string]interface{}, field string, ascending bool) []string {
 	ordered := make([]map[string]interface{}, len(documents))
 	copy(ordered, documents)
@@ -237,7 +237,8 @@ func sortedIDs(t *testing.T, s *Server, request ScanRequest) ([]string, *ScanRes
 	return ids, resp
 }
 
-// TestSortedScanBoundedEqualsFullSort is T-5.
+// TestSortedScanBoundedEqualsFullSort: a bounded sort returns the page a full
+// sort returns.
 func TestSortedScanBoundedEqualsFullSort(t *testing.T) {
 	const count = 90
 	storeTypes := []BucketType{BucketTypeHash, BucketTypeBTree, BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap}

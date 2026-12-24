@@ -8,12 +8,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestTheSeedDriverRunsNoPassAgainstAHalfReplayedState (review N1): a restarted node replays six
-// commands and its FSM stalls on the third create-database. The library has handed the whole log
-// over by then, so a gate that opens on "handed and state_seq stable" lets a pass run against a
-// state that lacks three databases, and the pass retires their pairs (with replication factor 1
-// that is the only copy). No pass may start before the FSM applied the last command. Break: put
-// back the stable-state_seq fallback in cluster.LoadLatch.
+// TestTheSeedDriverRunsNoPassAgainstAHalfReplayedState: a restarted node replays six commands
+// and its FSM stalls on the third create-database. The library has handed the whole log over by
+// then, so a gate that opens on "handed and state_seq stable" lets a pass run against a state
+// that lacks three databases, and the pass retires their pairs (with replication factor 1 that
+// is the only copy). No pass may start before the FSM applied the last command. Break: put back
+// the stable-state_seq fallback in cluster.LoadLatch.
 func TestTheSeedDriverRunsNoPassAgainstAHalfReplayedState(t *testing.T) {
 	dir := t.TempDir()
 	first := openDivergedRaft(t, dir)

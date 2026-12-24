@@ -146,8 +146,8 @@ func BenchmarkComponentLen(b *testing.B) {
 
 // TestRangeScanNeverLeavesItsTypeBracket: a range walk carries its type tag at both ends. A walk from
 // prefix‖low to prefix‖high crosses from one type into the next whenever the
-// bounds' tags differ — the shape of the TTL sweep's S1, where a scan up to a
-// date bound would also collect every null, boolean and number.
+// bounds' tags differ — the shape of a TTL sweep's data loss, where a scan up to a date bound would
+// also collect every null, boolean and number.
 func TestRangeScanNeverLeavesItsTypeBracket(t *testing.T) {
 	kv := kvfault.New()
 	im, err := NewIndexManager(kv, 1, 1, 1, oneFieldSpecs("V"))

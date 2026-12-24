@@ -30,6 +30,20 @@ func reserveLoopbackPort() (string, error) {
 	return addr, nil
 }
 
+// reserveWildcardPort is reserveLoopbackPort for a listener on the wildcard address, which a
+// cluster member does not publish as its client address.
+func reserveWildcardPort() (string, error) {
+	loopback, err := reserveLoopbackPort()
+	if err != nil {
+		return "", err
+	}
+	_, port, err := net.SplitHostPort(loopback)
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort("0.0.0.0", port), nil
+}
+
 // ringTestHostAttempts is how many ports newRingDriverHostOn tries before it gives up.
 const ringTestHostAttempts = 5
 
@@ -45,11 +59,18 @@ func startRingTestService(t *testing.T, reserve func() (string, error)) (string,
 }
 
 // startRingTestServiceWith is startRingTestService with the service's logger taken from the
-// caller, which is how a test reads what a run made connect. The node is a one-member cluster
-// (cluster-always-on spec 7.3, A3-cli): its root comes from the root task the way cmd/server
-// arms it, because a cluster member refuses SeedRootUser. The peer listener gets a reserved
-// loopback address of its own, since a node cannot commit 127.0.0.1:0 as its address.
+// caller, which is how a test reads what a run made connect. The node is a one-member
+// cluster: its root comes from the root task the way cmd/server arms it, because a cluster
+// member refuses SeedRootUser. The peer listener gets a reserved loopback address of its own,
+// since a node cannot commit 127.0.0.1:0 as its address.
 func startRingTestServiceWith(t *testing.T, reserve func() (string, error), logger *slog.Logger) (string, *server.Service) {
+	t.Helper()
+	return startRingTestServiceAs(t, "root", reserve, logger)
+}
+
+// startRingTestServiceAs is startRingTestServiceWith with the root user's name taken from the
+// caller, for a test whose output names the user.
+func startRingTestServiceAs(t *testing.T, rootUser string, reserve func() (string, error), logger *slog.Logger) (string, *server.Service) {
 	t.Helper()
 	for attempt := 1; ; attempt++ {
 		addr, err := reserve()
@@ -59,7 +80,7 @@ func startRingTestServiceWith(t *testing.T, reserve func() (string, error), logg
 		cfg := config.DefaultConfig()
 		cfg.Storage.DataDir = t.TempDir()
 		cfg.Server.NodeID = clusterTestNodeID
-		cfg.Server.Listen = reserveClusterPeerAddr(t)
+		cfg.Server.Listen = reserveClusterPeerAddr(t, addr)
 		cfg.TCP.Listen = addr
 		cfg.Cluster.Enabled = true
 		// Metrics are on by default on one fixed loopback port, which every test
@@ -73,14 +94,14 @@ func startRingTestServiceWith(t *testing.T, reserve func() (string, error), logg
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := service.BootstrapUsers("root", ringTestRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+		if err := service.BootstrapUsers(rootUser, ringTestRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 			t.Fatal(err)
 		}
 		err = service.Start()
 		if err == nil {
 			// The cluster's first administrator is created through the cluster just after the
 			// start, so a dial made now could be told the cluster has no users yet.
-			ringDriverDial(t, addr, "root", ringTestRootPassword, 30*time.Second)
+			ringDriverDial(t, addr, rootUser, ringTestRootPassword, 30*time.Second)
 			return addr, service
 		}
 		_ = service.Stop() // releases the data directory the failed start opened
@@ -90,10 +111,9 @@ func startRingTestServiceWith(t *testing.T, reserve func() (string, error), logg
 	}
 }
 
-// TestTheRingTestServiceIsAClusterMember is the ported helper's own test
-// (cluster-always-on spec 7.3, A3-cli): startRingTestService hands every
-// ring-level CLI test its node, and after A2a refuses a cluster-off start that
-// node must be a one-member cluster.
+// TestTheRingTestServiceIsAClusterMember is the ported helper's own test:
+// startRingTestService hands every ring-level CLI test its node, and because a
+// cluster-off start is refused that node must be a one-member cluster.
 func TestTheRingTestServiceIsAClusterMember(t *testing.T) {
 	_, service := startRingTestService(t, reserveLoopbackPort)
 	requireClusterMemberDataDir(t, service.Config().Storage.DataDir)
@@ -418,4 +438,11 @@ func TestRingTestHostRetriesWhenItsReservedPortIsTaken(t *testing.T) {
 	if _, err := client.CreateDatabase(ctx, "app", 0); err != nil {
 		t.Fatalf("the host started after the retry does not serve: %v", err)
 	}
+}
+
+// warmRoutingView makes the client fetch its view of the cluster now. hoarddb-go v0.5.0 fetches
+// it on the first Batch.Send, which is a request of its own: a test that arms a droppingRelay
+// before that send would lose the reply to the view and never the frame's.
+func warmRoutingView(ctx context.Context, client *ring.Client) {
+	_, _ = client.NewBatch().Send(ctx)
 }

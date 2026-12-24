@@ -9,7 +9,7 @@ import (
 )
 
 // bootClockID is CLOCK_BOOTTIME. Unlike CLOCK_MONOTONIC it keeps counting through a VM suspend, so a lease
-// measured on it is void when a suspended node wakes (conventions §15).
+// measured on it is void when a suspended node wakes.
 const bootClockID = unix.CLOCK_BOOTTIME
 
 type linuxClock struct{}

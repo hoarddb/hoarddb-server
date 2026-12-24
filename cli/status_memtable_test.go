@@ -9,7 +9,7 @@ import (
 )
 
 // TestStatusShowsMemtableRow: one row after Healthy, in each form the design
-// note drafts (memtable-host-scaled-design.md §5.3).
+// note drafts.
 func TestStatusShowsMemtableRow(t *testing.T) {
 	const gib = int64(1) << 30
 	for _, tt := range []struct {

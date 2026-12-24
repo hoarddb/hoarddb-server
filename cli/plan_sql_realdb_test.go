@@ -113,8 +113,8 @@ func (database *realDatabase) run(stdin, command string) (string, error) {
 	return runDocker(database.t, stdin, append(args, database.container, "sh", "-c", command)...)
 }
 
-// realMySQLSchema and realPostgresSchema hold the review's cases. Every table
-// has a row with NULLs, quotes, a backslash, a newline and non-ASCII text.
+// realMySQLSchema and realPostgresSchema hold the hard cases. Every table has
+// a row with NULLs, quotes, a backslash, a newline and non-ASCII text.
 const realMySQLSchema = "CREATE TABLE `groups` (`id` int NOT NULL AUTO_INCREMENT, `user` varchar(40), `order` int, `note` text, `price` decimal(10,2), `born` datetime(3), `flag` tinyint(1), `maybe` varchar(10), PRIMARY KEY (`id`)) DEFAULT CHARSET=utf8mb4;\n" +
 	"INSERT INTO `groups` (`user`,`order`,`note`,`price`,`born`,`flag`,`maybe`) VALUES ('alice',1,'héllo ☃ \"q\" \\\\ back\\nline',12.50,'2026-01-02 03:04:05.678',1,NULL),('bob',2,'plain',0.10,NULL,0,'x');\n" +
 	"CREATE TABLE `views_001` (`id` int NOT NULL, `n` int, PRIMARY KEY (`id`));\nCREATE TABLE `views_002` (`id` int NOT NULL, `n` int, PRIMARY KEY (`id`));\n" +

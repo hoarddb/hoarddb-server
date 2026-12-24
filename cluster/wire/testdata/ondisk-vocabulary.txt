@@ -4,7 +4,11 @@ op_flags_known 0x1d
 declaration_fields 2 3 4 5 6 8 10 11 12 13
 store fieldTableFormat 1
 wire dedupeEntryFormat 0x03
+wire seedRecordFlagRetiredIntact 0x01
 wire seedRecordVersion 0x01
+wire holdFactsRecordVersion 0x01
+wire holdWaitFlagExhausted 0x01
+wire holdWaitNumbersBytes 0x18
 cluster opTrailerGuard 0x01
 cluster opTrailerKnown 0x07
 cluster opTrailerReturn 0x06
@@ -57,6 +61,10 @@ storage ExpiryKindDocument 0x01
 storage ExpiryKindElement 0x04
 storage expiryBodyHead 0x1b
 storage expiryElementTail 0x0a
+storage WALSegmentHeaderLen 32
+storage walV3ChecksumOffset 28
+storage walV3FlagFormat3 0x04
+storage walV3NumberOffset 24
 wire forwardAnswered 0
 wire forwardFlagDeduped 0x01
 wire forwardFlagNotApplied 0x02
@@ -65,7 +73,9 @@ wire forwardFlagsKnown 0x07
 wire forwardReadDocument 0
 wire forwardReadField 3
 wire forwardReadFields 2
+wire forwardReadSnapshot 0x80
 wire forwardReadStored 1
+wire forwardReadVouched 4
 wire forwardRefused 1
 wire forwardWriteFixed 0x25
 wire FieldOpAggregate 0x07
@@ -84,6 +94,7 @@ storage NSDelivery 0x0D
 storage NSDocuments 0x01
 storage NSExpiry 0x11
 storage NSFieldStore 0x07
+storage NSHoldFacts 0x10
 storage NSIndex 0x03
 storage NSMaterialize 0x0A
 storage NSQueue 0x04

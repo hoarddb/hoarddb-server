@@ -217,9 +217,10 @@ func ringPrint(out io.Writer, output RingOutput) {
 }
 
 // RunPiped reads one statement per line from in, runs each and prints results to
-// out. The first failure stops the run: its text goes to errOut as 'CLI error:
-// <text>' and its exit status is returned, as the legacy piped session does.
-// Blank lines and lines starting with '#' are skipped.
+// out. The first failure's text goes to errOut as 'CLI error: <text>'; its exit
+// status is returned and the run stops, unless --continue-on-error keeps it going
+// to the end. A later stdin read error is reported but does not replace that first
+// failure's exit code. Blank lines and lines starting with '#' are skipped.
 func (s *RingSession) RunPiped(ctx context.Context, in io.Reader, out, errOut io.Writer) int {
 	ringGreeting(out)
 	scanner := bufio.NewScanner(in)
@@ -236,6 +237,7 @@ func (s *RingSession) RunPiped(ctx context.Context, in io.Reader, out, errOut io
 		return "", io.EOF
 	}
 	defer func() { s.script = nil }()
+	exit := ExitOK
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -245,23 +247,32 @@ func (s *RingSession) RunPiped(ctx context.Context, in io.Reader, out, errOut io
 		ringPrint(out, output)
 		if errors.Is(err, ErrExit) {
 			_, _ = fmt.Fprintln(out, "Goodbye.")
-			return ExitOK
+			return exit
 		}
 		if errors.Is(err, errSessionEnded) {
 			// The statement's success line and the notice are printed; the
 			// server has ended the session, so the rest of the script cannot run.
-			return ExitOK
+			return exit
 		}
 		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "%s %s\n", s.theme.errorPrefix(), terminalSafeText(err.Error()))
-			return ringExit(err)
+			code := ringExit(err)
+			if exit == ExitOK {
+				exit = code
+			}
+			if !s.continueOnError {
+				return exit
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		_, _ = fmt.Fprintf(errOut, "CLI error: reading the statements: %v\n", err)
+		if exit != ExitOK {
+			return exit
+		}
 		return ExitUsage
 	}
-	return ExitOK
+	return exit
 }
 
 func ringExit(err error) int {

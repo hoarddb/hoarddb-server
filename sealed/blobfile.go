@@ -10,13 +10,12 @@ import (
 	"io"
 )
 
-// The sealed blob payload file (at-rest encryption spec §4.2.1): the 24-byte
-// file header with purpose 0x06, then n chunks of
-// [12-byte nonce][ciphertext][16-byte tag]. Every chunk but the last holds
-// exactly BlobChunkSize plaintext bytes and the last holds 1 to BlobChunkSize.
-// Nothing in the file records the chunk size, the chunk count or the content
-// length: the count comes from the blob's metadata, and a reader without that
-// metadata is not a supported reader.
+// The sealed blob payload file: the 24-byte file header with purpose 0x06,
+// then n chunks of [12-byte nonce][ciphertext][16-byte tag]. Every chunk but
+// the last holds exactly BlobChunkSize plaintext bytes and the last holds 1 to
+// BlobChunkSize. Nothing in the file records the chunk size, the chunk count
+// or the content length: the count comes from the blob's metadata, and a
+// reader without that metadata is not a supported reader.
 
 // BlobChunkSize is the plaintext length of every chunk but the last. It is a
 // constant of the format for (version 0x02, purpose 0x06, flags 0x00): no byte
@@ -24,11 +23,11 @@ import (
 // codec refuses at the header.
 const BlobChunkSize = 64 << 10
 
-// blobSealLimit is the most chunks one file key may seal (spec §2.2's
-// sealLimit). Every chunk of a payload is a seal under the same AES-GCM key
-// with a random 96-bit nonce, which is safe only far below 2^32 seals. The
-// count is known before the first byte is written, so the bound is one
-// comparison in SealBlobFile and no counter. A variable so a test can lower it.
+// blobSealLimit is the most chunks one file key may seal (the sealLimit). Every
+// chunk of a payload is a seal under the same AES-GCM key with a random 96-bit
+// nonce, which is safe only far below 2^32 seals. The count is known before the
+// first byte is written, so the bound is one comparison in SealBlobFile and no
+// counter. A variable so a test can lower it.
 var blobSealLimit int64 = 1 << 31
 
 // blobNonceSource is where SealBlobFile reads each chunk's 12-byte nonce. It
@@ -42,33 +41,30 @@ var blobNonceSource io.Reader = rand.Reader
 const blobChunkOverhead = FileNonceLen + FileTagLen
 
 var (
-	// ErrBlobKeyMissing is outcome 1 of spec §4.2.1 h: the payload's header
-	// names an epoch the blob key registry does not hold. It is a key problem,
-	// not damage — the payload is intact. A BlobKeySource wraps it, and the
-	// codec returns it so the caller can tell it from ErrBlobCorrupt with
-	// errors.Is.
+	// ErrBlobKeyMissing is outcome 1: the payload's header names an epoch the
+	// blob key registry does not hold. It is a key problem, not damage — the
+	// payload is intact. A BlobKeySource wraps it, and the codec returns it so
+	// the caller can tell it from ErrBlobCorrupt with errors.Is.
 	ErrBlobKeyMissing = errors.New("the blob key registry does not hold the epoch this payload was sealed under")
 
-	// ErrBlobCorrupt is outcome 2 of spec §4.2.1 h: the file is not a valid
-	// sealed payload of the length its metadata requires, or a chunk failed
-	// authentication. Every error that wraps it is a *BlobCorruptError, which
-	// carries the reason. Outcome 3 — content that opened but does not match
-	// the metadata's checksum — is store.ErrBlobChecksumMismatch, because only
-	// the store holds the checksum.
+	// ErrBlobCorrupt is outcome 2: the file is not a valid sealed payload of the
+	// length its metadata requires, or a chunk failed authentication. Every error
+	// that wraps it is a *BlobCorruptError, which carries the reason. Outcome 3 —
+	// content that opened but does not match the metadata's checksum — is
+	// store.ErrBlobChecksumMismatch, because only the store holds the checksum.
 	ErrBlobCorrupt = errors.New("the blob payload is corrupt")
 
 	// ErrBlobSealLimit is SealBlobFile's refusal of content that would need
-	// more chunks than one file key may seal (spec §2.2). Nothing is written.
+	// more chunks than one file key may seal. Nothing is written.
 	ErrBlobSealLimit = errors.New("the blob needs more chunks than one file key may seal")
 
 	// ErrBlobEmpty is SealBlobFile's refusal to seal zero bytes. A zero-length
-	// blob is inline content and never a sealed file (spec §4.2.1 c): a file
-	// with a header and no chunk would carry no tag, so nothing in it would be
-	// authenticated.
+	// blob is inline content and never a sealed file: a file with a header and no
+	// chunk would carry no tag, so nothing in it would be authenticated.
 	ErrBlobEmpty = errors.New("a zero-length blob is never a sealed payload file")
 )
 
-// BlobCorruptReason says which of spec §4.2.1 d's checks refused a payload.
+// BlobCorruptReason says which of the checks refused a payload.
 type BlobCorruptReason int
 
 // The reasons, in the order the reader checks them.
@@ -91,8 +87,8 @@ const (
 // codec knows — the payload file name, the reason and, where they apply, the
 // lengths, the epoch id and the chunk index and count — and never a key byte,
 // a content byte or a hash of the content. The layer that knows the database,
-// the bucket and the user's key completes the message an operator reads (spec
-// §4.2.1 h); errors.As gives it these fields so it does not parse text.
+// the bucket and the user's key completes the message an operator reads;
+// errors.As gives it these fields so it does not parse text.
 type BlobCorruptError struct {
 	// PayloadName is the payload file name the reader recomputed.
 	PayloadName string
@@ -396,12 +392,12 @@ type OpenBlobRequest struct {
 }
 
 // OpenBlobFile reads a sealed payload file from r and returns its content, in
-// the order of spec §4.2.1 d: the size is at least 1; the file's length is
-// exactly 24 + size + 28·n, checked before anything is read; the header is a
-// blob payload's; the header's epoch is in the registry; every chunk opens, in
-// order. It is all or nothing: on any error the returned content is nil, also
-// when earlier chunks opened. It never returns the file's bytes as they are —
-// a file that is not a sealed payload is corruption, not plaintext.
+// the order: the size is at least 1; the file's length is exactly 24 + size +
+// 28·n, checked before anything is read; the header is a blob payload's; the
+// header's epoch is in the registry; every chunk opens, in order. It is all or
+// nothing: on any error the returned content is nil, also when earlier chunks
+// opened. It never returns the file's bytes as they are — a file that is not a
+// sealed payload is corruption, not plaintext.
 //
 // The errors are of three kinds a caller tells apart with errors.Is: one
 // wrapping ErrBlobKeyMissing, a *BlobCorruptError (ErrBlobCorrupt), or an I/O

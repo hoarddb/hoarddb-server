@@ -10,13 +10,12 @@ A bucket declares fields, and a field can be a store. Each document gets its own
 
 ## Quickstart
 
-You need Go 1.26.9 or later (`go version`). A Go that manages toolchains downloads the right one on the first build.
+You need Go at the version on the `go` line of `go.mod` or newer (`go version`). A Go that manages toolchains downloads the right one on the first build.
 
-1. Build both programs, in the directory that holds `go.mod`:
+1. Build both programs, in the directory that holds `go.mod`. `make build` writes `hoarddb-server` and `hoarddb` there and stamps the version into them (a plain `go build` works too, but the programs then report `devel`):
 
 ```bash
-go build -o hoarddb-server ./cmd/server
-go build -o hoarddb ./cmd/cli
+make build
 ```
 
 2. Start the server. It needs no configuration. On its first start it asks you to choose a root password:
@@ -51,34 +50,37 @@ With no terminal, give the password in the environment instead: `HOARDDB_ROOT_PA
 
 ## The stores
 
-| Field type | What it is | Reads back |
-|---|---|---|
-| `fifoStore` | a queue | the oldest element first |
-| `lifoStore` | a stack | the newest element first |
-| `hashStore` | a map | an element by its key |
-| `btreeStore` | an ordered map | elements in key order |
-| `heapStore` | a priority queue | elements by priority |
-| `blobStore` | large values and files | its count |
+| Field type | What it is | Reads back | Runs from the shell |
+|---|---|---|---|
+| `fifoStore` | a queue | the oldest element first | `push`, `pop`, `peek`, `claim`, `ack` and more |
+| `lifoStore` | a stack | the newest element first | `push`, `pop`, `peek`, `claim`, `ack` and more |
+| `hashStore` | a map | an element by its key | `put`, `get`, `take`, `inc` and more |
+| `btreeStore` | an ordered map | elements in key order | `put`, `get`, `take`, `inc` and more |
+| `heapStore` | a priority queue | elements by priority | `peek`, `pop`, `list`, `count`; no `push` (the Go driver's `Bucket.PushHeap` pushes) or `take` |
+| `blobStore` | large values and files | its count | `count` only |
 
-In a session, `help types` lists the calls each store takes. [Store types](docs/store-types.md) has the details.
+Two stores do not run every verb from the shell: a `heapStore` has no `push` or `take` statement (the Go driver's `Bucket.PushHeap` pushes), and a `blobStore` answers `count` only. In a session, `help types` lists the calls each store takes. [Store types](docs/store-types.md) has the details.
 
 ## What it does
 
-- **HQL**, a statement language with a verb for each store: `push`, `pop`, `peek`, `claim`, `ack`, `put`, `get` and more. `help` lists every statement.
+- **HQL**, a statement language with queries and per-store verbs: `push`, `pop`, `peek`, `claim`, `ack`, `put`, `get` and more. Two stores are limited in the shell: `heapStore` has no `push` (push through the Go driver's `PushHeap`) or `take`, and `blobStore` answers `count` only. `help` lists every statement.
 - **Batches** of up to 255 writes in one request. A batch is not a transaction.
 - **TLS** on every connection. The server makes a self-signed certificate on its first start, and clients pin its fingerprint.
-- **Logins** are always required, with roles and grants per database.
-- **A cluster** grows one node at a time with `join`. [Add a node](docs/cluster-add-a-node.md) has the steps.
+- **Logins** are always required, with roles and grants per database; the password never crosses the wire. See [Security](docs/security.md).
+- **A cluster** grows one node at a time with `join <node>@<host:port> --key-id <key id>`, the key id the node prints at start. After every member runs the new build, `status upgrade` shows what each can run and `finalize to <n>` turns the version on. See [Add a node](docs/cluster-add-a-node.md) and [Upgrade a cluster](docs/cluster-upgrade.md).
 - **Copies per database:** one by default. `create database app { replication_factor: 2 }` keeps two, and `alter database app { replication_factor: 2 }` raises the count later. [Replication](docs/replication.md) says what a copy promises.
+- **Memory and buffered databases:** `create database cache { replication_factor: 1, storage: memory }` keeps one copy in memory, emptied by a restart. `create database app { replication_factor: 1, durability: buffered }` answers a write before it reaches disk, and a power cut can lose what has not been flushed. See [Durability](docs/durability.md).
 - **Backups:** `hoarddb dump` and `hoarddb restore`. See [Backup and restore](docs/backup-restore.md).
-- **Loading data:** `hoarddb ingest users.bson --into app.users` loads a BSON file into a bucket.
+- **Loading data:** `hoarddb ingest users.bson --into app.users` loads a BSON file or JSON Lines into a bucket. `hoarddb plan` suggests a design from a dump, a model or a SQL schema, and `hoarddb seed` loads the example data. See [Ingest](docs/ingest.md) and [Plan](docs/plan.md).
+- **Scripts:** `hoarddb -insecure -c 'show databases'` runs statements and exits; `-f` runs a file and `--json` prints one JSON object per statement. See [Scripting](docs/scripting.md).
+- **MCP:** `hoarddb-mcp` serves the ring to an editor such as Claude Code or Cursor with four read-only tools. See [Use hoardDB from an editor](docs/mcp.md).
 - **Metrics** for Prometheus on `127.0.0.1:9433`, on by default. See [Monitoring](docs/monitoring.md).
 
 BSON is the wire format because many developers already know it. It is not a compatibility claim.
 
 ## Drivers
 
-Each driver has its own repository under [github.com/hoarddb](https://github.com/hoarddb), licensed under Apache-2.0:
+Each driver has its own repository under [github.com/hoarddb](https://github.com/hoarddb), licensed under Apache-2.0. The Go driver is published at v0.6.0; the Node.js and Python drivers are pre-release in their own repositories, not on npm or PyPI:
 
 - [hoarddb-go](https://github.com/hoarddb/hoarddb-go) for Go.
 - [hoarddb-node](https://github.com/hoarddb/hoarddb-node) for Node.js.
@@ -107,6 +109,7 @@ make lint             # gofmt, go vet, the tests and golangci-lint
 | [Backup and restore](docs/backup-restore.md) | `dump` and `restore` |
 | [Compatibility](docs/compatibility.md) | versions and upgrades |
 | [HQL](docs/hql-spec.md) | every statement |
+| [All user docs](docs/README.md) | every page in docs/user |
 
 ## Licence
 

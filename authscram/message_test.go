@@ -17,7 +17,7 @@ const (
 )
 
 // TestSaslnameEscaping: ',' is "=2C" and '=' is "=3D", upper case only, so decoding then encoding is the
-// identity; any other '=' sequence is refused (review F9).
+// identity; any other '=' sequence is refused.
 func TestSaslnameEscaping(t *testing.T) {
 	for _, pair := range []struct{ name, escaped string }{
 		{"ada", "ada"},
@@ -115,7 +115,7 @@ func TestClientFirstGrammar(t *testing.T) {
 
 // TestServerFirstGrammar: server-first is exactly "r=,s=,i=,k=,l=" in that order, its nonce starts with the
 // client's own c-nonce and adds at least 24 characters, its salt is canonical base64, its numbers canonical
-// decimal, and the work factor and salt length lie in the window (kills M25 and M18 at the codec).
+// decimal, and the work factor and salt length lie in the window.
 func TestServerFirstGrammar(t *testing.T) {
 	salt := bytes.Repeat([]byte{0x42}, 16)
 	combined := testClientNonce + testServerNonce
@@ -174,7 +174,7 @@ func TestServerFirstGrammar(t *testing.T) {
 }
 
 // TestClientFinalGrammar: client-final is exactly "c=biws,r=<nonce>,p=<base64 of 32 bytes>"; any other channel
-// binding value is refused (kills M19).
+// binding value is refused.
 func TestClientFinalGrammar(t *testing.T) {
 	combined := testClientNonce + testServerNonce
 	var proof [authscram.KeyLen]byte

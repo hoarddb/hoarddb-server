@@ -22,18 +22,17 @@ import (
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// BUG-0827's two last closure boxes, at node level: T4, the property test over random legal crash
-// images, and the fault-injection proof, a crash image taken at each named fault point of a store
-// sync and of a flush. Both apply a workload of acknowledged non-idempotent verbs (increment,
-// push, pop) to a few documents; the expected state after the restart is exactly those operations
-// applied once, in order (the node's own log carries every acknowledgement, so the store's
-// answer to the restart is the whole of what is checked).
+// BUG-0827 at node level: the property test over random legal crash images, and the
+// fault-injection proof, a crash image taken at each named fault point of a store sync and of a
+// flush. Both apply a workload of acknowledged non-idempotent verbs (increment, push, pop) to a
+// few documents; the expected state after the restart is exactly those operations applied once,
+// in order (the node's own log carries every acknowledgement, so the store's answer to the
+// restart is the whole of what is checked).
 //
-// The images are built from the store's own captures (internal/storeimage), as T1 and T10 do, and
-// follow T10's legality rules: a memtable log is at least what the last completed sync made
-// durable, the marker is a completed sync's, every other file is the kill instant's. No value
-// goes to the value log (every document here is far below Badger's 1 MiB threshold), so the
-// value-log rules of T3 play no part.
+// The images are built from the store's own captures (internal/storeimage), under these legality
+// rules: a memtable log is at least what the last completed sync made durable, the marker is a
+// completed sync's, every other file is the kill instant's. No value goes to the value log (every
+// document here is far below Badger's 1 MiB threshold), so the value-log rules play no part.
 
 var (
 	nodePropertySeed   = flag.Uint64("node-property-seed", 0, "T4 (TestNodeReopensWithEveryAckedWriteOnce): the first round's seed, 0 for one from the clock; round r runs seed+r")
@@ -179,8 +178,8 @@ func (w *ackedWorkload) fillUntilRotation(dir string) {
 
 // warmFirstFlush rotates the memtable and waits until a table is flushed. A store killed in the
 // middle of its very first flush has a MANIFEST that names no table beside a table file, which the
-// node refuses to open (T10 builds that image on purpose and expects the refusal); this test is
-// about the images a store reopens from, so it starts after the first flush.
+// node refuses to open; this test is about the images a store reopens from, so it starts after the
+// first flush.
 func (w *ackedWorkload) warmFirstFlush(dir string) {
 	w.t.Helper()
 	w.fillUntilRotation(dir)
@@ -292,13 +291,12 @@ type nodePropertyReach struct {
 	rounds, laterLog, holed int
 }
 
-// TestNodeReopensWithEveryAckedWriteOnce is T4 (BUG-0827 acceptance, the property test): rounds of
-// a mixed workload of increments, pushes and pops on three documents, store syncs and memtable
-// rotations at random points; at the end the image of a kill, composed from legal choices (see
-// crashImageTaken.build), is reopened by a node, and every document must hold exactly the
-// acknowledged operations applied once, in order. A round whose seed fails reruns with
-// -node-property-seed=<seed> -node-property-rounds=1; the operations repeat, the flusher's timing
-// may not.
+// TestNodeReopensWithEveryAckedWriteOnce (BUG-0827, the property test): rounds of a mixed workload
+// of increments, pushes and pops on three documents, store syncs and memtable rotations at random
+// points; at the end the image of a kill, composed from legal choices (see crashImageTaken.build),
+// is reopened by a node, and every document must hold exactly the acknowledged operations applied
+// once, in order. A round whose seed fails reruns with -node-property-seed=<seed>
+// -node-property-rounds=1; the operations repeat, the flusher's timing may not.
 func TestNodeReopensWithEveryAckedWriteOnce(t *testing.T) {
 	base := *nodePropertySeed
 	if base == 0 {

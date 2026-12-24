@@ -60,10 +60,10 @@ func bug1051Buckets(t *testing.T, node *Node) []string {
 	return names
 }
 
-// TestTwelveDropsOfDifferentBucketsAtOnceAllFinish (BUG-1051 review): every drop commits a bump
-// of its own, and one bump commits per version, so twelve drops of twelve buckets of one
-// database lose to each other eleven times in the worst case. Losing a bump to another bucket
-// is progress of the database, not a reason to give up: all twelve must finish.
+// TestTwelveDropsOfDifferentBucketsAtOnceAllFinish (BUG-1051): every drop commits a bump of its
+// own, and one bump commits per version, so twelve drops of twelve buckets of one database lose
+// to each other eleven times in the worst case. Losing a bump to another bucket is progress of
+// the database, not a reason to give up: all twelve must finish.
 func TestTwelveDropsOfDifferentBucketsAtOnceAllFinish(t *testing.T) {
 	node, _ := u30iFresh(t)
 	// The drops run to their end themselves; the loop must not free names behind them.
@@ -99,8 +99,8 @@ func TestTwelveDropsOfDifferentBucketsAtOnceAllFinish(t *testing.T) {
 	}
 }
 
-// TestTwelveAltersOfDifferentBucketsAtOnceAllFinish (BUG-1051 review): the same load for the
-// alter, from coordinators that share no queue, as twelve nodes would be.
+// TestTwelveAltersOfDifferentBucketsAtOnceAllFinish (BUG-1051): the same load for the alter,
+// from coordinators that share no queue, as twelve nodes would be.
 func TestTwelveAltersOfDifferentBucketsAtOnceAllFinish(t *testing.T) {
 	node, _ := u30iFresh(t)
 	dbID, err := node.database(context.Background(), u30iDB)
@@ -154,8 +154,8 @@ func (b *bug1051UndoingBumper) BumpSchema(ctx context.Context, dbID uint64, from
 	return err
 }
 
-// TestAnIdOwedFromARefusedBumpRidesTheRebuiltAltersBump (BUG-1051 review): an alter drops City
-// and adds Email; another bucket's bump takes its version, so the note that retires City was
+// TestAnIdOwedFromARefusedBumpRidesTheRebuiltAltersBump (BUG-1051): an alter drops City and
+// adds Email; another bucket's bump takes its version, so the note that retires City was
 // refused. Before the alter reads again another node drops Email, so the alter builds a second
 // table that adds Email back and retires nothing new. Its bump commits, and it must still carry
 // City: the id is owed from the refused note, and no other bump will ever name it.

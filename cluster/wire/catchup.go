@@ -21,7 +21,7 @@ const readBatchBytes = 1 << 20
 // the read collects: a record past it is skipped, and raises the order check, so a later record of
 // the pair at or below it is an error. The read stops at the record at upTo only when its log
 // sequence is upToCursor, the one the source knows for that position: a record that a reset
-// discarded can sit at the same position earlier in the log (BUG-0980 review, F1).
+// discarded can sit at the same position earlier in the log (BUG-0980).
 type pairRead struct {
 	// from is the log sequence the read starts at, and after the position the read
 	// skips up to.
@@ -190,8 +190,8 @@ func readPairRecords(ctx context.Context, log cluster.LogReader, key pairKey, li
 }
 
 // current reports whether the requester that applied this chunk is at the source's
-// tail: the chunk says caught up and its last record is the source's appended position
-// (conv §10). A short chunk, a read that raced a truncation or a cap that won is never
+// tail: the chunk says caught up and its last record is the source's appended
+// position. A short chunk, a read that raced a truncation or a cap that won is never
 // current.
 func current(chunk CatchUpChunk) bool {
 	return chunk.CaughtUp && chunk.LastPosition == chunk.SourceAppended
@@ -204,6 +204,11 @@ const catchUpAttempts = 5
 // EPOCH_FENCED: it has not applied the epoch change that made this node a copy yet, which
 // is the retryable case the role check's uniform text exists for.
 func (r *Replicator) askCatchUp(ctx context.Context, source string, req CatchUpRequest) (CatchUpChunk, error) {
+	if r.cfg.ClusterVersion == nil || cluster.RequireFeature(r.cfg.ClusterVersion(), cluster.FeatureCatchUpKind) != nil {
+		// A member below the level, or one that cannot say, sends the 24-byte form a build before
+		// the kind decodes.
+		req.Kind = CatchUpKindUnstated
+	}
 	wait := r.retryBackoff()
 	for attempt := 1; ; attempt++ {
 		chunk, err := r.cfg.Link.CatchUp(ctx, source, req)
@@ -248,12 +253,57 @@ func isBelowHorizon(err error) bool {
 }
 
 // IsCurrent reports whether a completed catch-up has marked the pair current. A copy
-// that is ready but not current is not promotable (write path §6 step 4).
+// that is ready but not current is not promotable.
 func (r *Replicator) IsCurrent(slot uint16, db uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_, ok := r.current[pairKey{slot, db}]
 	return ok
+}
+
+// dropCurrentMarks forgets every current mark of this node: it was committed down, or has
+// returned from down, so every pair is suspect until it has caught up again.
+func (r *Replicator) dropCurrentMarks() {
+	r.mu.Lock()
+	clear(r.current)
+	r.mu.Unlock()
+}
+
+// QueuedForCatchUp reports whether this node's copy of the pair refused a pushed record for a gap
+// and no catch-up has closed it since: the node knows its record is short, so it does not vouch.
+// The answer outlives the queue's own entry, which is dropped when this node becomes the pair's
+// owner, and that is the moment Handoff.target asks (BUG-1278).
+func (r *Replicator) QueuedForCatchUp(slot uint16, db uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, short := r.gapped[pairKey{slot, db}]
+	return short
+}
+
+// VouchFacts are the node facts Vouches reads besides this node's own current mark.
+type VouchFacts struct {
+	// QueuedForCatchUp says the copy has a gap no catch-up has closed (Replicator.QueuedForCatchUp).
+	QueuedForCatchUp bool
+	// SuspectBelow is the database id below which this node's pairs are suspect until proved
+	// (Node.raiseSuspectBelow): a pair in a database at or above it was created after the node was
+	// last caught up, so nothing says it missed a push for it.
+	SuspectBelow uint64
+	// CaughtUpSince says the node has been caught up at least once since suspectBelow was raised.
+	CaughtUpSince bool
+}
+
+// Vouches reports whether this node's own record of the pair is an answer for a hold opened by a
+// move this process applied: when the pair has its current mark, and when it is not queued for a
+// catch-up and either its database is at or above facts.SuspectBelow or facts.CaughtUpSince is
+// set. A restart hold vouches only by the copy set's order at boot, which the hold decides.
+func (r *Replicator) Vouches(slot uint16, db uint64, facts VouchFacts) bool {
+	if r.IsCurrent(slot, db) {
+		return true
+	}
+	if facts.QueuedForCatchUp {
+		return false
+	}
+	return db >= facts.SuspectBelow || facts.CaughtUpSince
 }
 
 // PinKind says what holds a log floor: a catch-up this node is serving, or a seed it is
@@ -277,7 +327,7 @@ type PinnedFloor struct {
 }
 
 // PinnedFloor is the lowest log sequence an in-flight catch-up needs, and false when
-// none is. Retention must not truncate at or above it (conv §9, floor pinning).
+// none is. Retention must not truncate at or above it (floor pinning).
 func (r *Replicator) PinnedFloor() (uint64, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -343,8 +393,8 @@ func (r *Replicator) pinFloor(req CatchUpRequest) (start uint64, release func(),
 func (r *Replicator) appendedPos(key pairKey) cluster.Position {
 	p := r.cfg.Pairs.Snapshot(key.slot, key.db)
 	appended := p.AppliedPos
-	// An append counts only at the epoch it was made at (write path §3.1): after an epoch
-	// move the owner's old appends are not positions of the new epoch.
+	// An append counts only at the epoch it was made at: after an epoch move the owner's
+	// old appends are not positions of the new epoch.
 	if committed := r.cfg.Committed(); p.AppendedSeq > 0 && p.AppendedEpoch == committed {
 		if tip := (cluster.Position{Epoch: committed, Seq: p.AppendedSeq}); appended.Less(tip) {
 			appended = tip
@@ -353,10 +403,17 @@ func (r *Replicator) appendedPos(key pairKey) cluster.Position {
 	return appended
 }
 
-func (r *Replicator) belowHorizon(req CatchUpRequest, oldest cluster.Position) error {
+// belowHorizon is the LOG_BELOW_HORIZON answer to req. With retained set, oldest is the first record of the
+// pair this log still holds; without it the log holds no record of the pair (a cut passed its last one, a
+// quiet pair's) and oldest is the position the pair was appended to, which the text gives as what was cut.
+func (r *Replicator) belowHorizon(req CatchUpRequest, oldest cluster.Position, retained bool) error {
+	oldestRecord := oldest.String()
+	if !retained {
+		oldestRecord = "none (the log was cut past the slot's last record, " + oldest.String() + ")"
+	}
 	return &cluster.Error{Code: cluster.CodeLogBelowHorizon, Message: cluster.CodeLogBelowHorizon.Text(cluster.CondLogBelowHorizon, map[string]string{
 		"node": req.Node, "slot": strconv.Itoa(int(req.Slot)), "db": strconv.FormatUint(req.DB, 10),
-		"need_pos": req.From.String(), "oldest_pos": oldest.String(), "source": r.cfg.Self,
+		"need_pos": req.From.String(), "oldest_pos": oldestRecord, "source": r.cfg.Self,
 	})}
 }
 
@@ -372,7 +429,7 @@ func (r *Replicator) ServeCatchUp(ctx context.Context, req CatchUpRequest) (Catc
 }
 
 // ServePinnedCatchUp answers the CATCHUP_REQ of the registered receiver of a live seed pin,
-// which is the closing round of its seed (seeding completion 2.3). It differs from ServeCatchUp
+// which is the closing round of its seed. It differs from ServeCatchUp
 // in one answer: the receiver asks from the first position of the committed epoch when its
 // snapshot was cut in an earlier one (the seed machine's next position), so a source that has
 // appended nothing in that epoch holds no tail the receiver lacks and answers caught up,
@@ -442,7 +499,7 @@ func (r *Replicator) serveCatchUp(ctx context.Context, req CatchUpRequest, pinHo
 			return chunk, nil
 		}
 		// The requester is behind the source's tail and the log holds none of the records between.
-		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended)
+		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended, false)
 	}
 	chunk.Records = records
 	chunk.LastPosition = records[len(records)-1].Pos
@@ -490,10 +547,10 @@ func (r *Replicator) appendedCursor(key pairKey, upTo cluster.Position) uint64 {
 
 // readBack collects the records a requester at held lacks, up to upTo, reading the log backward
 // from the pair's tail in widening windows, so the answer costs the distance the requester is
-// behind and not the log (BUG-0980, R-1). Window 1 runs from a window before the anchor to the end
-// of the log; each later window is the four-times-wider range just before the previous one, down to
-// first. After each window the run so far is the new window's records followed by the earlier
-// windows', in log order, and its first record decides:
+// behind and not the log (BUG-0980). Window 1 runs from a window before the anchor to the end of the
+// log; each later window is the four-times-wider range just before the previous one, down to first.
+// After each window the run so far is the new window's records followed by the earlier windows', in
+// log order, and its first record decides:
 //   - it follows held (the next position, or an opener whose PrevEnd is held): the run is the answer,
 //     cut to the chunk's caps from the end, exactly what a capped forward read returns;
 //   - it is an opener whose PrevEnd is below held: divergent, whichever window it came from, since a
@@ -549,7 +606,7 @@ func (r *Replicator) readBack(ctx context.Context, req CatchUpRequest, key pairK
 				// fsynced is the caller's to say (serveCatchUp, BUG-0982).
 				return nil, false, nil
 			}
-			return nil, false, r.belowHorizon(req, run[0].Pos)
+			return nil, false, r.belowHorizon(req, run[0].Pos, true)
 		}
 		through, size = from-1, size*4
 		if from > first+size {
@@ -638,7 +695,7 @@ const maxCatchUpStalls = 3
 // catchUpStallError is a catch-up that stopped after maxCatchUpStalls requests the source answered
 // without moving the copy: an owner whose next record waits for its fsync answers so (BUG-0982).
 // The source answered every request, so the copy catch-up queue does not count it as silent
-// (BUG-0993 review F1).
+// (BUG-0993).
 type catchUpStallError struct {
 	slot         uint16
 	db           uint64
@@ -661,13 +718,22 @@ var ErrResetAndSeed = errors.New("the copy holds a tail nobody owns; the pair is
 // that did not answer makes it an ordinary error instead, so the pair is not marked current.
 var ErrNoCatchUpSource = errors.New("no reachable node holds more than this copy")
 
+// noCatchUpSourceError is Node.catchUpSourceVia's ErrNoCatchUpSource, carrying whether the
+// pair's owner answered as a ready copy. It matches ErrNoCatchUpSource.
+type noCatchUpSourceError struct{ ownerReady bool }
+
+func (e *noCatchUpSourceError) Error() string { return ErrNoCatchUpSource.Error() }
+func (e *noCatchUpSourceError) Unwrap() error { return ErrNoCatchUpSource }
+
 // catchUpFlight is one catch-up in flight for a pair. It exists only while the catch-up runs:
 // an idle pair holds none, so the set costs nothing per bucket or per pair at rest.
 type catchUpFlight struct {
 	// asCopy says the catch-up began on a node that held the pair as a copy.
 	asCopy bool
-	cancel context.CancelFunc
-	done   chan struct{}
+	// startedAt is when the flight was stored, for the oldest-catch-up gauge.
+	startedAt time.Time
+	cancel    context.CancelFunc
+	done      chan struct{}
 	// preempted is set by an owner's catch-up that cancelled this one.
 	preempted atomic.Bool
 }
@@ -689,7 +755,7 @@ func (r *Replicator) claimCatchUp(ctx context.Context, key pairKey, asCopy bool)
 		running := r.catching[key]
 		if running == nil {
 			flightCtx, cancel := context.WithCancel(ctx)
-			flight = &catchUpFlight{asCopy: asCopy, cancel: cancel, done: make(chan struct{})}
+			flight = &catchUpFlight{asCopy: asCopy, startedAt: time.Now(), cancel: cancel, done: make(chan struct{})}
 			r.catching[key] = flight
 			r.mu.Unlock()
 			return flightCtx, flight, true, nil
@@ -732,7 +798,7 @@ func (r *Replicator) releaseCatchUp(key pairKey, flight *catchUpFlight) {
 // the handoff's: it runs before the pair opens and may reset it.
 func (r *Replicator) CatchUp(ctx context.Context, slot uint16, db uint64, _ cluster.Position, cursor uint64) error {
 	key := pairKey{slot, db}
-	return r.catchUp(ctx, key, catchUpStart{cursor: cursor, asCopy: !r.owns(key), source: new(string)})
+	return r.catchUp(ctx, key, catchUpStart{cursor: cursor, asCopy: !r.owns(key), source: new(string), kind: CatchUpKindShort})
 }
 
 // CatchUpKnowing implements HandoffCatchUp: CatchUp for the handoff's Tick, which already holds
@@ -740,7 +806,7 @@ func (r *Replicator) CatchUp(ctx context.Context, slot uint16, db uint64, _ clus
 // catch-up reads from its owner whatever a batch said.
 func (r *Replicator) CatchUpKnowing(ctx context.Context, slot uint16, db uint64, known PairPositions) error {
 	key := pairKey{slot, db}
-	run := catchUpStart{asCopy: !r.owns(key), source: new(string)}
+	run := catchUpStart{asCopy: !r.owns(key), source: new(string), kind: CatchUpKindShort}
 	if !run.asCopy {
 		run.known = known
 	}
@@ -757,6 +823,8 @@ type catchUpStart struct {
 	known PairPositions
 	// source is set to the member the run chose to read from once it has chosen one.
 	source *string
+	// kind is the CatchUpKind the run's requests name, before the cluster-version gate in askCatchUp.
+	kind CatchUpKind
 }
 
 // CatchUpAsCopy is the catch-up a copy asks for when a pushed record skipped a position
@@ -778,7 +846,7 @@ func (r *Replicator) CatchUpAsCopy(ctx context.Context, slot uint16, db uint64) 
 // the highest position, usually the owner and not always.
 func (r *Replicator) CatchUpAsCopyFrom(ctx context.Context, slot uint16, db uint64) (string, error) {
 	var source string
-	err := r.catchUp(ctx, pairKey{slot, db}, catchUpStart{asCopy: true, source: &source})
+	err := r.catchUp(ctx, pairKey{slot, db}, catchUpStart{asCopy: true, source: &source, kind: CatchUpKindCopy})
 	return source, err
 }
 
@@ -835,12 +903,19 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpSta
 	}
 	if errors.Is(err, ErrNoCatchUpSource) {
 		// Every live copy answered, inside this flight or in the batch of the Tick that started it
-		// (run.known), and none holds more than this one, so it is as current as the
-		// survivors allow: the new owner of a pair whose other copies are gone opens on what
-		// it has (the loss, if any, is the contract's: write path section 7).
-		r.mu.Lock()
-		r.current[key] = struct{}{}
-		r.mu.Unlock()
+		// (run.known), and none holds more than this one. An owner's own catch-up is as current as
+		// the survivors allow: the new owner of a pair whose other copies are gone opens on what
+		// it has. A copy marks the pair current on no source only when its owner answered as a
+		// ready copy: an owner that is itself waiting answers retired, and marking the copy
+		// current then would vouch for what neither of them has.
+		if asCopy {
+			var noSource *noCatchUpSourceError
+			if !errors.As(err, &noSource) || !noSource.ownerReady {
+				r.clearCurrent(key)
+				return nil
+			}
+		}
+		r.markCurrent(key)
 		return nil
 	}
 	if err != nil {
@@ -861,7 +936,7 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpSta
 		if asCopy && r.owns(key) {
 			return nil
 		}
-		req := CatchUpRequest{Slot: slot, DB: db, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from, FromCursor: cursor}
+		req := CatchUpRequest{Slot: slot, DB: db, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from, FromCursor: cursor, Kind: run.kind}
 		chunk, err := r.askCatchUp(ctx, source, req)
 		if asCopy && r.owns(key) {
 			// The node became the owner while the request was out: whatever came back answers
@@ -870,7 +945,11 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpSta
 		}
 		if isBelowHorizon(err) {
 			// The source's log no longer holds what this copy needs: no catch-up can close
-			// that, so the pair is reset and seeded from the source (plan §1.1).
+			// that, so the pair is reset and seeded from the source. The node is told which member
+			// answered first: at one copy the seed has no other source to name.
+			if r.cfg.OnHorizon != nil {
+				r.cfg.OnHorizon(slot, db, source)
+			}
 			if err := r.reset(key, ReseedHorizon); err != nil {
 				return err
 			}
@@ -880,6 +959,10 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpSta
 			return fmt.Errorf("catching up slot %d of database %d from %s at %s: %w", slot, db, source, from, err)
 		}
 		if chunk.Divergent {
+			// A divergent tail is not a horizon: an entry an earlier answer left no longer names a source.
+			if r.cfg.OnHorizon != nil {
+				r.cfg.OnHorizon(slot, db, "")
+			}
 			if err := r.reset(key, ReseedDivergent); err != nil {
 				return err
 			}
@@ -898,9 +981,7 @@ func (r *Replicator) runCatchUp(ctx context.Context, key pairKey, run catchUpSta
 		r.ackCatchUp(ctx, key, now)
 		// The copy may have passed the source's snapshot through live pushes meanwhile.
 		if whole && current(chunk) && !now.Less(chunk.SourceAppended) {
-			r.mu.Lock()
-			r.current[key] = struct{}{}
-			r.mu.Unlock()
+			r.markCurrent(key)
 			return nil
 		}
 		if start.Less(now) {
@@ -918,6 +999,7 @@ type CatchUpIntoRequest struct {
 	DB     uint64
 	From   cluster.Position // first position wanted; the caller owns it, unlike CatchUp
 	Source string           // the attempt's pinned source; never chosen here
+	Kind   CatchUpKind      // the kind the requests name, before the cluster-version gate
 	Sink   func(rec PairRecord) error
 }
 
@@ -930,7 +1012,7 @@ func (r *Replicator) CatchUpInto(ctx context.Context, req CatchUpIntoRequest) (c
 	now := before(req.From)
 	stalls := 0
 	for {
-		catchUp := CatchUpRequest{Slot: req.Slot, DB: req.DB, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from}
+		catchUp := CatchUpRequest{Slot: req.Slot, DB: req.DB, Node: r.cfg.Self, Epoch: r.cfg.Committed(), From: from, Kind: req.Kind}
 		chunk, err := r.askCatchUp(ctx, req.Source, catchUp)
 		if isBelowHorizon(err) {
 			return cluster.Position{}, ErrResetAndSeed
@@ -963,7 +1045,7 @@ func (r *Replicator) CatchUpInto(ctx context.Context, req CatchUpIntoRequest) (c
 }
 
 // ackCatchUp sends the cumulative ack for what a catch-up applied, so a concern met
-// through catch-up is confirmed (write path §4).
+// through catch-up is confirmed.
 func (r *Replicator) ackCatchUp(ctx context.Context, key pairKey, applied cluster.Position) {
 	owner, known := r.cfg.Owner(key.slot, key.db)
 	if !known || owner == r.cfg.Self || applied.Zero() {

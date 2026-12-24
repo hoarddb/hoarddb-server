@@ -20,23 +20,22 @@ const (
 	QueueLIFO
 )
 
-// QueueStore is a fifo or lifo bucket on the node's shared store (shared-storage
-// spec §3.4): an entry is the key [s][id][0x04][position : 8], and the cursors
-// head, tail and next live in the bucket's state document beside its count, so
-// every push and pop writes the entry and its cursors in one batch.
+// QueueStore is a fifo or lifo bucket on the node's shared store: an entry is
+// the key [s][id][0x04][position : 8], and the cursors head, tail and next live
+// in the bucket's state document beside its count, so every push and pop writes
+// the entry and its cursors in one batch.
 //
 // A pop seeks to its cursor — [s][id][0x04][head] for fifo, a reverse seek from
 // [s][id][0x04][tail] for lifo — and never to the namespace start, which would
 // walk every delete marker a pop-heavy queue has left since the last
-// compaction (the tombstone wall, T-06). A deletion at or after head that
-// leaves no live key before it advances head past the deleted run in the same
-// batch, or the next pop seeks onto that run (the head rule, T-29).
+// compaction (the tombstone wall). A deletion at or after head that leaves no
+// live key before it advances head past the deleted run in the same batch, or
+// the next pop seeks onto that run (the head rule).
 //
 // Every mutation goes through Apply with Keyed false: a position is assigned at
-// apply time in sequence order (spec §4.3), so a failed queue apply shifts every
-// later one and is never applied beneath the mark (spec §4.4, SA-27). owed is
-// the bucket's failed-apply carry, which the caller owns: it outlives the
-// engine (Carry).
+// apply time in sequence order, so a failed queue apply shifts every later one
+// and is never applied beneath the mark. owed is the bucket's failed-apply
+// carry, which the caller owns: it outlives the engine (Carry).
 //
 // A verb added to this engine later must call ReclaimVerbHook in the same
 // change.
@@ -135,8 +134,8 @@ func (q *QueueStore) PushBatch(info ApplyInfo, entries [][]byte) error {
 	return nil
 }
 
-// pushEntries writes each entry at next. The cursors merge forward (spec §4.4)
-// rather than being assigned, so no apply can move them backwards.
+// pushEntries writes each entry at next. The cursors merge forward rather than
+// being assigned, so no apply can move them backwards.
 func (q *QueueStore) pushEntries(st *BucketState, batch storage.KVBatch, entries [][]byte) error {
 	for _, entry := range entries {
 		position := st.Next
@@ -178,8 +177,8 @@ func (q *QueueStore) Pop(info ApplyInfo) ([]byte, error) {
 // first error visit returns: the operation then returns that error, nothing
 // is committed, and the store is as it was. It reads no value past the n-th.
 // It returns how many it removed. now is the stamped lease time: with it the
-// pop first returns the bucket's expired leases (claim-ack-spec §4.10); 0, an
-// entry logged before claim existed, skips that step.
+// pop first returns the bucket's expired leases; 0, an entry logged before
+// claim existed, skips that step.
 func (q *QueueStore) PopN(info ApplyInfo, n int, now int64, visit func(entry []byte) error) (PopResult, error) {
 	callReclaimVerbHook("queue pop")
 	result, err := popN(q, info, n, now, visit)
@@ -255,12 +254,11 @@ func (q *QueueStore) walkTake(scope opScope, w takeWalk) (int, error) {
 }
 
 // walkSource is what walkTake reads: the snapshot from the cursor, or, when the
-// apply wrote entries back, the snapshot merged with the overlay
-// (claim-ack-spec §4.3). The snapshot side starts at the cursor as loaded, not
-// as the return step lowered it: below the loaded cursor the snapshot holds no
-// live key, only the markers of entries taken since. While the loaded cursor
-// was armed, the snapshot side seeks to ResumeAt once it has yielded the
-// loaded ResumeBelow run keys (A-3).
+// apply wrote entries back, the snapshot merged with the overlay. The snapshot
+// side starts at the cursor as loaded, not as the return step lowered it: below
+// the loaded cursor the snapshot holds no live key, only the markers of entries
+// taken since. While the loaded cursor was armed, the snapshot side seeks to
+// ResumeAt once it has yielded the loaded ResumeBelow run keys.
 func (q *QueueStore) walkSource(scope opScope, w takeWalk) takeSource {
 	if w.over == nil || w.over.empty() {
 		return q.fromCursor(scope.snap, *scope.st)
@@ -297,11 +295,11 @@ func (q *QueueStore) wroteBack(st *BucketState, origin []byte) {
 }
 
 // ClaimN moves up to args.N entries, in pop order, under a new lease in one
-// apply (claim-ack-spec §4.9). visit is called with each entry before its move
-// is added to the batch, as PopN's visitor is. A visitor that returns
-// ErrStopShort ends the walk and keeps what was taken; any other visitor error
-// aborts the apply with nothing moved. A first entry over the hard cap is
-// named in the Claim, with a nil error, and nothing is taken.
+// apply. visit is called with each entry before its move is added to the
+// batch, as PopN's visitor is. A visitor that returns ErrStopShort ends the
+// walk and keeps what was taken; any other visitor error aborts the apply with
+// nothing moved. A first entry over the hard cap is named in the Claim, with a
+// nil error, and nothing is taken.
 func (q *QueueStore) ClaimN(info ApplyInfo, args ClaimArgs, visit func(entry []byte) error) (Claim, error) {
 	callReclaimVerbHook("queue claim")
 	claim, err := claimN(q, info, args, visit)
@@ -312,8 +310,7 @@ func (q *QueueStore) ClaimN(info ApplyInfo, args ClaimArgs, visit func(entry []b
 }
 
 // Ack acknowledges the named entries of a lease, or with no item ids all of
-// them (claim-ack-spec §4.11). An unknown or expired lease is a result, not an
-// error.
+// them. An unknown or expired lease is a result, not an error.
 func (q *QueueStore) Ack(info ApplyInfo, args LeaseArgs, itemIDs [][]byte) (LeaseResult, error) {
 	callReclaimVerbHook("queue ack")
 	result, err := ack(q, info, args, itemIDs)
@@ -324,8 +321,7 @@ func (q *QueueStore) Ack(info ApplyInfo, args LeaseArgs, itemIDs [][]byte) (Leas
 }
 
 // Release writes every entry of a live lease back to the queue by the return
-// rule, which counts toward MaxDeliveries, and drops the lease
-// (claim-ack-spec §4.11).
+// rule, which counts toward MaxDeliveries, and drops the lease.
 func (q *QueueStore) Release(info ApplyInfo, args LeaseArgs) (LeaseResult, error) {
 	callReclaimVerbHook("queue release")
 	result, err := release(q, info, args)
@@ -346,10 +342,9 @@ func (q *QueueStore) Extend(info ApplyInfo, args LeaseArgs, leaseMs int64) (Leas
 }
 
 // DeadList lists dead entries from after (exclusive) in key order, oldest first, from
-// one snapshot with no apply and no lock (claim-ack-spec §4.12). It stops at
-// limit, or when visit returns ErrStopShort, and answers the last id listed when
-// more remain. stoppedShort is true when visit ended the list; a nil next
-// without it is a complete list (see deadList).
+// one snapshot with no apply and no lock. It stops at limit, or when visit returns
+// ErrStopShort, and answers the last id listed when more remain. stoppedShort is true
+// when visit ended the list; a nil next without it is a complete list (see deadList).
 func (q *QueueStore) DeadList(limit int, after []byte, visit func(DeadRecord) error) (next []byte, stoppedShort bool, err error) {
 	callReclaimVerbHook("queue dead list")
 	next, stoppedShort, err = deadList(q.kv.NewSnapshot(), storage.BucketRef{Slot: q.slot, DatabaseID: q.databaseID, BucketID: q.id}, limit, after, visit)
@@ -360,7 +355,7 @@ func (q *QueueStore) DeadList(limit int, after []byte, visit func(DeadRecord) er
 }
 
 // Requeue writes the selected dead entries back to their origin with their
-// return count reset (claim-ack-spec §4.12).
+// return count reset.
 func (q *QueueStore) Requeue(info ApplyInfo, sel DeadSelector) (DeadMove, error) {
 	callReclaimVerbHook("queue requeue")
 	move, err := deadMove(q, info, sel, true)
@@ -370,7 +365,7 @@ func (q *QueueStore) Requeue(info ApplyInfo, sel DeadSelector) (DeadMove, error)
 	return move, nil
 }
 
-// Discard deletes the selected dead entries (claim-ack-spec §4.12).
+// Discard deletes the selected dead entries.
 func (q *QueueStore) Discard(info ApplyInfo, sel DeadSelector) (DeadMove, error) {
 	callReclaimVerbHook("queue discard")
 	move, err := deadMove(q, info, sel, false)
@@ -380,8 +375,7 @@ func (q *QueueStore) Discard(info ApplyInfo, sel DeadSelector) (DeadMove, error)
 	return move, nil
 }
 
-// RestoreDead writes one dead entry from a dump (claim-ack-spec §4.12, §7.3),
-// after validating it.
+// RestoreDead writes one dead entry from a dump, after validating it.
 func (q *QueueStore) RestoreDead(info ApplyInfo, record DeadRecord) error {
 	callReclaimVerbHook("queue restore dead")
 	if err := restoreDead(q, info, record); err != nil {
@@ -538,8 +532,8 @@ func (q *QueueStore) DocCount() (int64, error) {
 }
 
 // DeleteAtPosition removes the pos-th live entry counted from head in insertion
-// order (0 = the oldest), for fifo and lifo alike (spec §3.3), by walking pos
-// entries — O(pos). It carries no WAL sequence: no server path calls it.
+// order (0 = the oldest), for fifo and lifo alike, by walking pos entries —
+// O(pos). It carries no WAL sequence: no server path calls it.
 func (q *QueueStore) DeleteAtPosition(pos int) error {
 	callReclaimVerbHook("queue DeleteAtPosition")
 	return q.deleteWhere(func(walked int, _ []byte) bool { return walked == pos },
@@ -547,8 +541,8 @@ func (q *QueueStore) DeleteAtPosition(pos int) error {
 }
 
 // DeleteAtID removes the entry whose _id_ is entryID by walking from head until
-// it matches — O(entries), because the key carries a position, never the id
-// (spec §3.3). It carries no WAL sequence: no server path calls it.
+// it matches — O(entries), because the key carries a position, never the id. It
+// carries no WAL sequence: no server path calls it.
 func (q *QueueStore) DeleteAtID(entryID string) error {
 	callReclaimVerbHook("queue DeleteAtID")
 	return q.deleteWhere(func(_ int, entry []byte) bool {
@@ -560,7 +554,7 @@ func (q *QueueStore) DeleteAtID(entryID string) error {
 // deleteWhere deletes the first entry from head, in insertion order, that match
 // accepts. A victim with no live entry before it at or after head moves head
 // past the deleted run — to the next live entry, or to next when none is left —
-// in the same batch (spec §3.4, the head rule).
+// in the same batch (the head rule).
 func (q *QueueStore) deleteWhere(match func(walked int, entry []byte) bool, notFound func(walked int) error) error {
 	var missing error
 	err := q.apply(ApplyInfo{}, func(snap storage.KVSnapshot, st *BucketState, batch storage.KVBatch) error {
@@ -581,9 +575,8 @@ func (q *QueueStore) deleteWhere(match func(walked int, entry []byte) bool, notF
 				return err
 			}
 			st.tookLive(q.mode, positionOf(removedKey))
-			// A returned entry's 'c' record goes with it (claim/ack build
-			// stop-and-ask 7): every remover of a 0x04 key keeps Returned the
-			// count of 'c' records.
+			// A returned entry's 'c' record goes with it: every remover of a 0x04 key
+			// keeps Returned the count of 'c' records.
 			if st.Returned > 0 {
 				if _, err := dropStoredReturnCount(opScope{snap: snap, st: st, batch: batch}, returnCountKeyOf(removedKey)); err != nil {
 					return err

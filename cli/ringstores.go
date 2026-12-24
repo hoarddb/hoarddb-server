@@ -159,7 +159,8 @@ func ringStoreList(stores []string) string {
 func ringLeasable(word string) bool { return slices.Contains(ringQueueStores, word) }
 
 // ringUnwiredStoreVerb refuses the pairings the verb table lists as NotYet, with
-// the text that says so (SPEC-GAP U52-6): heap push/take and blob put. It reads ringVerbs, so a help page and a refusal cannot disagree.
+// the text that says so: heap push/take and blob put. It reads ringVerbs, so a help page and a refusal cannot
+// disagree.
 func ringUnwiredStoreVerb(c ringStoreCall) *RingError {
 	verb, known := ringVerbByName(c.verb)
 	if !known || !slices.Contains(verb.NotYet, c.field.Type) {

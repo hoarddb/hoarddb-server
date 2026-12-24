@@ -9,7 +9,7 @@ import "encoding/binary"
 // needs the leader's FSM to hold every entry committed before its term (the term's barrier), and
 // only a read waits for that. Both kinds ride the control channel; the cluster version that
 // brought them is state level 7, the first a rolling upgrade starts from, so this shape is frozen
-// from v1.3 (entry-ring conventions §6.1).
+// from v1.3.
 const (
 	// KindReadIndexReq is READ_INDEX_REQ: [nonce:8].
 	KindReadIndexReq byte = 0x31

@@ -59,14 +59,18 @@ const (
 	// RingClassAlterDatabase is an alter_database command. It is 0x9F, the next number after 0x9E, and
 	// like the seeding classes it is cluster-manager and unscoped: a raise spends every member's disk.
 	RingClassAlterDatabase RingClass = 0x9F
+	// RingClassDumpSnapshot is a dump_open, dump_keepalive or dump_close command. It is 0xA0, the
+	// next number after 0x9F. Classes are never on the wire; the class stands for RING_LIST's
+	// legacy search rule, so any role that reads on the database may use it.
+	RingClassDumpSnapshot RingClass = 0xA0
 )
 
 // RingClassTopology is a RING_TOPOLOGY. It is never on the wire either. Any authenticated
-// session may ask it (owner, 2026-10-31): the class-only ask (no database) is answered yes to
-// every session that has an identity, because the table names members and slots and no
-// database, bucket or document. The ask that names a database is the visibility of that
-// database's name: it is answered yes when the session holds any role on it, as the legacy
-// list of databases does, and the handler leaves out the databases it is answered no for.
+// session may ask it: the class-only ask (no database) is answered yes to every session that
+// has an identity, because the table names members and slots and no database, bucket or
+// document. The ask that names a database is the visibility of that database's name: it is
+// answered yes when the session holds any role on it, as the legacy list of databases does,
+// and the handler leaves out the databases it is answered no for.
 const RingClassTopology RingClass = 0x98
 
 // RingClassDescribeNode is a describe_node command. It is never on the wire. Any session with
@@ -86,9 +90,11 @@ func RingClasses() []RingClass {
 		RingClassCreateDatabase, RingClassCreateBucket, RingClassDescribeBucket, RingClassShowBuckets,
 		RingClassShowDatabases, RingClassDescribeDatabase, RingClassTopology, RingClassDescribeNode, RingClassAlterBucket, RingClassDropBucket,
 		RingClassSeedingStatus, RingClassSeedingRetry, RingClassSeedingForget, RingClassAlterDatabase,
+		RingClassDumpSnapshot,
 	}
 	classes = append(classes, membershipClasses()...)
 	classes = append(classes, upgradeClasses()...)
+	classes = append(classes, clusterClasses()...)
 	return append(classes, userClasses()...)
 }
 
@@ -109,6 +115,15 @@ type RingAccess struct {
 type RingAuthorizer interface {
 	// Authorize returns nil when the session may run access.Class on the bucket.
 	Authorize(ctx context.Context, access RingAccess) error
+}
+
+// RingDatabaseSelector is optionally implemented by a RingAuthorizer that can name the databases
+// of a list on which the session holds class's access, without recording a denial for each one it
+// cannot use. serveDumpAdmin uses it for a dump_open with no named databases; an authorizer that
+// does not implement it has Authorize called per database instead.
+type RingDatabaseSelector interface {
+	// ReadableDatabases returns, in order, the names of databases the session may use class on.
+	ReadableDatabases(ctx context.Context, class RingClass, databases []string) []string
 }
 
 // errNoRingAuthorizer is why NewRingHandler refuses to build.

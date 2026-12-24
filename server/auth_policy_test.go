@@ -17,9 +17,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestNodeCredentialsRefusedOnDriverPort verifies cluster credentials only
-// authenticate on the internode listener (spec 10.2): the driver port takes the login exchange
-// and nothing else, so the node identity's password is refused as a plaintext AUTH.
+// TestNodeCredentialsRefusedOnDriverPort verifies the node identity's password
+// authenticates nowhere: the driver port takes the login exchange and nothing
+// else, so it is refused as a plaintext AUTH.
 func TestNodeCredentialsRefusedOnDriverPort(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
@@ -31,8 +31,8 @@ func TestNodeCredentialsRefusedOnDriverPort(t *testing.T) {
 	}
 }
 
-// TestSessionIdentityConcurrentSetAndRead exercises the §3.7 interleaving
-// under -race: a refresh replacing identity while another goroutine reads it.
+// TestSessionIdentityConcurrentSetAndRead exercises the interleaving under
+// -race: a refresh replacing identity while another goroutine reads it.
 func TestSessionIdentityConcurrentSetAndRead(t *testing.T) {
 	sess := &transport.Session{}
 	var wg sync.WaitGroup
@@ -101,8 +101,8 @@ func TestAuditRecordsAuthMethod(t *testing.T) {
 	}
 }
 
-// TestTokenNeverLogged is the §9.4 redaction check: the token, or the signing
-// key, must not appear in log output, an error string, or a config dump.
+// TestTokenNeverLogged is the redaction check: the token, or the signing key,
+// must not appear in log output, an error string, or a config dump.
 func TestTokenNeverLogged(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))

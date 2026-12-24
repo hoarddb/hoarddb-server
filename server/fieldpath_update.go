@@ -10,17 +10,17 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// Update operators on paths (typed-fields spec §4.9.2, §4.9.3). Every one of
-// the nine operators takes a path. An update's keys are parsed once per
-// request (parseUpdate); the refusals that depend only on the request — the
-// grammar, a position $unset or $rename cannot use, overlapping paths — are
-// made then, before any document is read; the ones that depend on the stored
-// document are made as each operator walks to its value. Either way nothing
-// is stored: the caller discards the document.
+// Update operators on paths. Every one of the nine operators takes a path. An
+// update's keys are parsed once per request (parseUpdate); the refusals that
+// depend only on the request — the grammar, a position $unset or $rename
+// cannot use, overlapping paths — are made then, before any document is read;
+// the ones that depend on the stored document are made as each operator walks
+// to its value. Either way nothing is stored: the caller discards the
+// document.
 
 // pathRefusal is an update refused for a path, with the text a developer
-// reads (E-14, E-15, E-16). It depends only on the request and the stored
-// document, so every applier gives it alike.
+// reads. It depends only on the request and the stored document, so every
+// applier gives it alike.
 type pathRefusal struct{ message string }
 
 func (e *pathRefusal) Error() string { return e.message }
@@ -107,7 +107,7 @@ func parseOperatorKeys(site updateSite, operator string, keys []string) ([]field
 }
 
 // parseRenamePair parses one $rename. Both sides are paths of names only: an
-// array element has no name to move (E-15).
+// array element has no name to move.
 func parseRenamePair(site updateSite, source, target string) (renamePair, error) {
 	parsed, err := parseOperatorKeys(site, "$rename", []string{source, target})
 	if err != nil {
@@ -165,13 +165,12 @@ type touchedPath struct {
 	path     fieldPath
 }
 
-// refuseOverlaps is spec §4.9.2's overlap rule (OC-3), checked before any
-// operator runs (T-10): an operator's keys are a Go map, so two keys touching
-// one path would apply in a different order on every copy. Within one
-// operator a strict prefix is refused; the sources and targets of $rename are
-// pairwise disjoint, equality counted; across operators an equal
-// key keeps the fixed loop order and a strict prefix is refused; $unset
-// duplicates are a no-op.
+// refuseOverlaps is the overlap rule, checked before any operator runs: an
+// operator's keys are a Go map, so two keys touching one path would apply in
+// a different order on every copy. Within one operator a strict prefix is
+// refused; the sources and targets of $rename are pairwise disjoint, equality
+// counted; across operators an equal key keeps the fixed loop order and a
+// strict prefix is refused; $unset duplicates are a no-op.
 func (u *parsedUpdate) refuseOverlaps(site updateSite) error {
 	for _, pair := range u.rename {
 		var moves string
@@ -366,7 +365,7 @@ type walkMode int
 const (
 	// walkCreate creates a missing intermediate document ($set, $inc, $min,
 	// $max, $push, $addToSet, $rename's target). A missing array before a
-	// position, and a position past the end, are refused (E-15).
+	// position, and a position past the end, are refused.
 	walkCreate walkMode = iota
 	// walkExisting finds nothing at a missing segment and creates nothing
 	// ($mul, $rename's source); a position past the end is refused.
@@ -385,7 +384,7 @@ type pathWalk struct {
 // locate walks to the slot path names. found is false when a segment is
 // missing and the mode creates nothing. A value on the way that is not a
 // document (for a name) or an array (for a position) — null included — is
-// refused (E-14): replacing it would destroy a value the update did not name.
+// refused: replacing it would destroy a value the update did not name.
 func (w pathWalk) locate(operator string, path fieldPath, mode walkMode) (pathSlot, bool, error) {
 	if path.segs == nil {
 		return pathSlot{document: w.doc, name: path.text}, true, nil
@@ -487,8 +486,8 @@ func (w pathWalk) rename(pair renamePair) error {
 	return nil
 }
 
-// notAContainer is E-14: the path goes through a value that is not a document
-// (before a name) or an array (before a position).
+// notAContainer: the path goes through a value that is not a document (before
+// a name) or an array (before a position).
 func (w pathWalk) notAContainer(operator string, path fieldPath, position int, found interface{}) error {
 	seg := path.segs[position]
 	holder := pathPrefixText(path.segs[:position])
@@ -505,8 +504,8 @@ func (w pathWalk) notAContainer(operator string, path fieldPath, position int, f
 		w.site.bucket, w.site.key, quotedPathKey(path.segs[:position]), replacement)}
 }
 
-// pastTheEnd is E-15: a position at or past an array's length. $set never
-// extends an array or fills a hole; appending is $push.
+// pastTheEnd: a position at or past an array's length. $set never extends an
+// array or fills a hole; appending is $push.
 func (w pathWalk) pastTheEnd(operator string, path fieldPath, position, length int) error {
 	array := pathPrefixText(path.segs[:position])
 	held := "has no elements"

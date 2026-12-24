@@ -14,12 +14,12 @@ import (
 
 // authRequestDedupWindow bounds how long a client mutation request_id is
 // remembered, so a retry after a timeout is a no-op but the table cannot grow
-// without limit (spec 6.1).
+// without limit.
 const authRequestDedupWindow = 10 * time.Minute
 
 // IsReservedDatabaseName reports whether name is reserved for internal use.
 // The check lives here so dump/restore can call the same function rather than
-// growing a second definition of a legal name (user-store-build.md 15, item 5).
+// growing a second definition of a legal name (item 5).
 func IsReservedDatabaseName(name string) bool {
 	return namepolicy.IsReservedDatabase(name)
 }
@@ -139,10 +139,10 @@ func handleUserAlter(ctx context.Context, frame *transport.Frame, s *Server) (*t
 		}), nil
 	}
 
-	// Every field is optional-with-presence (spec 12.4): absent means
-	// unchanged, so a credentials-only alter must not touch the role set. The
-	// changed list is computed once and serves both the audit Result and the
-	// response echo the client checks (spec 6.1 item 3).
+	// Every field is optional-with-presence: absent means unchanged, so a
+	// credentials-only alter must not touch the role set. The changed list is
+	// computed once and serves both the audit Result and the response echo the
+	// client checks.
 	changed := make([]string, 0, 3)
 	spec := AlterSpec{Grantor: requestGrantor(ctx), Username: req.Username, Version: req.Version, Enabled: req.Enabled}
 	if req.Roles != nil {
@@ -165,14 +165,14 @@ func handleUserAlter(ctx context.Context, frame *transport.Frame, s *Server) (*t
 	s.markAuthRequest(req.RequestID)
 	// A disable or a new password closes that user's live sessions here, and
 	// every other member closes its own when the change reaches it. A role
-	// change does not: it takes effect at the next AUTH/refresh (spec 8.8).
+	// change does not: it takes effect at the next AUTH/refresh.
 	if (req.Enabled != nil && !*req.Enabled) || req.Credentials != nil {
 		if closed := s.closeUserSessions(req.Username); closed > 0 {
 			s.logger.Info("closed sessions for a user whose access was revoked", "username", req.Username, "closed", closed)
 		}
 	}
 	// The audit line names the changed fields, so a password reset is
-	// distinguishable from a role edit (spec 12.4).
+	// distinguishable from a role edit.
 	result := "no changes"
 	if len(changed) > 0 {
 		result = "changed: " + strings.Join(changed, ",")
@@ -198,8 +198,8 @@ func handleUserDrop(ctx context.Context, frame *transport.Frame, s *Server) (*tr
 		return errorResponse(frame, err)
 	}
 	s.markAuthRequest(req.RequestID)
-	// A drop closes that user's live sessions (spec 8.8); the close happens
-	// after DropUser released the user-store lock.
+	// A drop closes that user's live sessions; the close happens after DropUser
+	// released the user-store lock.
 	if closed := s.closeUserSessions(req.Username); closed > 0 {
 		s.logger.Info("closed sessions for dropped user", "username", req.Username, "closed", closed)
 	}
@@ -278,8 +278,8 @@ func handleUserGet(ctx context.Context, frame *transport.Frame, s *Server) (*tra
 	}
 	info, ok := s.auth.UserInfo(req.Username)
 	if !ok {
-		// An unknown user is a successful answer, as a miss is on every read
-		// (errors.md section 2); the CLI reads found for its own sentence.
+		// An unknown user is a successful answer, as a miss is on every read; the CLI
+		// reads found for its own sentence.
 		return respond(frame, transport.OpUserGet, UserGetResponse{
 			Found:   false,
 			Version: s.auth.Version(),

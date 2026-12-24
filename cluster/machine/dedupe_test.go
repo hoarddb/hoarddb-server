@@ -207,8 +207,8 @@ func TestBatchIsCappedAt255OpIndices(t *testing.T) {
 
 // TestAnUnknownWindowTreatsAnEntryAsLive: a window that was never fed has
 // ordinal 0, which no stored entry can be at, so an existing entry is answered
-// rather than applied again (SPEC-GAP reading: never apply a retry twice).
-// Guard: apply the plain age formula to a future entry.
+// rather than applied again (never apply a retry twice). Guard: apply the
+// plain age formula to a future entry.
 func TestAnUnknownWindowTreatsAnEntryAsLive(t *testing.T) {
 	var w Window
 	e := dedupeEntry(1, 500)

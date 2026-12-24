@@ -12,10 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The page bounds of conventions section 16: a page is 100 documents unless the caller
-// says otherwise, at most 10000, and at most 16 MiB of entries. The byte ceiling is a
-// node setting in a cluster (query.max_result_bytes); this build has no such setting, so
-// it is the default.
+// The page bounds: a page is 100 documents unless the caller says otherwise, at most
+// 10000, and at most 16 MiB of entries. The byte ceiling is a node setting in a cluster
+// (query.max_result_bytes); this build has no such setting, so it is the default.
 const (
 	defaultPageLimit = 100
 	maxPageLimit     = 10000
@@ -56,6 +55,8 @@ type pageRequest struct {
 	fields []string
 	// ceiling is the most bytes the page holds; a first entry over it is refused.
 	ceiling int64
+	// pin is the dump snapshot the page reads through; zero reads the live store.
+	pin pinRead
 }
 
 // ownedMask admits the slots of ref's database this node owns, so a scan of them is
@@ -112,7 +113,7 @@ func (n *Node) listPage(ctx context.Context, req pageRequest) (ListPage, error) 
 	var project []uint16
 	if req.fields != nil {
 		if project, err = ref.projection(req.fields); err != nil {
-			return ListPage{}, err
+			return ListPage{}, bareRefusal(err)
 		}
 	}
 	var resume cluster.ListCursor
@@ -130,12 +131,17 @@ func (n *Node) listPage(ctx context.Context, req pageRequest) (ListPage, error) 
 	}
 	mask := n.ownedMask(ref)
 	epoch := n.topology.Committed()
-	if err := n.scanner.Admit(ctx, epoch, ref.dbID, ref.entry.Decl.BucketID, &mask); err != nil {
-		return ListPage{}, fmt.Errorf("listing %s.%s: %w", ref.db, ref.name, err)
+	// A pinned page is admitted inside ListAdmitted, after its pin is acquired: admitted here, a
+	// hold would be the gate's retryable refusal and leave the pin held.
+	if req.pin.snapshot == ([16]byte{}) {
+		if err := n.scanner.Admit(ctx, epoch, ref.dbID, ref.entry.Decl.BucketID, &mask); err != nil {
+			return ListPage{}, fmt.Errorf("listing %s.%s: %w", ref.db, ref.name, err)
+		}
 	}
 	reply, err := n.scanner.ListAdmitted(ctx, cluster.SlotListRequest{
 		Epoch: epoch, DBID: ref.dbID, BucketID: ref.entry.Decl.BucketID, Filter: req.filter, Mask: mask,
 		ResumeSlot: resume.Slot, ResumeID: resume.EncID, Want: limit, MaxBytes: req.ceiling, Fields: project,
+		Snapshot: req.pin.snapshot, User: req.pin.user,
 	})
 	if err != nil {
 		return ListPage{}, fmt.Errorf("listing %s.%s: %w", ref.db, ref.name, err)
@@ -159,8 +165,7 @@ func (n *Node) listPage(ctx context.Context, req pageRequest) (ListPage, error) 
 	return page, nil
 }
 
-// pageLimit applies conventions section 16: 0 is the default, below 1 or above the
-// maximum is refused.
+// pageLimit: 0 is the default, below 1 or above the maximum is refused.
 func pageLimit(limit int, ref bucketRef) (int, error) {
 	args := map[string]string{
 		"n": strconv.Itoa(limit), "max": strconv.Itoa(maxPageLimit), "default": strconv.Itoa(defaultPageLimit), "db": ref.db, "bucket": ref.name,

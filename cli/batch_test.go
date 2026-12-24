@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The CLI's batch statement (batch-request spec §8.3, T-D3).
+// The CLI's batch statement.
 
 func TestParseBatchSplitsStatements(t *testing.T) {
 	cmd, err := ParseCommand(`batch {

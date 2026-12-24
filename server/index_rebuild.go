@@ -119,8 +119,8 @@ func (s *Server) rebuildIndexesLocked(bucket *inMemoryBucket, database, name str
 // the operation that holds it; the next handle builds its engine from the
 // declaration anyway. The engine's index manager is only ever built from the
 // declaration (buildEngines), never set apart from it, which is what leaves no
-// stale manager behind (catalog-gc spec N-8). The caller holds the record's
-// mutex, so no write sees the declaration change under it.
+// stale manager behind. The caller holds the record's mutex, so no write sees
+// the declaration change under it.
 func (s *Server) persistIndexSpecs(bucket *inMemoryBucket, database, name string, specs []store.IndexSpec) error {
 	entry, catalogued, err := s.readCatalogEntry(database, name)
 	if err != nil {
@@ -181,9 +181,8 @@ type rebuildConflict struct {
 }
 
 // logConflictedIndex is the one Error line for an index marked conflicted. It
-// names the index and both documents and never the value (build doc RD-10):
-// the value is user data, and a log leaves the authorisation boundary a
-// response stays inside.
+// names the index and both documents and never the value: the value is user
+// data, and a log leaves the authorisation boundary a response stays inside.
 func (s *Server) logConflictedIndex(database, bucket, index string, conflict rebuildConflict) {
 	s.logger.Error(fmt.Sprintf("Unique index %s on bucket %q in database %q holds one value for two documents, %q and %q, "+
 		"so it is marked conflicted and search will not use it; nothing was deleted. Change or delete one of the two documents, "+
@@ -197,7 +196,7 @@ func (s *Server) logConflictedIndex(database, bucket, index string, conflict reb
 // met. A unique index is checked as it is written — against the batch being
 // written and a snapshot of the batches committed before it — and a duplicate
 // is recorded, not skipped: the index is written whole, so the ordinary check
-// can refuse a third holder while the index is conflicted (build doc §3.5.1).
+// can refuse a third holder while the index is conflicted.
 func (s *Server) writeRebuiltEntries(bucket *inMemoryBucket, targets []store.IndexSpec) (int, map[uint16]rebuildConflict, error) {
 	indexes := make([]*store.SecondaryIndex, len(targets))
 	for i, spec := range targets {

@@ -1,6 +1,6 @@
 // Command dumpcheck fills a ring cluster with the release gate's population and reads a
-// cluster back as canonical text, for scripts/dump-from-release.sh. It never opens a dump
-// file: a dump and restore are judged by comparing two clusters.
+// cluster back as canonical text, to compare a dump across releases. It never opens a dump file: a dump and
+// restore are judged by comparing two clusters.
 //
 //	dumpcheck join   -addr a -nodes b@host:port=SHA256:<key id>,c@host:port=SHA256:<key id>   (no =key id for v1.1.0)
 //	dumpcheck wait   -addr a,b,c -members 3
@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hoarddb/hoarddb-server/internal/dialtrust"
 	"github.com/hoarddb/hoarddb-server/internal/dumpcheck"
 	"github.com/hoarddb/hoarddb-server/internal/processlogin"
 	"github.com/hoarddb/hoarddb-server/ringclient"
@@ -35,23 +36,28 @@ func main() {
 
 // login is the connection every verb needs.
 type login struct {
-	addrs    string
-	user     string
-	password string
+	addrs       string
+	fingerprint string
+	user        string
+	password    string
 }
 
 func (l *login) register(flags *flag.FlagSet) {
 	flags.StringVar(&l.addrs, "addr", "", "member client addresses, comma separated; the first answers keyed reads and writes")
+	flags.StringVar(&l.fingerprint, "fingerprint", "", "pin the members' keys, SHA256:<hex> as the server prints it at start, one per member and comma separated; required when -addr is not this machine")
 	flags.StringVar(&l.user, "user", "admin", "user")
 	flags.StringVar(&l.password, "password", os.Getenv("HOARDDB_ROOT_PASSWORD"), "password (default $HOARDDB_ROOT_PASSWORD)")
 }
 
-// dial connects to every address, without certificate checks: the gate starts its own
-// loopback servers.
+// dial connects to every address. Without -fingerprint it skips certificate checks,
+// which is allowed only for this machine: the gate starts its own loopback servers.
 func (l *login) dial(ctx context.Context) ([]*ringclient.Client, error) {
+	if err := dialtrust.Check("-addr", "-fingerprint", l.addrs, l.fingerprint); err != nil {
+		return nil, err
+	}
 	var clients []*ringclient.Client
 	for _, addr := range strings.Split(l.addrs, ",") {
-		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: processlogin.For(l.user, l.password), Insecure: true, RequestTimeout: 2 * time.Minute})
+		client, err := ringclient.Dial(ctx, ringclient.Options{Addr: addr, Login: processlogin.For(l.user, l.password), Fingerprints: dialtrust.Pins(l.fingerprint), Insecure: l.fingerprint == "", RequestTimeout: 2 * time.Minute})
 		if err != nil {
 			for _, opened := range clients {
 				_ = opened.Close()

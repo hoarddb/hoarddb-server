@@ -8,15 +8,14 @@ import (
 	"testing"
 
 	// The blank import is what keeps the library requirement in go.mod before
-	// any code uses the library (build doc step 1c).
+	// any code uses the library.
 	_ "github.com/hoarddb/hoarddb-bson/bson"
 )
 
 const libraryModulePath = "github.com/hoarddb/hoarddb-bson"
 
 // releaseTag matches vX.Y.Z and nothing else: a pseudo-version
-// (v0.0.0-20261024120000-abcdef123456) or a pre-release is not a tag the
-// coordinator made (build doc §0.2).
+// (v0.0.0-20261024120000-abcdef123456) or a pre-release is not a release tag.
 var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // goModJSON is the part of `go mod edit -json` this test reads.
@@ -66,7 +65,7 @@ func TestLibraryIsRequiredAtATag(t *testing.T) {
 	}
 	for _, replacement := range parsedGoMod.Replace {
 		if isLibraryModule(replacement.Old.Path) {
-			t.Errorf("go.mod replaces %s with %s %s. A library replace is never committed (build doc §0 rule 8); use a go.work inside hoardDB/ for untagged library work", replacement.Old.Path, replacement.New.Path, replacement.New.Version)
+			t.Errorf("go.mod replaces %s with %s %s. A library replace is never committed; use a go.work inside hoardDB/ for untagged library work", replacement.Old.Path, replacement.New.Path, replacement.New.Version)
 		}
 	}
 }

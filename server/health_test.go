@@ -24,9 +24,9 @@ func TestHealthReportsTheBuildVersion(t *testing.T) {
 	}
 }
 
-// TestHealthCheckSaysWhyAReplayingOrDivergedNodeIsNotHealthy (review n2): HEALTH_CHECK passes the
-// replay gate, so a node that serves nothing yet must not answer healthy: a readiness probe
-// would send traffic to it. The reason says which. Break: drop the ringLoading read.
+// TestHealthCheckSaysWhyAReplayingOrDivergedNodeIsNotHealthy: HEALTH_CHECK passes the replay
+// gate, so a node that serves nothing yet must not answer healthy: a readiness probe would send
+// traffic to it. The reason says which. Break: drop the ringLoading read.
 func TestHealthCheckSaysWhyAReplayingOrDivergedNodeIsNotHealthy(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

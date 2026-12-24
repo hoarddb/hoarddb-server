@@ -12,16 +12,16 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// TestAKillAfterSameDocumentWritesShareAFlushReplaysThemInOrder: [FAIL-FIRST on next before the
-// same-document group commit, where a write behind a pending write of its document waited for it to
-// apply, so the pushes took one flush round each and the scenario is never reached]. Pushes to one
-// document from many clients are acknowledged while the flush is slow, so most are decided on the
-// pending state and appended behind writes that were not applied yet. The pair's store and record are
-// then put back to what they held before the pushes, as a kill leaves them when the log is ahead of
-// the store, and the node restarts. The replay must give the queue every acknowledged push, in the
-// order the node held them before the kill: a replay applies the logged operations on the committed
-// store, never what a write was judged on. [BREAK: Writer.replay stages nothing for a store-verb record
-// whose sequence is a multiple of 7]
+// TestAKillAfterSameDocumentWritesShareAFlushReplaysThemInOrder: [FAIL-FIRST before the same-document
+// group commit, where a write behind a pending write of its document waited for it to apply, so the
+// pushes took one flush round each and the scenario is never reached]. Pushes to one document from many
+// clients are acknowledged while the flush is slow, so most are decided on the pending state and
+// appended behind writes that were not applied yet. The pair's store and record are then put back to
+// what they held before the pushes, as a kill leaves them when the log is ahead of the store, and the
+// node restarts. The replay must give the queue every acknowledged push, in the order the node held
+// them before the kill: a replay applies the logged operations on the committed store, never what a
+// write was judged on. [BREAK: Writer.replay stages nothing for a store-verb record whose sequence is a
+// multiple of 7]
 func TestAKillAfterSameDocumentWritesShareAFlushReplaysThemInOrder(t *testing.T) {
 	dir := t.TempDir()
 	node := s0OpenClusterNode(t, dir, nil)

@@ -9,8 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// Create, attach and interning of a declaration (typed-fields spec §8.3,
-// §8.4; build doc TF-5 step 5.3).
+// Create, attach and interning of a declaration.
 
 // userFieldsOption is a create's Options["fields"] as a wire client sends
 // it: synonyms and mixed case included, which the server canonicalises.
@@ -76,12 +75,12 @@ func TestCreateRecordsDeclaredFieldsInTheCatalog(t *testing.T) {
 		t.Errorf("the catalog records field_types %q, want warn", entry.FieldTypes)
 	}
 
-	// strict is the default and is not recorded (spec §8.1).
+	// strict is the default and is not recorded.
 	createTypedBucket(t, s, "Strict", bson.A{bson.M{"name": "Age", "type": "int"}}, "strict")
 	if entry, _, _ := s.readCatalogEntry("app", "Strict"); entry.FieldTypes != "" || len(entry.Fields) != 1 {
 		t.Errorf("a strict bucket records field_types %q and %d fields; want none and 1", entry.FieldTypes, len(entry.Fields))
 	}
-	// A mode may be set before any field is declared (spec §4.8).
+	// A mode may be set before any field is declared.
 	createTypedBucket(t, s, "ModeOnly", nil, "off")
 	if entry, _, _ := s.readCatalogEntry("app", "ModeOnly"); entry.FieldTypes != "off" || entry.Fields != nil {
 		t.Errorf("a mode-only create records field_types %q and fields %+v; want off and none", entry.FieldTypes, entry.Fields)

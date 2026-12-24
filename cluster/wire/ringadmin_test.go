@@ -226,7 +226,7 @@ func TestU75RingAdminDecodeAllocationIsBoundedByTheInput(t *testing.T) {
 	}
 }
 
-// ExampleEncodeRingAdmin builds the create_bucket body of the spec's example and reads it back.
+// ExampleEncodeRingAdmin builds the create_bucket body of the example and reads it back.
 func ExampleEncodeRingAdmin() {
 	body, err := EncodeRingAdmin(RingAdminRequest{Cmd: AdminCreateBucket, Database: "app", Name: "User",
 		Fields: []RingAdminField{{Name: "Name", Type: "string"}, {Name: "Purchases", Type: "fifoStore"}}})

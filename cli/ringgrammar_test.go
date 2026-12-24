@@ -37,7 +37,7 @@ var u51Placeholders = map[string]string{
 	"node": "node-b", "node-id": "node-b", "owner": "node-a", "founder": "node-a", "addr": "127.0.0.1:4443",
 	"host:port": "127.0.0.1:4443", "key id": "SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "answered": "SHA256:3b1f0c9e2d7a6b5c4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a", "addr of a node in this cluster": "127.0.0.1:4443", "seed_addr": "127.0.0.1:4443", "field": "Email", "Field": "Email", "NewField": "Email2", "type": "string",
 	"user": "ada", "reader or writer": "writer", "db-manager or reader": "reader", "role": "writer",
-	"value": `"x"`, "e": "1", "d": "1", "s": "1",
+	"value": `"x"`, "e": "1", "d": "1", "s": "1", "verb": "pop",
 	"voter": "node-a", "dead voter": "node-b", "min": "8", "m": "8", "L": "8", "IndexName": "ByAuthor", "target": "Account", "tdb": "ref",
 }
 
@@ -59,8 +59,8 @@ func u51InstantiateLenient(quoted string) (string, []string) {
 	// '" + ringOr(m.argText("bucket"), "User") + "' stands for the typed name or the default.
 	quoted = regexp.MustCompile(`" \+ ringOr\(m\.argText\("\w+"\), "(\w+)"\) \+ "`).ReplaceAllString(quoted, "$1")
 	text := strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(quoted)
-	// A join quotes the node and its address as two verbs (F8 of the cluster-version spec):
-	// the address sample must be host:port, which the generic "%s" sample is not.
+	// A join quotes the node and its address as two verbs: the address sample must be
+	// host:port, which the generic "%s" sample is not.
 	text = strings.ReplaceAll(text, "join %s@%s", "join node-b@127.0.0.1:4443")
 	text = strings.ReplaceAll(text, "join <node-id>@%s", "join node-b@127.0.0.1:4443") // cluster_join.go: the address is a %s
 	text = strings.NewReplacer("_id_: %q", `_id_: "ada"`, "[%q]", `["ada"]`, "[%s]", `["ada"]`, "%s", "app", "%q", "app", "%d", "5").Replace(text)
@@ -92,10 +92,18 @@ var u51VerbWords = map[string]bool{
 }
 
 // u51Quoted returns every command quoted in a Go string of the refusal texts.
+func u51Quoted(line string) []string {
+	return u51Quotes(line, func(text string) bool {
+		first := strings.Fields(text + " x")[0]
+		return text != "db." && (u51VerbWords[first] || strings.HasPrefix(first, "db."))
+	})
+}
+
+// u51Quotes returns the single-quoted spans of line for which keep returns true.
 // A quote opens after a space, '(' or the double quote that starts a Go string (a refusal text
 // continued on a new line), and closes before a space or punctuation,
 // so an apostrophe inside a word ("release's") never opens one.
-func u51Quoted(line string) []string {
+func u51Quotes(line string, keep func(string) bool) []string {
 	var out []string
 	for i := 0; i < len(line); i++ {
 		if line[i] != '\'' || i+1 >= len(line) || line[i+1] == ' ' || (i > 0 && line[i-1] != ' ' && line[i-1] != '(' && line[i-1] != '"') {
@@ -104,12 +112,7 @@ func u51Quoted(line string) []string {
 		for j := i + 1; j < len(line); j++ {
 			if line[j] == '\'' && line[j-1] != ' ' && (j+1 == len(line) || strings.IndexByte(" .,;:)\"`\\", line[j+1]) >= 0) {
 				text := line[i+1 : j]
-				first := strings.Fields(text + " x")[0]
-				if text == "db." { // readstatement.go: "the bucket's name after 'db.'" names a prefix, not a statement
-					i = j
-					break
-				}
-				if u51VerbWords[first] || strings.HasPrefix(first, "db.") {
+				if keep(text) {
 					out = append(out, text)
 				}
 				i = j
@@ -123,10 +126,25 @@ func u51Quoted(line string) []string {
 // u82NotRefusalText are the cli files that print the table, not refusals.
 var u82NotRefusalText = map[string]bool{"ringgrammar.go": true, "ringhelp.go": true, "ringhelppages.go": true}
 
-// u94RefusalLinesOf names, per table file, the one kind of line that is a refusal text and is
-// scanned although the file is not: the drop-bucket refusal in ringgrammar.go says "run '...'"
-// inside the grammar table (BUG-0944). A line-level exclusion keeps the table's prose out.
-var u94RefusalLinesOf = map[string]string{"ringgrammar.go": "run '"}
+// u94RefusalLinesOf names, per table file, the kinds of line that are refusal texts and are
+// scanned although the file is not: the drop-bucket refusal in ringgrammar.go says "Run '...'"
+// inside the grammar table (BUG-0944), and the unavailable forms' reasons quote the commands to
+// use instead. A line-level exclusion keeps the table's prose out.
+var u94RefusalLinesOf = map[string][]string{
+	"ringgrammar.go": {"run '", "Run '", "Not available yet"},
+}
+
+func u94LineScanned(line string, markers []string) bool {
+	if len(markers) == 0 {
+		return true
+	}
+	for _, marker := range markers {
+		if strings.Contains(line, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // u51QuotedFixes collects the quoted commands of the refusal texts in cluster,
 // cluster/wire and cluster/control, and of the client's own refusals in cli/ring*.go
@@ -150,7 +168,7 @@ func u51QuotedFixes(t *testing.T) []string {
 				continue
 			}
 			onlyLinesWith := u94RefusalLinesOf[filepath.Base(file)]
-			if u82NotRefusalText[filepath.Base(file)] && onlyLinesWith == "" {
+			if u82NotRefusalText[filepath.Base(file)] && len(onlyLinesWith) == 0 {
 				continue
 			}
 			body, err := os.ReadFile(file)
@@ -158,7 +176,7 @@ func u51QuotedFixes(t *testing.T) []string {
 				t.Fatal(err)
 			}
 			for _, line := range strings.Split(string(body), "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "//") || !strings.Contains(line, onlyLinesWith) {
+				if strings.HasPrefix(strings.TrimSpace(line), "//") || !u94LineScanned(line, onlyLinesWith) {
 					continue
 				}
 				for _, quoted := range u51Quoted(line) {
@@ -192,7 +210,8 @@ var u51KnownBadFixes = map[string]string{
 
 // u80UnavailableQuotedFixes are the commands refusal texts quote whose statements parse but
 // are refused in ring mode (Unavailable forms). It is the known gap of the quoted-fix guard.
-const u80UnavailableQuotedFixes = "remove-node %s | remove-node <node> | " +
+const u80UnavailableQuotedFixes = "alter cluster { stale_reads: off } | alter cluster { stale_reads: on } | " +
+	"remove-node %s | remove-node <node> | " +
 	"show placement for <id> in <db>.<bucket> | " +
 	"show replication for <db>.<bucket> slot <slot> | show replication for <db>._buckets slot <slot>"
 
@@ -699,8 +718,8 @@ func TestCompletionOfNames(t *testing.T) {
 		"drop bucket User in ":           {"app", "shop"},
 		"alter database ":                {"app", "shop"},
 	}
-	// join and promote run in ring mode since b8e4c72d7, so promote completes the member names; the
-	// statements below still have no wire request.
+	// join and promote run in ring mode, so promote completes the member names; the statements
+	// below still have no wire request.
 	if got := CompleteWith(src, "promote ", "app"); !u51Contains(got, "node-a") || !u51Contains(got, "node-b") {
 		t.Errorf("completion of \"promote \" lacks the members; got %v", got)
 	}
@@ -1040,23 +1059,15 @@ func TestAlterDatabaseIsAnAvailableForm(t *testing.T) {
 	}
 }
 
-// TestCreateDatabaseHelpDoesNotOfferStorageMemory: the memory store is not built, so the grammar,
-// its long text, its examples and its suggested fixes offer disk only. The word still parses, so a
-// developer who types it reads the refusal, not a parse error.
-func TestCreateDatabaseHelpDoesNotOfferStorageMemory(t *testing.T) {
+// TestCreateDatabaseHelpOffersStorageMemory: the memory store is built, so the long text of create
+// database names it, with what it costs. [GUARD the help of the build that refused it]
+func TestCreateDatabaseHelpOffersStorageMemory(t *testing.T) {
 	for _, form := range ringForms {
 		if form.Verb != "create database" {
 			continue
 		}
-		offered := []string{form.Long}
-		for _, example := range form.Examples {
-			offered = append(offered, example.Text, example.Note)
-		}
-		offered = append(offered, form.Fixes...)
-		for _, text := range offered {
-			if strings.Contains(strings.ToLower(text), "memory") {
-				t.Errorf("create database help still offers memory: %q", text)
-			}
+		if !strings.Contains(form.Long, "storage: memory keeps one copy in memory: lost on restart") {
+			t.Errorf("the long text does not say what storage: memory costs: %q", form.Long)
 		}
 		return
 	}

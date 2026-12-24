@@ -17,7 +17,7 @@ import (
 //	[8:16]  epoch, big-endian
 //	[16:24] state_seq, big-endian
 //	[24:28] body length n, big-endian
-//	[28:28+n] body: the ClusterState document of formats section 2
+//	[28:28+n] body: the ClusterState document
 //	[28+n:]   CRC-32C of [0, 28+n), big-endian
 const (
 	snapshotMagic       = "HDCS"
@@ -97,8 +97,8 @@ func DecodeSnapshot(raw []byte) (ClusterState, error) {
 }
 
 // SnapshotBuildDifference is the end of the sentence that says what this build cannot read in a
-// snapshot (text 2 of the mixed-build spec), and ok is false for a snapshot that is merely
-// damaged or for an error that is not about a snapshot's content.
+// snapshot, and ok is false for a snapshot that is merely damaged or for an error that is not
+// about a snapshot's content.
 func SnapshotBuildDifference(err error) (phrase string, ok bool) {
 	var difference *buildDifference
 	if errors.As(err, &difference) {
@@ -112,7 +112,7 @@ func SnapshotBuildDifference(err error) (phrase string, ok bool) {
 // build for this directory, do not restart it", whether the disagreement is found at start (here)
 // or later in the log.
 type ForeignSnapshotError struct {
-	// Text is text 2 of the mixed-build spec.
+	// Text is text 2.
 	Text string
 }
 

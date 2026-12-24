@@ -339,11 +339,11 @@ func factorTestEntry(replicationFactor int32) catalogEntry {
 	}
 }
 
-// TestCatalogEntryWithoutAFactorLoadsAsInheritedAndReencodesToTheSameBytes is
-// T-28's first half. An entry written before the field, and the entry of a
-// bucket that declares nothing, must be the same bytes: there is no rewrite
-// pass at upgrade, so a bucket that never declared a factor must keep the
-// placement it has. Absent means inherit.
+// TestCatalogEntryWithoutAFactorLoadsAsInheritedAndReencodesToTheSameBytes:
+// an entry with no factor keeps its bytes. An entry written before the field,
+// and the entry of a bucket that declares nothing, must be the same bytes:
+// there is no rewrite pass at upgrade, so a bucket that never declared a
+// factor must keep the placement it has. Absent means inherit.
 func TestCatalogEntryWithoutAFactorLoadsAsInheritedAndReencodesToTheSameBytes(t *testing.T) {
 	legacy, err := bson.Marshal(legacyCatalogEntry{
 		ID: 7, Slot: 12, Type: BucketTypeHash,
@@ -370,9 +370,9 @@ func TestCatalogEntryWithoutAFactorLoadsAsInheritedAndReencodesToTheSameBytes(t 
 	}
 }
 
-// TestCatalogEntryRoundTripsAnExplicitFactor is T-28's second half, and pins
-// the two numbers spec §17.3 quotes: the key is replication_factor, and it
-// costs 24 bytes (type byte, 19 name bytes and a NUL, 4 value bytes).
+// TestCatalogEntryRoundTripsAnExplicitFactor pins two numbers: the key is
+// replication_factor, and it costs 24 bytes (type byte, 19 name bytes and a
+// NUL, 4 value bytes).
 func TestCatalogEntryRoundTripsAnExplicitFactor(t *testing.T) {
 	without, err := encodeCatalogEntry(factorTestEntry(0))
 	if err != nil {
@@ -432,7 +432,7 @@ func TestCatalogEncoderKeepsARecordedNextIndexID(t *testing.T) {
 // TestCatalogEncoderRoundTripsAnUnreadableIndex: an index element this binary
 // cannot read is held and written back byte for byte by the one encoder, so a
 // rollback after an upgrade does not lose an index the newer binary declared
-// (BUG-0128, spec §4 F-11).
+// (BUG-0128).
 func TestCatalogEncoderRoundTripsAnUnreadableIndex(t *testing.T) {
 	element, err := bson.Marshal(bson.D{{Key: "id", Value: int32(0)}, {Key: "name", Value: "by_future"}, {Key: "future_key", Value: int32(1)}})
 	if err != nil {
@@ -457,11 +457,11 @@ func TestCatalogEncoderRoundTripsAnUnreadableIndex(t *testing.T) {
 	}
 }
 
-// TestEveryCatalogEntryWriterKeepsTheFactor is T-28's third half: the factor
-// survives each thing that writes a catalog entry. Two of them build the entry
-// from a literal (create here, materialise in step 1.7) and would drop the
-// field without an error, because a dropped factor is a legal "inherit". The
-// other two read the entry, change one field and write it back.
+// TestEveryCatalogEntryWriterKeepsTheFactor: the factor survives each thing
+// that writes a catalog entry. Two of them build the entry from a literal
+// (create here, materialise later) and would drop the field without an error,
+// because a dropped factor is a legal "inherit". The other two read the entry,
+// change one field and write it back.
 func TestEveryCatalogEntryWriterKeepsTheFactor(t *testing.T) {
 	writers := []struct {
 		name  string
@@ -555,11 +555,11 @@ func TestAttachedBucketTakesItsFactorFromTheCatalogEntry(t *testing.T) {
 	}
 }
 
-// TestCreateOfAnExistingBucketThatNamesAnotherFactorSaysWhatItKept is review
-// F-6. A create of a name that exists stays a success — a replay and a
-// redelivery take this path — but a create that names a factor different from
-// the bucket's must not read as if it had applied it (rule 10: never change or
-// ignore a user's setting silently).
+// TestCreateOfAnExistingBucketThatNamesAnotherFactorSaysWhatItKept: an
+// existing bucket keeps its factor. A create of a name that exists stays a
+// success — a replay and a redelivery take this path — but a create that names
+// a factor different from the bucket's must not read as if it had applied it
+// (rule 10: never change or ignore a user's setting silently).
 func TestCreateOfAnExistingBucketThatNamesAnotherFactorSaysWhatItKept(t *testing.T) {
 	s := newTestServerWith(t, func(cfg *config.Config) { enableClusterForTest(t, cfg) })
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {

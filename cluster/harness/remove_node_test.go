@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// The remove-node acceptance tests of the harness (the remove-node decisions note, section 9): a
-// dead member is taken out and its pairs end up at the factor on the survivors; a sole copy needs
-// the operator's word; leave stays refused and says what works.
+// The remove-node acceptance tests of the harness (the remove-node decisions note): a dead member
+// is taken out and its pairs end up at the factor on the survivors; a sole copy needs the
+// operator's word; leave stays refused and says what works.
 
 const removeDeadWait = 90 * time.Second
 
@@ -40,11 +40,11 @@ func removeCopiesAtFactor(t *testing.T, c *harness.Cluster, database, gone strin
 
 // removeUntilNotCopying runs remove-node at entry until it stops answering "still copying": a
 // dead member's pairs are being made on the survivors for a while, and the statement waits for
-// that (note D6). It also repeats while the entry node reports no leader, which the refusal itself
-// says to do: the leader steps down for a moment about three seconds after a member is killed and
-// again after the dead row commits, so a statement entered at a follower can meet a leaderless
-// instant. A "could not finish" answer means the vote is already out and the statement says to run
-// it again, so that repeats too. It returns the first other answer.
+// that. It also repeats while the entry node reports no leader, which the refusal itself says to
+// do: the leader steps down for a moment about three seconds after a member is killed and again
+// after the dead row commits, so a statement entered at a follower can meet a leaderless instant.
+// A "could not finish" answer means the vote is already out and the statement says to run it
+// again, so that repeats too. It returns the first other answer.
 func removeUntilNotCopying(t *testing.T, c *harness.Cluster, entry, victim string, acceptLoss bool) (wire.MembershipOutcome, error) {
 	t.Helper()
 	var outcome wire.MembershipOutcome
@@ -53,7 +53,10 @@ func removeUntilNotCopying(t *testing.T, c *harness.Cluster, entry, victim strin
 	// load of waiting does not slow the copy being waited on.
 	var next time.Time
 	var lastRefusal string
-	c.Await("remove-node to stop answering that data is still copying", removeDeadWait, func() bool {
+	// BUG-1135: the survivors re-replicate the dead member's pairs first, and under -race that ran
+	// at about 36 copies a second and was still moving (16355 of 16384 ready) when a fixed 90 s
+	// ran out. The wait is bounded by the seeding moving, as a joiner's is, not by one fixed time.
+	c.AwaitWhileSeedingMoves("remove-node to stop answering that data is still copying", replaceSeedStall, replaceSeedCeiling, func() bool {
 		if time.Now().Before(next) {
 			return false
 		}
@@ -72,10 +75,10 @@ func removeUntilNotCopying(t *testing.T, c *harness.Cluster, entry, victim strin
 	return outcome, err
 }
 
-// TestADeadMemberIsReReplicatedBeforeAnyRemoval: [GUARD note section 3 and the gap note's open
-// claim: when a member is committed dead the survivors make its pairs at the factor by
-// themselves, so remove-node adds the identity clean-up and the freed vote, not the copying]. Red
-// never; it is the evidence the build stands on. BREAK: stop ranking dead members out of the table.
+// TestADeadMemberIsReReplicatedBeforeAnyRemoval: [GUARD when a member is committed dead the
+// survivors make its pairs at the factor by themselves, so remove-node adds the identity clean-up
+// and the freed vote, not the copying]. Red never; it is the evidence the build stands on. BREAK:
+// stop ranking dead members out of the table.
 func TestADeadMemberIsReReplicatedBeforeAnyRemoval(t *testing.T) {
 	const database = "rr"
 	c := harness.NewCluster(t, 5, harness.Options{Timings: deadSoon(), Voters: 5, WCTimeout: 5 * time.Second})
@@ -91,13 +94,13 @@ func TestADeadMemberIsReReplicatedBeforeAnyRemoval(t *testing.T) {
 	removeCopiesAtFactor(t, c, database, victim, 2, ids)
 }
 
-// TestRemovingADeadMemberKeepsItsPairsAtTheFactorOnTheSurvivors: [D3, D4, D13: a voter of five is
-// killed and committed dead; remove-node entered on a follower (so the statement is forwarded) waits
-// while the survivors are still copying, then commits: the row is removed and kept, the vote is
-// gone (four voters), the statement's line says what it did, every pair is at factor 2 on the
-// survivors, the cluster takes a write, and a second remove-node answers the same committed result
-// with nothing changed]. Red while remove-node answers "is not available yet". BREAK: commit the row
-// and leave the vote, or commit the vote and not the row.
+// TestRemovingADeadMemberKeepsItsPairsAtTheFactorOnTheSurvivors: [a voter of five is killed and
+// committed dead; remove-node entered on a follower (so the statement is forwarded) waits while the
+// survivors are still copying, then commits: the row is removed and kept, the vote is gone (four
+// voters), the statement's line says what it did, every pair is at factor 2 on the survivors, the
+// cluster takes a write, and a second remove-node answers the same committed result with nothing
+// changed]. Red while remove-node answers "is not available yet". BREAK: commit the row and leave
+// the vote, or commit the vote and not the row.
 func TestRemovingADeadMemberKeepsItsPairsAtTheFactorOnTheSurvivors(t *testing.T) {
 	const database = "rm"
 	c := harness.NewCluster(t, 5, harness.Options{Timings: deadSoon(), Voters: 5, WCTimeout: 5 * time.Second})
@@ -123,7 +126,7 @@ func TestRemovingADeadMemberKeepsItsPairsAtTheFactorOnTheSurvivors(t *testing.T)
 	if slices.Contains(state.Voters, victim) || len(state.Voters) != 4 {
 		t.Fatalf("the voters are %v, want four and not %s", state.Voters, victim)
 	}
-	// F6: the vote is gone from the Raft configuration, not only from the committed list, and no
+	// The vote is gone from the Raft configuration, not only from the committed list, and no
 	// node keeps a pooled connection to the removed member's address.
 	for _, id := range c.Running() {
 		if configured, err := c.Node(id).RaftConfigured(victim); err != nil || configured {
@@ -146,11 +149,11 @@ func TestRemovingADeadMemberKeepsItsPairsAtTheFactorOnTheSurvivors(t *testing.T)
 	}
 }
 
-// TestRemovingTheOnlyHolderOfAPairIsRefusedUnlessTheLossIsAccepted: [D8, D2: at factor 1 the dead
-// member held the only copy of its pairs; remove-node is refused INVALID_ARGUMENT naming the
-// count, the database, the factor, the flag and that nothing was changed, the row stays dead; the
-// same statement with accept_loss, entered on a follower so the flag is forwarded, is accepted, the
-// row is removed and the line says what was lost]. Red while remove-node answers "is not available
+// TestRemovingTheOnlyHolderOfAPairIsRefusedUnlessTheLossIsAccepted: [at factor 1 the dead member
+// held the only copy of its pairs; remove-node is refused INVALID_ARGUMENT naming the count, the
+// database, the factor, the flag and that nothing was changed, the row stays dead; the same
+// statement with accept_loss, entered on a follower so the flag is forwarded, is accepted, the row
+// is removed and the line says what was lost]. Red while remove-node answers "is not available
 // yet". BREAK: drop the sole-copy check, or ignore the flag.
 func TestRemovingTheOnlyHolderOfAPairIsRefusedUnlessTheLossIsAccepted(t *testing.T) {
 	const database = "solo"
@@ -184,7 +187,7 @@ func TestRemovingTheOnlyHolderOfAPairIsRefusedUnlessTheLossIsAccepted(t *testing
 	}
 }
 
-// TestLeaveStaysRefusedAndNamesRemoveNode: [D12: the leader-side refusal of leave says it is not
+// TestLeaveStaysRefusedAndNamesRemoveNode: [the leader-side refusal of leave says it is not
 // available yet and names the statement that works for a node that is down or dead, with the node
 // typed]. Red: the text names join, promote and replace-node only. BREAK: keep the old text.
 func TestLeaveStaysRefusedAndNamesRemoveNode(t *testing.T) {
@@ -224,11 +227,11 @@ func TestAMemberThatReturnedBeforeTheVoteIsPutBackByTheSecondCheck(t *testing.T)
 	})
 }
 
-// TestARemovedMemberRestartedOnItsOldDirectoryIsRefusedAndServesNothing: [F5: the process of a
-// member removed while it was dead is started again on its old ring directory; every channel
-// refuses it with the removed text, its row stays removed, it is in no configuration, and it takes
-// no lease, so it answers no read]. Red while remove-node answers "is not available yet". BREAK:
-// admit a removed row on the Raft channel.
+// TestARemovedMemberRestartedOnItsOldDirectoryIsRefusedAndServesNothing: [the process of a member
+// removed while it was dead is started again on its old ring directory; every channel refuses it
+// with the removed text, its row stays removed, it is in no configuration, and it takes no lease,
+// so it answers no read]. Red while remove-node answers "is not available yet". BREAK: admit a
+// removed row on the Raft channel.
 func TestARemovedMemberRestartedOnItsOldDirectoryIsRefusedAndServesNothing(t *testing.T) {
 	const database = "rs"
 	c := harness.NewCluster(t, 5, harness.Options{Timings: deadSoon(), Voters: 5, WCTimeout: 5 * time.Second, CaptureLog: true})
@@ -261,11 +264,11 @@ func TestARemovedMemberRestartedOnItsOldDirectoryIsRefusedAndServesNothing(t *te
 	}
 }
 
-// TestARemovedIdJoinsAgainOnAnEmptyDirectory: [D18 and F2: after a removal, the node is started on
-// an empty ring directory and 'join <node>@<addr> --key-id <key id>' registers it again under a
-// newer incarnation, as the removal's own texts promise; it seeds, becomes active and votes again].
-// Red while remove-node answers "is not available yet"; the join half is red on a build that
-// answers a removed row with the generic "is a member" line. BREAK: leave runJoin's known-row branch as it is.
+// TestARemovedIdJoinsAgainOnAnEmptyDirectory: [after a removal, the node is started on an empty ring directory
+// and 'join <node>@<addr> --key-id <key id>' registers it again under a newer incarnation, as the removal's
+// own texts promise; it seeds, becomes active and votes again]. Red while remove-node answers "is not
+// available yet"; the join half is red on a build that answers a removed row with the generic "is a member"
+// line. BREAK: leave runJoin's known-row branch as it is.
 func TestARemovedIdJoinsAgainOnAnEmptyDirectory(t *testing.T) {
 	const database = "rj"
 	c := harness.NewCluster(t, 5, harness.Options{Timings: deadSoon(), Voters: 5, JoinerActivation: true, WCTimeout: 5 * time.Second})

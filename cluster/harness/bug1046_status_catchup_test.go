@@ -85,13 +85,13 @@ func bug1046Describe(t *testing.T, c *harness.Cluster, node string) bug1046Catch
 
 // TestBUG1046StatusNamesThePairsBehindAfterARestart (BUG-1046): a restarted member answered
 // describe_node with serving ok and nothing else while thousands of its copies were still behind
-// their owners, so an operator (the RU-6 rig) stopped the next node and lost a write acknowledged
-// with one copy. Three nodes hold one RF 2 database. A follower is killed, the third node is
-// stalled (silent, not committed down) and the follower is reopened: the pairs it copies from the
-// stalled owner cannot catch up. Its describe_node answer must carry catch_up with the pairs behind
-// and say it has checked its copies, and its words must name the count and say that stopping another
-// node is not safe, with the fix; once the third node answers again the answer must reach 0 and the
-// words carry no warning.
+// their owners, so an operator stopped the next node and lost a write acknowledged with one copy.
+// Three nodes hold one RF 2 database. A follower is killed, the third node is stalled (silent, not
+// committed down) and the follower is reopened: the pairs it copies from the stalled owner cannot
+// catch up. Its describe_node answer must carry catch_up with the pairs behind and say it has
+// checked its copies, and its words must name the count and say that stopping another node is not
+// safe, with the fix; once the third node answers again the answer must reach 0 and the words carry
+// no warning.
 func TestBUG1046StatusNamesThePairsBehindAfterARestart(t *testing.T) {
 	c := proofSetup(t, harness.Options{NoDetection: true})
 	leaderID := c.AwaitLeader(10 * time.Second)

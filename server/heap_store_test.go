@@ -67,11 +67,10 @@ func popHeapThroughDispatch(t *testing.T, s *Server, ctx context.Context, databa
 	return element.Priority, true
 }
 
-// TestHeapBucketLivesOnTheNodeStore is build doc Step 11 at the server: a heap
-// bucket opens no Badger instance of its own, and after a restart — with no
-// in-memory heap to rebuild — its pops still come highest priority first,
-// negatives included, straight off the node store's key order (spec §3.3
-// rev 5.2.2).
+// TestHeapBucketLivesOnTheNodeStore: a heap bucket opens no Badger instance of
+// its own, and after a restart — with no in-memory heap to rebuild — its pops
+// still come highest priority first, negatives included, straight off the node
+// store's key order.
 func TestHeapBucketLivesOnTheNodeStore(t *testing.T) {
 	const database, bucket = "app", "jobs"
 	dataDir := t.TempDir()
@@ -98,10 +97,10 @@ func TestHeapBucketLivesOnTheNodeStore(t *testing.T) {
 	}
 }
 
-// TestHeapReplayedPopIsGated is spec §4.4 rule 2 for a heap: a replayed pop at
-// or below the bucket's applied_seq removes nothing. Before the heap moved
-// onto the node store a replayed pop took whatever was first now — a second
-// element the original pop never touched.
+// TestHeapReplayedPopIsGated: a replayed pop at or below the bucket's
+// applied_seq removes nothing. Before the heap moved onto the node store a
+// replayed pop took whatever was first now — a second element the original pop
+// never touched.
 func TestHeapReplayedPopIsGated(t *testing.T) {
 	const database, bucket = "app", "gated-heap"
 	s := newTestServer(t)

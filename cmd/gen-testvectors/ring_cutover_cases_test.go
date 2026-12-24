@@ -1,9 +1,12 @@
 package main
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+
+	ringwire "github.com/hoarddb/hoarddb-wire"
 
 	hc "github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
@@ -94,8 +97,8 @@ func TestCreateUserOfAnExistingNameRow(t *testing.T) {
 }
 
 // TestExtraReplyMemberRowIsMarkedForStrictDecoders: the one row that refuses a RING_REPLY with an unknown
-// top-level member opens its notes with the tag the Go driver's conformance reads to hold it back (owner
-// ruling 2026-11-26), and no other row carries the tag.
+// top-level member opens its notes with the tag the Go driver's conformance reads to hold it back, and no
+// other row carries the tag.
 func TestExtraReplyMemberRowIsMarkedForStrictDecoders(t *testing.T) {
 	tagged := 0
 	for _, row := range ringGroupVectors(t) {
@@ -124,10 +127,85 @@ func TestDescribeNodeCatchUpRow(t *testing.T) {
 	if got := *node.CatchUp; got.PairsBehind < 1 || got.Held < 1 || got.Seeding < 1 || !got.Checked {
 		t.Fatalf("vector %q carries catch_up %+v: a member catching up is behind, holding and seeding, and has checked", name, got)
 	}
+	if got := *node.CatchUp; got.Waiting != 0 || got.WaitingFor != "" || got.WaitingLeftMS != 0 {
+		t.Fatalf("vector %q carries waiting fields %+v: the catching-up row waits for no down member", name, got)
+	}
 	for _, frozen := range []string{"ring admin: describe the node that answers", "ring admin: describe a cluster member",
 		"ring admin: describe a cluster member of v1.1.1"} {
 		if earlier := ringRowReply(t, frozen).Node; earlier.CatchUp != nil {
 			t.Errorf("vector %q now carries catch_up %+v: only %q answers it", frozen, earlier.CatchUp, name)
 		}
 	}
+}
+
+// TestDescribeNodeWaitRow: a describe_node row for a member whose pairs wait for a down member
+// carries waiting, waiting_for and waiting_left_ms as top-level members after catch_up (a form
+// the pinned driver's decoder skips), and catch_up.held still counts them so an older reader is
+// not told the node is caught up.
+func TestDescribeNodeWaitRow(t *testing.T) {
+	const name = "ring admin: describe a member that waits for a down member"
+	for _, row := range ringGroupVectors(t) {
+		if row.Name != name {
+			continue
+		}
+		fields := strings.Join(row.Response.Fields, ",")
+		for _, field := range []string{"waiting", "waiting_for", "waiting_left_ms"} {
+			if !strings.Contains(fields, ","+field+",") && !strings.HasPrefix(fields, field+",") {
+				t.Fatalf("vector %q response fields %v lack top-level %s", name, row.Response.Fields, field)
+			}
+		}
+		if strings.Contains(fields, "catch_up.waiting") {
+			t.Fatalf("vector %q still writes waiting inside catch_up: %v", name, row.Response.Fields)
+		}
+		node := ringRowReply(t, name).Node
+		if node == nil || node.CatchUp == nil || node.CatchUp.Waiting < 1 || node.CatchUp.WaitingFor == "" || node.CatchUp.WaitingLeftMS < 1 {
+			t.Fatalf("vector %q answers %+v: it needs waiting for a named member with time left", name, node)
+		}
+		if node.CatchUp.Held < node.CatchUp.Waiting {
+			t.Fatalf("vector %q catch_up.held = %d below waiting %d: an older reader would call the node caught up", name, node.CatchUp.Held, node.CatchUp.Waiting)
+		}
+		if _, err := ringwire.DecodeRingAdminReply(ringVectorBytes(t, name, row.Response.PayloadHex)); err != nil {
+			t.Fatalf("vector %q: the pinned driver refuses its reply: %v", name, err)
+		}
+		return
+	}
+	t.Fatalf("no ring row is named %q: add it to cmd/gen-testvectors (ring_cutover_cases.go) and run 'make vectors'", name)
+}
+
+// TestDescribeNodeWaitingMembersRow: a node's waiting members have a row in the corpus. A
+// describe_node reply whose pairs wait for more than one down member carries the top-level
+// waiting_members array after waiting_left_ms and before host, so the wire contract records
+// the field the server writes.
+func TestDescribeNodeWaitingMembersRow(t *testing.T) {
+	const name = "ring admin: describe a member that waits for two down members"
+	for _, row := range ringGroupVectors(t) {
+		if row.Name != name {
+			continue
+		}
+		fields := strings.Join(row.Response.Fields, ",")
+		for _, field := range []string{"waiting_members[].member", "waiting_members[].pairs", "waiting_members[].left_ms"} {
+			if !strings.Contains(fields, field) {
+				t.Fatalf("vector %q response fields %v lack %s", name, row.Response.Fields, field)
+			}
+		}
+		if !strings.Contains(string(row.Response.PayloadJSON), `"waiting_members"`) {
+			t.Fatalf("vector %q payload_json lacks waiting_members: %s", name, row.Response.PayloadJSON)
+		}
+		node := ringRowReply(t, name).Node
+		if node == nil || node.CatchUp == nil {
+			t.Fatalf("vector %q answers %+v: it needs catch_up with waiting_members", name, node)
+		}
+		want := []hc.WaitingMember{{Member: "n2", Pairs: 1, LeftMS: 300000}, {Member: "n1", Pairs: 1, LeftMS: 600000}}
+		if !reflect.DeepEqual(node.CatchUp.WaitingMembers, want) {
+			t.Fatalf("vector %q waiting_members = %+v, want %+v", name, node.CatchUp.WaitingMembers, want)
+		}
+		if node.CatchUp.Waiting != 2 || node.CatchUp.WaitingFor != "n2" || node.CatchUp.WaitingLeftMS != 300000 || node.CatchUp.Held < node.CatchUp.Waiting {
+			t.Fatalf("vector %q catch_up = %+v: it needs two waiting pairs, n2 first and held at least the waiting count", name, *node.CatchUp)
+		}
+		if _, err := ringwire.DecodeRingAdminReply(ringVectorBytes(t, name, row.Response.PayloadHex)); err != nil {
+			t.Fatalf("vector %q: the pinned driver refuses its reply: %v", name, err)
+		}
+		return
+	}
+	t.Fatalf("no ring row is named %q: add it to cmd/gen-testvectors (ring_cutover_cases.go) and run 'make vectors'", name)
 }

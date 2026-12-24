@@ -209,7 +209,7 @@ func TestADamagedSkipStopsTheOpen(t *testing.T) {
 			if err := w.Close(); err != nil {
 				t.Fatalf("Close: %v", err)
 			}
-			if err := writeIncarnationChain(dir, chain, skips); err != nil {
+			if err := writeIncarnationChain(dir, walChainRecord{links: chain, skips: skips}); err != nil {
 				t.Fatalf("writing the chain: %v", err)
 			}
 			if _, err := OpenWAL(dir, nil); err == nil {

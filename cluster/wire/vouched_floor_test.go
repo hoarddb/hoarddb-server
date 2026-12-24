@@ -24,9 +24,9 @@ import (
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// The tests of the vouched cut's log floor (store-vouched-cut-spec.md §3.6, I-8): T12, T12c, T13.
-// Every pre-assertion that checks the scenario was built fails with a message that begins
-// "SCENARIO NOT REACHED:", so it is never mistaken for the behavioural failure.
+// The tests of the vouched cut's log floor. Every pre-assertion that checks the scenario was
+// built fails with a message that begins "SCENARIO NOT REACHED:", so it is never mistaken for
+// the behavioural failure.
 
 const vouchedTestTimeout = 60 * time.Second
 
@@ -147,27 +147,35 @@ func markerOf(t *testing.T, storeDir string) (version, floor uint64) {
 // store into image: the node's own log and its Raft state, synced before each acknowledgement.
 func copyNodeExceptStore(t *testing.T, dir, image string) {
 	t.Helper()
+	if err := copyNodeFilesExceptStore(dir, image); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// copyNodeFilesExceptStore is copyNodeExceptStore for a caller that must not end the test where it stands.
+func copyNodeFilesExceptStore(dir, image string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	for _, entry := range entries {
 		switch {
 		case entry.Name() == "badger":
 		case entry.IsDir():
 			if err := os.CopyFS(filepath.Join(image, entry.Name()), os.DirFS(filepath.Join(dir, entry.Name()))); err != nil {
-				t.Fatalf("copying %s into the image: %v", entry.Name(), err)
+				return fmt.Errorf("copying %s into the image: %w", entry.Name(), err)
 			}
 		case entry.Type().IsRegular():
 			content, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
 			if err := os.WriteFile(filepath.Join(image, entry.Name()), content, 0o600); err != nil {
-				t.Fatal(err)
+				return err
 			}
 		}
 	}
+	return nil
 }
 
 // writeStoreImage writes the node image's store from captures, later ones replacing earlier files.
@@ -238,14 +246,17 @@ const tailNotReplayedRefusal = "cannot be read on this node yet: its log tail ha
 // returns before the restart has replayed every pair's log tail, and until it has the read gate
 // refuses the pair's reads with tailNotReplayedRefusal; a read made at once raced that replay and
 // lost it under load (BUG-0884). The read is retried while it is refused with exactly that answer;
-// any other error, and that answer still given after 30 s, is returned.
+// any other error, and that answer still given after 30 s, is returned. The bucket's declaration is read
+// first, and its owner, this node, refuses to vouch for it (ownerNotCurrentPhrase) while the
+// declaration pair is not proven current either (BUG-1177), so that refusal is retried too.
 func readUserOnceItsTailIsReplayed(node *Node, id string) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		err := readUser(node, id)
 		var refusal *cluster.Error
-		if !errors.As(err, &refusal) || refusal.Code != cluster.CodeUnavailable ||
-			!strings.Contains(refusal.Message, tailNotReplayedRefusal) || time.Now().After(deadline) {
+		tailRefused := errors.As(err, &refusal) && refusal.Code == cluster.CodeUnavailable && strings.Contains(refusal.Message, tailNotReplayedRefusal)
+		declRefused := err != nil && strings.Contains(err.Error(), ownerNotCurrentPhrase)
+		if (!tailRefused && !declRefused) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -361,16 +372,16 @@ func waitParked(t *testing.T, parked <-chan struct{}, what string) {
 	}
 }
 
-// discardLine is the INFO line of §2 a node writes when its store's cut discarded commits.
+// discardLine is the INFO line a node writes when its store's cut discarded commits.
 func discardLine(report storage.VouchedOpenReport, start uint64) string {
 	return fmt.Sprintf("store: discarded %d commits above the sync marker (version %d) and kept everything through %d; "+
 		"%d log(s) truncated, %d removed. The node re-applies them from its log, starting at log sequence %d.",
 		report.DiscardedCommits, report.Vouched, report.Kept, report.LogsTruncated, report.LogsRemoved, start)
 }
 
-// inversion is what T12 and its twin build: pair P's first write appended before Q's write and
-// committed after it, a store sync between the two commits, and every other pair with a record
-// advanced past P's cursor by a document write into its slot.
+// inversion is what the first-write tests build: pair P's first write appended before Q's
+// write and committed after it, a store sync between the two commits, and every other pair
+// with a record advanced past P's cursor by a document write into its slot.
 type inversion struct {
 	db         uint64
 	pSlot      uint16
@@ -472,10 +483,10 @@ func checkReplayed(t *testing.T, node *Node, inv inversion, nodeLog *syncBuffer)
 	}
 }
 
-// TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor is T12 on a node without a cluster: pair P
-// has no record, its first write is appended before Q's and committed after it, and the marker
-// lies between the two commits. With no other record's cursor below P's, only the log floor makes
-// the boot scan reach P's record (I-8).
+// TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor on a node without a cluster: pair P has no
+// record, its first write is appended before Q's and committed after it, and the marker lies
+// between the two commits. With no other record's cursor below P's, only the log floor makes the
+// boot scan reach P's record.
 func TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor(t *testing.T) {
 	dir := t.TempDir()
 	node := openSingleNode(t, dir, true)
@@ -490,9 +501,9 @@ func TestAFirstWriteAboveTheCutIsReplayedWithoutAnAnchor(t *testing.T) {
 	checkReplayed(t, restarted, inv, nodeLog)
 }
 
-// TestAZeroCursorPairsFirstWriteIsReplayedWithoutAnAnchor is T12c on a one-member cluster node: P's
-// record is the interim ready record at cursor 0, written by the first reconcile pass. The second
-// case cuts the boot replay itself short: a marker advance during the scan, then a kill.
+// TestAZeroCursorPairsFirstWriteIsReplayedWithoutAnAnchor on a one-member cluster node: P's record
+// is the interim ready record at cursor 0, written by the first reconcile pass. The second case
+// cuts the boot replay itself short: a marker advance during the scan, then a kill.
 func TestAZeroCursorPairsFirstWriteIsReplayedWithoutAnAnchor(t *testing.T) {
 	t.Run("the interim record", func(t *testing.T) {
 		dir := t.TempDir()
@@ -621,8 +632,8 @@ func buildInversionWithLaterWrites(t *testing.T, node *Node, dir string, db uint
 // files are copied.
 var beforeImage func()
 
-// TestTheFloorSampleIsReadInOrder is T13: the sample's three reads in order (the synced sequence,
-// the holds, then the version), from the right sources, and no hold left behind by a step that
+// TestTheFloorSampleIsReadInOrder: the sample's three reads in order (the synced sequence, the
+// holds, then the version), from the right sources, and no hold left behind by a step that
 // appended nothing.
 func TestTheFloorSampleIsReadInOrder(t *testing.T) {
 	t.Run("(a) a first write between the synced sequence and the holds", func(t *testing.T) {
@@ -707,7 +718,7 @@ func TestTheFloorSampleIsReadInOrder(t *testing.T) {
 		}
 		// Here a record cursor (the declaration pairs') lies below the marker's floor, so the scan start
 		// is not the floor: the discard line must carry the start the boot used, not the floor it read
-		// at the store's open (T12's line clause, where the floor is the start, cannot tell them apart).
+		// at the store's open (where the floor is the start, the line cannot tell them apart).
 		report := restarted.kv.VouchedOpenReport()
 		start := min(restarted.kv.VouchedFloor(), lowestKept)
 		if report.DiscardedCommits < 1 || start == restarted.kv.VouchedFloor() {
@@ -732,11 +743,11 @@ func holdOf(f *logFloor, key pairKey) (uint64, bool) {
 	return at, held
 }
 
-// floorAboveUnsyncedEntries is T13 (c), the review's image: two entries of pairs that have a
-// cursor are appended and not fsynced (their writers parked before the fsync), the store syncs,
-// and the image holds the log as of its last fsync and the marker as of now. The marker's floor
-// must be at or below the reopened log's last sequence + 1, and a first write that takes a
-// reused sequence and is cut is replayed.
+// floorAboveUnsyncedEntries is this image: two entries of pairs that have a cursor are appended
+// and not fsynced (their writers parked before the fsync), the store syncs, and the image holds
+// the log as of its last fsync and the marker as of now. The marker's floor must be at or below
+// the reopened log's last sequence + 1, and a first write that takes a reused sequence and is
+// cut is replayed.
 func floorAboveUnsyncedEntries(t *testing.T) {
 	dir := t.TempDir()
 	node := openSingleNode(t, dir, true)
@@ -856,10 +867,10 @@ func (a *recordingPipeline) PrepareLocked(pair *cluster.Pair, slot uint16, db ui
 	return recordless, held, err
 }
 
-// refusedFirstWritesLeaveNoHold is T13 (d): a first write the Reconciler's admitAdvance refuses,
-// one whose stage ends with errNothingStaged, and on the pipelined RF 1 path one refused at
-// planStage and one whose append fails, each leave no hold; a hold a failed first apply holds
-// survives a later refused write to the same pair.
+// refusedFirstWritesLeaveNoHold: a first write the Reconciler's admitAdvance refuses, one whose
+// stage ends with errNothingStaged, and on the pipelined RF 1 path one refused at planStage and
+// one whose append fails, each leave no hold; a hold a failed first apply holds survives a later
+// refused write to the same pair.
 func refusedFirstWritesLeaveNoHold(t *testing.T) {
 	t.Run("refused by admitAdvance", func(t *testing.T) {
 		node := s0OpenClusterNode(t, t.TempDir(), nil)
@@ -986,7 +997,7 @@ func refusedFirstWritesLeaveNoHold(t *testing.T) {
 		// On the advancer: through the write path the later write never reaches the advancer, because a
 		// pair whose apply failed is fenced and its writes are held before the first section (seen on
 		// the pipelined path while this row was built). The hold matters exactly there: a step that
-		// appended nothing must release only a hold it added (store-vouched-cut-build.md §2).
+		// appended nothing must release only a hold it added.
 		node := openSingleNode(t, t.TempDir(), true)
 		db, err := node.database(context.Background(), u30iDB)
 		if err != nil {

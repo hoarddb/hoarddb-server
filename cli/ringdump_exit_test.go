@@ -195,11 +195,11 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 	// The method set of ringDumpSource is exactly the list of calls a dump makes. A
 	// method added here is a call a dump may make, so a recheck cannot arrive without
 	// changing this list on purpose.
-	// DescribeServers is the source record's one describe_node per member, once per run
-	// (the ring dump-complete spec section 3.2); it reads no entity.
-	// GetDocument reads a document one key at a time when its list page is over the ceiling
-	// (spec 4.2). AckLease and StoreCount are --settle-queues' two calls (spec 4.1), made only with the flag.
-	wantMethods := []string{"AckLease", "DescribeBucket", "DescribeDatabase", "DescribeServers", "GetDocument", "ListDocuments", "ShowBuckets", "ShowDatabases", "StoreCount", "StoreList"}
+	// DescribeServers is the source record's one describe_node per member, once per run; it reads no entity.
+	// GetDocument reads a document one key at a time when its list page is over the ceiling. AckLease and
+	// StoreCount are --settle-queues' two calls, made only with the flag. The snapshot methods open, keep and
+	// close the session the reads go through (Through); they read no entity.
+	wantMethods := []string{"AckLease", "CloseSnapshot", "DescribeBucket", "DescribeDatabase", "DescribeServers", "GetDocument", "KeepSnapshot", "ListDocuments", "OpenSnapshot", "ShowBuckets", "ShowDatabases", "StoreCount", "StoreList", "Through"}
 	sourceType := reflect.TypeOf((*ringDumpSource)(nil)).Elem()
 	gotMethods := make([]string, 0, sourceType.NumMethod())
 	for index := 0; index < sourceType.NumMethod(); index++ {
@@ -213,7 +213,7 @@ func TestDumpReadsEachEntityOnceAndNeverRechecks(t *testing.T) {
 // TestDumpUnderWritesExitsZero: writes land while the entity is being read. Its scalars
 // change and a message arrives between the List entry the dump wrote and the store chain
 // it reads next. The file still verifies, the exit is 0, no line names the entity (a dump
-// does not warn per entity, section 3.6), and the end line is printed.
+// does not warn per entity), and the end line is printed.
 func TestDumpUnderWritesExitsZero(t *testing.T) {
 	const entityID = "entity-under-write"
 	stub := &dumpStub{
@@ -288,7 +288,7 @@ func TestDumpUnderWritesExitsZero(t *testing.T) {
 // TestDumpSaysQueueMessagesAreNotIncludedWhenItHoldsAQueueField: a dump that holds a
 // fifoStore or lifoStore field says once, after its end line, that claimed and
 // dead-lettered messages are not in the file, and --json carries the same sentence
-// (section 3.1 "What the tool prints", rev 7).
+// (rev 7).
 func TestDumpSaysQueueMessagesAreNotIncludedWhenItHoldsAQueueField(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -340,7 +340,7 @@ func TestDumpSaysQueueMessagesAreNotIncludedWhenItHoldsAQueueField(t *testing.T)
 
 // TestDumpOfABucketWithoutQueuesDoesNotPrintTheQueueLine: a run of scalars and keyed
 // stores leaves nothing queued out, so neither the text nor the --json object carries the
-// queue sentence (section 3.1, rev 7).
+// queue sentence.
 func TestDumpOfABucketWithoutQueuesDoesNotPrintTheQueueLine(t *testing.T) {
 	stub := &dumpStub{
 		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
@@ -390,8 +390,7 @@ func TestDumpOfABucketWithoutQueuesDoesNotPrintTheQueueLine(t *testing.T) {
 
 // TestDumpNeverExitsThree: a fifo field whose one message is claimed and released until it
 // is dead-lettered leaves the message out of the file. The dump does not know it is there,
-// does not count it and does not change its exit: it wrote a whole file, so it exits 0
-// (section 3.1, "A complete file is not a complete copy of every queue").
+// does not count it and does not change its exit: it wrote a whole file, so it exits 0.
 func TestDumpNeverExitsThree(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -465,7 +464,7 @@ func TestDumpNeverExitsThree(t *testing.T) {
 
 // TestDumpInterruptRemovesThePartialFile: a cancelled context in the middle of a store
 // chain aborts the writer, so nothing is left in the output directory, and the run exits 4
-// with the sentence the sections 3.1 and 3.5 give for an interrupt.
+// with the sentence for an interrupt.
 func TestDumpInterruptRemovesThePartialFile(t *testing.T) {
 	stub := &dumpStub{
 		databasePages: dumpStubDatabasePages([]ring.DatabaseSummary{{Name: "app", RF: 1}}, 1),
@@ -526,7 +525,7 @@ func TestDumpInterruptRemovesThePartialFile(t *testing.T) {
 
 // TestDumpFailureLeavesNoFinalFile: a failure in the middle of the run aborts the file,
 // whatever kind of error it is: the ring's own refusal keeps its class, and an error the
-// ring did not answer is a refusal (section 3.5). Both say the file was not written.
+// ring did not answer is a refusal. Both say the file was not written.
 func TestDumpFailureLeavesNoFinalFile(t *testing.T) {
 	tests := []struct {
 		reason      string
@@ -610,7 +609,7 @@ func TestDumpFailureLeavesNoFinalFile(t *testing.T) {
 // TestDumpJSONObjectIsOneObject: --json prints exactly one object on stdout, with the
 // final path, the four counters and the consistency word and statement, and nothing else
 // when no queue field was dumped. A failed run prints one object too, so a script that
-// reads stdout always gets an answer and never an empty line (section 3.1).
+// reads stdout always gets an answer and never an empty line.
 func TestDumpJSONObjectIsOneObject(t *testing.T) {
 	newStub := func() *dumpStub {
 		return &dumpStub{
@@ -647,7 +646,7 @@ func TestDumpJSONObjectIsOneObject(t *testing.T) {
 		t.Fatalf("dumping with --json: exit %d, want %d\nstdout: %s\nstderr: %s", code, ExitOK, stdout, stderr)
 	}
 	object := decodeDumpJSON(t, stdout)
-	wantKeys := []string{"buckets", "consistency", "databases", "elements", "entities", "file", "left_out", "users"}
+	wantKeys := []string{"buckets", "consistency", "databases", "elements", "entities", "file", "format_version", "left_out", "users"}
 	if got := dumpJSONKeys(object); !reflect.DeepEqual(got, wantKeys) {
 		t.Errorf("the --json object has the members %v, want %v", got, wantKeys)
 	}
@@ -663,10 +662,10 @@ func TestDumpJSONObjectIsOneObject(t *testing.T) {
 	if !isObject {
 		t.Fatalf("the --json object has consistency %v, want an object with the word and the statement", object["consistency"])
 	}
-	if word, isString := consistency["word"].(string); !isString || word != dumpConsistencyWord {
-		t.Errorf("the --json consistency word is %v, want %q", consistency["word"], dumpConsistencyWord)
+	if word, isString := consistency["word"].(string); !isString || word != dumpSnapshotConsistencyWord {
+		t.Errorf("the --json consistency word is %v, want %q", consistency["word"], dumpSnapshotConsistencyWord)
 	}
-	if statement, isString := consistency["statement"].(string); !isString || statement != dumpStartStatement {
+	if statement, isString := consistency["statement"].(string); !isString || statement != dumpSnapshotStartStatement {
 		t.Errorf("the --json consistency statement is %v, want the dump start statement", consistency["statement"])
 	}
 
@@ -749,12 +748,12 @@ func TestDumpToAMissingDirectoryNamesTheFix(t *testing.T) {
 	}
 }
 
-// TestDumpOfAnExpiredButUnsweptElement is a characterization test (plan 2.1): it records
-// what the dump does with a queue element that is past its expire time and that the
-// background sweep has not removed. The owner's read leaves such an element out of a list
-// reply (cluster/wire/fieldread.go:Reader.ListField), so the file holds the two live
-// elements, the expired one is absent, and the summary counts two. The test does not depend
-// on the sweep having run or not: an element the sweep already removed is absent the same way.
+// TestDumpOfAnExpiredButUnsweptElement is a characterization test: it records what the dump
+// does with a queue element that is past its expire time and that the background sweep has not
+// removed. The owner's read leaves such an element out of a list reply
+// (cluster/wire/fieldread.go:Reader.ListField), so the file holds the two live elements, the
+// expired one is absent, and the summary counts two. The test does not depend on the sweep
+// having run or not: an element the sweep already removed is absent the same way.
 func TestDumpOfAnExpiredButUnsweptElement(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -811,18 +810,23 @@ func TestDumpOfAnExpiredButUnsweptElement(t *testing.T) {
 	}
 }
 
-// TestDumpHelpMentionsParallelAndItsMemory pins that the help lists --parallel with its
-// range, says what it costs in memory, and does not promise a drift warning the dump no
+// TestDumpHelpMentionsParallel pins that the help lists --parallel with its range and
+// publishes no measured memory figure, and does not promise a drift warning the dump no
 // longer prints, so the help, the page and the changelog describe the same dump.
-func TestDumpHelpMentionsParallelAndItsMemory(t *testing.T) {
+func TestDumpHelpMentionsParallel(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := runRingDump(context.Background(), []string{"--help"}, ringDumpEnv{stdout: &out, stderr: &errOut})
 	if code != ExitOK {
 		t.Fatalf("dump --help: exit %d, want %d\nstderr: %s", code, ExitOK, errOut.String())
 	}
-	for _, want := range []string{"-parallel", "1 to 64", "nobody writes to", "170 MiB", "not linear", "not measured"} {
+	for _, want := range []string{"-parallel", "1 to 64", "nobody writes to"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dump --help does not contain %q:\n%s", want, out.String())
+		}
+	}
+	for _, banned := range []string{"170 MiB", "290 MiB", "not linear", "measured"} {
+		if strings.Contains(out.String(), banned) {
+			t.Errorf("dump --help publishes the measured figure %q:\n%s", banned, out.String())
 		}
 	}
 	if strings.Contains(out.String(), "document count changed") {

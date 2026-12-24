@@ -32,12 +32,12 @@ func seedRetentionBucket(t *testing.T, s *Server, database, bucket string, count
 	}
 }
 
-// TestQueryRetentionIsBounded is T-6 (query-pipelining spec §8). This step
-// lands its walk-shape cases: on a 20,000 × 1 KiB btree bucket, a filtered
-// count, a distinct and a filtered find walk the bucket by callback and never
-// ask the store for the whole band at once, Range(nil, nil, 0), which builds
-// every entry into one slice before the first is visited. Step 5 adds the
-// result accountant's cases (checkAccountedRetention).
+// TestQueryRetentionIsBounded. This step lands its walk-shape cases: on a
+// 20,000 × 1 KiB btree bucket, a filtered count, a distinct and a filtered
+// find walk the bucket by callback and never ask the store for the whole band
+// at once, Range(nil, nil, 0), which builds every entry into one slice before
+// the first is visited. The result accountant's cases are in
+// checkAccountedRetention.
 func TestQueryRetentionIsBounded(t *testing.T) {
 	const docCount = 20000
 	s := newTestServer(t)
@@ -97,10 +97,10 @@ func TestQueryRetentionIsBounded(t *testing.T) {
 	checkAccountedRetention(t, s, docCount)
 }
 
-// checkAccountedRetention is T-6's accountant cases (step 5): whatever the
-// bucket holds, a query's high-water retention is its page — plus the sort
-// keys it ranks by, or the distinct values and their seen-set keys — plus a
-// little slack, never the bucket.
+// checkAccountedRetention is the accountant's cases: whatever the bucket
+// holds, a query's high-water retention is its page — plus the sort keys it
+// ranks by, or the distinct values and their seen-set keys — plus a little
+// slack, never the bucket.
 func checkAccountedRetention(t *testing.T, s *Server, docCount int) {
 	t.Helper()
 	const slack = 4 << 10
@@ -189,7 +189,7 @@ func expectLength(got, want int) error {
 // TestBTreeWalkErrorReachesCallerUnwrapped: a query's own error from inside a
 // btree walk — here a filter the matcher refuses at the first document — reaches
 // the caller exactly as it does from a hash bucket's walk, with no
-// "iterating key" prefix from BTreeStore.IterateDocuments (spec §9 hazard 8).
+// "iterating key" prefix from BTreeStore.IterateDocuments.
 func TestBTreeWalkErrorReachesCallerUnwrapped(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "ordered", BucketTypeBTree)

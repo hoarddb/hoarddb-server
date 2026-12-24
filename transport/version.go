@@ -5,12 +5,12 @@ import (
 	"strings"
 )
 
-// ProtocolMajor is the protocol major version (tcp-protocol-spec.md
-// section 3.1). It becomes ProtocolVersion's value in opcodes.go; the two
-// names exist because they answer different questions: the version byte in
-// every frame header (ProtocolVersion) and the major number inside the ALPN
-// identifier (ProtocolMajor). Breaking changes raise both together, and an
-// old major stays served for at least one release before being retired.
+// ProtocolMajor is the protocol major version. It becomes ProtocolVersion's
+// value in opcodes.go; the two names exist because they answer different
+// questions: the version byte in every frame header (ProtocolVersion) and the
+// major number inside the ALPN identifier (ProtocolMajor). Breaking changes
+// raise both together, and an old major stays served for at least one release
+// before being retired.
 const ProtocolMajor uint8 = 1
 
 // ALPNv1 is the ALPN identifier of the first protocol major. It is sent in
@@ -58,7 +58,7 @@ func SupportedALPN() []string {
 // fails the handshake itself when the client offered an ALPN list with
 // zero overlap — a client that offered no ALPN at all negotiates an empty
 // string, which would otherwise slide through to the frame gate as if it
-// were version 1 (spec 3.1).
+// were version 1.
 func VerifyNegotiatedALPN(negotiated string) error {
 	for _, supported := range SupportedALPN() {
 		if negotiated == supported {

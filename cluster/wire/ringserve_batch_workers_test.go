@@ -28,8 +28,8 @@ func captureRingServer(into **ringServer) RingOption {
 // TestARingBatchReusesItsWorkersAcrossFrames: [FAIL-FIRST: runGroup started a goroutine per operation]. A frame's
 // operations on one pair run concurrently until their shared flush returns, each on a goroutine of its own. A
 // fresh goroutine grows its stack through the whole write path on every operation (about 13% of a seed's CPU,
-// runtime.copystack under the verb arg decode, profile of 2026-11-25), so the server keeps the goroutines of
-// finished operations and hands them the next ones. A second frame of the same size starts almost none.
+// runtime.copystack under the verb arg decode), so the server keeps the goroutines of finished operations and
+// hands them the next ones. A second frame of the same size starts almost none.
 func TestARingBatchReusesItsWorkersAcrossFrames(t *testing.T) {
 	node, _ := u63Fresh(t)
 	var server *ringServer

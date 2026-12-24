@@ -83,7 +83,7 @@ Fields:              (in declaration order)
   Purchases    fifoStore
   Friends      hashStore
 [h]oardDB [app]> describe bucket Nope
-Error: NOT_FOUND: bucket "Nope" not found in database "app": the declaration fetch returned no document under that name in app._buckets. Run 'show buckets in app' to list what exists, or 'create bucket Nope { <Field> string }' to create it
+Error: NOT_FOUND: no bucket named "Nope" in database "app". Run 'show buckets in app' to list what exists, or 'create bucket Nope { <Field> string }' to create it
 [h]oardDB [app]> use nope
 Error: NOT_FOUND: database "nope" not found. Run 'show databases' to list what exists, or 'create database nope' to create it
 [h]oardDB [app]> show buckets in nope

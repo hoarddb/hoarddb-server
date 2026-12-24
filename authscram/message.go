@@ -15,8 +15,8 @@ import (
 // Mechanism is the AuthRequest mechanism name of the exchange.
 const Mechanism = "scram-argon2id"
 
-// Nonce bounds (§4.2). A c-nonce is 24 to 64 printable characters other than ','; the s-nonce a
-// client accepts after its own c-nonce is at least 24 characters (RFC 5802 §5.1). NewNonce draws
+// Nonce bounds. A c-nonce is 24 to 64 printable characters other than ','; the s-nonce a client
+// accepts after its own c-nonce is at least 24 characters (RFC 5802 §5.1). NewNonce draws
 // nonceBytes random bytes, 32 characters of standard base64.
 const (
 	MinClientNonceLen = 24
@@ -35,7 +35,7 @@ const gs2Header = "n,,"
 // channelBindingNone is base64("n,,"), the only c= value a client-final may carry.
 const channelBindingNone = "biws"
 
-// ErrGrammar is matched (errors.Is) by every refusal of a message that breaks §4.2's grammar. The
+// ErrGrammar is matched (errors.Is) by every refusal of a message that breaks the grammar. The
 // refusal's own text names the rule broken, so the server can put it in its EXCHANGE refusal.
 var ErrGrammar = errors.New("the message breaks the scram-argon2id grammar")
 
@@ -167,7 +167,7 @@ func EncodeClientFirst(username, clientNonce string) (string, error) {
 }
 
 // ParseClientFirst parses client-first. It refuses any GS2 header but "n,,", any attribute but
-// n= then r=, and a nonce outside §4.2's bounds.
+// n= then r=, and a nonce outside the bounds.
 func ParseClientFirst(message []byte) (ClientFirst, error) {
 	if !bytes.HasPrefix(message, []byte(gs2Header)) {
 		return ClientFirst{}, grammarf("the client-first message does not start with %q: hoardDB takes no channel binding and no authorization identity", gs2Header)

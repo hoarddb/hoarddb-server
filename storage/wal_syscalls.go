@@ -16,28 +16,28 @@ import (
 type walSyscalls struct {
 	// flush is the flush of a growing or grown segment's entries: the group
 	// commit waitForSync's leader runs, and a rotation's flush of the segment
-	// it retires (R1). The size of such a segment changes with its entries, so
-	// it is a whole-file fsync.
+	// it retires. The size of such a segment changes with its entries, so it is a
+	// whole-file fsync.
 	flush func(*os.File) error
 	// flushData is the same flush on a preallocated segment whose size never
 	// changed: every block was written and fsynced when the spare was born, so
-	// a data-only flush makes an entry durable (spec §4.1). It is its own entry,
-	// apart from fdatasync, so a test that hooks the group commit never sees a
-	// fill's flushes.
+	// a data-only flush makes an entry durable. It is its own entry, apart from
+	// fdatasync, so a test that hooks the group commit never sees a fill's
+	// flushes.
 	flushData func(*os.File) error
 	// fsync is every other whole-file fsync: a born segment's header, a
-	// spare's birth (B6), R2's cut, Close, FastForward, the open's tail.
+	// spare's birth, R2's cut, Close, FastForward, the open's tail.
 	fsync func(*os.File) error
-	// fdatasync flushes a spare's data: each zero chunk of a fill (B5) and a
-	// re-headed spare's new header.
+	// fdatasync flushes a spare's data: each zero chunk of a fill and a re-headed
+	// spare's new header.
 	fdatasync func(*os.File) error
-	// fallocate reserves a spare's blocks before its zeros are written (B3).
-	// The real call ignores a filesystem that does not support it, since the
-	// zeros allocate the blocks anyway.
+	// fallocate reserves a spare's blocks before its zeros are written. The real
+	// call ignores a filesystem that does not support it, since the zeros
+	// allocate the blocks anyway.
 	fallocate func(file *os.File, size int64) error
 	// statfsFree is the bytes free to an unprivileged writer on the filesystem
 	// holding a directory: a fill refuses to start without room for two
-	// segments (B2).
+	// segments.
 	statfsFree func(dirPath string) (uint64, error)
 	// ftruncate cuts a segment: a torn tail, or a rolled-back partial entry.
 	ftruncate func(*os.File, int64) error

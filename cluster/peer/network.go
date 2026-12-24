@@ -47,13 +47,18 @@ const (
 	// SLOT_LIST calls of a listing that does (show buckets). A count is
 	// a scan whose cost grows with the owner's documents, so it has a small lane of its own
 	// (CountConns): held counts never take a forward connection, and forwarded client writes
-	// and reads never wait behind a count (review of BUG-0849).
+	// and reads never wait behind a count (BUG-0849).
 	LaneCount
 	// LaneCatchUp carries a copy's CATCHUP_REQ to the pair's source (CatchUpConns). A catch-up
 	// chunk is a log read on the source, and after a restart of every member many are asked at
 	// once: on LaneMain they queued behind this node's replication writes to that peer, and its
 	// writes behind them (BUG-0991).
 	LaneCatchUp
+	// LaneLogCut carries the POSITION_BATCH_QUERY calls of an armed log cut (BUG-0829): one question per database
+	// and member, up to 156 KB back each. It is a lane of its own, one connection opened on demand, so the walk
+	// never queues behind this node's replication writes on LaneMain, those writes never queue behind it (the
+	// BUG-0991 shape), and a walk call that fails backs off only this lane.
+	LaneLogCut
 	laneCount
 )
 
@@ -66,9 +71,9 @@ const (
 // is forgotten or the network closes (an unused one is redialled after ConnMaxIdle). This is a per-peer constant: it does not grow with
 // databases, buckets or slots. It stays under the receiving side's per-peer in-flight share
 // (a quarter of 256 requests) and, over a few peers, well under its 256 connection cap.
-// Sizing limit: a peer holds up to ForwardConns + CountConns + CatchUpConns + 2 (replication,
-// declaration) = 14 data connections to every other node, against the receiver's
-// cluster.peer_max_conns (256), so past about 18 peers all sending under full load an extra dial
+// Sizing limit: a peer holds up to ForwardConns + CountConns + CatchUpConns + 3 (replication,
+// declaration, the armed log cut's walk) = 15 data connections to every other node, against the
+// receiver's cluster.peer_max_conns (256), so past about 17 peers all sending under full load an extra dial
 // is closed at accept, that
 // call fails as unknown and the peer's forward lane backs off. A cluster that large needs a
 // cap-aware pool (open item of BUG-0769) or a higher peer_max_conns.
@@ -91,7 +96,7 @@ const CountConns = 2
 // catch-up requests in flight to one peer at once. A per-peer constant, like CountConns. The lane
 // is only this node's choice of connection: the peer serves a CATCHUP_REQ on any data connection,
 // so a peer on a build that sends its catch-ups on LaneMain and one that uses this lane serve each
-// other unchanged. A peer holds up to ForwardConns + CountConns + CatchUpConns + 2 data connections
+// other unchanged. A peer holds up to ForwardConns + CountConns + CatchUpConns + 3 data connections
 // to every other node.
 const CatchUpConns = 2
 
@@ -291,7 +296,7 @@ func (n *Network) DialRaft(addr string, timeout time.Duration) (net.Conn, error)
 func (n *Network) dial(ctx context.Context, peer string, ch transport.Channel, addr string) (net.Conn, error) {
 	if peer == "" {
 		// A dial that names no peer is held to the key of whoever holds the address; an address
-		// that resolves to no one would otherwise be dialled under "any pinned key" (G1).
+		// that resolves to no one would otherwise be dialled under "any pinned key".
 		id, ok := "", false
 		if n.cfg.IDAt != nil {
 			var err error
@@ -482,9 +487,15 @@ func (n *Network) Call(ctx context.Context, peer string, ch transport.Channel, l
 // put a healthy peer's lane in backoff for up to BackoffMax (BUG-1032). A failure that arrives
 // while the caller still has time is the peer's, as before, and so is a deadline the peer was
 // given Config.SilentAfter or longer to meet: Call excuses only the shorter ones.
+//
+// A call that must dial first ends the same way with another error: net reports a dial past the
+// deadline as context.DeadlineExceeded, not the socket's os.ErrDeadlineExceeded. A Tick's
+// catch-up workers dial after the budget has run out, so reading that as the peer's failure kept
+// a healthy previous owner's catch-up lane in backoff and a restarted owner's pairs held (BUG-1141).
 func callerDeadlinePassed(ctx context.Context, err error) bool {
 	deadline, bounded := ctx.Deadline()
-	return bounded && errors.Is(err, os.ErrDeadlineExceeded) && !time.Now().Before(deadline)
+	onDeadline := errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
+	return bounded && onDeadline && !time.Now().Before(deadline)
 }
 
 // take returns a connection of entry no call is using: an idle one, else a new one while the
@@ -690,7 +701,7 @@ const closedHandshakeEvery = time.Minute
 // noteClosedHandshake logs, rate-limited per peer, a connection the peer closed right after this
 // node wrote its handshake. An older build refuses a handshake that carries a state range and,
 // on every channel but Raft, closes without a word, so the dialer is the only side that can say
-// what is probably wrong (mixed-build spec 9.5).
+// what is probably wrong.
 func (n *Network) noteClosedHandshake(ctx context.Context, peer string, err error) {
 	if err == nil || n.cfg.Warn == nil || ctx.Err() != nil {
 		return

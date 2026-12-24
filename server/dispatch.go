@@ -35,7 +35,7 @@ func NewHandler(s *Server) transport.RequestHandler {
 
 		// DEAD_RESTORE is a restore's own write, routed by Server.routeWrite,
 		// which never passes this handler. A client that sends it, whatever
-		// its role, is refused before routing (claim-ack-spec 7.3).
+		// its role, is refused before routing.
 		if frame.Opcode == transport.OpDeadRestore {
 			return errorResponse(frame, withOutcome(outcomeNotApplied, ErrDeadRestoreOnly))
 		}
@@ -61,9 +61,9 @@ func NewHandler(s *Server) transport.RequestHandler {
 		}
 
 		// No client frame may name a part: a part name holds the separator no
-		// client can create (B7). It is answered as NOT FOUND of the displayed
-		// name, before routing, whatever the frame carries. Router-built
-		// frames never pass here, and a node-to-node frame was answered above.
+		// client can create. It is answered as NOT FOUND of the displayed name,
+		// before routing, whatever the frame carries. Router-built frames never pass
+		// here, and a node-to-node frame was answered above.
 		if err := refuseClientPartName(frame); err != nil {
 			return refusedBeforeApply(frame.Opcode, errorFrame(frame, err), nil), nil
 		}
@@ -80,10 +80,9 @@ func NewHandler(s *Server) transport.RequestHandler {
 		if deferred {
 			ctx = withTypeLimitDeferred(ctx)
 		}
-		// The admitted flag is read repair's own (typed-fields spec §5.6): a
-		// client that sets it is refused here, at the client door, and never
-		// inside dispatch, which replay, replication and read repair all
-		// funnel through and which must keep it.
+		// The admitted flag is read repair's own: a client that sets it is refused
+		// here, at the client door, and never inside dispatch, which replay,
+		// replication and read repair all funnel through and which must keep it.
 		if err := refuseClientAdmitted(frame); err != nil {
 			return errorResponse(frame, withOutcome(outcomeNotApplied, err))
 		}
@@ -93,15 +92,14 @@ func NewHandler(s *Server) transport.RequestHandler {
 
 		// A batch is answered by its own handler, below every gate above: the
 		// envelope has passed them under its unscoped row, and the handler runs
-		// each of them again on every item before any item runs
-		// (batch-request spec §4.2). It is never a localHandlers entry.
+		// each of them again on every item before any item runs. It is never a
+		// localHandlers entry.
 		if frame.Opcode == transport.OpBatch {
 			return s.handleBatch(ctx, frame)
 		}
 
 		// User management is not bucket-scoped. User mutations enforce
-		// master-only themselves (spec 5.4), and list and get are served by
-		// any node.
+		// master-only themselves, and list and get are served by any node.
 		switch frame.Opcode {
 		case transport.OpUserCreate:
 			return handleUserCreate(ctx, frame, s)
@@ -137,8 +135,7 @@ func NewHandler(s *Server) transport.RequestHandler {
 			return reply, err
 		}
 		// Whether the answer holds taken entries is answersWithTakenEntries';
-		// whether the words are pop's or claim's is isPopOpcode's
-		// (claim-ack-spec 5.4). Both decide here.
+		// whether the words are pop's or claim's is isPopOpcode's. Both decide here.
 		if answersWithTakenEntries(frame.Opcode) {
 			target := popTargetOf(frame)
 			unanswered, answerTaken := notDurable.forPop(target), notDurable.answerPop
@@ -237,12 +234,6 @@ func init() {
 		transport.OpFieldDelete:        handleFieldDelete,
 		transport.OpFieldLen:           withoutContext(handleFieldLen),
 		transport.OpFieldList:          withoutContext(handleFieldList),
-		transport.OpDumpStart:          handleDumpStart,
-		transport.OpDumpChunk:          handleDumpChunk,
-		transport.OpDumpDone:           handleDumpDone,
-		transport.OpRestoreStart:       handleRestoreStart,
-		transport.OpRestoreChunk:       handleRestoreChunk,
-		transport.OpRestoreDone:        handleRestoreDone,
 		transport.OpScan:               handleScan,
 		transport.OpSearch:             handleSearch,
 		transport.OpBTreeRange:         handleBTreeRange,
@@ -302,11 +293,10 @@ func (s *Server) dispatch(ctx context.Context, frame *transport.Frame) (*transpo
 	return handle(ctx, frame, s)
 }
 
-// handleAuth processes an AUTH request: the login exchange's client-first, or,
-// on the internode listener only, the node identity with the cluster token.
-// The transport layer owns session
-// state; this checks the request, sets the session identity through the
-// context, and returns a reason code on every failure path.
+// handleAuth processes an AUTH request: the login exchange's client-first. The
+// transport layer owns session state; this checks the request, sets the
+// session identity through the context, and returns a reason code on every
+// failure path.
 func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManager, s *Server, logger *slog.Logger) (*transport.Frame, error) {
 	var req AuthRequest
 	if err := bson.Unmarshal(frame.Payload, &req); err != nil {
@@ -317,11 +307,10 @@ func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManage
 	// client sent: logs and audit entries repeat a bounded part of it.
 	loggedUser := boundedIdentifier(req.Username)
 
-	// Protocol version assertion (spec 3.1): a driver that believes it
-	// speaks a different major gets a named failure at AUTH instead of a
-	// decode failure later, and the log records which fleet version is
-	// actually connecting. Unknown capability strings are ignored, never an
-	// error.
+	// Protocol version assertion: a driver that believes it speaks a different
+	// major gets a named failure at AUTH instead of a decode failure later, and
+	// the log records which fleet version is actually connecting. Unknown
+	// capability strings are ignored, never an error.
 	if req.ProtocolVersion != 0 && uint8(req.ProtocolVersion) != transport.ProtocolMajor {
 		logger.Warn("client protocol version mismatch",
 			"username", loggedUser,
@@ -337,7 +326,7 @@ func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManage
 	}
 
 	// The session travels in the context; it is where identity is recorded so
-	// transport never imports server (spec 3.7).
+	// transport never imports server.
 	sess, _ := transport.SessionFromContext(ctx)
 
 	// Resumption tokens are gone: an AUTH that still carries one is refused
@@ -355,43 +344,13 @@ func handleAuth(ctx context.Context, frame *transport.Frame, authMgr *AuthManage
 		return s.handleClientFirst(ctx, frame, req, authMgr, sess), nil
 	}
 
-	// Anything else is the username and password AUTH, which only the node
-	// identity sent, on the internode listener. A user's password on the
-	// driver port is refused before it is looked at, and not counted: the
-	// client is one of an earlier version, not a guesser.
-	if sess == nil || !sess.Peer {
-		logger.Warn("plaintext password AUTH refused on the driver port", "addr", remoteAddr(sess))
-		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "password sent", AuthMethod: "password"})
-		return uncheckedAuthFail(frame, transport.AuthFailExchange, exchangeRefusal("the AUTH frame carries a password")), nil
-	}
-
-	// The internode listener was for the earlier cluster mode's members,
-	// which presented the node identity. A user's password is refused here
-	// before anything is checked: a user account must never become a session
-	// of this port.
-	if req.Username != NodeUser {
-		logger.Warn("user credentials on internode listener", "addr", remoteAddr(sess))
-		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "user credentials on internode port", AuthMethod: "password"})
-		return authFailFrame(frame, transport.AuthFailCredentials,
-			"user accounts are not accepted on the internode listener; connect to the driver port (HOARDDB_TCP_LISTEN, 7433 by default)"), nil
-	}
-
-	// The node identity is accepted once per connection, like a login
-	// exchange (spec 3.8).
-	if !sess.BeginExchange() {
-		logger.Warn("node AUTH on an already-claimed connection", "addr", sess.RemoteAddr)
-		s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "already authenticated", AuthMethod: "password"})
-		return authFailFrame(frame, transport.AuthFailAlreadyAuthed,
-			"connection is already authenticated; reuse the session instead of sending a password again"), nil
-	}
-	// No node of this build accepts the node identity: the cluster token that
-	// proved it went with the earlier cluster mode, and a ring member is
-	// authenticated by its key in the ring's own handshake, not here. The
-	// frame is refused whatever password it carries, and the session is given
-	// no identity (TestRingNodeRefusesNodeAuth).
-	logger.Warn("node auth failed", "reason", "invalid cluster token")
-	s.audit.Log(AuditEntry{Event: EventAuthFailure, User: req.Username, Result: "invalid cluster token", AuthMethod: "password"})
-	return authFailFrame(frame, transport.AuthFailCredentials, "invalid cluster token"), nil
+	// Anything else is a username and password AUTH, which no login accepts: a
+	// password on the wire is refused before it is looked at, and not counted:
+	// the client is one of an earlier version, not a guesser. The reserved node
+	// name takes this path too, and is refused the same way.
+	logger.Warn("plaintext password AUTH refused", "addr", remoteAddr(sess))
+	s.audit.Log(AuditEntry{Event: EventAuthFailure, User: loggedUser, Result: "password sent", AuthMethod: "password"})
+	return uncheckedAuthFail(frame, transport.AuthFailExchange, exchangeRefusal("the AUTH frame carries a password")), nil
 }
 
 // carriesToken reports whether an AUTH payload holds a token field, in any letter case: the
@@ -872,7 +831,7 @@ func handleListNodes(ctx context.Context, frame *transport.Frame, s *Server) (*t
 
 	// A node with no cluster is standalone: it holds no membership, so the
 	// member count, epoch, schema-change report and epoch history the old
-	// replicated mode answered here went with the mode (slice 6a).
+	// replicated mode answered here went with the mode.
 	resp := &NodeListResponse{Nodes: nodes, Standalone: true}
 	if req.History {
 		resp.HistoryReported = true
@@ -880,16 +839,13 @@ func handleListNodes(ctx context.Context, frame *transport.Frame, s *Server) (*t
 	return respond(frame, transport.OpGetResponse, resp)
 }
 
-// refuseClientAdmitted is E-12: a client request carrying the admitted flag
-// (spec §5.6). It covers every client opcode whose payload decodes into
-// InsertRequest — OpPut (handlePut), OpUpsert (handleUpsert) and
-// OpBTreeInsert (handleBTreeInsert) —
-// because each reaches InsertCtx, which skips the name scan when the flag is
-// set, and OpUpdate, whose admitted flag is a spread router's own write of its
-// born set and skips the typed-field check (UpdateRequest.Admitted). The flag is read with the handler's own struct codec, never by an
-// exact key: the codec falls back to a case-insensitive match, so "Admitted"
-// sets the field as well as "admitted". The decode skips data's value by its
-// length. A payload that does not decode is left to the handler to refuse.
+// refuseClientAdmitted: a client request carrying the admitted flag. It covers every client opcode whose
+// payload decodes into InsertRequest — OpPut (handlePut), OpUpsert (handleUpsert) and OpBTreeInsert
+// (handleBTreeInsert) — because each reaches InsertCtx, which skips the name scan when the flag is set, and
+// OpUpdate, whose admitted flag is a spread router's own write of its born set and skips the typed-field check
+// (UpdateRequest.Admitted). The flag is read with the handler's own struct codec, never by an exact key: the
+// codec falls back to a case-insensitive match, so "Admitted" sets the field as well as "admitted". The decode
+// skips data's value by its length. A payload that does not decode is left to the handler to refuse.
 func refuseClientAdmitted(frame *transport.Frame) error {
 	if frame.Opcode != transport.OpPut && frame.Opcode != transport.OpUpsert && frame.Opcode != transport.OpBTreeInsert && frame.Opcode != transport.OpUpdate {
 		return nil

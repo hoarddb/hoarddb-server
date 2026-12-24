@@ -1,8 +1,6 @@
 // Package server provides the TCP-based server implementation for hoardDB.
 //
-// Service wraps the core Server business logic with the TCP+TLS transport
-// (the tcp-protocol-spec record, the internode-tcp-build record; see
-// the quic-removal-decision record for why this replaced QUIC).
+// Service wraps the core Server business logic with the TCP+TLS transport.
 package server
 
 import (
@@ -23,8 +21,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Service wraps the core Server and its TCP transport layer: a driver
-// listener for clients and an internode listener for node-to-node traffic.
+// Service wraps the core Server and its client-facing TCP listener. Nodes reach each other on
+// the cluster peer listener, which the ring node owns.
 type Service struct {
 	core        *Server
 	handler     transport.RequestHandler
@@ -35,19 +33,17 @@ type Service struct {
 	tcpListener *transport.TCPListener
 	// afterDrain runs in Stop between the node's drain and the first listener close; a test sets it to
 	// look at what is still open while the drain has already run.
-	afterDrain     func()
-	internodeTCPLn *transport.TCPListener
+	afterDrain func()
 
-	// driverListener and internodeListener, when non-nil, are listeners the
-	// caller already bound and handed over. A test harness uses them so the
-	// port stays bound from reservation to serve instead of being reserved and
-	// released as a string. Production leaves them nil and Start
-	// binds the configured addresses. Set before Start; Stop closes them.
-	driverListener    net.Listener
-	internodeListener net.Listener
+	// driverListener, when non-nil, is a listener the caller already bound and
+	// handed over. A test harness uses it so the port stays bound from
+	// reservation to serve instead of being reserved and released as a string.
+	// Production leaves it nil and Start binds the configured address. Set
+	// before Start; Stop closes it.
+	driverListener net.Listener
 	// peerListener, when non-nil, is the cluster peer listener the caller already
 	// bound on cluster.listen (else server.listen) and handed over, on the same
-	// terms as driverListener and internodeListener: the port stays bound from
+	// terms as driverListener: the port stays bound from
 	// reservation to serve. Start uses it once and a restart binds the address
 	// again. Production leaves it nil. Set before Start.
 	peerListener net.Listener
@@ -60,8 +56,8 @@ type Service struct {
 	// ringJoin is true when cluster mode started the ring node to be joined rather than to
 	// bootstrap, so the start-up line can say which.
 	ringJoin bool
-	// users follows the cluster's user table on a cluster member (ring user store spec 6.3);
-	// stopUsers ends it before the ring node closes. Both nil on a node without a cluster.
+	// users follows the cluster's user table on a cluster member; stopUsers ends it before
+	// the ring node closes. Both nil on a node without a cluster.
 	users     *userFollower
 	stopUsers context.CancelFunc
 	// clusterRoot is the first administrator a cluster member was given at start; the root task
@@ -73,8 +69,8 @@ type Service struct {
 	// operator is cmd/server's stderr, where a root password's fate is told (SetOperatorOutput).
 	operator io.Writer
 	// proposalBudget, when set, is how long a cluster command and a user change wait for a
-	// leader on this node: a test option (ring user store step M2b.2), so a case without a quorum
-	// costs seconds. Production leaves it zero: the node's default and userProposalDeadline.
+	// leader on this node: a test option, so a case without a quorum costs seconds. Production
+	// leaves it zero: the node's default and userProposalDeadline.
 	proposalBudget time.Duration
 }
 
@@ -113,7 +109,7 @@ func NewServiceWithKeys(cfg *config.Config, logger *slog.Logger, keys *NodeKeys)
 // refuseBeforeWriting is NewService's checks that must pass before anything
 // is written to the data directory.
 func refuseBeforeWriting(cfg *config.Config) error {
-	// Fail closed on a configuration that would leave internode identity
+	// Fail closed on a configuration that would leave a node's identity
 	// unverified, before any listener or key is created. Load()
 	// checks this too; the second check covers callers that build a Config in
 	// code.
@@ -154,8 +150,8 @@ func (k *NodeKeys) Credentials() CredentialKeys {
 // the credential files are plaintext. A keystore or node master failure is a
 // *KeyUnwrapFailure, which the caller audits.
 func OpenNodeKeys(cfg *config.Config) (*NodeKeys, error) {
-	// This placement is "above all three locks" (trap 5): the command
-	// keystore runs once at startup, never under bucket.mu.
+	// This placement is "above all three locks": the command keystore runs once
+	// at startup, never under bucket.mu.
 	ks, err := OpenKeystore(cfg)
 	if err != nil {
 		return nil, &KeyUnwrapFailure{Class: "keystore", err: fmt.Errorf("opening keystore: %w", err)}
@@ -183,7 +179,7 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 
 	// The ring's keys and refusals come first, read-only: whenever the ring directory holds
 	// evidence of its mode, the ring's own text answers a mismatch rather than the earlier
-	// store's (ring encryption at rest spec §5.5). The keys are created inside Node.open.
+	// store's. The keys are created inside Node.open.
 	ringKeys, err := loadRingAtRest(cfg, nm)
 	if err != nil {
 		return nil, err
@@ -207,12 +203,13 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	if err := credentials.sealCredentialFiles(cfg.Storage.DataDir, logger); err != nil {
 		return nil, err
 	}
-	if err := removeLeftoverLIFOSpills(cfg.Storage.DataDir, logger); err != nil {
-		return nil, err
-	}
 	tlsCfg, fingerprint, err := credentials.loadNodeTLS(cfg.Storage.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("make server TLS config: %w", err)
+	}
+	transportMetrics, err := newTransportMetrics(tlsCfg)
+	if err != nil {
+		return nil, fmt.Errorf("register the transport metrics: %w", err)
 	}
 
 	// A member's users are the cluster's replicated table: it neither reads nor writes a user
@@ -237,18 +234,19 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	ctx, cancel := context.WithCancel(context.Background())
 
 	s := &Server{
-		config:      cfg,
-		logger:      logger,
-		keystore:    ks,
-		nodeMaster:  nm,
-		credentials: credentials,
-		keyUnwrapAt: keyUnwrappedAt,
-		ctx:         ctx,
-		cancel:      cancel,
-		fingerprint: fingerprint,
-		auth:        authMgr,
-		startTime:   time.Now(),
-		knownNodes:  make(map[string]*NodeInfo),
+		config:           cfg,
+		logger:           logger,
+		keystore:         ks,
+		nodeMaster:       nm,
+		credentials:      credentials,
+		keyUnwrapAt:      keyUnwrappedAt,
+		ctx:              ctx,
+		cancel:           cancel,
+		fingerprint:      fingerprint,
+		transportMetrics: transportMetrics,
+		auth:             authMgr,
+		startTime:        time.Now(),
+		knownNodes:       make(map[string]*NodeInfo),
 		// Initialised here rather than lazily on first use: the lazy path
 		// wrote this field from whichever goroutine got there first, which
 		// raced with every other reader — a client create and a replicated
@@ -317,10 +315,10 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 	}
 	s.bucketIDs.last = lastID
 
-	// A sealed store seals blob payload files with the keys in keys/blobs.wrapped
-	// (at-rest encryption spec §4.2.1 g). The registry is unwrapped once, here,
-	// above every lock; a node whose store is plaintext holds none and writes
-	// its payloads as they are, even when a keystore is configured.
+	// A sealed store seals blob payload files with the keys in
+	// keys/blobs.wrapped. The registry is unwrapped once, here, above every lock;
+	// a node whose store is plaintext holds none and writes its payloads as they
+	// are, even when a keystore is configured.
 	if modeSealsStore(cfg.Encryption.Mode) {
 		s.blobKeys, err = LoadOrCreateBlobKeySource(cfg, nm, kv, logger)
 		if err != nil {
@@ -354,10 +352,9 @@ func newService(cfg *config.Config, logger *slog.Logger, keys *NodeKeys) (*Servi
 
 	handler := InstrumentHandler(NewHandler(s))
 
-	// Connection caps (spec 5.6): one shared limiter for both accept loops,
-	// with a reserved peer budget so a client flood cannot starve
-	// replication. Clients draw MaxConns; connections that AUTH as a node
-	// (NodeUser) draw MaxPeerConns.
+	// Connection caps: one shared limiter for both accept loops, with a reserved
+	// peer budget so a client flood cannot starve replication. Clients draw
+	// MaxConns; connections that AUTH as a node (NodeUser) draw MaxPeerConns.
 	limiter := transport.NewConnLimiter(cfg.Server.MaxConns, cfg.Server.MaxPeerConns)
 
 	// The reclaimer starts last, once nothing below can fail: it resumes every
@@ -442,11 +439,6 @@ func (qs *Service) auditHook() func(ip string, result string) {
 
 // Start begins listening for TCP connections and starts supporting services.
 func (qs *Service) Start() (err error) {
-	listenAddr := qs.config.Server.Listen
-	if listenAddr == "" {
-		listenAddr = "127.0.0.1:4433"
-	}
-
 	// The ring node opens before any listener, so the first client frame
 	// already finds the ring opcodes. A start that fails below closes it again.
 	driverHandler, err := qs.openRingNode()
@@ -481,16 +473,14 @@ func (qs *Service) Start() (err error) {
 			qs.core.auditKeyUnwrap()
 		}
 	}
-	// The cluster's first administrator, when this member was given a root password (spec 6.5),
-	// once the audit logger it writes to exists.
+	// The cluster's first administrator, when this member was given a root password, once the
+	// audit logger it writes to exists.
 	qs.startRootTask()
 
-	// TCP driver listener (tcp-protocol-spec.md): the only client-facing
-	// transport, so unconditional — there is no other transport left to
-	// serve clients with if this does not start. Same certificate, same
-	// ALPN, same frame codec and auth gate as the internode listener. A
-	// failure to bind must fail startup — a missing listener is a visible
-	// log line, not a silent gap.
+	// TCP driver listener: the only client-facing transport, so unconditional —
+	// there is no other transport left to serve clients with if this does not
+	// start. A failure to bind must fail startup — a missing listener is a
+	// visible log line, not a silent gap.
 	tcpCfg := transport.TCPConfig{
 		Listen:         qs.config.TCP.Listen,
 		IdleTimeout:    time.Duration(qs.config.TCP.IdleTimeoutSeconds) * time.Second,
@@ -515,7 +505,7 @@ func (qs *Service) Start() (err error) {
 	})
 	qs.tcpListener = tcpListener
 	// A drop or disable must close that user's live sessions on this node,
-	// and the driver listener is where users authenticate (spec 8.8).
+	// and the driver listener is where users authenticate.
 	qs.core.SetUserSessionCloser(tcpListener.CloseSessionsFor)
 	qs.logger.Info("TCP driver listener listening",
 		"address", driverLn.Addr().String(),
@@ -525,55 +515,6 @@ func (qs *Service) Start() (err error) {
 	)
 
 	qs.logger.Info(tcpConnCapLine(qs.config), "component", "tcp")
-
-	// Internode TCP listener (the internode-tcp-build record): node-to-node traffic
-	// over a dedicated TCP port. Unconditional — there is no other transport
-	// left to reach a peer with. The listen address is the driver's
-	// internode-derived address (Server.Listen, udp-port+1 historically,
-	// now just a plain TCP port) or an explicit override; peers derive the
-	// same address from the ring member's Addr. It shares the limiter's peer
-	// budget and the driver listener's machinery, with PeerMode lifting the
-	// node-to-node refusal.
-	internodeAddr := qs.config.TCP.InternodeListen
-	internodeBound := qs.internodeListener
-	if internodeBound != nil {
-		internodeAddr = internodeBound.Addr().String()
-	} else {
-		if internodeAddr == "" {
-			derived, err := transport.InternodePeerAddr(listenAddr)
-			if err != nil {
-				return fmt.Errorf("derive internode TCP listen address: %w", err)
-			}
-			internodeAddr = derived
-		}
-		bound, err := net.Listen("tcp", internodeAddr)
-		if err != nil {
-			return listenBindError("internode listener", internodeAddr, "tcp.internode_listen", "HOARDDB_TCP_INTERNODE_LISTEN", err)
-		}
-		internodeBound = bound
-	}
-	internodeLn := transport.ServeTCP(tls.NewListener(internodeBound, qs.tlsCfg), qs.limiter,
-		transport.TCPConfig{
-			Listen:         internodeAddr,
-			IdleTimeout:    time.Duration(qs.config.TCP.IdleTimeoutSeconds) * time.Second,
-			FrameTimeout:   time.Duration(qs.config.TCP.FrameTimeoutSeconds) * time.Second,
-			MaxConnsPerIP:  qs.config.TCP.MaxConnsPerIP,
-			AuthMaxFails:   qs.config.TCP.AuthMaxFails,
-			PipelineFrames: qs.config.TCP.PipelineFrames,
-			PipelineBytes:  qs.config.TCP.PipelineBytes,
-			PeerMode:       true,
-		},
-		qs.handler,
-		&transport.SessionDeps{
-			Logger:  qs.logger,
-			Context: qs.core.ctx,
-			Audit:   qs.auditHook(),
-		})
-	qs.internodeTCPLn = internodeLn
-	qs.logger.Info("internode TCP listener listening",
-		"address", internodeAddr,
-		"alpn", transport.ALPNFor(transport.ProtocolMajor),
-	)
 
 	// Start metrics HTTP server if enabled.
 	if err := StartMetricsServer(qs.config, qs.logger, qs.core); err != nil {
@@ -599,20 +540,14 @@ func (qs *Service) Stop() error {
 		qs.afterDrain()
 	}
 
-	// Close the TCP listeners first: stop accepting new driver and
-	// internode connections, then drain the ones already admitted (and any
-	// in-flight dispatches) before storage shutdown below runs.
+	// Close the TCP listener first: stop accepting new driver connections,
+	// then drain the ones already admitted (and any in-flight dispatches)
+	// before storage shutdown below runs.
 	if qs.tcpListener != nil {
 		if err := qs.tcpListener.Close(); err != nil {
 			qs.logger.Error("stop TCP driver listener", "error", err)
 		}
 		qs.tcpListener = nil
-	}
-	if qs.internodeTCPLn != nil {
-		if err := qs.internodeTCPLn.Close(); err != nil {
-			qs.logger.Error("stop internode TCP listener", "error", err)
-		}
-		qs.internodeTCPLn = nil
 	}
 	// No ring frame is in flight once the listeners have drained.
 	if err := qs.closeRingNode(); err != nil {
@@ -620,14 +555,12 @@ func (qs *Service) Stop() error {
 	}
 
 	// Cancel context to signal all goroutines, and wait for the reclaimer,
-	// the capacity sampler, the TTL sweeper and any dump walk: they use the store, which
-	// closes below. The cancel comes first because a dump walk blocked on a
-	// document nobody reads leaves only when it sees it.
+	// the capacity sampler and the TTL sweeper: they use the store, which
+	// closes below.
 	qs.core.cancel()
 	qs.core.reclaimWG.Wait()
 	qs.core.capacityWG.Wait()
 	qs.core.ttlWG.Wait()
-	qs.core.stopDumpWalks()
 
 	// Close audit logger if running.
 	if qs.core.audit != nil {

@@ -108,7 +108,7 @@ func TestThePhaseMirrorFollowsTheRecord(t *testing.T) {
 	}
 	// The closing acknowledgement leaves after the buffer ended empty behind a current catch-up
 	// (EndIfEmpty), so the mirror no longer listens: a frame offered now is refused and the owner
-	// reships it (seeding completion 2.3, step 3).
+	// reships it.
 	if last := mirrors[len(mirrors)-1]; last != mirrorNone {
 		t.Errorf("the mirror at the closing acknowledgement is %d, want mirrorNone (%d): the buffer has ended", last, mirrorNone)
 	}

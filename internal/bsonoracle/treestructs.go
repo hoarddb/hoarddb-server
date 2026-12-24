@@ -13,12 +13,11 @@ import (
 	vendorbsoncore "go.mongodb.org/mongo-driver/x/bsonx/bsoncore"
 )
 
-// The tree-struct differentials of bson-codec-spec 9.1 rows 1 and 2 (build
-// doc step 6a): every wire and storage struct of the tree goes through the
-// library and through the vendor, and the bytes (encode) and decoded values
-// (decode) must agree. They were built only with a bsondiff tag until step 6e,
-// because before the swap a struct's vendor-typed fields are not types the
-// library encodes the way the vendor does; after the swap they run in every
+// The tree-struct differentials: every wire and storage struct of the tree goes through
+// the library and through the vendor, and the bytes (encode) and decoded values
+// (decode) must agree. They were built only with a bsondiff tag until the library
+// became the codec, because before the swap a struct's vendor-typed fields are not
+// types the library encodes the way the vendor does; after the swap they run in every
 // build.
 //
 // This file is not a _test.go file so that each package's own
@@ -238,7 +237,7 @@ func unsignedFor(valueType reflect.Type, level fillLevel) uint64 {
 
 // EncodeLikeTheVendor marshals every fill of every row with the library and
 // with the vendor (through the shim), and fails tb unless both refuse it or
-// both accept it with the same bytes (maps under spec 6.1's rule).
+// both accept it with the same bytes (maps under the rule).
 func EncodeLikeTheVendor(tb testing.TB, rows []TreeStruct) {
 	tb.Helper()
 	for _, row := range rows {

@@ -42,7 +42,7 @@ type PlanStatement struct {
 	Alternative bool     `json:"alternative"`
 }
 
-// Plan is the whole result; parts are in the spec section 14 order.
+// Plan is the whole result, its parts in the order the plan prints them.
 type Plan struct {
 	Inputs      []string        `json:"inputs"`
 	Scorecard   PlanScorecard   `json:"scorecard"`
@@ -64,8 +64,8 @@ type Plan struct {
 	SourceMap *PlanSourceMap `json:"source_map,omitempty"`
 }
 
-// planReductionShapes are the shape names of spec section 15's join table, by
-// the join kind an extractor writes.
+// planReductionShapes are the shape names of the join table, by the join kind
+// an extractor writes.
 var planReductionShapes = map[string]string{
 	"pk":         "join to a row by its primary key",
 	"nonkey":     "join on a non-key column",
@@ -303,8 +303,8 @@ func planLimitArg(line TraceLine) string {
 	return ""
 }
 
-// planCosts prices every design the plan prints (spec section 7.4): the one
-// placed, and, when a choice is a conflict, the bucket design and the both design.
+// planCosts prices every design the plan prints: the one placed, and, when a
+// choice is a conflict, the bucket design and the both design.
 func planCosts(model *PlanModel, signals []PlanSignal, kinds []PlanKind, th PlanThresholds) []PlanCost {
 	byName := map[string]ModelKind{}
 	approx := false
@@ -433,7 +433,7 @@ func planScans(model *PlanModel, signals []PlanSignal, kinds []PlanKind, conflic
 }
 
 // planLocality names the small, read-heavy kinds that sit on the far side of a
-// primary-key join (spec section 16.3).
+// primary-key join.
 func planLocality(model *PlanModel, kinds []PlanKind, th PlanThresholds) []string {
 	reads, writes := map[string]int{}, map[string]int{}
 	far := map[string]bool{}

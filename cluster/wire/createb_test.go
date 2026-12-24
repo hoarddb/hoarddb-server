@@ -130,6 +130,7 @@ func (r *u39Ring) reverse(bucketID uint64) (string, bool) {
 type u39Topology struct{}
 
 func (u39Topology) Committed() uint64                      { return 1 }
+func (u39Topology) StepDownMs() int64                      { return 2000 }
 func (u39Topology) Self() string                           { return "node-a" }
 func (u39Topology) Members() int                           { return 3 }
 func (u39Topology) Table() *cluster.SlotTable              { return nil }
@@ -185,7 +186,7 @@ func TestCreateWritesTwoDocumentsOnTwoSlots(t *testing.T) {
 	}
 	reverseWrite, declWrite := ring.writes[0], ring.writes[1]
 	if declWrite.Slot == reverseWrite.Slot {
-		t.Fatalf("both documents on slot %d: the spec places them on two slots", declWrite.Slot)
+		t.Fatalf("both documents on slot %d: want two slots", declWrite.Slot)
 	}
 	for n, write := range ring.writes {
 		if write.Concern != machine.ConcernMajority || write.DBID != u39DB {

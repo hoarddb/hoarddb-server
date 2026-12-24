@@ -27,8 +27,8 @@ for a node on this machine, as [Getting started](getting-started.md) does.
 
 The password is asked for twice and is not echoed. A password shorter than the
 server's minimum is refused before it is sent, and the refusal names the minimum.
-`reader` covers get, exists, count, list, search, btree scans and
-blob reads, and grants nothing outside `app`. Grant it on another database with
+`reader` covers catalog reads and the document and store reads: get, list,
+count, peek, nearest, and a store's sum and count aggregates. It grants nothing outside `app`. Grant it on another database with
 `alter user mcp-reader roles [reader@app, reader@logs]`. The account and the
 roles are described in [User management](user-management.md#roles).
 
@@ -75,8 +75,7 @@ it out of version control.
 
 `--fingerprint` is the key the node prints in its startup line, as
 `SHA256:<hex>`. Repeat the flag once per cluster member: each member presents
-its own certificate. A node you have connected to with `hoarddb` already has a
-line in `~/.hoarddb/known_servers`, and the program accepts that instead.
+its own certificate.
 
 Then ask the editor for the tools. On the bucket `app.User`, a session logged in
 as `mcp-reader` reads:
@@ -101,7 +100,7 @@ The bucket's `id` differs on your machine.
 | --- | --- |
 | `ping` | the node's own reply: its id, version, serving state, member and voter count, epoch |
 | `describe` | `server` for the node and its databases; `db:app` for one database and its buckets; `bucket:app/User` for the fields and entry count, plus `sample: 10` for ten documents |
-| `query` | `op: "list"` for one page of documents, or `op: "count"` for how many match, from one bucket; `filter` holds equalities on declared scalar fields |
+| `query` | `op: "list"` for one page of documents the node you reached holds (on a cluster, part of the bucket), or `op: "count"` for how many match across the cluster, from one bucket; `filter` holds equalities on declared scalar fields, and `fields` (list only) names the scalar fields to return |
 | `store` | one document's own store: `peek` for the element a pop would take, `list` for a page, `count`, `get` for one keyed element, `nearest` for the elements closest to a vector |
 
 All four are read-only, and there is no write, delete or admin tool. Write with
@@ -109,8 +108,14 @@ All four are read-only, and there is no write, delete or admin tool. Write with
 account without `reader` on a database is refused there, and the model gets the
 node's own `PERMISSION_DENIED` with what to ask for.
 
-`query` has no sort and no projection, and compares scalar fields only. Read a
-store field with `store`. `filter` values are converted to the field's declared
+`query` compares scalar fields only. Read a store field with `store`. `fields`
+projects a list: `{"bucket": "app/User", "op": "list", "fields": ["Name"]}` returns
+`_id_` and `Name` for each document and nothing else, and the `next` call of a
+page carries the same `fields`. Leave `fields` out for every scalar field. A name
+the bucket does not declare, a store field, a name given twice and `fields` on a
+`count` are each refused before anything is read, naming the field and the fix.
+There is no sort: a list comes back in the server's own order, which is stable
+and pageable but not meaningful, so sort a page in your program. `filter` values are converted to the field's declared
 type, so `{"Age": 36}` matches the `Age int` field, and a field the bucket does
 not declare is refused naming the field and `describe`.
 
@@ -166,7 +171,7 @@ names for a refused login.
 | `--address` | `localhost:7433` | host:port of the node's client listener |
 | `--user` | `admin` | account to log in as; `HOARDDB_ROOT_USER` applies when the flag is absent |
 | `--fingerprint` | none | pinned `SHA256:<hex>` key; repeat it once per cluster member |
-| `--known-servers` | `~/.hoarddb/known_servers` | the file `hoarddb` writes when you answer `y` to a new node |
+| `--known-servers` | `~/.hoarddb/known_servers` | the file of trusted server keys the driver reads. Run `hoarddb fingerprint <data_dir>/keys/server.crt` on the server's host and pass the value as `--fingerprint` |
 | `--insecure` | off | skip certificate verification; needs `--insecure-reason` |
 | `--insecure-reason` | none | why that node is trusted; logged to stderr |
 

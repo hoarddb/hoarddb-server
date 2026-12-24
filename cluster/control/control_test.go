@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -96,6 +97,9 @@ type testNode struct {
 	// whose term's barrier has not applied.
 	readIndexAsked atomic.Int64
 	barrierPending atomic.Bool
+	// applied and lowered are the leader's applied state as G2 reads it: its state_seq and
+	// PriorStopBoundSeq.
+	applied, lowered atomic.Int64
 	// relay, when set, answers RELAY_PROPOSAL as the leader's apply path would.
 	relay func(ctx context.Context, req transport.RelayProposal) transport.RelayReply
 	// membership, pepper and voteSign answer their kinds as the leader's handlers would. A test
@@ -132,6 +136,7 @@ func (tc *testCluster) addNode(id string) *testNode {
 	n.wallClock.Store(int64(1_700_000_000 * time.Second))
 	n.epoch.Store(5)
 	n.term.Store(2)
+	n.applied.Store(40)
 	control, err := New(Config{
 		SelfID:    id,
 		StepDown:  leaseConfig.StepDown,
@@ -140,6 +145,10 @@ func (tc *testCluster) addNode(id string) *testNode {
 		Committed: func() (uint64, uint64) { return n.epoch.Load(), 40 },
 		Term:      n.term.Load,
 		State:     func() cluster.MemberState { return cluster.MemberActive },
+		// The term's barrier is the one the read index waits for: G1 refuses a grant while it is
+		// pending.
+		LeaderStateApplied: func() bool { return !n.barrierPending.Load() },
+		Lowering:           func() (int64, int64) { return n.applied.Load(), n.lowered.Load() },
 		VerifyLeader: func(context.Context) (time.Duration, error) {
 			n.clock.advance(time.Duration(n.verifyTakes.Load()))
 			return time.Duration(n.rtt.Load()), nil
@@ -232,7 +241,7 @@ func testCtx(t *testing.T) context.Context {
 // own clock just before the ask.
 func askLease(t *testing.T, c *Control) (machine.GrantReceived, error) {
 	t.Helper()
-	return c.AskLease(testCtx(t), c.cfg.Clock.BootNow())
+	return c.AskLease(testCtx(t), leaseConfig, c.cfg.Clock.BootNow())
 }
 
 var leaseConfig = machine.LeaseConfig{Heartbeat: 100 * time.Millisecond, StepDown: 2 * time.Second, Members: 3, WallClock: true}
@@ -296,15 +305,15 @@ func TestLeaseRequestReadsTheClockBeforeTheWrite(t *testing.T) {
 	}
 }
 
-// TestALeaseRequestCarriesTheRoundsReading is spec lease-renewer-cadence C1 (R4): AskLease takes
-// sentAt from its caller, the round's tick reading. The machine is told that reading, the round
-// trip is measured from it, and AskLease reads no clock of its own before the request goes out.
+// TestALeaseRequestCarriesTheRoundsReading: AskLease takes sentAt from its caller, the round's
+// tick reading. The machine is told that reading, the round trip is measured from it, and
+// AskLease reads no clock of its own before the request goes out.
 func TestALeaseRequestCarriesTheRoundsReading(t *testing.T) {
 	tc := newCluster(t, "b", "a", "b")
 	follower := tc.nodes["a"]
 	at := follower.clock.BootNow() - 30*time.Millisecond // the tick, read before an earlier part of the round
 	before := len(tc.log.snapshot())
-	grant, err := follower.control.AskLease(testCtx(t), at)
+	grant, err := follower.control.AskLease(testCtx(t), leaseConfig, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,16 +657,18 @@ func TestAFailureReportToADeposedLeaderIsRefusedNotAcknowledged(t *testing.T) {
 	}
 }
 
-// TestALeaseAndAReadIndexAreSeparateRequests (final review F4): a lease renewal never asks
-// the leader for a read index, so a leader whose term's barrier is pending still grants; a read
-// index is READ_INDEX_REQ, answered with the leader's read index, and refused while the barrier is
-// pending.
+// TestALeaseAndAReadIndexAreSeparateRequests: a lease renewal never asks the leader for a read
+// index and never waits for the term's barrier: while the barrier is pending it is refused at once
+// (G1, which reverses the "still grants" this test pinned before it), and granted once it has
+// applied. A read index is READ_INDEX_REQ, answered with the leader's read index, and refused
+// while the barrier is pending.
 func TestALeaseAndAReadIndexAreSeparateRequests(t *testing.T) {
 	tc := newCluster(t, "b", "a", "b")
 	leader, follower := tc.nodes["b"], tc.nodes["a"].control
 	leader.barrierPending.Store(true)
-	if _, err := askLease(t, follower); err != nil {
-		t.Fatalf("a renewal while the leader's barrier is pending: %v", err)
+	_, err := askLease(t, follower)
+	if err == nil || !strings.Contains(err.Error(), "b has not yet applied everything the cluster committed in or before its term 2, so it grants no lease; the next heartbeat asks again") {
+		t.Fatalf("a renewal while the leader's barrier is pending: %v, want the G1 refusal", err)
 	}
 	if got := leader.readIndexAsked.Load(); got != 0 {
 		t.Fatalf("a renewal asked the leader for %d read indexes, want none", got)
@@ -666,6 +677,9 @@ func TestALeaseAndAReadIndexAreSeparateRequests(t *testing.T) {
 		t.Fatal("a read index was answered while the leader's barrier was pending")
 	}
 	leader.barrierPending.Store(false)
+	if _, err := askLease(t, follower); err != nil {
+		t.Fatalf("a renewal once the leader's barrier applied: %v", err)
+	}
 	index, err := follower.ReadIndex(testCtx(t))
 	if err != nil {
 		t.Fatal(err)
@@ -705,7 +719,7 @@ func TestALeaseAskIsNotHeldUpByARelayProposal(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	_, round, err := follower.AskLeaseRound(ctx, follower.cfg.Clock.BootNow())
+	_, round, err := follower.AskLeaseRound(ctx, leaseConfig, follower.cfg.Clock.BootNow())
 	if err != nil {
 		t.Fatalf("a lease ask behind an in-flight relay failed (turn held by %q): %v", transport.HolderName(round.Turn.Holder), err)
 	}

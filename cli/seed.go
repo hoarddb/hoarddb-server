@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 
@@ -76,13 +75,22 @@ type seedFailure struct {
 	Exit  int    `json:"exit"`
 }
 
-// RunSeedCommand implements 'hoarddb seed'. Progress and every message go to stderr; with --json
+// seedVerb implements 'hoarddb seed'. Progress and every message go to stderr; with --json
 // the report objects go to stdout. The exit code is the shared table of cli/exitcodes.go.
-func RunSeedCommand(args []string) int {
+func seedVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runSeed(ctx, args, seedEnv{stdout: os.Stdout, stderr: os.Stderr})
+	return runSeed(ctx, args, seedEnv{stdout: inv.Stdout, stderr: inv.Stderr})
+}
+
+// registerSeedFlags declares seed's flags on fs, apart from the parse so that
+// `hoarddb help --json` walks the flags the verb really reads.
+func registerSeedFlags(fs *flag.FlagSet) *seedFlags {
+	parsed := &seedFlags{connection: registerConnectionFlags(fs), flagSet: fs}
+	fs.StringVar(&parsed.database, "database", seedBase, "base name of the databases to create; a layout goes into <database>_<layout>")
+	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object per layout to stdout as well as the text summary on stderr")
+	return parsed
 }
 
 // parseSeedArgs reads the flags, which may stand before or after the layout (Go's flag package
@@ -91,9 +99,7 @@ func parseSeedArgs(args []string, env seedEnv) (*seedFlags, error) {
 	var usage strings.Builder
 	fs := flag.NewFlagSet("hoarddb seed", flag.ContinueOnError)
 	fs.SetOutput(&usage)
-	parsed := &seedFlags{connection: registerConnectionFlags(fs), flagSet: fs}
-	fs.StringVar(&parsed.database, "database", seedBase, "base name of the databases to create; a layout goes into <database>_<layout>")
-	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object per layout to stdout as well as the text summary on stderr")
+	parsed := registerSeedFlags(fs)
 
 	var positionals []string
 	remaining := args

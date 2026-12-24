@@ -5,14 +5,14 @@ import (
 	"time"
 )
 
-// TestARestartedMemberBelievesItsWholeLogNotOnlyItsSnapshot: [admission spec S2a, the restart
-// window of stateOnDisk. The library restores a restarted member's newest snapshot when it opens
-// and applies nothing past it until a leader says what is committed, so the applied rows can be
-// older than the node's own log. Here the member's snapshot predates a member that joined (n3)
-// and a member whose row was removed (n4), both in the member's own log. Restarted with no leader
-// to reach it, it must hold n3's key, or n3 leading the cluster could never reach it, and must not
-// hold n4's, or a key the cluster has revoked admits its holder]. Red while the restored snapshot
-// alone is believed once it holds any member.
+// TestARestartedMemberBelievesItsWholeLogNotOnlyItsSnapshot: [the restart window of stateOnDisk.
+// The library restores a restarted member's newest snapshot when it opens and applies nothing past
+// it until a leader says what is committed, so the applied rows can be older than the node's own
+// log. Here the member's snapshot predates a member that joined (n3) and a member whose row was
+// removed (n4), both in the member's own log. Restarted with no leader to reach it, it must hold
+// n3's key, or n3 leading the cluster could never reach it, and must not hold n4's, or a key the
+// cluster has revoked admits its holder]. Red while the restored snapshot alone is believed once
+// it holds any member.
 func TestARestartedMemberBelievesItsWholeLogNotOnlyItsSnapshot(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	follower, fcfg := joinSecond(t, leader)

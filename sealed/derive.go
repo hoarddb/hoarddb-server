@@ -8,13 +8,13 @@ import (
 )
 
 // FileKey derives a file-specific key from a parent key, purpose, and identity.
-// It implements the key derivation pattern from §2.5 of the spec.
-// parent must be exactly 32 bytes.
+// It implements the key derivation pattern of the encryption at rest. parent must
+// be exactly 32 bytes.
 //
 // The identity is appended to the info string after a fixed prefix and the
 // purpose, so two identities derive the same key only if they are the same
 // string. A per-bucket identity such as "db/bucket/gen" is unambiguous because
-// server/restore.go:validRestoreNameComponent refuses a database or bucket
+// server/bucket_name_rules.go:validPathComponentName refuses a database or bucket
 // name that is empty, contains a NUL, is absolute, contains "/" or "\", or
 // is "." or "..". A node-scope identity carries no such name: a blob payload's
 // is store.PayloadFileName, <slot:3 hex>-<bucket id:16 hex>-<blob id>, which

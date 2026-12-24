@@ -21,7 +21,7 @@ const (
 	personDatabase uint64 = 1
 )
 
-// personTableHex is the 100-byte six-field table of conv Formats 5.
+// personTableHex is the 100-byte six-field table of the example declaration.
 const personTableHex = "01 0006 0007" +
 	"0001 03 616e79 04 5f69645f" +
 	"0002 06 737472696e67 04 4e616d65" +
@@ -110,9 +110,9 @@ func sizeOf(found map[string][]byte) int {
 	return total
 }
 
-// TestDeclarationDocumentLayout is conv Formats 5, byte for byte: the header key is 28
-// bytes, four scalar keys are 30, and the declaration is 301 bytes over 5 keys. The
-// binary lengths are BSON's (the byte count without the subtype), see the build report.
+// TestDeclarationDocumentLayout, byte for byte: the header key is 28 bytes, four scalar
+// keys are 30, and the declaration is 301 bytes over 5 keys. The binary lengths are
+// BSON's (the byte count without the subtype).
 func TestDeclarationDocumentLayout(t *testing.T) {
 	table := hexBytes(t, personTableHex)
 	if len(table) != 100 {
@@ -542,9 +542,9 @@ func droppingSeedWithSwept(t *testing.T, decl Declaration) map[uint16][]byte {
 }
 
 // TestDecodeDeclarationRefusesEverySingleByteCorruption walks the canonical 301-byte
-// example (conv Formats 5) and corrupts one thing at a time. Each corruption is bytes the
-// encoder would never write, so accepting any of them installs a document that a later
-// rewrite silently changes.
+// example and corrupts one thing at a time. Each corruption is bytes the encoder would
+// never write, so accepting any of them installs a document that a later rewrite silently
+// changes.
 func TestDecodeDeclarationRefusesEverySingleByteCorruption(t *testing.T) {
 	good, err := EncodeDeclaration(personDeclaration())
 	if err != nil {
@@ -764,8 +764,8 @@ func TestIndexNameMayNotEqualAFieldName(t *testing.T) {
 	}
 }
 
-// TestIndexComponentsMustBeIndexable: the type words of index spec 1.2 are the only ones a
-// component may name; the store words, decimal and the _id_ field are refused.
+// TestIndexComponentsMustBeIndexable: the type words are the only ones a component may
+// name; the store words, decimal and the _id_ field are refused.
 func TestIndexComponentsMustBeIndexable(t *testing.T) {
 	for _, fieldID := range []uint16{1, 7, 8} {
 		table := machine.IndexTable{NextIndexID: 2, Entries: []machine.IndexEntry{
@@ -799,9 +799,9 @@ func TestAnEmptyIndexTableWritesNoField10(t *testing.T) {
 	}
 }
 
-// TestExpireTableRoundTrips (expiry spec §2.2, build E1a): the store form of an
-// expiring bucket is a fixed layout that E2b reads back, so a round trip and the
-// exact byte count both hold.
+// TestExpireTableRoundTrips: the store form of an expiring bucket is a fixed
+// layout that a read uses, so a round trip and the exact byte count both
+// hold.
 func TestExpireTableRoundTrips(t *testing.T) {
 	table := machine.ExpireTable{
 		BucketField: 4,
@@ -1043,12 +1043,12 @@ func TestIdleReferencesAddNoResidentBytes(t *testing.T) {
 		t.Fatalf("ReferenceOf allocated %v times", allocs)
 	}
 	if size := unsafe.Sizeof(got.References); size != 24 {
-		t.Fatalf("the per-declaration cost is the slice header, %d B, and the CHANGELOG and the spec say 24", size)
+		t.Fatalf("the per-declaration cost is the slice header, %d B, and the CHANGELOG says 24", size)
 	}
 	if size := unsafe.Sizeof(machine.Reference{}); size != 16 {
-		t.Fatalf("a reference is %d B on the heap, and the spec says 16", size)
+		t.Fatalf("a reference is %d B on the heap, want 16", size)
 	}
 	if size := len(EncodeReferences([]machine.Reference{{FieldID: 2, BucketID: 1}})); size != 1+10 {
-		t.Fatalf("one reference is %d B on disk, and the spec says 10 and a count byte", size)
+		t.Fatalf("one reference is %d B on disk, want 10 and a count byte", size)
 	}
 }

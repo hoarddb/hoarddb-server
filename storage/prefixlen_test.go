@@ -29,11 +29,10 @@ func prefixLenComponents() map[string][]byte {
 	}
 }
 
-// TestPrefixLenFunctions is the prefix bloom spec's T8: the outputs of the two rule functions
-// are frozen (I-3: a table's rule bit names the function that hashed its prefixes, so an output
-// that moves needs a new rule id and a format bump), and both hold the lemma the read side
-// rests on.
-// Against: reading one byte past the component; a rule that answers for the other namespace.
+// TestPrefixLenFunctions: the outputs of the two rule functions are frozen (a table's rule bit
+// names the function that hashed its prefixes, so an output that moves needs a new rule id and
+// a format bump), and both hold the lemma the read side rests on. Against: reading one byte
+// past the component; a rule that answers for the other namespace.
 func TestPrefixLenFunctions(t *testing.T) {
 	if DocumentPrefixRule != 1 || StorePrefixRule != 2 {
 		t.Fatalf("the rule ids are %d and %d, want 1 and 2: an id names its function on disk", DocumentPrefixRule, StorePrefixRule)

@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// TestPositionKeyIsTwentySixBytes pins conv §9's key: slot, database id, epoch
-// and seq, 26 bytes. The epoch is part of it because seq restarts at 1 in each
+// TestPositionKeyIsTwentySixBytes pins the key: slot, database id, epoch and
+// seq, 26 bytes. The epoch is part of it because seq restarts at 1 in each
 // epoch; a key without it names two records.
 func TestPositionKeyIsTwentySixBytes(t *testing.T) {
 	key := PositionKey(0x1fff, 41, LogPosition{Epoch: 42, Seq: 55401})

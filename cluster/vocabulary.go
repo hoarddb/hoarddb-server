@@ -28,13 +28,15 @@ var vocabularyLevels = vocabulary{
 	{Kind: CommandCreateDatabase, Path: "durability", Value: DurabilityWordBuffered}: FeatureBufferedDurability,
 	{Kind: CommandAlterDatabase, Path: "durability"}:                                 FeatureAlterDurability,
 	{Path: "snapshot.databases[].durability"}:                                        FeatureBufferedDurability,
+	{Path: "snapshot.members[].down_since_epoch"}:                                    FeatureHoldFacts,
+	{Path: "snapshot.members[].live_since_epoch"}:                                    FeatureHoldFacts,
 }
 
 // requireVocabulary refuses a command that carries an item the state's cluster version does not,
-// before the applier runs (cluster-version spec 4.5). It reads the state and the command only, never
-// the build's level or a clock, so two members applying one entry at one version refuse identically.
-// It judges the command's kind, every field the command carries, by its path, and every string value
-// it accepts; a field the command does not carry is not judged (M1, M2).
+// before the applier runs. It reads the state and the command only, never the build's level or a
+// clock, so two members applying one entry at one version refuse identically. It judges the
+// command's kind, every field the command carries, by its path, and every string value it accepts; a
+// field the command does not carry is not judged.
 //
 // It is a function of the state rather than a method so the purity scan of fsm_allowlist_test.go,
 // which follows receiver-less functions of the package, sees the table it reads.
@@ -103,8 +105,8 @@ func declaredClusterVersion(body []byte) (uint8, bool) {
 // records for it: a top-level name ("value"), a field of an embedded document ("self.client_addr")
 // and a field of an array of documents ("sigs[].signer"). It descends into embedded documents and
 // into arrays of documents and nowhere else, so an item is judged only when the command carries it
-// (M1: a walk that stops at an array of documents never judges such an item; M2: a row for a field a
-// command may omit must not refuse the command).
+// (a walk that stops at an array of documents never judges such an item; a row for a field a command
+// may omit must not refuse the command).
 func vocabularyWalk(body []byte, visit func(path string, value bsoncore.Value)) {
 	walkVocabulary(bsoncore.Document(body), "", visit)
 }

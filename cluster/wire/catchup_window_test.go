@@ -48,7 +48,7 @@ func fillOthers(t *testing.T, n *u32Node, seq uint64, count int) uint64 {
 }
 
 // slowLog is a source's log that costs perEntry for every entry it hands out: the read is the
-// cost, as on the J-4 VMs (1.3 us an entry), made large enough to cross a deadline in a test.
+// cost, as on test VMs (1.3 us an entry), made large enough to cross a deadline in a test.
 type slowLog struct {
 	Log
 	perEntry time.Duration
@@ -60,12 +60,11 @@ func (s *slowLog) ReadBatch(cur storage.WALCursor, upTo uint64, maxBytes int) ([
 	return batch, next, err
 }
 
-// TestAReadStopsAtTheRecordItWasAskedUpTo (BUG-0980, R-1 step 1): a read asked up to a position
-// returns once it holds the source's own record at that position (its log sequence is the one the
-// source knows for it). Nothing of the pair at or below it follows in an ordered log, so every entry
-// after it is read for nothing; the
-// read used to stop only at a record past upTo or at the end of the log, and a catch-up answer cost
-// the whole log behind the record it returned.
+// TestAReadStopsAtTheRecordItWasAskedUpTo (BUG-0980): a read asked up to a position returns once it
+// holds the source's own record at that position (its log sequence is the one the source knows for
+// it). Nothing of the pair at or below it follows in an ordered log, so every entry after it is read
+// for nothing; the read used to stop only at a record past upTo or at the end of the log, and a
+// catch-up answer cost the whole log behind the record it returned.
 func TestAReadStopsAtTheRecordItWasAskedUpTo(t *testing.T) {
 	var counted *countingLog
 	source := newU32Node(t, "source", func(cfg *ReplicatorConfig) {
@@ -99,11 +98,11 @@ func TestAReadStopsAtTheRecordItWasAskedUpTo(t *testing.T) {
 	}
 }
 
-// TestACatchUpBehindTheTailReadsOnlyBackToTheRequestersPosition (BUG-0980, R-1 step 3): a requester
-// two records behind the source's tail costs the source the entries back to the first record it
-// lacks, not the log. The pair's last three records are in the final 500 entries; the source used
-// to read its whole log from the first retained record, 20,000 and then 200,000 entries, to answer.
-// The count is under 8,192 and is the same for both logs.
+// TestACatchUpBehindTheTailReadsOnlyBackToTheRequestersPosition (BUG-0980): a requester two records
+// behind the source's tail costs the source the entries back to the first record it lacks, not the
+// log. The pair's last three records are in the final 500 entries; the source used to read its
+// whole log from the first retained record, 20,000 and then 200,000 entries, to answer. The count
+// is under 8,192 and is the same for both logs.
 func TestACatchUpBehindTheTailReadsOnlyBackToTheRequestersPosition(t *testing.T) {
 	var counts []int64
 	for _, others := range []int{20000, 200000} {
@@ -148,13 +147,13 @@ func overBudgetSource(t *testing.T, d int) *u32Node {
 	return source
 }
 
-// TestACatchUpWhoseDistanceIsOverTheBudgetIsRefusedTheSameWayEveryTime (BUG-0980 note, review F1):
-// R-1 moves the cliff and does not remove it. This writes down what the build does above it, so
+// TestACatchUpWhoseDistanceIsOverTheBudgetIsRefusedTheSameWayEveryTime (BUG-0980): the windowed
+// read moves the cliff and does not remove it. This writes down what the build does above it, so
 // it cannot change unseen: when the requester's distance d costs more than the caller's deadline,
-// the deadline ends the call, the source stops reading with it, nothing is applied, the pair is not
-// current and the next request asks from the same position. The same log with d of 5,000 is
-// answered in time (about 20,000 entries, 0.6 s); that half was red before R-1, when every answer
-// read the whole log (3.6 s here). The d of 50,000 reads about 86,000 entries, 2.6 s.
+// the deadline ends the call, the source stops reading with it, nothing is applied, the pair is
+// not current and the next request asks from the same position. The same log with d of 5,000 is
+// answered in time (about 20,000 entries, 0.6 s); that half was red before the fix, when every
+// answer read the whole log (3.6 s here). The d of 50,000 reads about 86,000 entries, 2.6 s.
 func TestACatchUpWhoseDistanceIsOverTheBudgetIsRefusedTheSameWayEveryTime(t *testing.T) {
 	const deadline = 2 * time.Second
 	t.Run("d of 50,000 is over the deadline", func(t *testing.T) {

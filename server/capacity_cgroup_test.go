@@ -135,9 +135,9 @@ func mustWrite(t *testing.T, filePath, content string) {
 	}
 }
 
-// TestMemoryLimitIsTheMinimumOverAncestors (spec T-15, probe half) proves the
-// limit is the smallest memory.max or memory.high over the process's cgroup
-// and every visible ancestor, read through mountinfo rather than a hard-coded
+// TestMemoryLimitIsTheMinimumOverAncestors (probe half) proves the limit is
+// the smallest memory.max or memory.high over the process's cgroup and every
+// visible ancestor, read through mountinfo rather than a hard-coded
 // /sys/fs/cgroup.
 func TestMemoryLimitIsTheMinimumOverAncestors(t *testing.T) {
 	gibText := strconv.FormatInt(gib, 10)
@@ -248,7 +248,7 @@ type memoryWalkFailure struct {
 	fixture func(t *testing.T) cgroupPaths
 }
 
-// memoryWalkFailureCases are spec T-16's (a)-(g) and OQ-12's (h)-(j). T-9
+// memoryWalkFailureCases are the ways the walk can fail. The sampler's test
 // runs them through the sampler too.
 func memoryWalkFailureCases() []memoryWalkFailure {
 	gibText := strconv.FormatInt(gib, 10)
@@ -301,8 +301,8 @@ func memoryWalkFailureCases() []memoryWalkFailure {
 	}
 }
 
-// TestMemoryLimitReadFailureIsUnavailableNotMemTotal (spec T-16) proves every
-// walk failure is an error, and never MemTotal: at the probe, and through the
+// TestMemoryLimitReadFailureIsUnavailableNotMemTotal proves every walk
+// failure is an error, and never MemTotal: at the probe, and through the
 // sampler, where memory reads unavailable with no limit series and MemTotal
 // appears in no gauge.
 func TestMemoryLimitReadFailureIsUnavailableNotMemTotal(t *testing.T) {
@@ -345,10 +345,10 @@ func TestMemoryLimitReadFailureIsUnavailableNotMemTotal(t *testing.T) {
 	}
 }
 
-// TestMemoryLimitSourceIsAnnounced (spec T-17) proves the walk classifies
-// where a MemTotal limit came from, including the hybrid host (amendment F-1)
-// that mounts cgroup2 while v1 holds the memory controller, and that the log
-// announces each source once, and again when it changes (OQ-12's (f)).
+// TestMemoryLimitSourceIsAnnounced proves the walk classifies where a
+// MemTotal limit came from, including the hybrid host that mounts cgroup2
+// while v1 holds the memory controller, and that the log announces each
+// source once, and again when it changes.
 func TestMemoryLimitSourceIsAnnounced(t *testing.T) {
 	gibText := strconv.FormatInt(gib, 10)
 	hybridCgroup := "0::/user.slice/u.scope\n7:memory:/user.slice\n1:name=systemd:/user.slice\n"

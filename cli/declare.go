@@ -15,9 +15,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The declaration grammar of create and alter bucket bodies (nested buckets;
-// spec §10.4, S-9), and the per-document field-store address form
-// (S-6): db.Post["p1"].Comments.push({...}).
+// The declaration grammar of create and alter bucket bodies (nested buckets),
+// and the per-document field-store address form:
+// db.Post["p1"].Comments.push({...}).
 
 // bucketDeclaration is a create or alter body, read entry by entry.
 type bucketDeclaration struct {
@@ -26,15 +26,15 @@ type bucketDeclaration struct {
 	// stores are the store field declarations, L3 ones nested.
 	stores []server.StoreDeclaration
 	// scalars are the scalar field declarations as written ("Caption
-	// string"): accepted and not enforced (S-9 (i)).
+	// string"): accepted and not enforced.
 	scalars []string
 	// storeScalars are the scalar declarations written inside a store
 	// field's braces, qualified with the store field they sit in
 	// ("Comments.Author string"). They are noted, not enforced, like the
-	// top-level ones (S-9 (i); BUG-0283).
+	// top-level ones (BUG-0283).
 	storeScalars []string
 	// uniques are the fields declared "<Field> <type> unique": the one
-	// scalar keyword that is enforced, as a unique index (S-15).
+	// scalar keyword that is enforced, as a unique index.
 	uniques []string
 	// removals are the entries shaped like removing a field.
 	removals []string
@@ -134,7 +134,7 @@ func (d *bucketDeclaration) add(entry string) error {
 }
 
 // addScalar files a scalar declaration. "unique" is the one modifier the
-// server enforces (S-15): it moves the field to uniques and leaves the other
+// server enforces: it moves the field to uniques and leaves the other
 // modifiers, if any, in the noted-not-enforced list.
 func (d *bucketDeclaration) addScalar(words []string) {
 	kept := []string{words[0], words[1]}
@@ -210,8 +210,8 @@ func indexList(indices interface{}) string {
 }
 
 // checkNames refuses one name declared twice in a statement, as a scalar
-// and as a store included (spec §4.5 rule 3, a declaration-time rule, S-9
-// (ii)). Duplicates among stores are the server validator's.
+// and as a store included (a declaration-time rule). Duplicates among stores
+// are the server validator's.
 func (d bucketDeclaration) checkNames(bucket string) error {
 	scalars := make(map[string]bool, len(d.scalars)+len(d.uniques))
 	for _, scalar := range d.scalars {
@@ -256,7 +256,7 @@ func (d bucketDeclaration) scalarsToNote() []string {
 
 // scalarNote is printed once for a statement that declared scalar fields:
 // they are accepted and enforced by nothing, and saying so is what keeps the
-// silence from being a lie (S-9 (i); F-18).
+// silence from being a lie.
 func scalarNote(scalars []string) string {
 	return fmt.Sprintf("note: field types on scalar fields (%s) are not enforced in this release; only store fields are created.", strings.Join(scalars, ", "))
 }
@@ -332,16 +332,16 @@ func topLevelIndex(entry string, c byte) int {
 	return -1
 }
 
-// alterRemovalError is Q3's refusal, client-side: removing a store field is
-// not supported in 1.0.
+// alterRemovalError is the client-side refusal: removing a store field is not
+// supported in 1.0.
 func alterRemovalError(bucket string, removals []string) error {
 	return usagef("removing a store field is not supported in 1.0 (%s): it would destroy every document's elements of it in %q with no preview and no undo. "+
 		"alter bucket only adds store fields: alter bucket %s { Tags hashStore }", strings.Join(removals, ", "), bucket, bucket)
 }
 
-// handleAlterBucket routes an alter body by spec 4.1's dispatch table: store
+// handleAlterBucket routes an alter body by the dispatch table: store
 // declarations only are a declare; one option key is routed by alterOptions; a
-// removal is refused with Q3's reason; a mix is refused naming both halves.
+// removal is refused with its reason; a mix is refused naming both halves.
 func (h *CommandHandler) handleAlterBucket(cmd *Cmd) error {
 	detail, _ := cmd.Options["detail"].(string)
 	declaration, err := parseDeclarationBody(detail)
@@ -388,8 +388,8 @@ func (h *CommandHandler) handleAlterBucket(cmd *Cmd) error {
 }
 
 // alterOptions handles an alter body that declares no store field: exactly one
-// option key is acted on, and the key decides how (spec 4.1). Two or more are
-// refused with one statement per key, because each is its own change.
+// option key is acted on, and the key decides how. Two or more are refused
+// with one statement per key, because each is its own change.
 func (h *CommandHandler) alterOptions(cmd *Cmd, options map[string]interface{}) error {
 	keys := make([]string, 0, len(options))
 	for key := range options {
@@ -910,7 +910,7 @@ func alterPlacementRefusal(bucket, database string, asked interface{}) error {
 		database = "<database>"
 	}
 	return usagef("bucket %q keeps its placement: it is fixed when the bucket is created. "+
-		"To change it, recreate the bucket (a dump does not carry blob payloads or blob store contents; copy those out first):\n"+
-		"         dump --out ./dump-%s %s %s\n         drop bucket %s in %s\n         create bucket %s in %s { placement: %s }\n         restore --dir ./dump-%s",
-		bucket, bucket, database, bucket, bucket, database, bucket, database, word, bucket)
+		"To change it, recreate the bucket (a dump does not carry blob payloads or blob store contents; copy those out first; the hoarddb lines run from your shell):\n"+
+		"         hoarddb dump --db %s --bucket %s --out %s.hoarddump\n         drop bucket %s in %s\n         create bucket %s in %s { placement: %s }\n         hoarddb restore %s.hoarddump",
+		bucket, database, bucket, bucket, bucket, database, bucket, database, word, bucket)
 }

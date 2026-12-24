@@ -75,13 +75,16 @@ func routeFieldAdmitted[T any](ctx context.Context, r *Reader, field fieldTarget
 	absent func() (T, error), send func(ctx context.Context, owner string, hopped ReadRequest) (T, error)) (T, error) {
 	req := field.Request
 	return routeRead(ctx, r, req, readRoute[T]{
-		local: func(admitted ReadVerdict) (T, error) {
+		local: func(admitted ReadVerdict, pinned storage.KVSnapshot) (T, error) {
 			var none T
 			if err := r.checkForwardedField(req, field, admitted); err != nil {
 				return none, err
 			}
-			snapshot := r.cfg.KV.NewSnapshot()
-			defer snapshot.Discard()
+			snapshot := pinned
+			if snapshot == nil {
+				snapshot = r.cfg.KV.NewSnapshot()
+				defer snapshot.Discard()
+			}
 			state, err := ReadHeaderState(snapshot, DocumentKey{Ref: storage.BucketRef{Slot: req.Slot, DatabaseID: req.DBID, BucketID: req.BucketID}, EncID: req.EncID})
 			if err != nil {
 				return none, fmt.Errorf("reading the header of %s: %w", req.idText(), err)
@@ -116,7 +119,7 @@ func (r *Reader) ListField(ctx context.Context, field FieldRead) (FieldElements,
 		if err != nil {
 			return FieldElements{}, fmt.Errorf("listing field %d of %s: %w", field.FieldID, field.Request.idText(), err)
 		}
-		isExpired := r.expiredOn(admitted.Expire, field.FieldID)
+		isExpired := r.expiredOn(admitted.Expire, field.FieldID, snapshot)
 		for _, entry := range entries {
 			if isExpired != nil && isExpired(entry) {
 				continue
@@ -142,7 +145,7 @@ func (f FieldRead) target() fieldTarget {
 // CountField returns the field's element count from its own state: no scan.
 func (r *Reader) CountField(ctx context.Context, field FieldRead) (int64, error) {
 	return routeField(ctx, r, field.target(), func(snapshot storage.KVSnapshot, ref store.FieldRef, admitted ReadVerdict) (int64, error) {
-		if isExpired := r.expiredOn(admitted.Expire, field.FieldID); isExpired != nil && (ref.Engine == store.FieldFIFO || ref.Engine == store.FieldLIFO) {
+		if isExpired := r.expiredOn(admitted.Expire, field.FieldID, snapshot); isExpired != nil && (ref.Engine == store.FieldFIFO || ref.Engine == store.FieldLIFO) {
 			// An expiring queue's count is a walk: the elements past their time are not in it.
 			total, err := store.FieldLen(snapshot, ref)
 			if err != nil {
@@ -202,9 +205,9 @@ type fieldGot struct {
 }
 
 // maxHeapGetSteps is the most heap entries one keyed read walks. A heap has no index by entry
-// id, so a read of one walks the heap in pop order (build SPEC-GAP U85-6); past this many
-// entries it is refused, so a reader cannot be made to scan a huge heap by one request. It is a
-// variable so a test can lower it.
+// id, so a read of one walks the heap in pop order; past this many entries it is refused, so a
+// reader cannot be made to scan a huge heap by one request. It is a variable so a test can
+// lower it.
 var maxHeapGetSteps = 100_000
 
 // heapGet finds entry id in a heap by walking at most maxHeapGetSteps entries in pop order. A
@@ -239,13 +242,13 @@ func heapGet(snapshot storage.KVSnapshot, ref store.FieldRef, entryID string) ([
 var errHeapGetFound = errors.New("the entry was found")
 
 // expiredOn returns the predicate telling an element of fieldID is past its time at the owner's
-// clock, from the expiry table of the declaration the read was admitted under; nil when the
-// field does not expire its elements.
-func (r *Reader) expiredOn(table machine.ExpireTable, fieldID uint16) func(store.FieldEntry) bool {
+// clock (a pinned read's open, for one on a pin's snapshot), from the expiry table of the
+// declaration the read was admitted under; nil when the field does not expire its elements.
+func (r *Reader) expiredOn(table machine.ExpireTable, fieldID uint16, snapshot storage.KVSnapshot) func(store.FieldEntry) bool {
 	for _, expiring := range table.Stores {
 		if expiring.FieldID == fieldID {
 			item := cluster.ExpireItem{FieldID: fieldID, Path: []byte(expiring.Path)}
-			return expiredElement(item, clockOrSystem(r.cfg.WallMillis)())
+			return expiredElement(item, readWall(snapshot, r.cfg.WallMillis))
 		}
 	}
 	return nil

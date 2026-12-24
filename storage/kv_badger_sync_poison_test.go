@@ -95,10 +95,10 @@ func openPoisonTestKV(t *testing.T) *storage.BadgerKV {
 	return kv
 }
 
-// TestASyncAfterAFailedSyncNeverSucceeds (BUG-0809 round 2, S2): a write committed unsynced
-// before a sync failed is waiting on a group Sync; a later Sync that Badger completes proves
-// nothing about it, so Sync must keep refusing once the store is poisoned.
-// [BREAK: Sync ignores the poison]
+// TestASyncAfterAFailedSyncNeverSucceeds (BUG-0809): a write committed unsynced before a
+// sync failed is waiting on a group Sync; a later Sync that Badger completes proves nothing
+// about it, so Sync must keep refusing once the store is poisoned. [BREAK: Sync ignores the
+// poison]
 func TestASyncAfterAFailedSyncNeverSucceeds(t *testing.T) {
 	kv := openPoisonTestKV(t)
 	waiting := kv.NewBatch()

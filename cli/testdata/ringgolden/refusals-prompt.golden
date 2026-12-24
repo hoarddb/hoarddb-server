@@ -1,6 +1,7 @@
 [h]oardDB [app]> promote node-b
 Error: NOT_FOUND: Node "node-b" has not joined this cluster.
-       Fix:   Run 'join node-b@<host:port>' on the leader first, then promote it
+       Fix:   Run 'join node-b@<host:port> --key-id <key id>' on the leader
+              first, then promote it
 [h]oardDB [app]> alter database app { replication_factor: 2 }
 Error: RF_UNSUPPORTED: replication factor 2 needs at least 3 voters, and this
        cluster has 1. Nothing was changed.
@@ -15,8 +16,7 @@ Error: NOT_FOUND: database "shop" not found.
        Fix:   Run 'show databases' to list what exists, or 'create database
               shop' to create it
 [h]oardDB [app]> describe bucket Nope
-Error: NOT_FOUND: bucket "Nope" not found in database "app": the declaration
-       fetch returned no document under that name in app._buckets.
+Error: NOT_FOUND: no bucket named "Nope" in database "app".
        Fix:   Run 'show buckets in app' to list what exists, or 'create bucket
               Nope { <Field> string }' to create it
 [h]oardDB [app]> frobnicate
@@ -51,8 +51,7 @@ Error: PARSE_ERROR: cannot read the statement at character 19: found the end of
        For example: show buckets in app
        Every form:  help show
 [h]oardDB [app]> db.User["ghost"].get()
-Error: NOT_FOUND: bucket "User" not found in database "app": the declaration
-       fetch returned no document under that name in app._buckets.
+Error: NOT_FOUND: no bucket named "User" in database "app".
        Fix:   Run 'show buckets in app' to list what exists, or 'create bucket
               User { <Field> string }' to create it
 [h]oardDB [app]> db.User.insert({_id_: "a"
@@ -66,4 +65,4 @@ Error: no help for "fifo". Topics: create, alter, drop, show, describe, db, get,
        list, count, insert, upsert, update, delete, grant, revoke, user, join,
        promote, replace-node, nodes, status, finalize, seeding, use, set, help,
        push, pop, peek, sum, nearest, take, put, inc, claim, ack, release,
-       extend, types, all. Try 'help types' for the stores.
+       extend, types, find, all. Try 'help types' for the stores.

@@ -286,11 +286,11 @@ func TestAnOpenerAfterARecordNeverQueuedIsNotJumpedTo(t *testing.T) {
 	})
 }
 
-// TestACopyRewoundIntoTheNewestGapSkipsIt (BUG-0872, review F3): the pair keeps its newest large gap,
-// not its first. The copy acknowledged the opener, which sits one large gap after the old tail; the
-// pair's next record sits a second large gap later and is never acknowledged, so the re-arm rewinds
-// the copy to just after the opener: inside the second gap. Its read starts at that record and walks
-// neither gap. [GUARD: keep the oldest gap instead of the newest]
+// TestACopyRewoundIntoTheNewestGapSkipsIt (BUG-0872): the pair keeps its newest large gap, not its
+// first. The copy acknowledged the opener, which sits one large gap after the old tail; the pair's
+// next record sits a second large gap later and is never acknowledged, so the re-arm rewinds the copy
+// to just after the opener: inside the second gap. Its read starts at that record and walks neither
+// gap. [GUARD: keep the oldest gap instead of the newest]
 func TestACopyRewoundIntoTheNewestGapSkipsIt(t *testing.T) {
 	eachLaneKind(t, func(t *testing.T, batched bool) {
 		owner, counting, clock := epochOwner(t, batched)

@@ -9,9 +9,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// This file is the key arithmetic of the node's two background sweeps (conv 12): which keys of
-// a bucket belong to one retired field id, and how a step walks a range in bounded pieces. It
-// reads keys and decides; it deletes nothing itself.
+// This file is the key arithmetic of the node's two background sweeps: which keys of a bucket
+// belong to one retired field id, and how a step walks a range in bounded pieces. It reads
+// keys and decides; it deletes nothing itself.
 
 // keyRange is a half-open range of keys.
 type keyRange struct{ lower, upper []byte }

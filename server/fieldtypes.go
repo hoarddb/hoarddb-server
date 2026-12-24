@@ -10,9 +10,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// fieldKind is one declarable type word of typed-fields spec §3.1. The zero
-// value is kindAny, so a node whose kind was never set accepts everything
-// rather than refusing everything.
+// fieldKind is one declarable type word. The zero value is kindAny, so a node
+// whose kind was never set accepts everything rather than refusing
+// everything.
 type fieldKind uint8
 
 const (
@@ -44,7 +44,7 @@ var kindWords = [...]string{
 	kindObject: "object", kindArray: "array", kindRegex: "regex", kindNull: "null",
 }
 
-// wordKinds maps every lower-case word spec §3.1 accepts, canonical or
+// wordKinds maps every lower-case word a declaration accepts, canonical or
 // synonym, to its kind. The synonyms are the words cli/declare.go has always
 // accepted, so no statement that parsed before stops parsing.
 var wordKinds = map[string]fieldKind{
@@ -65,30 +65,29 @@ func canonicalWord(word string) (fieldKind, bool) {
 func (kind fieldKind) String() string { return kindWords[kind] }
 
 // mismatchReason says why a value was refused, so the message can pick the
-// right one of spec §6.2's texts and the right widening. mismatchNone is
-// acceptance.
+// right one of the texts and the right widening. mismatchNone is acceptance.
 type mismatchReason uint8
 
 const (
 	mismatchNone mismatchReason = iota
-	// mismatchWrongType is E-1: the value's type is not one the kind holds.
+	// mismatchWrongType: the value's type is not one the kind holds.
 	mismatchWrongType
-	// mismatchInt32Range is E-2: an int64 outside int32's range.
+	// mismatchInt32Range: an int64 outside int32's range.
 	mismatchInt32Range
-	// mismatchDoubleMagnitude is E-3: an int64 above 2^53 in magnitude.
+	// mismatchDoubleMagnitude: an int64 above 2^53 in magnitude.
 	mismatchDoubleMagnitude
-	// mismatchDoubleForInteger is E-4: a double, whole or not, into an integer type.
+	// mismatchDoubleForInteger: a double, whole or not, into an integer type.
 	mismatchDoubleForInteger
 	// mismatchDoubleForDecimal is E-4's decimal variant.
 	mismatchDoubleForDecimal
-	// mismatchUUIDText is E-8: text into a uuid field.
+	// mismatchUUIDText: text into a uuid field.
 	mismatchUUIDText
-	// mismatchRequired is E-5: a required field is missing or null.
+	// mismatchRequired: a required field is missing or null.
 	mismatchRequired
 )
 
 // exactDoubleLimit is the largest magnitude below which every integer is a
-// double exactly (spec §3.3).
+// double exactly.
 const exactDoubleLimit = int64(1) << 53
 
 // valueClass is what a check needs to know about a value, read from its Go
@@ -103,10 +102,10 @@ type valueClass struct {
 }
 
 // classify reads the BSON type from the Go type, which for a wire-decoded
-// value is the type byte already decoded (spec §9.2). The switch holds the
-// types a handler's decode produces, and []interface{}, which an update's
-// $push and $addToSet create (spec §4.5.4). Any other Go type reaches here
-// only from an in-process caller and takes the slow path.
+// value is the type byte already decoded. The switch holds the types a
+// handler's decode produces, and []interface{}, which an update's $push and
+// $addToSet create. Any other Go type reaches here only from an in-process
+// caller and takes the slow path.
 func classify(value interface{}) valueClass {
 	switch typed := value.(type) {
 	case nil:
@@ -170,11 +169,11 @@ func classifyByEncoding(value interface{}) valueClass {
 	return valueClass{}
 }
 
-// accepts is the one rule of spec §3: it reports why a value does not satisfy
-// a kind, or mismatchNone. It never converts and never reads a value beyond
-// its type, an integer's magnitude and a binary's subtype and length. Null
-// and a missing field are not its concern: an optional field takes them, and
-// a required one refuses them, in checkDocument.
+// accepts is the one rule: it reports why a value does not satisfy a kind, or
+// mismatchNone. It never converts and never reads a value beyond its type, an
+// integer's magnitude and a binary's subtype and length. Null and a missing
+// field are not its concern: an optional field takes them, and a required one
+// refuses them, in checkDocument.
 func accepts(kind fieldKind, value interface{}) mismatchReason {
 	if kind == kindAny {
 		return mismatchNone
@@ -228,7 +227,7 @@ func requireType(class valueClass, want bsontype.Type) mismatchReason {
 }
 
 // acceptsInt32 takes an int64 that fits: the encoding is the sender's, the
-// range is the declaration's (spec §3.3).
+// range is the declaration's.
 func acceptsInt32(class valueClass) mismatchReason {
 	switch class.bsonType {
 	case bson.TypeInt32:
@@ -269,8 +268,8 @@ func acceptsDouble(class valueClass) mismatchReason {
 	return mismatchWrongType
 }
 
-// acceptsDecimal takes a Decimal128 only (OC-5): the readers do not order an
-// integer and a decimal as one kind of number.
+// acceptsDecimal takes a Decimal128 only: the readers do not order an integer
+// and a decimal as one kind of number.
 func acceptsDecimal(class valueClass) mismatchReason {
 	switch class.bsonType {
 	case bson.TypeDecimal128:
@@ -282,7 +281,7 @@ func acceptsDecimal(class valueClass) mismatchReason {
 }
 
 // acceptsUUID takes binary subtype 4 of exactly 16 bytes. hoardDB's own
-// document ids are UUID text, so a string gets its own reason (E-8).
+// document ids are UUID text, so a string gets its own reason.
 func acceptsUUID(class valueClass) mismatchReason {
 	switch {
 	case class.bsonType == bson.TypeBinary && class.subtype == bson.TypeBinaryUUID && class.length == 16:
@@ -343,9 +342,9 @@ func numericKind(kind fieldKind) bool {
 	return false
 }
 
-// receivedWord names a value's BSON type with spec §6.2's <received> words.
-// A refusal carries the type, never the value (RD-10). It replaces the
-// words of typeLabel, so one vocabulary serves every refusal.
+// receivedWord names a value's BSON type with the <received> words. A refusal
+// carries the type, never the value. It replaces the words of typeLabel, so
+// one vocabulary serves every refusal.
 func receivedWord(value interface{}) string {
 	class := classify(value)
 	switch class.bsonType {

@@ -26,6 +26,7 @@ These are the sizes and counts a node enforces on a write or a read.
 | One statement typed in the CLI | 64 KiB per line | fixed | `CLI error: read input: bufio.Scanner: token too long` |
 | A database name, or a bucket name | 255 bytes each | fixed | The create is refused before anything is written, with an error that names the limit |
 | A bucket's size, or the documents in it | no limit | | The disk is the bound |
+| All memory databases on one node together | `storage.memory_cap_mb` (`HOARDDB_MEMORY_CAP_MB`), a quarter of the node's memory by default | the setting, in MiB | A write that would grow them past the cap is refused with `UNAVAILABLE`, naming the setting and what to do; nothing is written, and deletes, reads and `create bucket` are still admitted. See [Durability](durability.md#memory-databases) |
 
 A ring node does not read `storage.max_document_bytes` (`HOARDDB_MAX_DOCUMENT_BYTES`)
 or `storage.max_blob_bytes` (`HOARDDB_MAX_BLOB_BYTES`). Setting them changes
@@ -92,15 +93,19 @@ buckets.
 **A new node picks its size once**, from the memory it is allowed (its container
 or cgroup limit, or the machine's RAM), and keeps it on every restart:
 
-| Memory limit | Memtable chosen | Largest atomic batch (15%) | Memory a heavy write burst can reach |
-| --- | --- | --- | --- |
-| below 3.5 GiB | 32 MiB | about 5 MB (5,033,164 bytes) | about 460 MB |
-| 3.5 GiB to below 7 GiB | 64 MiB | about 10 MB (10,066,329 bytes) | about 725 MB |
-| 7 GiB and above | 128 MiB | about 20 MB (20,132,659 bytes) | about 1.25 GB |
+| Memory limit | Memtable chosen |
+| --- | --- |
+| below 3.5 GiB | 32 MiB |
+| 3.5 GiB to below 7 GiB | 64 MiB |
+| 7 GiB and above | 128 MiB |
 
-The automatic choice never goes above 128 MiB. The last column is a prediction for
-one client loading in batches, about 200 MB plus 8.2 MB for every MiB of
-memtable; many concurrent writers need more.
+The automatic choice never goes above 128 MiB.
+
+Every member judges a write by the smallest batch any member can commit: the
+bound of the smallest memtable a member may run (32 MiB), about 4.8 MiB
+(5,033,164 bytes). That bound is the same on every host and at every memtable
+size; a batch over it is refused with a message that names the limit and says
+how to split it.
 
 **To choose it yourself**, set `storage.memtable_mb` (`HOARDDB_MEMTABLE_MB`) to
 a value from 32 to 1024 MiB. Sizes of 256 MiB and above are only ever set this
@@ -114,9 +119,8 @@ HOARDDB_MEMTABLE_MB) to a value from 32 to 1024, or remove it to run at the size
 this node's store chose at its first start
 ```
 
-A bigger memtable stalls writes less and holds up to three of them in memory,
-each needing about 1.3 times its size, so 1024 MiB is already about 3.9 GB. It is
-fixed at start. A node that crashed at a larger size cannot be opened at a smaller
+A bigger memtable stalls writes less and holds up to three of them in memory. It
+is fixed at start. A node that crashed at a larger size cannot be opened at a smaller
 one until it has been started once at the old size and stopped cleanly.
 [Configuration](configuration.md#storage-memtable) shows how to read the size
 a node chose, and why.

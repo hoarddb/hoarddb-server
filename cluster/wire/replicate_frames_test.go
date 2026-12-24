@@ -129,8 +129,8 @@ func recordBodyBytes(t *testing.T) int {
 }
 
 // TestRecordsOfSeveralPairsLeaveInOneFrame: the lane's pass is one call however many pairs it
-// holds, which is what lets 16 writers on 16 pairs share one round trip (I2, I7).
-// [BREAK: sendShipments calls WriteBatch once per record]
+// holds, which is what lets 16 writers on 16 pairs share one round trip. [BREAK:
+// sendShipments calls WriteBatch once per record]
 func TestRecordsOfSeveralPairsLeaveInOneFrame(t *testing.T) {
 	slots := batchSlots(16)
 	owner, link := batchOwner(t, slots, 1, nil)
@@ -155,8 +155,8 @@ func TestRecordsOfSeveralPairsLeaveInOneFrame(t *testing.T) {
 
 // TestABatchKeepsEachPairsRecordsInPositionOrder: whatever order the pairs come in, one pair's
 // frames are ascending and consecutive across the whole pass, also when the byte cap cuts the
-// pass in the middle of a pair (I2).
-// [BREAK: cut chunks from the records interleaved across pairs in reverse]
+// pass in the middle of a pair. [BREAK: cut chunks from the records interleaved across pairs
+// in reverse]
 func TestABatchKeepsEachPairsRecordsInPositionOrder(t *testing.T) {
 	body := recordBodyBytes(t)
 	for _, tc := range []struct {
@@ -207,8 +207,8 @@ func bodyBytesOf(frames []WriteFrame) int {
 }
 
 // TestAFrameCarriesOneEpochAndNoMoreThanTheCap: 300 records of five pairs leave as 256 and 44,
-// and every frame of the pass carries the epoch read once, however many calls it took (I9).
-// The committed epoch moves each time it is read, so a second read shows as a second epoch.
+// and every frame of the pass carries the epoch read once, however many calls it took. The
+// committed epoch moves each time it is read, so a second read shows as a second epoch.
 // [BREAK: cap of 257 entries; read the epoch again for each chunk]
 func TestAFrameCarriesOneEpochAndNoMoreThanTheCap(t *testing.T) {
 	var reads atomic.Uint64
@@ -240,8 +240,7 @@ func TestAFrameCarriesOneEpochAndNoMoreThanTheCap(t *testing.T) {
 
 // TestABatchNeverExceedsAPairsWindow: a pair with ten records and a window of four has four
 // frames in flight and no more, however many passes run, because the read asks for the room
-// and the chunks are cut from what was read (I7).
-// [BREAK: readShipment asks for room+1 records]
+// and the chunks are cut from what was read. [BREAK: readShipment asks for room+1 records]
 func TestABatchNeverExceedsAPairsWindow(t *testing.T) {
 	owner, link := batchOwner(t, batchSlots(1), 10, func(cfg *ReplicatorConfig) { cfg.Window = 4 })
 	owner.shipAll("copy")
@@ -265,8 +264,8 @@ func TestABatchNeverExceedsAPairsWindow(t *testing.T) {
 // TestAFailedFrameRewindsEveryPairInItAndLater: the second of three calls fails. Every pair with
 // a record in it or in the call that never started is rewound to its last ack with nothing in
 // flight, a pair wholly in the first call is left alone, and the next pass ships what is
-// missing, so each record applies once on a copy that is handed the frames that arrived (I1, I10).
-// [BREAK: rewind only the first pair of the failed chunk]
+// missing, so each record applies once on a copy that is handed the frames that arrived. [BREAK:
+// rewind only the first pair of the failed chunk]
 func TestAFailedFrameRewindsEveryPairInItAndLater(t *testing.T) {
 	body := recordBodyBytes(t)
 	slots := batchSlots(4)
@@ -341,8 +340,8 @@ func TestAFailedFrameRewindsEveryPairInItAndLater(t *testing.T) {
 
 // TestAPairRefusedBetweenReadAndSendIsNotSent: three pairs are read; before the send one copy
 // answers refused (rearmAt is set) and another was rewound (its generation moved). Neither
-// pair's records go on the link nor into flight, and the third pair's do (I5, I10).
-// [BREAK: sendShipments skips the generation and rearmAt filter]
+// pair's records go on the link nor into flight, and the third pair's do. [BREAK:
+// sendShipments skips the generation and rearmAt filter]
 func TestAPairRefusedBetweenReadAndSendIsNotSent(t *testing.T) {
 	slots := batchSlots(3)
 	owner, link := batchOwner(t, slots, 2, nil)
@@ -447,8 +446,8 @@ func (l *stuckBatchLink) WriteBatch(ctx context.Context, _ string, _ []WriteFram
 }
 
 // TestALaneStuckInAFrameEndsOnClose: Close does not wait for a copy that never answers a frame;
-// the lane's context ends with Run, and the call is given that context (I10).
-// [BREAK: WriteBatch is called with a context that never ends]
+// the lane's context ends with Run, and the call is given that context. [BREAK: WriteBatch is
+// called with a context that never ends]
 func TestALaneStuckInAFrameEndsOnClose(t *testing.T) {
 	var link *stuckBatchLink
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) {

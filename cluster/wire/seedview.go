@@ -19,7 +19,7 @@ import (
 // The wire carries the lowercase word; the CLI prints it upper-cased.
 type SeedState string
 
-// The states of a SeedRow (seeding section 11).
+// The states of a SeedRow.
 const (
 	// SeedPlacing means the slot is in this node's copy set and its pull is queued.
 	SeedPlacing SeedState = "placing"
@@ -65,8 +65,8 @@ type SeedRow struct {
 // memory the engine already keeps, so a status is O(rows in flight and queued), never
 // O(buckets). Its methods may be called concurrently with the engine and with each other.
 //
-// The lifecycle rules below bind the engine (owner-reviewed 2026-11-01); the surface cannot
-// check them. A record over data is never removed by anything but the retire path and Forget.
+// The lifecycle rules below bind the engine; the surface cannot check them. A record over
+// data is never removed by anything but the retire path and Forget.
 type SeedingView interface {
 	// Status returns every slot that is not an uneventful ready one: the pulls placed, running
 	// and stalled, and the retired and retiring records that wait for or run their range delete.
@@ -97,25 +97,25 @@ type SeedingView interface {
 }
 
 // SeedNotHeld is the refusal of Retry for a slot that is not seeding or stalled. state is the
-// slot's own word: "absent" when this node has no record, otherwise the SeedState (conventions
-// Errors, SEED_NOT_HELD, exit 2).
+// slot's own word: "absent" when this node has no record, otherwise the SeedState
+// (SEED_NOT_HELD, exit 2).
 func SeedNotHeld(database string, slot int, state string) error {
 	return &cluster.Error{Code: cluster.CodeSeedNotHeld, Message: cluster.CodeSeedNotHeld.Text(cluster.CondSeedNotHeld, map[string]string{
 		"slot": strconv.Itoa(slot), "db": database, "state": state,
 	})}
 }
 
-// SeedNothingToForget is the refusal of Forget for a slot with no record (conventions Errors,
-// SEED_NOT_HELD with the forget text, exit 2).
+// SeedNothingToForget is the refusal of Forget for a slot with no record (SEED_NOT_HELD with
+// the forget text, exit 2).
 func SeedNothingToForget(database string, slot int) error {
 	return &cluster.Error{Code: cluster.CodeSeedNotHeld, Message: cluster.CodeSeedNotHeld.Text(cluster.CondSeedNotHeldForget, map[string]string{
 		"slot": strconv.Itoa(slot), "db": database,
 	})}
 }
 
-// SeedHeld is the refusal of Forget for a record that is not retired (conventions Errors,
-// SEED_HELD, exit 8): the node holds that copy, or is deleting it, and forgetting it would delete
-// a copy in use or race the delete.
+// SeedHeld is the refusal of Forget for a record that is not retired (SEED_HELD, exit 8): the
+// node holds that copy, or is deleting it, and forgetting it would delete a copy in use or race
+// the delete.
 func SeedHeld(database string, slot int, state SeedState) error {
 	return &cluster.Error{Code: cluster.CodeSeedHeld, Message: cluster.CodeSeedHeld.Text(cluster.CondSeedHeld, map[string]string{
 		"slot": strconv.Itoa(slot), "db": database, "state": string(state),

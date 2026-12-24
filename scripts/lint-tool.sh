@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # scripts/lint-tool.sh - the one place the pinned golangci-lint version lives.
 #
-# Two callers, one pin (REL-1):
+# Two callers, one pin:
 #   - scripts/ci.sh sources this file for its lint gate;
 #   - the Makefile (`make lint`) runs it as `lint-tool.sh --lint-bin` to get the
-#     pinned binary's path, in the private tree AND in the published tree
-#     (scripts/publish-tree.sh copies this file in), so `make lint` does not
+#     pinned binary's path, in the development tree AND in the published tree, so `make lint` does not
 #     need ci.sh, hugo or python.
 #
 # Usage (when executed):
@@ -13,7 +12,7 @@
 #   lint-tool.sh --lint-bin    install if absent, print the binary's path (stdout)
 #
 # The tool cache lives in <this script's parent>/.ci-tools: the repository root
-# in the private tree, the tree root in the published one. Set CI_TOOLS_DIR to
+# in the development tree, the tree root in the published one. Set CI_TOOLS_DIR to
 # override. Never falls back to an unpinned golangci-lint on PATH.
 
 LINT_TOOL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,14 +20,13 @@ CI_TOOLS_DIR="${CI_TOOLS_DIR:-$LINT_TOOL_ROOT/.ci-tools}"
 RED="${RED-$'\033[0;31m'}"
 NC="${NC-$'\033[0m'}"
 
-# Pinned exactly, per the dispatch guard. v2 matches hoardDB/.golangci.yml's
+# Pinned exactly. v2 matches hoardDB/.golangci.yml's
 # `version: "2"` — the local v1.64.8 binary a developer may already have on
 # PATH fails on this config with a version mismatch, not a lint finding.
 GOLANGCI_LINT_VERSION="v2.13.2"
 GOLANGCI_LINT_BIN="$CI_TOOLS_DIR/golangci-lint-${GOLANGCI_LINT_VERSION}/golangci-lint"
 
-# golangci-lint is the one tool this script is allowed to bootstrap itself
-# (dispatch guard: "no new runtime dependency beyond the pinned lint tool").
+# golangci-lint is the one tool this script is allowed to bootstrap itself.
 # Every other tool above must already be present.
 #
 # ensure_golangci_lint is a function so `make lint` can call it through

@@ -13,10 +13,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// A position a peer holds in this log is a fact about one life of it (spec
-// §19.3.2 as §20.4 replaces its table). The log keeps a chain of links in its
-// directory, oldest first; the last link is the current incarnation, and every
-// open of the log mints one:
+// A position a peer holds in this log is a fact about one life of it. The log keeps a chain of
+// links in its directory, oldest first; the last link is the current incarnation, and every open
+// of the log mints one:
 //
 //	OpenWAL finds no segment and no chain   {new id, base 0}
 //	OpenWAL finds segments and no chain     {new id, base = last sequence found, legacy}
@@ -76,6 +75,33 @@ const walSkipLen = 16
 type walIncarnationChain struct {
 	Links []byte `bson:"links"`
 	Skips []byte `bson:"skips,omitempty"`
+	// CheckedFrom and Emptied are walHeaderRules, absent while the log has no
+	// format 3 segment.
+	CheckedFrom int64  `bson:"checked_from,omitempty"`
+	Emptied     []byte `bson:"emptied,omitempty"`
+	// EndsAtFloor is walChainRecord.endsAtFloor, absent when false.
+	EndsAtFloor bool `bson:"ends_at_floor,omitempty"`
+}
+
+// walChainRecord is the chain file's contents.
+type walChainRecord struct {
+	links []WALIncarnation
+	skips []WALSkip
+	rules walHeaderRules
+	// endsAtFloor says that the log has given no sequence above floor. It is
+	// set with a guessed end and with a repair that leaves no entry, and the
+	// first append after either clears it before it writes. The floor alone
+	// cannot say it: it does not move as the log grows (BUG-1281).
+	endsAtFloor bool
+}
+
+// floor is the chainFloor of the record.
+func (r walChainRecord) floor() uint64 { return chainFloor(r.links, r.skips) }
+
+// chainRecord is the chain file's contents as the open log has them. The caller
+// holds mu, or is the open.
+func (w *WAL) chainRecord() walChainRecord {
+	return walChainRecord{links: w.incarnations, skips: w.skips, rules: w.rules(), endsAtFloor: w.endsAtFloor}
 }
 
 // Incarnations returns the log's incarnation chain, oldest first. The chain is
@@ -127,76 +153,97 @@ func ValidThrough(chain []WALIncarnation, reported []byte) (limit uint64, found 
 	return limit, true
 }
 
+// chainFloor is the highest sequence the chain records as given or passed
+// over: the last link's base or the last skip's end, whichever is higher, or
+// 0 when the log has no chain file.
+func chainFloor(chain []WALIncarnation, skips []WALSkip) uint64 {
+	var floor uint64
+	if len(chain) > 0 {
+		floor = chain[len(chain)-1].Base
+	}
+	if len(skips) > 0 {
+		floor = max(floor, skips[len(skips)-1].Through)
+	}
+	return floor
+}
+
 // mintIncarnation appends a link to the chain in dir and makes the file
 // durable — written through a temporary file, fsynced, renamed, and the
-// directory fsynced — before it returns. foundSegments says whether the log
-// had any segment when it was opened, which decides whether a log with no
-// chain is new or was written before chains existed. The link's base is the
-// highest of the last sequence found, the top of the highest skip, and the
-// previous link's base: a skip recorded by a process that then wrote nothing is
-// still passed over, and a log that reads back less than an earlier process
-// found never gives a sequence peers may already hold again (the RC-4 floor,
-// spec §3.4 step 4). A floor above the entries on disk shows up as a hole that
-// ReadBatch reports, where a sequence given twice would be silent divergence.
-// In a consistent log the floor is never above the last sequence found.
-func mintIncarnation(dir string, lastSeq uint64, foundSegments bool) ([]WALIncarnation, []WALSkip, error) {
-	chain, skips, found, err := loadIncarnationChain(dir)
-	if err != nil {
-		return nil, nil, err
-	}
+// directory fsynced — before it returns. record is the file as loaded before
+// the walk, and is returned with the link. foundSegments says whether the log had any segment
+// when it was opened, which decides whether a log with no chain is new or was
+// written before chains existed. The link's base is the highest of the last
+// sequence found, the top of the highest skip, and the previous link's base: a
+// skip recorded by a process that then wrote nothing is still passed over, and
+// a log that reads back less than an earlier process found never gives a
+// sequence peers may already hold again. A floor above the entries on disk shows up as a hole
+// that ReadBatch reports, where a sequence given twice would be silent divergence. In a
+// consistent log the floor is never above the last sequence found.
+func mintIncarnation(dir string, record walChainRecord, lastSeq uint64, foundSegments bool) (walChainRecord, error) {
+	chain, skips := record.links, record.skips
+	found := len(chain) > 0
 	if len(skips) > 0 {
 		lastSeq = max(lastSeq, skips[len(skips)-1].Through)
 	}
-	if len(chain) > 0 {
+	if found {
 		lastSeq = max(lastSeq, chain[len(chain)-1].Base)
 	}
 	link := WALIncarnation{Base: lastSeq, Legacy: !found && foundSegments}
 	if _, err := rand.Read(link.ID[:]); err != nil {
-		return nil, nil, fmt.Errorf("minting an incarnation of the log in %s: %w", dir, err)
+		return walChainRecord{}, fmt.Errorf("minting an incarnation of the log in %s: %w", dir, err)
 	}
-	chain = append(chain, link)
-	if err := writeIncarnationChain(dir, chain, skips); err != nil {
-		return nil, nil, fmt.Errorf("recording a new incarnation of the log in %s: %w", dir, err)
+	record.links = append(chain, link)
+	if err := writeIncarnationChain(dir, record); err != nil {
+		return walChainRecord{}, fmt.Errorf("recording a new incarnation of the log in %s: %w", dir, err)
 	}
-	return chain, skips, nil
+	return record, nil
 }
 
-// writeIncarnationChain replaces the chain file in dir with chain and skips,
-// durably.
-func writeIncarnationChain(dir string, chain []WALIncarnation, skips []WALSkip) error {
-	encoded, err := bson.Marshal(walIncarnationChain{Links: encodeIncarnationLinks(chain), Skips: encodeSkips(skips)})
+// writeIncarnationChain replaces the chain file in dir with record, durably.
+func writeIncarnationChain(dir string, record walChainRecord) error {
+	encoded, err := bson.Marshal(walIncarnationChain{
+		Links: encodeIncarnationLinks(record.links), Skips: encodeSkips(record.skips),
+		CheckedFrom: int64(record.rules.checkedFrom), Emptied: encodeEmptied(record.rules.emptied),
+		EndsAtFloor: record.endsAtFloor,
+	})
 	if err != nil {
 		return fmt.Errorf("encoding the incarnation chain of the log in %s: %w", dir, err)
 	}
 	return WriteFileDurably(filepath.Join(dir, walIncarnationFile), encoded)
 }
 
-// loadIncarnationChain reads the chain and the skips in dir; found is false
+// loadIncarnationChain reads the chain file in dir; found is false
 // when there is no chain. A file that is there and cannot be read is an error
 // and never an empty chain: an empty chain would make this log a new one, and
 // every peer's position in it would be thrown away or, worse, trusted.
-func loadIncarnationChain(dir string) (chain []WALIncarnation, skips []WALSkip, found bool, err error) {
+func loadIncarnationChain(dir string) (record walChainRecord, found bool, err error) {
 	path := filepath.Join(dir, walIncarnationFile)
 	stored, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, false, nil
+		return walChainRecord{}, false, nil
 	}
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("reading %s: %w", path, err)
+		return walChainRecord{}, false, fmt.Errorf("reading %s: %w", path, err)
 	}
 	var document walIncarnationChain
 	if err := bson.Unmarshal(stored, &document); err != nil {
-		return nil, nil, false, incarnationFileDamaged(path, err)
+		return walChainRecord{}, false, incarnationFileDamaged(path, err)
 	}
 	if len(document.Links) == 0 || len(document.Links)%walIncarnationLinkLen != 0 {
-		return nil, nil, false, incarnationFileDamaged(path, fmt.Errorf("its links are %d bytes, not a whole number of %d-byte links",
+		return walChainRecord{}, false, incarnationFileDamaged(path, fmt.Errorf("its links are %d bytes, not a whole number of %d-byte links",
 			len(document.Links), walIncarnationLinkLen))
 	}
-	skips, err = decodeSkips(document.Skips)
+	record.skips, err = decodeSkips(document.Skips)
 	if err != nil {
-		return nil, nil, false, incarnationFileDamaged(path, err)
+		return walChainRecord{}, false, incarnationFileDamaged(path, err)
 	}
-	return decodeIncarnationLinks(document.Links), skips, true, nil
+	record.rules, err = decodeHeaderRules(document.CheckedFrom, document.Emptied)
+	if err != nil {
+		return walChainRecord{}, false, incarnationFileDamaged(path, err)
+	}
+	record.links = decodeIncarnationLinks(document.Links)
+	record.endsAtFloor = document.EndsAtFloor
+	return record, true, nil
 }
 
 // encodeSkips packs skips, or returns nil for none so the field is left out.

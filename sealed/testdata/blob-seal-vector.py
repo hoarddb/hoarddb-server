@@ -4,8 +4,7 @@
 sealed/blobfile_test.go:TestBlobFrozenVectorMatchesAnIndependentImplementation
 pins the values this script prints. It shares no code with the Go codec: the
 key derivation and the AEAD are the `cryptography` package's (OpenSSL), and the
-file layout is written here from docs/specs/at-rest-encryption-spec.md §4.2.1
-and §2.4/§2.5 alone:
+file layout is written here from its definition alone:
 
     file    = header(24) ‖ chunk_0 ‖ … ‖ chunk_{n-1}
     header  = 00 'H' 'D' 'B' ‖ version 02 ‖ purpose 06 ‖ flags 00 ‖ reserved 00

@@ -1,13 +1,13 @@
-// Package control wires the control channel of conventions section 6.1
-// (kinds 0x08 to 0x0D) to the pure machines of cluster/machine: it asks for
-// and grants leases, probes members, sends failure reports and cluster
-// notices, and hands the machines the readings they need. It lives apart from
-// package cluster because cluster/machine imports cluster, so cluster cannot
-// import the machine types this package returns.
+// Package control wires the control channel (kinds 0x08 to 0x0D) to the pure
+// machines of cluster/machine: it asks for and grants leases, probes members,
+// sends failure reports and cluster notices, and hands the machines the
+// readings they need. It lives apart from package cluster because
+// cluster/machine imports cluster, so cluster cannot import the machine types
+// this package returns.
 //
-// The control channel is never fenced on the envelope's epoch (membership
-// section 7): a probe, a report and a notice are answered whatever epoch the
-// sender is at. Only a LEASE_GRANT's own epoch is compared, by the machine.
+// The control channel is never fenced on the envelope's epoch: a probe, a
+// report and a notice are answered whatever epoch the sender is at. Only a
+// LEASE_GRANT's own epoch is compared, by the machine.
 package control
 
 import (
@@ -49,11 +49,19 @@ type Config struct {
 	// State is this node's own member state, answered in PROBE_REPLY.
 	State func() cluster.MemberState
 	// VerifyLeader runs the leader's quorum round and returns the round trip
-	// it measured. A grant is sent only if it succeeds (conventions section 15).
-	// It must not wait for the FSM: a lease's safety rests on the quorum round
-	// alone, and a new leader whose FSM is behind still renews every lease
-	// (final review F4).
+	// it measured. A grant is sent only if it succeeds. It must not wait for the
+	// FSM: a renewal held behind the FSM would let the lease lapse.
 	VerifyLeader func(ctx context.Context) (time.Duration, error)
+	// LeaderStateApplied reports, without waiting, whether this leader's FSM covers what
+	// the cluster committed: its term's barrier and the commit index, starting the barrier
+	// when none runs (cluster.Raft.LeaderStateApplied). A grant is refused at once while it
+	// is false; grant calls it before it reads the epoch. It must be set.
+	LeaderStateApplied func() bool
+	// Lowering reads this node's applied state once: its state_seq and the state_seq
+	// of the latest lowering of the stop bound it remembers (PriorStopBoundSeq, 0 for
+	// none). A grant refuses a request stamped below the lowering and carries the
+	// state_seq in its reply envelope. It must be set.
+	Lowering func() (stateSeq, loweredSeq int64)
 	// ReadIndex is the leader's read index: the state_seq its FSM holds once it
 	// has applied everything committed before its term and confirmed a quorum
 	// round after the call (cluster.Raft.ReadIndex). It answers READ_INDEX_REQ;
@@ -85,9 +93,8 @@ type Config struct {
 	Relay func(ctx context.Context, from transport.Handshake, req transport.RelayProposal) transport.RelayReply
 	// Membership answers a MEMBERSHIP_RELAY the same way; nil refuses the kind.
 	Membership func(ctx context.Context, from transport.Handshake, req transport.MembershipRelay) transport.MembershipRelayReply
-	// Pepper answers a PEPPER_REQUEST (ring user store spec 5.3). from is the pinned, committed
-	// identity the channel admitted; the answer re-checks the asker's committed row itself. nil
-	// refuses the kind.
+	// Pepper answers a PEPPER_REQUEST. from is the pinned, committed identity the channel
+	// admitted; the answer re-checks the asker's committed row itself. nil refuses the kind.
 	Pepper func(ctx context.Context, from transport.Handshake, req transport.PepperRequest) transport.PepperReply
 	// VoteSign answers a VOTE_SIGN_REQUEST: this node's signature on the entry that records the
 	// asker's own vote (cluster.Raft.SignVoteFor). from is the admitted, committed identity of the
@@ -99,6 +106,9 @@ type Config struct {
 type Control struct {
 	cfg   Config
 	nonce atomic.Uint64
+	// grantRefusals counts the lease requests this node refused as leader because its state machine
+	// did not cover what the cluster committed.
+	grantRefusals atomic.Uint64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -108,6 +118,13 @@ type Control struct {
 	clients      map[string]memberClient
 	firstFailure map[string]uint64
 	lease        machine.LeaseState
+
+	// stampMu guards stamps: the highest state_seq each member stamped on a LEASE_REQ to this
+	// leader in stampTerm, one int64 per member; the clear of the stop bound reads it as its
+	// third condition. A new term starts it empty.
+	stampMu   sync.Mutex
+	stampTerm uint64
+	stamps    map[string]int64
 }
 
 // memberClient is the connection to a member and the address it was made for.
@@ -117,14 +134,18 @@ type memberClient struct {
 }
 
 // New returns a Control. Close it to end its connections and goroutines. It
-// refuses a zero StepDown: without it the grant bound would be vacuous.
+// refuses a zero StepDown: without it the grant bound would be vacuous. It refuses a
+// missing LeaderStateApplied or Lowering, without which a grant could not apply G1 or G2.
 func New(cfg Config) (*Control, error) {
 	if cfg.StepDown <= 0 {
 		return nil, errors.New("control: StepDown is not set; pass the committed step_down_ms (default 2000 ms) so a grant is bounded by the grantor's own quorum round")
 	}
+	if cfg.LeaderStateApplied == nil || cfg.Lowering == nil {
+		return nil, errors.New("control: LeaderStateApplied and Lowering must be set; pass cluster.Raft.LeaderStateApplied and a read of the applied state's state_seq and PriorStopBoundSeq, so a grant applies G1 and G2")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Control{cfg: cfg, ctx: ctx, cancel: cancel,
-		clients: map[string]memberClient{}, firstFailure: map[string]uint64{}}, nil
+		clients: map[string]memberClient{}, firstFailure: map[string]uint64{}, stamps: map[string]int64{}}, nil
 }
 
 // Close cancels in-flight notices, closes every connection and waits for the
@@ -142,8 +163,9 @@ func (c *Control) Close() error {
 	return errors.Join(errs...)
 }
 
-// Forget closes the connection to member id and drops it, for a member that was removed: its
-// address is no longer resolved, so nothing makes a new one.
+// Forget closes the connection to member id and drops it. For a removed member its address is
+// no longer resolved, so nothing makes a new one; for a member given a new key, the next call
+// dials afresh and checks the new key, because Forget leaves no mark that would refuse it.
 func (c *Control) Forget(id string) error {
 	c.mu.Lock()
 	entry, ok := c.clients[id]
@@ -196,44 +218,53 @@ func (c *Control) envelope() transport.Envelope {
 }
 
 func (c *Control) call(ctx context.Context, member string, msg transport.ControlMessage) (transport.ControlMessage, error) {
-	reply, _, err := c.callTimed(ctx, member, msg)
-	return reply, err
+	reply, err := c.callTimed(ctx, member, c.envelope(), msg)
+	return reply.msg, err
 }
 
-// callTimed is call that also reports the wait for the connection's turn.
-func (c *Control) callTimed(ctx context.Context, member string, msg transport.ControlMessage) (transport.ControlMessage, transport.TurnWait, error) {
+// controlReply is a decoded reply, the envelope it came in and the wait for the connection's turn.
+type controlReply struct {
+	msg  transport.ControlMessage
+	env  transport.Envelope
+	wait transport.TurnWait
+}
+
+// callTimed sends msg under env and returns the reply with its envelope and the wait for the
+// connection's turn.
+func (c *Control) callTimed(ctx context.Context, member string, env transport.Envelope, msg transport.ControlMessage) (controlReply, error) {
 	client, err := c.client(member)
 	if err != nil {
-		return nil, transport.TurnWait{}, err
+		return controlReply{}, err
 	}
-	req, err := transport.NewControlMessage(c.envelope(), msg)
+	req, err := transport.NewControlMessage(env, msg)
 	if err != nil {
-		return nil, transport.TurnWait{}, fmt.Errorf("encode %T for %s: %w", msg, member, err)
+		return controlReply{}, fmt.Errorf("encode %T for %s: %w", msg, member, err)
 	}
 	reply, wait, err := client.CallTimed(ctx, req)
 	if err != nil {
-		return nil, wait, fmt.Errorf("control call to %s: %w", member, err)
+		return controlReply{wait: wait}, fmt.Errorf("control call to %s: %w", member, err)
 	}
 	if reply == nil {
-		return nil, wait, nil
+		return controlReply{wait: wait}, nil
 	}
 	decoded, err := reply.Control()
 	if err != nil {
-		return nil, wait, fmt.Errorf("control reply from %s: %w", member, err)
+		return controlReply{wait: wait}, fmt.Errorf("control reply from %s: %w", member, err)
 	}
-	return decoded, wait, nil
+	return controlReply{msg: decoded, env: reply.Env, wait: wait}, nil
 }
 
 // AskLease sends LEASE_REQ to the leader and returns the grant as the lease
-// machine's event. sentAt is the caller's reading of the lease clock, taken
-// before the connection is opened or anything is written: the renewer passes
-// its round's tick (lease-renewer-cadence-spec.md R4), so the next tick, one
-// heartbeat after it, always finds a request due, and a slow write or wait for
-// the connection only shortens the lease. The RTT is the larger of the
-// grantor's own measurement and this node's At - sentAt. The caller feeds the
+// machine's event. cfg is the round's lease settings: the request's envelope
+// carries cfg.StateSeq, the position of those settings, so the grantor can refuse
+// a round whose lease would have the length from before a lowering. sentAt is the caller's
+// reading of the lease clock, taken before the connection is opened or anything is written: the
+// renewer passes its round's tick, so the next tick, one heartbeat after it, always finds a
+// request due, and a slow write or wait for the connection only shortens the lease. The RTT is
+// the larger of the grantor's own measurement and this node's At - sentAt. The caller feeds the
 // result to Apply.
-func (c *Control) AskLease(ctx context.Context, sentAt time.Duration) (machine.GrantReceived, error) {
-	grant, _, err := c.AskLeaseRound(ctx, sentAt)
+func (c *Control) AskLease(ctx context.Context, cfg machine.LeaseConfig, sentAt time.Duration) (machine.GrantReceived, error) {
+	grant, _, err := c.AskLeaseRound(ctx, cfg, sentAt)
 	return grant, err
 }
 
@@ -244,11 +275,14 @@ type LeaseRound struct {
 	Grantor time.Duration
 	// Turn is the wait for the control connection's turn and the call that held it.
 	Turn transport.TurnWait
+	// GrantStateSeq is the state_seq of the grant's reply envelope: the applied state the grantor
+	// read when it granted. 0 when the ask failed.
+	GrantStateSeq int64
 }
 
 // AskLeaseRound is AskLease that also returns what the round measured. The measurement changes
 // no lease rule: the grant is the same value AskLease returns.
-func (c *Control) AskLeaseRound(ctx context.Context, sentAt time.Duration) (machine.GrantReceived, LeaseRound, error) {
+func (c *Control) AskLeaseRound(ctx context.Context, cfg machine.LeaseConfig, sentAt time.Duration) (machine.GrantReceived, LeaseRound, error) {
 	leader, ok := c.cfg.Leader()
 	if !ok {
 		return machine.GrantReceived{}, LeaseRound{}, errors.New("no leader is known yet; run 'nodes' to see who is up, the lease request retries at the next heartbeat")
@@ -257,28 +291,33 @@ func (c *Control) AskLeaseRound(ctx context.Context, sentAt time.Duration) (mach
 	if c.cfg.RequestSent != nil {
 		c.cfg.RequestSent(machine.RequestSent{At: sentAt, Nonce: nonce})
 	}
-	reply, turn, err := c.callTimed(ctx, leader, transport.LeaseReq{Nonce: nonce})
+	// The stamp: this one envelope carries the round's settings position, not the FSM's. A lower
+	// state_seq here is never read as the sender being ahead, so no receiver acts on it otherwise.
+	epoch, _ := c.cfg.Committed()
+	stamp := transport.Envelope{Epoch: epoch, StateSeq: uint64(max(cfg.StateSeq, 0))}
+	reply, err := c.callTimed(ctx, leader, stamp, transport.LeaseReq{Nonce: nonce})
 	at, wall := c.cfg.Clock.BootNow(), c.cfg.Wall()
-	round := LeaseRound{Turn: turn}
+	round := LeaseRound{Turn: reply.wait}
 	if err != nil {
 		return machine.GrantReceived{}, round, err
 	}
-	grant, ok := reply.(transport.LeaseGrant)
+	grant, ok := reply.msg.(transport.LeaseGrant)
 	if !ok {
-		return machine.GrantReceived{}, round, fmt.Errorf("leader %s answered LEASE_REQ with %T, want LEASE_GRANT", leader, reply)
+		return machine.GrantReceived{}, round, fmt.Errorf("leader %s answered LEASE_REQ with %T, want LEASE_GRANT", leader, reply.msg)
 	}
 	committed, _ := c.cfg.Committed()
 	round.Grantor = time.Duration(grant.RTTMicros) * time.Microsecond
+	round.GrantStateSeq = int64(reply.env.StateSeq)
 	return machine.GrantReceived{
 		At: at, Wall: wall, Nonce: grant.Nonce, Epoch: grant.GrantEpoch, CommittedEpoch: committed, Term: grant.GrantTerm,
 		RTT: max(round.Grantor, at-sentAt),
 	}, round, nil
 }
 
-// ReadIndex asks the leader for the state_seq a read of the committed state must wait for (login
-// spec §17 item 1) with READ_INDEX_REQ. It is not a lease round: the leader answers it only after
-// its term's barrier and a quorum round (Config.ReadIndex), where a LEASE_REQ needs the quorum
-// round alone, and nothing of it reaches this node's lease (final review F4).
+// ReadIndex asks the leader for the state_seq a read of the committed state must wait for with
+// READ_INDEX_REQ. It is not a lease round: the leader answers it only after its term's barrier
+// and a quorum round (Config.ReadIndex), where a LEASE_REQ needs the quorum round alone, and
+// nothing of it reaches this node's lease.
 func (c *Control) ReadIndex(ctx context.Context) (uint64, error) {
 	leader, ok := c.cfg.Leader()
 	if !ok {
@@ -297,9 +336,8 @@ func (c *Control) ReadIndex(ctx context.Context) (uint64, error) {
 }
 
 // Apply feeds one event to this node's lease. The caller writes no field of
-// the lease state, with one exception documented as a spec gap: the machine
-// compares a grant's term with LeaseState.Term, which U8 says the caller sets
-// and conventions section 15 says nobody writes. Control is that caller and
+// the lease state, with one exception: the machine compares a grant's term
+// with LeaseState.Term, which nothing else writes. Control is that caller and
 // sets it to this node's own Raft term before every event.
 func (c *Control) Apply(ev machine.LeaseEvent, cfg machine.LeaseConfig) machine.LeaseDecision {
 	c.mu.Lock()
@@ -407,9 +445,13 @@ func (c *Control) Handle(ctx context.Context, from transport.Handshake, req tran
 		return nil, err
 	}
 	var reply transport.ControlMessage
+	env := c.envelope()
 	switch m := msg.(type) {
 	case transport.LeaseReq:
-		reply, err = c.grant(ctx, m)
+		var grantedAt int64
+		reply, grantedAt, err = c.grant(ctx, from.NodeID, req.Env, m)
+		// The grant's envelope carries the state G2 read, which the requester's anchor reads.
+		env.StateSeq = uint64(grantedAt)
 	case transport.ReadIndexReq:
 		reply, err = c.readIndex(ctx, m)
 	case transport.Probe:
@@ -455,35 +497,80 @@ func (c *Control) Handle(ctx context.Context, from transport.Handshake, req tran
 	if err != nil || reply == nil {
 		return nil, err
 	}
-	out, err := transport.NewControlMessage(c.envelope(), reply)
+	out, err := transport.NewControlMessage(env, reply)
 	if err != nil {
 		return nil, fmt.Errorf("encode %T: %w", reply, err)
 	}
 	return &out, nil
 }
 
-// grant answers LEASE_REQ, only as the leader and only if its own quorum round
-// just succeeded, so a minority-side leader cannot keep a lease alive.
-func (c *Control) grant(ctx context.Context, req transport.LeaseReq) (transport.ControlMessage, error) {
+// GrantRefusals is how many lease requests this node refused as leader because its state machine did
+// not cover what the cluster committed. Tests read it; it is not a metric.
+func (c *Control) GrantRefusals() uint64 { return c.grantRefusals.Load() }
+
+// grant answers LEASE_REQ from member from, only as the leader and only if its own quorum round
+// just succeeded, so a minority-side leader cannot keep a lease alive. It also refuses at once
+// while this leader's FSM does not cover what the cluster committed, and a request whose stamp,
+// env.StateSeq, is below the latest lowering of the stop bound in the applied state it reads once.
+// It returns that state's state_seq for the reply's envelope. The G1 check comes before the epoch
+// and the lowering history are read: every epoch a peer applied before the request arrived is then
+// at or below the commit index the check covered.
+func (c *Control) grant(ctx context.Context, from string, env transport.Envelope, req transport.LeaseReq) (transport.ControlMessage, int64, error) {
 	leader, ok := c.cfg.Leader()
 	if !ok || leader != c.cfg.SelfID {
-		return nil, fmt.Errorf("%s is not the leader; ask %q, or run 'nodes' to see who leads", c.cfg.SelfID, leader)
+		return nil, 0, fmt.Errorf("%s is not the leader; ask %q, or run 'nodes' to see who leads", c.cfg.SelfID, leader)
+	}
+	term := c.cfg.Term()
+	stamp := int64(env.StateSeq)
+	c.noteStamp(term, from, stamp)
+	if !c.cfg.LeaderStateApplied() {
+		c.grantRefusals.Add(1)
+		return nil, 0, fmt.Errorf("%s has not yet applied everything the cluster committed in or before its term %d, so it grants no lease; the next heartbeat asks again", c.cfg.SelfID, term)
+	}
+	applied, lowered := c.cfg.Lowering()
+	if lowered != 0 && stamp < lowered {
+		return nil, 0, fmt.Errorf("%s's lease settings are at state_seq %d, behind the lowering of step_down_ms or heartbeat_ms at state_seq %d, so it gets no lease until it has noted that state; it refuses writes by itself meanwhile",
+			from, stamp, lowered)
 	}
 	began := c.cfg.Clock.BootNow()
 	rtt, err := c.cfg.VerifyLeader(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%s could not confirm it still leads, so it grants no lease: %w", c.cfg.SelfID, err)
+		return nil, 0, fmt.Errorf("%s could not confirm it still leads, so it grants no lease: %w", c.cfg.SelfID, err)
 	}
-	// Conventions section 15: a grant is sent only if VerifyLeader agreed
-	// within step_down_ms, measured here on the lease clock.
+	// A grant is sent only if VerifyLeader agreed within step_down_ms, measured
+	// here on the lease clock.
 	rtt = max(rtt, c.cfg.Clock.BootNow()-began)
 	if rtt >= c.cfg.StepDown {
-		return nil, fmt.Errorf("%s confirmed it leads only after %v, which is not within step_down_ms (%v), so it grants no lease; the next heartbeat asks again",
+		return nil, 0, fmt.Errorf("%s confirmed it leads only after %v, which is not within step_down_ms (%v), so it grants no lease; the next heartbeat asks again",
 			c.cfg.SelfID, rtt, c.cfg.StepDown)
 	}
 	epoch, _ := c.cfg.Committed()
 	micros := min(rtt.Microseconds(), math.MaxInt32)
-	return transport.LeaseGrant{Nonce: req.Nonce, GrantEpoch: epoch, GrantTerm: c.cfg.Term(), RTTMicros: int32(max(micros, 0))}, nil
+	return transport.LeaseGrant{Nonce: req.Nonce, GrantEpoch: epoch, GrantTerm: term, RTTMicros: int32(max(micros, 0))}, applied, nil
+}
+
+// noteStamp keeps the highest state_seq member from stamped on a LEASE_REQ to this leader in
+// term; a request of a new term starts the record again.
+func (c *Control) noteStamp(term uint64, from string, stamp int64) {
+	c.stampMu.Lock()
+	defer c.stampMu.Unlock()
+	if term != c.stampTerm {
+		c.stampTerm = term
+		clear(c.stamps)
+	}
+	c.stamps[from] = max(c.stamps[from], stamp)
+}
+
+// StampedStateSeq is the highest state_seq member stamped on a LEASE_REQ to this leader in its
+// current term, 0 when it sent none: condition 3 of the stop-bound clear reads it.
+func (c *Control) StampedStateSeq(member string) int64 {
+	term := c.cfg.Term()
+	c.stampMu.Lock()
+	defer c.stampMu.Unlock()
+	if term != c.stampTerm {
+		return 0
+	}
+	return c.stamps[member]
 }
 
 // readIndex answers READ_INDEX_REQ, only as the leader.

@@ -34,7 +34,7 @@ func ringStartLogged(t *testing.T, dataDir string, edit func(*config.Config), lo
 	if err != nil {
 		return nil, err
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.Start(); err != nil {
 		return nil, err
 	}
@@ -83,8 +83,7 @@ func errorsJoinClose(err error, file *os.File) error {
 
 // TestHealthReportsTheRingStoreAsSealed: [GUARD /health's encryption field reports the ring
 // store's structural check, with an earlier-store finding appended as "node store: "; red when
-// checkStoreSeal still reads the earlier store's directory]. Ring encryption at rest spec §6,
-// §8, §9.1 step 6.
+// checkStoreSeal still reads the earlier store's directory].
 func TestHealthReportsTheRingStoreAsSealed(t *testing.T) {
 	dataDir := t.TempDir()
 	edit := ringKEKEdit(t, ringFirstKEK, "on")
@@ -113,7 +112,7 @@ func TestHealthReportsTheRingStoreAsSealed(t *testing.T) {
 
 // TestTheStartLineSaysTheRingIsEncrypted: [GUARD the start-up line says the ring store and log
 // are encrypted, naming the node master kid, from the ring's own keys; red when the line reads
-// the earlier store's state, which this fixture damages]. Spec §6, §9.1 step 6.
+// the earlier store's state, which this fixture damages].
 func TestTheStartLineSaysTheRingIsEncrypted(t *testing.T) {
 	dataDir := t.TempDir()
 	edit := ringKEKEdit(t, ringFirstKEK, "on")
@@ -190,7 +189,7 @@ func ringStoreListing(t *testing.T, storeDir string) []string {
 // TestRequireRefusesAHandMadeMixedRingStoreBeforeItOpens: [GUARD require runs the structural
 // check of ring/badger in the load, read-only, before Badger opens; red when the require call is
 // removed from the load, and separately when it moves after the store open: the open then
-// rotates the logs and the listing changes]. Spec §5.7 (second review R2-8), §9.1 step 6.
+// rotates the logs and the listing changes].
 func TestRequireRefusesAHandMadeMixedRingStoreBeforeItOpens(t *testing.T) {
 	dataDir := t.TempDir()
 	keyPath := ringKEKFile(t, ringFirstKEK)

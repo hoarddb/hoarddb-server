@@ -9,9 +9,9 @@ import (
 // capacityMetrics is one server's capacity series, on a registry that server
 // owns. A process-global registry written by several in-process samplers
 // would make a series' presence a property of whichever sampler wrote last,
-// and every capacity test asserts presence or absence (build doc §0.1, R-8).
-// Production runs one Server per process, and /metrics serves this registry
-// beside the default one.
+// and every capacity test asserts presence or absence. Production runs one
+// Server per process, and /metrics serves this registry beside the default
+// one.
 //
 // Every probe-backed series is a GaugeVec, including the ones with no labels,
 // so it is absent until a sample sets it and can be deleted when its probe

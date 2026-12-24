@@ -2,8 +2,9 @@ package harness_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,22 +39,38 @@ func (h *heldFSMs) hold(ids ...string) {
 
 func (h *heldFSMs) letGo() { h.once.Do(func() { close(h.release) }) }
 
-// TestANewLeaderWithAStalledFSMStillRenewsLeases (final review F4): a leader just elected
-// whose FSM is behind (a slow disk, a write stall) has not committed its term's barrier, and a
-// read index must wait for it; a lease renewal must not, because the lease's safety needs only the
-// quorum round. Here both followers' FSMs are held behind a committed command and the leader stops
-// and hands over, so the new leader's barrier cannot complete. For well over step_down the
-// remaining follower keeps a valid lease, while its read index for a login waits and gives up.
-// Once the FSMs are released the read index answers. The cluster holds no database, so no seed
-// report is relayed: a relay waits on the leader's apply and would hold the control connection on
-// its own account. Break: grant LEASE_REQ only after the barrier (one request kind for both), or
-// let a read index wait for the barrier on the control connection; red (the follower's lease
-// lapses).
-func TestANewLeaderWithAStalledFSMStillRenewsLeases(t *testing.T) {
+// barrierStallText is the part of the warn line a leader writes, once per stall, when it has led
+// for step_down_ms with a state machine that does not cover what the cluster committed, its
+// term's barrier included.
+const barrierStallText = "has not applied everything the cluster committed"
+
+// renewalResumeRounds is how many heartbeats the test allows between the release of a stalled FSM
+// and every survivor holding a lease again: the barrier's apply, one round to ask, one to be granted,
+// and slack for a loaded host.
+const renewalResumeRounds = 8
+
+// TestANewLeaderWithAStalledFSMGrantsNoLeaseUntilItsBarrierApplies is G1 seen from the ring
+// (a stale grant is worse than a renewal held for the FSM). A leader just elected whose FSM is behind (a slow
+// disk, a write stall) has not applied its term's barrier, so it grants no lease and renews none of its own:
+// every lease in the ring lapses once the old ones run out, and nothing is served under a lease, until the
+// barrier applies. Here both followers' FSMs are held behind a committed command and the leader stops and hands
+// over, so the new leader's barrier cannot complete:
+//   - once step_down_ms has passed, neither survivor holds a lease, and a read index for a login
+//     waits and gives up;
+//   - the new leader writes one warn line naming the stall;
+//   - once the FSMs are released, both survivors hold a lease again within renewalResumeRounds
+//     heartbeats, and the read index answers.
+//
+// The cluster holds no database, so no seed report is relayed. This test was
+// TestANewLeaderWithAStalledFSMStillRenewsLeases, which asserted the opposite (the follower kept its
+// lease throughout).
+func TestANewLeaderWithAStalledFSMGrantsNoLeaseUntilItsBarrierApplies(t *testing.T) {
 	fsms := &heldFSMs{held: map[string]bool{}, release: make(chan struct{})}
 	wire.HoldAppliesForTest(fsms.gate)
 	t.Cleanup(func() { wire.HoldAppliesForTest(nil) })
-	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true, NoProbes: true})
+	// The stalled leader keeps leading (BUG-1200 would hand it over after 500 ms): this test is
+	// about what a stalled leader grants, not about who leads.
+	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true, NoProbes: true, CaptureLog: true, NoStallHandOver: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := c.Node(c.AwaitLeader(10*time.Second)).SetSetting(ctx, "heartbeat_ms", renewalHeartbeatMs); err != nil {
@@ -91,7 +108,6 @@ func TestANewLeaderWithAStalledFSMStillRenewsLeases(t *testing.T) {
 		other = followers[1]
 	}
 
-	var lapsed atomic.Int64
 	readIndexDone := make(chan error, 1)
 	go func() {
 		loginCtx, loginCancel := context.WithTimeout(context.Background(), time.Second)
@@ -99,24 +115,39 @@ func TestANewLeaderWithAStalledFSMStillRenewsLeases(t *testing.T) {
 		_, err := c.Node(other).UsersReadIndex(loginCtx)
 		readIndexDone <- err
 	}()
-	// Two step_down bounds: a renewer whose grants wait for the barrier lapses inside the first.
-	deadline := time.Now().Add(2 * renewalStepDown)
-	time.Sleep(renewalStepDown / 2) // sleep-lint:allow the window the lease must survive is the test; it observes, nothing waits on it for state
-	for time.Now().Before(deadline) {
-		if !c.Node(other).LeaseValid() {
-			lapsed.Add(1)
+	// Every lease granted before the stop has run out step_down_ms after it, plus a round in flight.
+	time.Sleep(renewalStepDown + 2*renewalHeartbeatMs*time.Millisecond) // sleep-lint:allow the old leases must run out first; the test then observes
+	deadline := time.Now().Add(renewalStepDown)
+	for sample := 0; time.Now().Before(deadline); sample++ {
+		for _, id := range followers {
+			if c.Node(id).LeaseValid() {
+				t.Fatalf("sample %d: %s holds a lease while the new leader %s has not applied its term's barrier (background: %v)",
+					sample, id, newLeader, c.BackgroundErrors())
+			}
 		}
-		time.Sleep(20 * time.Millisecond) // sleep-lint:allow sampling cadence of a lease that must stay valid; nothing waits on it for state
-	}
-	if n := lapsed.Load(); n > 0 {
-		t.Fatalf("%s's lease lapsed in %d samples while the new leader %s's FSM was behind: its renewals waited for the term's barrier (background: %v)",
-			other, n, newLeader, c.BackgroundErrors())
+		time.Sleep(20 * time.Millisecond) // sleep-lint:allow sampling cadence of a lease that must stay lapsed; nothing waits on it for state
 	}
 	if err := <-readIndexDone; err == nil {
 		t.Fatalf("%s got a read index from %s before the leader's FSM held what its predecessor committed", other, newLeader)
 	}
+	var stallLines []string
+	for _, line := range c.LogLines() {
+		if strings.Contains(line, barrierStallText) {
+			stallLines = append(stallLines, line)
+		}
+	}
+	if len(stallLines) != 1 || !strings.Contains(stallLines[0], newLeader) {
+		t.Fatalf("want one warn line from %s containing %q while its barrier was stalled, got %d: %q", newLeader, barrierStallText, len(stallLines), stallLines)
+	}
 
+	released := time.Now()
 	fsms.letGo()
+	bound := renewalResumeRounds * renewalHeartbeatMs * time.Millisecond
+	c.Await(fmt.Sprintf("both survivors to hold a lease within %d heartbeats of the release", renewalResumeRounds), bound, func() bool {
+		return c.Node(other).LeaseValid() && c.Node(newLeader).LeaseValid()
+	})
+	t.Logf("both survivors held a lease %v after the release (%.1f heartbeats); the stall line: %s",
+		time.Since(released), float64(time.Since(released))/float64(renewalHeartbeatMs*time.Millisecond), stallLines[0])
 	if _, err := c.Node(other).UsersReadIndex(ctx); err != nil {
 		t.Fatalf("%s's read index after the new leader's FSM caught up: %v", other, err)
 	}

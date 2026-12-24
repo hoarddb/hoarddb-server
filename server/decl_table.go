@@ -7,10 +7,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The declaration table (catalog-gc spec §5.2 "declaration table", §5.3
-// "post-publication writes"). Most buckets declare nothing, and a bucket's
-// index list and store fields are the pointer-bearing part of it that cannot
-// be a fixed-size record. So they are kept here, keyed by bucket id, for the
+// The declaration table. Most buckets declare nothing, and a bucket's index
+// list and store fields are the pointer-bearing part of it that cannot be a
+// fixed-size record. So they are kept here, keyed by bucket id, for the
 // buckets that have them; the record says whether to look (recHasDecl), and a
 // plain bucket costs nothing.
 //
@@ -137,8 +136,8 @@ func (b *inMemoryBucket) declaredFieldTypes() *bucketFieldTypes {
 
 // setFieldTypes gives a bucket the typed-field declaration holder, nil for
 // none. An attached bucket's record moves to the holder's interned id at once
-// (a post-publication write, spec §5.3); a bucket not attached yet takes it
-// at its attach (publishAttachLocked). The caller holds bucket.mu.
+// (a post-publication write); a bucket not attached yet takes it at its
+// attach (publishAttachLocked). The caller holds bucket.mu.
 func (s *Server) setFieldTypes(bucket *inMemoryBucket, holder *bucketFieldTypes) {
 	if bucket.id.Load() != 0 {
 		next := s.fieldTypes.acquire(holder)
@@ -151,11 +150,11 @@ func (s *Server) setFieldTypes(bucket *inMemoryBucket, holder *bucketFieldTypes)
 }
 
 // adoptDeclaration gives a plain bucket the declaration decl, already filled.
-// An attached bucket is a post-publication write (spec §5.3): the declaration
-// is entered in the table and only then flagged, so a reader that sees the flag
-// finds it, and one that does not sees a plain bucket, a valid ordering of the
-// declare. A bucket not attached yet is entered at its attach, before its id is
-// stored (enterDeclarationsLocked). The caller holds bucket.mu.
+// An attached bucket is a post-publication write: the declaration is entered in
+// the table and only then flagged, so a reader that sees the flag finds it, and
+// one that does not sees a plain bucket, a valid ordering of the declare. A
+// bucket not attached yet is entered at its attach, before its id is stored
+// (enterDeclarationsLocked). The caller holds bucket.mu.
 func (s *Server) adoptDeclaration(bucket *inMemoryBucket, decl *bucketDecl) {
 	if id := bucket.id.Load(); id != 0 {
 		s.decls.put(id, decl)
@@ -167,8 +166,8 @@ func (s *Server) adoptDeclaration(bucket *inMemoryBucket, decl *bucketDecl) {
 // enterDeclarationsLocked enters an attaching bucket's declarations under the
 // id it is being attached with: its index list and store fields in the table,
 // flagged, and its typed fields by their interned id. The attach calls it
-// before it stores id, so a reader that sees the id sees both (I-1). The
-// caller holds bucket.mu.
+// before it stores id, so a reader that sees the id sees both. The caller
+// holds bucket.mu.
 func (s *Server) enterDeclarationsLocked(bucket *inMemoryBucket, id uint64) {
 	if decl := bucket.decl.Load(); decl != nil {
 		s.decls.put(id, decl)

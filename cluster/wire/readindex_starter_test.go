@@ -21,13 +21,13 @@ type loginKey struct{}
 // readIndexTestSeq is the state_seq the test leader reports as applied.
 const readIndexTestSeq = 40
 
-// TestALoginThatLeavesMidRoundFailsNoOtherAndKeepsTheControlConnection (final review F3): three
-// logins share one read-index round over a real control connection; the one whose ask started the
-// round leaves (its client hung up) while the leader is still in its quorum round. The other two
-// still get the leader's read index, the leaver gets its own context's error at once, and the
-// follower's control connection to the leader, which the lease renewer shares, is neither dropped
-// nor redialed. Break: run the shared ask under the starter's context; red (the two others fail,
-// and the next call on the control connection dials it again).
+// TestALoginThatLeavesMidRoundFailsNoOtherAndKeepsTheControlConnection: three logins share one
+// read-index round over a real control connection; the one whose ask started the round leaves
+// (its client hung up) while the leader is still in its quorum round. The other two still get the
+// leader's read index, the leaver gets its own context's error at once, and the follower's
+// control connection to the leader, which the lease renewer shares, is neither dropped nor
+// redialed. Break: run the shared ask under the starter's context; red (the two others fail, and
+// the next call on the control connection dials it again).
 func TestALoginThatLeavesMidRoundFailsNoOtherAndKeepsTheControlConnection(t *testing.T) {
 	verifying := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -134,11 +134,15 @@ func newReadIndexControl(t *testing.T, id string, addrs *sync.Map, dials *atomic
 	t.Helper()
 	ctrl, err := control.New(control.Config{
 		SelfID: id, StepDown: 2 * time.Second, Clock: bootclock.New(), Wall: wallClock,
-		Committed:    func() (uint64, uint64) { return 5, readIndexTestSeq },
-		Term:         func() uint64 { return 2 },
-		State:        func() cluster.MemberState { return cluster.MemberActive },
-		VerifyLeader: func(context.Context) (time.Duration, error) { return time.Millisecond, nil },
-		ReadIndex:    readIndex,
+		Committed: func() (uint64, uint64) { return 5, readIndexTestSeq },
+		Term:      func() uint64 { return 2 },
+		// No lowering in force and the barrier applied: the test is about the read-index round, so G1
+		// and G2 never refuse.
+		LeaderStateApplied: func() bool { return true },
+		Lowering:           func() (int64, int64) { return readIndexTestSeq, 0 },
+		State:              func() cluster.MemberState { return cluster.MemberActive },
+		VerifyLeader:       func(context.Context) (time.Duration, error) { return time.Millisecond, nil },
+		ReadIndex:          readIndex,
 		Hello: func() transport.Handshake {
 			if dials != nil {
 				dials.Add(1)

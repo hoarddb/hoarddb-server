@@ -11,14 +11,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Claim, ack, release and extend as records of the log (write section 10).
-// The functions here decode nothing and decide nothing: they turn a logged
-// cluster.Op into a call of store:FieldClaim, FieldAck, FieldRelease or
-// FieldExtend, which read one snapshot and add their lease, claimed-entry,
-// return-count and dead records to the record's batch. The owner stamps the
-// clock and the nonce once, before the append; every copy, every replay and a
-// new owner after a drain then compose the same lease id and deadline from the
-// logged bytes alone.
+// Claim, ack, release and extend as records of the log. The functions here
+// decode nothing and decide nothing: they turn a logged cluster.Op into a call
+// of store:FieldClaim, FieldAck, FieldRelease or FieldExtend, which read one
+// snapshot and add their lease, claimed-entry, return-count and dead records
+// to the record's batch. The owner stamps the clock and the nonce once, before
+// the append; every copy, every replay and a new owner after a drain then
+// compose the same lease id and deadline from the logged bytes alone.
 
 // leaseTagPad is the four zero bytes in front of a wire lease id: the
 // store's lease id has a tag slot that a document field leaves zero.
@@ -39,8 +38,8 @@ var errUndeclaredField = errors.New("the field is not a declared store")
 var errRetiredField = errors.New("the field was retired")
 
 // FieldEngineSource answers which engine a declared store field has. A record
-// carries field ids, never declarations (placement section 4 step 8), so the
-// apply learns fifo from lifo here; an engine never changes for a field id.
+// carries field ids, never declarations, so the apply learns fifo from lifo
+// here; an engine never changes for a field id.
 type FieldEngineSource interface {
 	// FieldEngine returns the engine of fieldID in bucketID, or an error that
 	// names the field when it is not declared. An undeclared field wraps
@@ -95,8 +94,7 @@ type ClaimOutcome struct {
 }
 
 // Result is the 24 bytes the dedupe entry records for a claim: the lease id
-// and the deadline (conventions section 18), so a deduped retry answers the
-// same lease.
+// and the deadline, so a deduped retry answers the same lease.
 func (outcome ClaimOutcome) Result() []byte {
 	recorded := make([]byte, 0, 24)
 	recorded = append(recorded, outcome.LeaseID[:]...)
@@ -107,7 +105,7 @@ func (outcome ClaimOutcome) Result() []byte {
 type LeaseOutcome struct {
 	// State is acked, released, extended, expired or unknown. Expired and
 	// unknown are results, not errors: the lease is gone, and the messages
-	// come back by the return step (write section 10).
+	// come back by the return step.
 	State store.LeaseState
 	// Until is the lease's deadline: the new one after an extend.
 	Until int64
@@ -128,8 +126,8 @@ func StampClaim(op cluster.Op, now int64, nonce [16]byte) cluster.Op {
 // StampLease returns op with the owner's clock, for an ack, a release or an
 // extend. An extend arrives carrying the lease length it asks for in Until, because a
 // client cannot know the owner's clock; the stamp turns it into the absolute deadline
-// now+length that the log record carries and ApplyLease reads (build SPEC-GAP U67-1). Any
-// other class is returned unchanged.
+// now+length that the log record carries and ApplyLease reads. Any other class is
+// returned unchanged.
 func StampLease(op cluster.Op, now int64) cluster.Op {
 	switch op.Class {
 	case cluster.OpAck, cluster.OpRelease:

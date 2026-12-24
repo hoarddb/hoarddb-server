@@ -10,9 +10,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// The command bodies the Raft verbs propose. Each is one BSON document in the
-// shape conventions section 13 lists, built with bsoncore so the field order
-// is fixed. Commands that nothing in this package proposes have no builder.
+// The command bodies the Raft verbs propose. Each is one BSON document in a
+// fixed shape, built with bsoncore so the field order is fixed. Commands that
+// nothing in this package proposes have no builder.
 
 func bodyDoc(elems ...[]byte) []byte {
 	return bsoncore.BuildDocument(nil, bytes.Join(elems, nil))
@@ -131,15 +131,15 @@ const MaxBumpRetired = 1000
 
 // BumpNote says which bucket a BUMP_SCHEMA is about and what each node must then delete from
 // its own copy of that bucket's data. The bump itself moves a database's schema_version and
-// names no bucket (conv 20), so without a note a node could not know what to sweep (SPEC-GAP
-// U43-1). A note is optional: a bump with none (a test, a restore) starts no sweep.
+// names no bucket, so without a note a node could not know what to sweep. A note is
+// optional: a bump with none (a test, a restore) starts no sweep.
 type BumpNote struct {
 	// BucketID is the bucket the bump changed.
 	BucketID uint64
-	// Drop marks the bucket dropping: every node sweeps all of its keys (conv 21 step 4).
+	// Drop marks the bucket dropping: every node sweeps all of its keys.
 	Drop bool
 	// Retired are the field ids the alter retired, ascending and unique: every node sweeps
-	// those ids' keys (placement 5). Empty when Drop is set.
+	// those ids' keys. Empty when Drop is set.
 	Retired []uint16
 	// Epoch is the committed epoch the alter stamped on the ids it retired.
 	Epoch uint64

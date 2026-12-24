@@ -332,7 +332,7 @@ func leaseRows() []leaseRow {
 	}
 }
 
-// TestLeaseDecisionTable runs every line of the brief's decision table (plus
+// TestLeaseDecisionTable runs every line of the decision table (plus
 // the readings recorded in lease.go for the cells the table is silent on).
 func TestLeaseDecisionTable(t *testing.T) {
 	for _, row := range leaseRows() {
@@ -341,12 +341,18 @@ func TestLeaseDecisionTable(t *testing.T) {
 			got := s.Apply(row.ev, row.cfg)
 			// The rows state the rule's outcome; the lapse record each one also leaves is
 			// checked by TestALapseRecordsWhenAndWhy and by the reference model.
-			got.Cause, got.LapsedAt, got.Ended = LapseNone, 0, false
+			got.Cause, got.LapsedAt, got.Ended, got.Renewed = LapseNone, 0, false, false
 			if got != row.want {
 				t.Errorf("decision = %+v, want %+v", got, row.want)
 			}
-			if ruleState(s) != row.after {
-				t.Errorf("state = %+v, want %+v", ruleState(s), row.after)
+			// A tick that moves TickAt records the heartbeat it was taken under beside it; the rows
+			// predate the field.
+			want := row.after
+			if tick, ok := row.ev.(Tick); ok && want.TickAt == tick.At && row.before.TickAt != tick.At && want.TickHeartbeat == 0 {
+				want.TickHeartbeat = row.cfg.Heartbeat
+			}
+			if ruleState(s) != want {
+				t.Errorf("state = %+v, want %+v", ruleState(s), want)
 			}
 		})
 	}
@@ -748,6 +754,7 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 	// accepted is the decision of a renewal; it ends the lapse the lease was in, if any.
 	accepted := func() LeaseDecision {
 		d := lapsedFor(true)
+		d.Renewed = true
 		if !s.Held || n.Cause != LapseNone {
 			d.Ended, d.Cause, d.LapsedAt = true, n.Cause, n.LapsedAt
 			if n.Cause == LapseNone {
@@ -771,7 +778,7 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 			switch {
 			case gap <= 0:
 				label, cause = "tick/stopped", LapseClockStopped
-			case gap > 3*cfg.Heartbeat:
+			case gap > 3*max(s.TickHeartbeat, cfg.Heartbeat):
 				label, cause = "tick/gap", LapseTickGap
 			case cfg.WallClock && wallOff > cfg.Heartbeat:
 				label, cause = "tick/wall", LapseWallClock
@@ -791,7 +798,7 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 			n.ClockLatch = s.ClockLatch - 1
 		}
 		if label != "tick/stopped" {
-			n.TickAt, n.TickWall = e.At, e.Wall
+			n.TickAt, n.TickWall, n.TickHeartbeat = e.At, e.Wall, cfg.Heartbeat
 		}
 		valid := label == "tick/ok" && s.Held && e.At < s.Until && e.At > s.RenewedAt
 		if label == "tick/ok" && s.Held && !valid {
@@ -864,6 +871,17 @@ func refLease(s LeaseState, ev LeaseEvent, cfg LeaseConfig) (LeaseState, LeaseDe
 			record(LapseEpoch, e.At)
 			n.Held = false
 			return n, lapsedFor(false), "serve/epoch"
+		}
+		if cfg.WallClock && e.Wall != 0 && s.TickAt != 0 && s.TickWall != 0 {
+			off := (e.Wall - s.TickWall) - (e.At - s.TickAt)
+			if off < 0 {
+				off = -off
+			}
+			if off > cfg.Heartbeat {
+				record(LapseWallClock, e.At)
+				n.Held = false
+				return n, lapsedFor(false), "serve/wall"
+			}
 		}
 		return n, lapsedFor(liveAt(e.At)), "serve/ok"
 	}
@@ -954,7 +972,13 @@ func runLeaseSeed(t *testing.T, seed int64, rows map[string]int) {
 			ev = ServeCheck{At: now, CommittedEpoch: committed}
 		default:
 			now += time.Duration(rng.Intn(60)) * leaseMillisecond
-			ev = ServeCheck{At: now, CommittedEpoch: committed}
+			serve := ServeCheck{At: now, CommittedEpoch: committed}
+			if machine.TickAt != 0 && rng.Intn(100) < 60 {
+				// A wall reading beside the boot one: in step, a little off, or far off.
+				off := time.Duration(pick(rng, 0, 0, 0, 50, -50, 150, -150, 2000)) * leaseMillisecond
+				serve.Wall = machine.TickWall + (now - machine.TickAt) + off
+			}
+			ev = serve
 		}
 
 		before := machine
@@ -1012,7 +1036,7 @@ func TestLeaseModelAgainstTheReference(t *testing.T) {
 		"tick/ok", "tick/idle", "tick/stopped", "tick/gap", "tick/wall", "tick/expired",
 		"request", "grant/nonce", "grant/replay", "grant/rtt-negative", "grant/term", "grant/epoch-lower", "grant/epoch-higher",
 		"grant/no-progress", "grant/rtt", "grant/accepted", "own/ok", "own/fail", "own/term", "own/rtt", "own/rtt-negative",
-		"serve/epoch", "serve/ok", "grant/latched", "own/latched",
+		"serve/epoch", "serve/ok", "serve/wall", "grant/latched", "own/latched",
 	} {
 		if rows[row] < 5 {
 			t.Errorf("row %q was reached %d times over 20 seeds, want at least 5", row, rows[row])
@@ -1077,5 +1101,106 @@ func TestAClockRuleVoidIsNotRearmedByARenewalInTheSameRound(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestApplyRefusesBeforeTheConfigIsKnown is BUG-1162's machine case: a node runs on LeaseConfig with
+// Members 0 until its supervisor's first noteState stores the committed settings, and every lease
+// event is refused LEASE_LAPSED (never held) then, whatever the lease state says. Members 1 means a
+// cluster of one, which needs no lease; before the fix the placeholder was Members 1 as well, so a
+// restarted node answered a Local copy read as if it were alone.
+func TestApplyRefusesBeforeTheConfigIsKnown(t *testing.T) {
+	unknown := LeaseConfig{}
+	grant := GrantReceived{At: base + 500*leaseMillisecond, Wall: wall0 + 500*leaseMillisecond, Nonce: 7, Epoch: 5, CommittedEpoch: 5, Term: 3, RTT: 40 * leaseMillisecond}
+	for _, row := range []struct {
+		name   string
+		before LeaseState
+		ev     LeaseEvent
+	}{
+		{"serve check on a held lease", held(), ServeCheck{At: base + time.Second, CommittedEpoch: 5}},
+		{"serve check, never granted", LeaseState{}, ServeCheck{At: base, CommittedEpoch: 5}},
+		{"grant echoing the request", held(), grant},
+		{"own quorum that succeeded", held(), OwnQuorum{At: base + 500*leaseMillisecond, CommittedEpoch: 5, Term: 3, OK: true, RTT: 40 * leaseMillisecond}},
+		{"tick", held(), tickAt(base + 100*leaseMillisecond)},
+		{"request sent", held(), RequestSent{At: base + 200*leaseMillisecond, Nonce: 8}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			s := row.before
+			decision := s.Apply(row.ev, unknown)
+			if decision.Valid || decision.Refusal != lapse || decision.Cause != LapseNeverHeld {
+				t.Fatalf("Apply(%T) before the settings are known = %+v, want not valid, LEASE_LAPSED, never held", row.ev, decision)
+			}
+			if s != row.before {
+				t.Fatalf("Apply(%T) before the settings are known changed the lease state:\n got %+v\nwant %+v", row.ev, s, row.before)
+			}
+		})
+	}
+}
+
+// The invariant (BUG-1178): a member never serves under a lease whose wall-clock expiry has
+// passed, even if its monotonic clock stalled.
+func TestAServeCheckRefusesWhenTheWallClockOutranAStalledBootClock(t *testing.T) {
+	s := settle(t)
+	// The boot clock stalled 10 ms after the last tick (base+300ms); the wall clock moved 5 s.
+	stalled := ServeCheck{At: base + 310*leaseMillisecond, Wall: wall0 + 300*leaseMillisecond + 5*time.Second, CommittedEpoch: 5}
+	d := mustApply(t, &s, stalled, cfg3)
+	if d.Valid || s.Held {
+		t.Fatalf("serve check with the wall clock 5 s ahead of the boot clock: Valid=%v Held=%v, want a refusal", d.Valid, s.Held)
+	}
+	if d.Cause != LapseWallClock {
+		t.Errorf("cause = %v, want %v", d.Cause, LapseWallClock)
+	}
+}
+
+func TestAServeCheckWithAgreeingClocksIsStillValid(t *testing.T) {
+	s := settle(t)
+	ok := ServeCheck{At: base + 800*leaseMillisecond, Wall: wall0 + 800*leaseMillisecond, CommittedEpoch: 5}
+	if d := mustApply(t, &s, ok, cfg3); !d.Valid {
+		t.Fatalf("serve check with agreeing clocks inside until: %+v, want valid", d)
+	}
+	// Within the heartbeat tolerance the tick rule allows, a small skew does not void.
+	skew := ServeCheck{At: base + 900*leaseMillisecond, Wall: wall0 + 900*leaseMillisecond + 50*leaseMillisecond, CommittedEpoch: 5}
+	if d := mustApply(t, &s, skew, cfg3); !d.Valid {
+		t.Fatalf("serve check with 50 ms skew: %+v, want valid", d)
+	}
+}
+
+func TestAServeCheckWithNoWallReadingSkipsTheCrossCheck(t *testing.T) {
+	s := settle(t)
+	if d := mustApply(t, &s, ServeCheck{At: base + 800*leaseMillisecond, CommittedEpoch: 5}, cfg3); !d.Valid {
+		t.Fatalf("serve check with Wall 0: %+v, want valid", d)
+	}
+}
+
+func TestAServeCheckIgnoresTheWallClockWhenTheConfigDoesNot(t *testing.T) {
+	s := settle(t)
+	noWall := cfg3
+	noWall.WallClock = false
+	far := ServeCheck{At: base + 310*leaseMillisecond, Wall: wall0 + time.Hour, CommittedEpoch: 5}
+	if d := mustApply(t, &s, far, noWall); !d.Valid {
+		t.Fatalf("WallClock off: %+v, want valid", d)
+	}
+}
+
+// The wall rule's boundary: an offset of exactly one heartbeat serves, one nanosecond more
+// refuses, in both directions.
+func TestAServeCheckWallBoundaryIsOneHeartbeat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration
+		valid  bool
+	}{
+		{"ahead by one heartbeat", cfg3.Heartbeat, true},
+		{"ahead by one heartbeat and 1 ns", cfg3.Heartbeat + 1, false},
+		{"behind by one heartbeat", -cfg3.Heartbeat, true},
+		{"behind by one heartbeat and 1 ns", -cfg3.Heartbeat - 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := settle(t)
+			check := ServeCheck{At: base + 400*leaseMillisecond, Wall: wall0 + 400*leaseMillisecond + tc.offset, CommittedEpoch: 5}
+			if d := mustApply(t, &s, check, cfg3); d.Valid != tc.valid {
+				t.Fatalf("offset %v: Valid=%v, want %v", tc.offset, d.Valid, tc.valid)
+			}
+		})
 	}
 }

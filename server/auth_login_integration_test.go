@@ -11,7 +11,7 @@ import (
 )
 
 // TestHandleAuthSetsSessionIdentity verifies the server records identity
-// through the context session (spec 3.7).
+// through the context session.
 func TestHandleAuthSetsSessionIdentity(t *testing.T) {
 	am := newTestAuthManager(t, discardLogger())
 	seedUser(t, am, "admin")
@@ -48,7 +48,7 @@ func TestAuthOKReportsTheConfiguredPasswordMinimum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.BootstrapUsers("admin", password, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 		t.Fatalf("proposing the cluster's first administrator: %v", err)
 	}

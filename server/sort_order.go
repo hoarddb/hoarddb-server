@@ -9,18 +9,17 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// The sort order of a sorted find(), query-pipelining spec §3.2 "The sort
-// order" (OC-5, decided 2026-09-24; declared as a result change under X-1).
+// The sort order of a sorted find().
 //
 // A bounded sort keeps only skip+limit candidates, so it needs a strict total
 // order: with anything weaker, a candidate evicted on one page is kept on the
-// next, and pages repeat and drop documents at their boundaries (T-5). The
-// order is: a fixed rank per type class, then a comparison within the class,
-// then position — the entry's index in the store's walk — always ascending.
+// next, and pages repeat and drop documents at their boundaries. The order
+// is: a fixed rank per type class, then a comparison within the class, then
+// position — the entry's index in the store's walk — always ascending.
 // compareValues is not that order and is left alone: filters keep its
 // "different types never match a range" semantics.
 
-// The type ranks of §3.2's table. A key's class is its rank shifted left by
+// The type ranks of the table. A key's class is its rank shifted left by
 // eight bits, with rank 7's BSON type byte in the low bits, so one integer
 // comparison orders both the rank and rank 7's sub-rank.
 const (
@@ -110,7 +109,7 @@ func otherBSONType(value interface{}) bsontype.Type {
 }
 
 // compareSortKeys is steps 1 and 2 of the order, ascending: negative, zero or
-// positive. Zero is a tie, which position breaks (step 3).
+// positive. Zero is a tie, which position breaks.
 func compareSortKeys(left, right sortKey) int {
 	if left.class != right.class {
 		if left.class < right.class {
@@ -122,7 +121,7 @@ func compareSortKeys(left, right sortKey) int {
 	case sortRankNumber:
 		// NaN sits below every other number and equals every other NaN, so
 		// the comparison is total; float64's own < and > are both false for
-		// NaN, which made it "equal" to 1 and 2 while 1 < 2 (RC-1).
+		// NaN, which made it "equal" to 1 and 2 while 1 < 2.
 		switch {
 		case left.number.isNaN() && right.number.isNaN():
 			return 0

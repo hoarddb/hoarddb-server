@@ -17,16 +17,16 @@ import (
 
 var errKilledInTheWindow = errors.New("killed between the seat and the row")
 
-// TestSoleMemberAddressChangeUnderFaults is the fault row of A1b (fault gate: HOARDDB_HARNESS_FAULT,
-// seeds from HOARDDB_HARNESS_SEEDS or HOARDDB_HARNESS_SEED like TestRandomSchedule). Each seed
-// walks four rounds on one lone node: a slow disk of a seed-drawn length, a clean stop or an abrupt
-// kill, a restart advertising another address (loopback or a documentation address), then the
-// checks that the row, the seat and the ledger agree (one entry when the address moved, none when
-// it did not) and that the write made before the stop is still there. On a seed-drawn round the
-// process also dies inside the update window, after the library's seat moved and before the row is
-// proposed (the afterSeat seam ends the open as a crash would); the next start must finish it. At
-// the end a second node is registered, which replays the ledger every address change left: the
-// check that exposed a replay that refused the entry.
+// TestSoleMemberAddressChangeUnderFaults runs an address change under faults (fault gate:
+// HOARDDB_HARNESS_FAULT, seeds from HOARDDB_HARNESS_SEEDS or HOARDDB_HARNESS_SEED like
+// TestRandomSchedule). Each seed walks four rounds on one lone node: a slow disk of a seed-drawn
+// length, a clean stop or an abrupt kill, a restart advertising another address (loopback or a
+// documentation address), then the checks that the row, the seat and the ledger agree (one entry
+// when the address moved, none when it did not) and that the write made before the stop is still
+// there. On a seed-drawn round the process also dies inside the update window, after the library's
+// seat moved and before the row is proposed (the afterSeat seam ends the open as a crash would); the
+// next start must finish it. At the end a second node is registered, which replays the ledger every
+// address change left: the check that exposed a replay that refused the entry.
 func TestSoleMemberAddressChangeUnderFaults(t *testing.T) {
 	if os.Getenv("HOARDDB_HARNESS_FAULT") == "" {
 		t.Skip("a fault-matrix row; set HOARDDB_HARNESS_FAULT=1")
@@ -35,7 +35,7 @@ func TestSoleMemberAddressChangeUnderFaults(t *testing.T) {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			t.Logf("sole-member address schedule seed=%d", seed)
 			rng := rand.New(rand.NewSource(seed))
-			c := harness.NewCluster(t, 1, harness.Options{FastDetection: true, ClientAddr: clientBeside, Late: 1})
+			c := harness.NewCluster(t, 1, withLogPass(harness.Options{FastDetection: true, ClientAddr: clientBeside, Late: 1}))
 			leader := c.Node(c.AwaitLeader(10 * time.Second))
 			if _, err := leader.CreateDatabaseRF(proofCtx(t), proofDB, 1); err != nil {
 				t.Fatalf("creating the database: %v", err)

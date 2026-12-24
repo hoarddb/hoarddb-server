@@ -27,6 +27,7 @@ func main() {
 	configFlag := flag.String("config", "", "path to a YAML config file; "+config.PathEnv+" is the same setting and the flag wins")
 	identityFlag := flag.String("cluster-identity", "", "the identity of the cluster this node may join (SHA256:<64 hex>, printed by every member at start-up); cluster.identity is the same setting and the flag wins")
 	resetUser := flag.String("reset-password", "", "reset a user's password offline; the server must be stopped (prompts twice, no echo)")
+	repairLog := flag.String("repair-log", "", "repair a damaged ring log offline after the open's refusal; <segment>:<offset> as the refusal printed, for example wal_00001.log:101; the server must be stopped")
 	exportKeyPath := flag.String("export-key", "", "export the node master key to <file> for escrow, then exit; the server must be stopped and <file> must be outside data_dir")
 	importKeyPath := flag.String("import-key", "", "import a node master key from <file> and rewrap it under the configured keystore, then exit; the server must be stopped")
 	force := flag.Bool("force", false, "allow -reset-password on a cluster that has other data members (they receive the change when they next connect), or -import-key to overwrite an existing wrapped node master")
@@ -73,6 +74,14 @@ func main() {
 	if *resetUser != "" {
 		if err := runResetPassword(cfg, *resetUser, *force, logger); err != nil {
 			logger.Error("password reset failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *repairLog != "" {
+		if err := runRepairLog(cfg, *repairLog); err != nil {
+			logger.Error("log repair failed", "error", err)
 			os.Exit(1)
 		}
 		return
@@ -381,8 +390,8 @@ func runImportNodeMaster(cfg *config.Config, path string, force bool) error {
 }
 
 // reportEncryption states the node's encryption at rest on every start: one
-// Info line with the mode and the key ids (spec §2.6), and, on the start that
-// generated the node master, the one-screen banner.
+// Info line with the mode and the key ids, and, on the start that generated
+// the node master, the one-screen banner.
 func reportEncryption(operatorOut io.Writer, logger *slog.Logger, status server.EncryptionStatus) {
 	if !status.Sealed() {
 		logger.Info("encryption at rest", "mode", status.Mode)

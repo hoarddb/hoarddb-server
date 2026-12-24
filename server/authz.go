@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
-// This file is the privilege model from spec 4. It is a table, not a habit: a
-// single map from opcode to (action, scope), consulted once before dispatch.
-// A handler never re-checks, and nothing is enforced twice.
+// This file is the privilege model. It is a table, not a habit: a single map
+// from opcode to (action, scope), consulted once before dispatch. A handler
+// never re-checks, and nothing is enforced twice.
 
 // Action is the closed set of privileges. It is public API the moment an
 // operator types one of the role names.
@@ -117,8 +117,8 @@ var opRules = map[transport.Opcode]OpRule{
 	transport.OpBatchUpsert:   {ActionWrite, ScopeDatabase},
 	transport.OpBatchUpsertOK: {ActionNone, ScopeNone},
 	// A BATCH envelope names no database: each item is authorized on its own,
-	// against its own database, before any item runs (batch-request spec
-	// §4.2). A scoped row here would refuse the envelope at the gate.
+	// against its own database, before any item runs. A scoped row here would
+	// refuse the envelope at the gate.
 	transport.OpBatch:   {ActionNone, ScopeNone},
 	transport.OpBatchOK: {ActionNone, ScopeNone},
 
@@ -180,10 +180,10 @@ var opRules = map[transport.Opcode]OpRule{
 	// Database and bucket management.
 	transport.OpCreateDB:     {ActionDBAdmin, ScopeDatabase},
 	transport.OpCreateBucket: {ActionDBAdmin, ScopeDatabase},
-	// Declaring store fields is bucket DDL, ruled as a create is.
+	// Declaring store fields is bucket DDL, authorized as a create is.
 	transport.OpDeclareStoreFields: {ActionDBAdmin, ScopeDatabase},
-	// Altering a bucket's replication factor is bucket DDL, ruled as a create
-	// is (bucket-replication-rev8-spec §4.4).
+	// Altering a bucket's replication factor is bucket DDL, authorized as a
+	// create is.
 	transport.OpAlterBucket:  {ActionDBAdmin, ScopeDatabase},
 	transport.OpDeleteDB:     {ActionDBAdmin, ScopeDatabase},
 	transport.OpDeleteBucket: {ActionDBAdmin, ScopeDatabase},
@@ -240,19 +240,9 @@ var opRules = map[transport.Opcode]OpRule{
 
 	transport.OpMembershipChange: {ActionNone, ScopeNone},
 
-	// Dump and restore (dump-restore-spec.md §10). ScopeDatabase because every
-	// frame in both sessions names the database and bucket it acts on, like
-	// the other bucket-level operations above.
-	//
-	// These are the two actions Action was extended for, but §10 also ships a
-	// stricter gate: each dump/restore handler calls requireRootIdentity
-	// (server/dump.go), so root-only is what actually holds today. A client
-	// holding the backup or restore role passes this table and is then refused
-	// by the handler, which fails closed. Consolidating the two layers — an
-	// OpRule that says root-only, or dropping the handler gate so the roles
-	// become usable — is a decision for dump-restore-spec.md §10, not a merge
-	// decision. Until it is made, the handler gate is the one that binds and
-	// must not be removed on the strength of this table.
+	// The single-engine dump and restore opcodes. No handler serves them: a
+	// ring node answers each with ErrLegacyOpcodeOnRingNode. The rows stay so
+	// the table still covers every opcode the transport defines.
 	transport.OpDumpStart:    {ActionBackup, ScopeDatabase},
 	transport.OpDumpChunk:    {ActionBackup, ScopeDatabase},
 	transport.OpDumpDone:     {ActionBackup, ScopeDatabase},
@@ -374,48 +364,7 @@ func (t *denialTracker) makeRoom(now time.Time) {
 	}
 }
 
-// errNotAClusterMember refuses a frame on the internode listener from a
-// session that did not authenticate as a cluster member.
-var errNotAClusterMember error = &sentencedError{
-	message: "permission denied: the internode listener serves cluster members only; " +
-		"connect to the driver port (HOARDDB_TCP_LISTEN, 7433 by default) with a user account",
-	cause: ErrPermissionDenied,
-}
-
-// errMemberOpcodeNotSent refuses a gated frame on a cluster member's session
-// whose opcode members do not send as themselves (memberGatedOpcodes).
-var errMemberOpcodeNotSent error = &sentencedError{
-	message: "permission denied: a cluster member's internode session may send only the node-to-node opcodes; " +
-		"this opcode is a client request, which a follower forwards inside a replication push, never raw",
-	cause: ErrPermissionDenied,
-}
-
-// memberGatedOpcodes is the closed set of opcodes authorize admits without
-// opRules on a session holding the node identity. OpMigrate was the one frame
-// a member of the earlier cluster mode sent as itself; NewHandler now refuses
-// it for every session (ErrOldClusterOpcode), so the exemption admits a frame
-// to a refusal and nothing else.
-var memberGatedOpcodes = map[transport.Opcode]struct{}{
-	transport.OpMigrate: {},
-}
-
-// clusterMemberSession reports whether sess arrived on the internode listener
-// and holds the node identity. No connection obtains that identity:
-// handleAuth refuses the node's AUTH whatever it carries, and the login
-// exchange refuses every session of the internode listener
-// (TestRingNodeRefusesNodeAuth). The listener alone was never enough.
-func clusterMemberSession(sess *transport.Session) bool {
-	if sess == nil || !sess.Peer {
-		return false
-	}
-	identity, ok := sess.Identity()
-	return ok && identity.Username == NodeUser
-}
-
-// authorize applies opRules to one authenticated frame. A session holding the
-// node identity (clusterMemberSession) is exempt for memberGatedOpcodes only,
-// and no connection holds it. Any other frame on the internode listener that
-// needs an action is refused whatever account the session holds.
+// authorize applies opRules to one authenticated frame.
 func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	sess, ok := transport.SessionFromContext(ctx)
 	if !ok || sess == nil {
@@ -424,12 +373,6 @@ func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 		// refuse on.
 		return nil
 	}
-	if clusterMemberSession(sess) {
-		if _, sentByMembers := memberGatedOpcodes[frame.Opcode]; sentByMembers {
-			return nil
-		}
-	}
-
 	rule, ok := opRules[frame.Opcode]
 	if !ok {
 		s.logger.Error("no authorization rule for opcode; refusing (default deny)", "opcode", frame.Opcode)
@@ -448,16 +391,6 @@ func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	if rule.Action == ActionNone {
 		return nil
 	}
-	if sess.Peer {
-		// On the internode listener and not a member: the AUTH frame that
-		// would make it one passed above as ActionNone; anything else is
-		// refused whatever account the session holds.
-		if clusterMemberSession(sess) {
-			return errMemberOpcodeNotSent
-		}
-		return errNotAClusterMember
-	}
-
 	identity, ok := sess.Identity()
 	if !ok {
 		return &sentencedError{message: "permission denied: the connection has no authenticated identity", cause: ErrPermissionDenied}
@@ -478,16 +411,20 @@ func (s *Server) authorize(ctx context.Context, frame *transport.Frame) error {
 	}
 }
 
-// unscopedOpcodes are the node-wide cluster operations. Cluster roles are cluster-wide (owner
-// ruling, 2026-11-01): they need the unscoped grant (cluster-manager@* or root@*), and a grant on
-// a named database is denied, whatever the rule's ScopeNone says about the frame.
-// unscopedResource is the resource such an operation is asked on: databaseMatches is true for it
-// only when the grant is on "*".
+// unscopedOpcodes are the node-wide cluster operations. Cluster roles are cluster-wide: they need
+// the unscoped grant (cluster-manager@* or root@*), and a grant on a named database is denied,
+// whatever the rule's ScopeNone says about the frame. unscopedResource is the resource such an
+// operation is asked on: databaseMatches is true for it only when the grant is on "*".
 const unscopedResource = "*"
 
 var unscopedOpcodes = map[transport.Opcode]struct{}{
 	transport.OpClusterAdd:    {},
 	transport.OpClusterRemove: {},
+	// The user table and the node list are node-wide too: a grant on one database
+	// must not read them. The account needs the user-manager or cluster-manager role on every database.
+	transport.OpUserCreate: {}, transport.OpUserAlter: {}, transport.OpUserDrop: {},
+	transport.OpUserList: {}, transport.OpUserGet: {}, transport.OpUserGrant: {}, transport.OpUserRevoke: {},
+	transport.OpListNodes: {},
 }
 
 // ruleResource derives the resource a rule is checked against. Rule 4: an op
@@ -638,7 +575,7 @@ func roleSatisfies(role string, action Action) bool {
 	case roleClusterManager:
 		return action == ActionClusterAdmin
 	case roleBackupOperator:
-		// backup-operator is a de facto read-any-database (spec 3.1).
+		// backup-operator is a de facto read-any-database.
 		return action == ActionBackup || action == ActionRead
 	case roleRestoreOperator:
 		return action == ActionRestore
@@ -709,7 +646,7 @@ func effectiveDatabases(grantDB string, presented []string) []string {
 
 // recordDenial writes the full denial to the log and audit log at most once
 // per (user, action, resource) per interval, and counts the rest. It prints
-// the user's scoped grants, so the line matches spec 4 rule 5's example.
+// the user's scoped grants, so the line matches the example.
 func (s *Server) recordDenial(user string, action Action, resource string, opcode transport.Opcode, grants []transport.ScopedGrant) {
 	emit, suppressed := s.denials.shouldEmit(denialKey{User: user, Action: action, Resource: resource}, time.Now())
 	if !emit {
@@ -728,9 +665,8 @@ func (s *Server) recordDenial(user string, action Action, resource string, opcod
 	s.audit.Log(AuditEntry{Event: EventAuthzDenied, User: user, Target: "resource:" + resource, Result: message})
 }
 
-// renderGrants renders a scoped grant set the way spec 4 rule 5 prints it:
-// writer@app, reader@logs. An identity with no grants says so rather than
-// printing an empty list.
+// renderGrants renders a scoped grant set as writer@app, reader@logs. An
+// identity with no grants says so rather than printing an empty list.
 func renderGrants(grants []transport.ScopedGrant) string {
 	if len(grants) == 0 {
 		return "(none)"

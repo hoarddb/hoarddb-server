@@ -34,9 +34,9 @@ func manyDeadLinksStub(count int) *dumpStub {
 	}
 }
 
-// TestEveryDeadLinkIsCarriedPastTheCap (F1): the printed list names five places and the file's
-// entry for the other kinds keeps 100, but restore and verify read the dead-link entry as the whole
-// set, so 101 dead links must all be in it, or a file the dump called whole is refused.
+// TestEveryDeadLinkIsCarriedPastTheCap: the printed list names five places and the file's entry for
+// the other kinds keeps 100, but restore and verify read the dead-link entry as the whole set, so
+// 101 dead links must all be in it, or a file the dump called whole is refused.
 func TestEveryDeadLinkIsCarriedPastTheCap(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "many.hoarddump")
 	if code, stdout, stderr := runStubDump(t, manyDeadLinksStub(101), "--out", outPath); code != ExitOK {
@@ -55,9 +55,9 @@ func TestEveryDeadLinkIsCarriedPastTheCap(t *testing.T) {
 	}
 }
 
-// TestALinkToABucketTheFileHoldsIsNotDeadWhenItIsDroppedLater (F2): User is written first, Room
-// links to it, and the ring drops User before the dump ends. The file holds User, so the link is
-// not dead and restore must keep it.
+// TestALinkToABucketTheFileHoldsIsNotDeadWhenItIsDroppedLater: User is written first, Room links
+// to it, and the ring drops User before the dump ends. The file holds User, so the link is not
+// dead and restore must keep it.
 func TestALinkToABucketTheFileHoldsIsNotDeadWhenItIsDroppedLater(t *testing.T) {
 	stub := deadLinkStub(t)
 	stub.bucketPages["app"] = dumpStubBucketPages([]ring.BucketSummary{{Name: "User", State: "active"}, {Name: "Room", State: "active"}}, 500)
@@ -119,7 +119,7 @@ func TestADeadLinkTargetTheSessionMayNotDescribeOrIsDroppingIsDead(t *testing.T)
 	}
 }
 
-// TestADumpOfOneBucketSaysWhenItsLinkTargetIsLeftOut (F8): Room links to User, and --bucket Room
+// TestADumpOfOneBucketSaysWhenItsLinkTargetIsLeftOut: Room links to User, and --bucket Room
 // leaves User out of the file. Restore and verify refuse such a file, so the dump says so, naming
 // the field and the fix, instead of saying nothing was left out.
 func TestADumpOfOneBucketSaysWhenItsLinkTargetIsLeftOut(t *testing.T) {
@@ -139,8 +139,8 @@ func TestADumpOfOneBucketSaysWhenItsLinkTargetIsLeftOut(t *testing.T) {
 	}
 }
 
-// TestNoteLinksKeepsOneEntryPerTarget (F3): a million buckets linking to one shared bucket keep
-// one entry, not a place string each.
+// TestNoteLinksKeepsOneEntryPerTarget: a million buckets linking to one shared bucket keep one
+// entry, not a place string each.
 func TestNoteLinksKeepsOneEntryPerTarget(t *testing.T) {
 	run := &ringDumpRun{flags: &ringDumpFlags{}}
 	for index := range 20000 {
@@ -154,7 +154,7 @@ func TestNoteLinksKeepsOneEntryPerTarget(t *testing.T) {
 	}
 }
 
-// TestSettleSurvivesADocumentDeletedAtAnyOfItsThreeCalls (F5): the first count, the ack and the
+// TestSettleSurvivesADocumentDeletedAtAnyOfItsThreeCalls: the first count, the ack and the
 // count after the ack each answer NOT_FOUND for a document deleted behind the dump, which is
 // not a failure of the run.
 func TestSettleSurvivesADocumentDeletedAtAnyOfItsThreeCalls(t *testing.T) {
@@ -179,10 +179,12 @@ func TestSettleSurvivesADocumentDeletedAtAnyOfItsThreeCalls(t *testing.T) {
 	}
 }
 
-// TestADocumentDeletedBeforeItsByKeyReadIsSkipped (spec 4.2 step 2): the id was listed, then the
-// document was deleted, so its get answers NOT_FOUND and the dump goes on without it.
+// TestADocumentDeletedBeforeItsByKeyReadIsSkipped: the id was listed, then the document was
+// deleted, so its get answers NOT_FOUND and the dump goes on without it. It can only happen below
+// version 8, where the dump reads without a snapshot: a snapshot does not change.
 func TestADocumentDeletedBeforeItsByKeyReadIsSkipped(t *testing.T) {
 	stub := largeDocsStub(t)
+	stub.clusterVersion = belowDumpSnapshotVersion
 	delete(stub.documents, "app/Docs/b")
 	outPath := filepath.Join(t.TempDir(), "skip.hoarddump")
 	code, stdout, stderr := runStubDump(t, stub, "--out", outPath)
@@ -194,7 +196,7 @@ func TestADocumentDeletedBeforeItsByKeyReadIsSkipped(t *testing.T) {
 	}
 }
 
-// TestASettledDumpAdmitsMessagesMayBeMissing (F4): the settle can stop early (spec 4.1), so the
+// TestASettledDumpAdmitsMessagesMayBeMissing: the settle can stop early, so the
 // queue-messages entry of a settled dump never says the given-back messages are in the file
 // without saying some may be missing, and the page and the limits page say the same.
 func TestASettledDumpAdmitsMessagesMayBeMissing(t *testing.T) {

@@ -54,28 +54,21 @@ func TestServiceStopDrainsTheNodeItStops(t *testing.T) {
 }
 
 // TestStopDrainsBeforeAnyListenerCloses: the drain runs before Stop closes the driver listener, so a
-// driver that writes meanwhile is answered STOPPING on a live connection, and the internode listener
-// stays up so the copies can still be reached. [BREAK: move BeginStop below the listener closes in
+// driver that writes meanwhile is answered STOPPING on a live connection. [BREAK: move BeginStop below the listener closes in
 // Service.Stop]
 func TestStopDrainsBeforeAnyListenerCloses(t *testing.T) {
 	tr := oneNode(t, nil)
 	qs := tr.qs("node-a")
 	node := qs.ringNode
 	var seen struct {
-		ran        bool
-		drained    bool
-		driverUp   bool
-		internode  bool
-		hasInternd bool
+		ran      bool
+		drained  bool
+		driverUp bool
 	}
 	qs.afterDrain = func() {
 		seen.ran = true
 		seen.drained = !node.StopDrainResult().Returned.IsZero()
 		seen.driverUp = dialsOK(qs.tcpListener.Addr().String())
-		if qs.internodeTCPLn != nil {
-			seen.hasInternd = true
-			seen.internode = dialsOK(qs.internodeTCPLn.Addr().String())
-		}
 	}
 	tr.stop("node-a")
 	switch {
@@ -85,8 +78,6 @@ func TestStopDrainsBeforeAnyListenerCloses(t *testing.T) {
 		t.Error("the node had not drained when Stop reached its first listener close")
 	case !seen.driverUp:
 		t.Error("the driver listener was already closed when the drain finished")
-	case seen.hasInternd && !seen.internode:
-		t.Error("the internode listener was already closed when the drain finished")
 	}
 }
 

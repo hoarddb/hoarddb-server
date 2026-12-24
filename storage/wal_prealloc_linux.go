@@ -15,8 +15,8 @@ import (
 // sets the size), so a spare's zeros are written into blocks it already owns.
 // Where fallocate is not supported the fill goes on: the zero writes allocate
 // the blocks themselves. On ENOSPC ext4 keeps the blocks it managed to
-// allocate (NR-1), so a caller that fails here must delete the file to give
-// them back.
+// allocate, so a caller that fails here must delete the file to give them
+// back.
 func fallocateFile(file *os.File, size int64) error {
 	err := unix.Fallocate(int(file.Fd()), 0, 0, size)
 	if err != nil && !fallocateUnsupported(err) {

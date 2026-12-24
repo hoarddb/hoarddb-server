@@ -12,8 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Enforcement of a declaration on insert, put, push and batch insert
-// (typed-fields spec §5.2, §5.8, §6; build doc TF-6 step 6.1).
+// Enforcement of a declaration on insert, put, push and batch insert.
 
 // createTypedBucketOfType creates bucket of kind in database "app" with the
 // given fields option and mode, and fails the test on a refusal.
@@ -102,9 +101,9 @@ func entriesOf(t *testing.T, s *Server, bucket string) int64 {
 	return stats.Entries
 }
 
-// TestBatchInsertRefusesTheWholeBatchNamingPositionAndKey (spec §5.2): the
-// first mismatch refuses the whole batch, naming the document's 1-based
-// position and its key; nothing of the batch is stored.
+// TestBatchInsertRefusesTheWholeBatchNamingPositionAndKey: the first mismatch
+// refuses the whole batch, naming the document's 1-based position and its
+// key; nothing of the batch is stored.
 func TestBatchInsertRefusesTheWholeBatchNamingPositionAndKey(t *testing.T) {
 	s := newTestServer(t)
 	createTypedBucket(t, s, "User", ageFields(), "")
@@ -118,8 +117,8 @@ func TestBatchInsertRefusesTheWholeBatchNamingPositionAndKey(t *testing.T) {
 	}
 }
 
-// TestStrictIsTheDefaultWhenTypesAreDeclared (spec §4.8): a declaration
-// without field_types is strict, refuses a mismatch, and describe says so.
+// TestStrictIsTheDefaultWhenTypesAreDeclared: a declaration without
+// field_types is strict, refuses a mismatch, and describe says so.
 func TestStrictIsTheDefaultWhenTypesAreDeclared(t *testing.T) {
 	s := newTestServer(t)
 	createTypedBucket(t, s, "User", ageFields(), "")
@@ -147,11 +146,11 @@ func typedUserFields() bson.A {
 	}
 }
 
-// TestRefusalTextsAreExact pins E-1 to E-5 and E-8 word for word (spec §6.2),
-// with the widening rule: a numeric pair widens to number, anything else to
-// any, and the received type's own word is suggested only when the bucket
-// holds no documents (D-5). A required field keeps required in the alter it
-// is offered. E-6 and E-7 (TF-7) are pinned on updates of the accepted document.
+// TestRefusalTextsAreExact pins E-1 to E-5 and E-8 word for word, with the
+// widening rule: a numeric pair widens to number, anything else to any, and the
+// received type's own word is suggested only when the bucket holds no documents.
+// A required field keeps required in the alter it is offered. E-6 and E-7 are
+// pinned on updates of the accepted document.
 func TestRefusalTextsAreExact(t *testing.T) {
 	s := newTestServer(t)
 	createTypedBucket(t, s, "User", typedUserFields(), "")
@@ -215,8 +214,8 @@ func TestRefusalTextsAreExact(t *testing.T) {
 		"Ref": primitive.Binary{Subtype: bson.TypeBinaryUUID, Data: make([]byte, 16)}, "Born": primitive.DateTime(1759492800000),
 	})
 
-	// E-6 and E-7, on updates of that document (TF-7). On a multi-update the
-	// key is the first refused document's (D-11).
+	// E-6 and E-7, on updates of that document. On a multi-update the key is the
+	// first refused document's.
 	const unchangedRequired = "\nChange its value with $set instead, or make it optional first: alter bucket User { Name string }"
 	const mulDouble = `$mul on field "Age" in bucket "User" (database "app") was refused: the product is a double (the factor is fractional, not a number, infinite, or outside int64's range), and Age is declared int. Nothing was changed.` + "\n" +
 		`Multiply by a whole number within int64's range, set the computed whole number with $set, or widen the declaration: alter bucket User { Age number }`
@@ -351,9 +350,8 @@ func TestNowIsCheckedAsADatetime(t *testing.T) {
 	}
 }
 
-// TestOversizeIsRefusedBeforeType (spec §5.8): the door's size limit runs
-// before the apply, so a document both too large and mistyped is refused for
-// its size.
+// TestOversizeIsRefusedBeforeType: the door's size limit runs before the
+// apply, so a document both too large and mistyped is refused for its size.
 func TestOversizeIsRefusedBeforeType(t *testing.T) {
 	const limit = 1 << 20
 	s := newTestServer(t)
@@ -367,9 +365,9 @@ func TestOversizeIsRefusedBeforeType(t *testing.T) {
 	}
 }
 
-// TestTypeIsRefusedBeforeDuplicateStandalone (spec §5.8): on a standalone
-// node the type check runs before the engine, which holds the unique index,
-// so a document both mistyped and a duplicate is refused for its type.
+// TestTypeIsRefusedBeforeDuplicateStandalone: on a standalone node the type
+// check runs before the engine, which holds the unique index, so a document
+// both mistyped and a duplicate is refused for its type.
 func TestTypeIsRefusedBeforeDuplicateStandalone(t *testing.T) {
 	s := newTestServer(t)
 	if _, err := s.CreateDatabase("app"); err != nil {

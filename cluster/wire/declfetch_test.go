@@ -514,8 +514,8 @@ func TestDeclFetcherMutationsNeverCorruptTheCache(t *testing.T) {
 		if err != nil {
 			t.Fatalf("mutation %d accepted but cannot re-encode: %v", i, err)
 		}
-		// Byte identity with the mutated input does not hold: U37's decoder reads neither the BSON
-		// length prefix, the binary subtype nor the name of entry 1 (reported with U38). What the
+		// Byte identity with the mutated input does not hold: the declaration decoder reads
+		// neither the BSON length prefix, the binary subtype nor the name of entry 1. What the
 		// Fetcher owes is that what it accepted is stable under another round trip.
 		reread, err := store.DecodeDeclaration(again)
 		if err != nil {

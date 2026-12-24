@@ -9,14 +9,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 )
 
-// TestARegistrationCarriesTheJoinersRangeNotTheLeaders (cluster-version spec 4.2, finding M3; the
-// guard RU-2 removed with TestAJoinCarriesTheJoinersRangeIntoTheRegistration): a leader that runs
-// 1 to 2 holds a cluster at version 1; a joiner that runs 1 only contains version 1, so the identity
-// ask admits it. A finalize to 2 commits between that ask and REGISTER_MEMBER (AfterJoinerAdded). The
-// registration carries the joiner's own range, so the state machine refuses it with text F8 and no
-// member row exists. Against: REGISTER_MEMBER filled from the leader's range (Raft.RegisterJoiner's
-// zero fallback, which `Range: identity.Range` in wire.Node.runJoin prevents): it registers a joining
-// member that can never run version 2.
+// TestARegistrationCarriesTheJoinersRangeNotTheLeaders: a leader that runs 1 to 2 holds a cluster at
+// version 1; a joiner that runs 1 only contains version 1, so the identity ask admits it. A finalize
+// to 2 commits between that ask and REGISTER_MEMBER (AfterJoinerAdded). The registration carries the
+// joiner's own range, so the state machine refuses it and no member row exists. Against:
+// REGISTER_MEMBER filled from the leader's range (Raft.RegisterJoiner's zero fallback, which `Range:
+// identity.Range` in wire.Node.runJoin prevents): it registers a joining member that can never run
+// version 2.
 func TestARegistrationCarriesTheJoinersRangeNotTheLeaders(t *testing.T) {
 	armed := make(chan struct{})
 	var c *harness.Cluster

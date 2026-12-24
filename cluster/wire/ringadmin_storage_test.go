@@ -66,153 +66,62 @@ func TestCreateDatabaseOverTheWireCarriesStorageBothWays(t *testing.T) {
 
 	env := u66Start(t)
 	c := env.login(t)
-	refused := u66Refusal(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "scratch", Storage: "memory"}), cluster.CodeInvalidArgument)
-	if refused.Message != memoryStorageRefusalFor("scratch") {
-		t.Fatalf("create memory refusal %q", refused.Message)
+	created := u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "scratch", Storage: "memory"}))
+	if created.Storage != "memory" {
+		t.Fatalf("a memory create answered storage %q, want memory", created.Storage)
 	}
-	if _, ok := env.node.topology.DatabaseID("scratch"); ok {
-		t.Error("a refused memory create committed the database")
-	}
-	disk := u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "plain"}))
-	if disk.Storage != "disk" || env.node.topology.MemoryDatabase(uint64(disk.DatabaseID)) {
-		t.Fatalf("create with no storage: reply %+v, want a disk database", disk)
-	}
-	explicit := u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "plain2", Storage: "disk"}))
-	if explicit.Storage != "disk" {
-		t.Fatalf("create with storage disk: reply %+v", explicit)
+	if id, ok := env.node.topology.DatabaseID("scratch"); !ok || !env.node.topology.MemoryDatabase(id) {
+		t.Error("the created database is not a memory database in the committed state")
 	}
 }
 
-// TestAdminRefusesStorageOnOtherCommands: [GUARD adminStray not updated: describe_database
-// accepts a storage member; a reply carries storage where it must not].
-func TestAdminRefusesStorageOnOtherCommands(t *testing.T) {
-	others := []RingAdminRequest{
-		{Cmd: AdminCreateBucket, Database: "app", Name: "User", Fields: []RingAdminField{}},
-		{Cmd: AdminDescribeBucket, Database: "app", Bucket: "User"},
-		{Cmd: AdminAlterBucket, Database: "app", Bucket: "User", Add: []RingAdminField{{Name: "A", Type: "string"}}, Drop: []string{}},
-		{Cmd: AdminShowBuckets, Database: "app"},
-		{Cmd: AdminDescribeDatabase, Database: "app"},
-		{Cmd: AdminShowDatabases},
-		{Cmd: AdminDropBucket, Database: "app", Bucket: "User", Confirm: "User"},
-		{Cmd: AdminDescribeNode},
-		{Cmd: AdminLeave, NodeID: "node-a"},
-	}
-	for _, req := range others {
-		if _, err := EncodeRingAdmin(req); err != nil {
-			t.Fatalf("%s without storage: %v", req.Cmd, err)
-		}
-		req.Storage = "memory"
-		_, err := EncodeRingAdmin(req)
-		if err == nil || !strings.Contains(err.Error(), "storage") {
-			t.Errorf("%s with storage: err = %v, want a refusal that names storage", req.Cmd, err)
-		}
-	}
-
-	_, err := EncodeRingAdmin(RingAdminRequest{Cmd: AdminCreateDatabase, Name: "app", Storage: "ram"})
-	if err == nil || !strings.Contains(err.Error(), `storage is "ram"`) || !strings.Contains(err.Error(), "disk or memory") {
-		t.Errorf("an unknown storage word: err = %v", err)
-	}
-
-	listed := []RingAdminReply{
-		{Cmd: AdminCreateBucket, BucketID: 7, State: "active", Fields: []RingAdminReplyField{}, Storage: "disk"},
-		{Cmd: AdminShowBuckets, Buckets: []RingAdminListed{}, Storage: "disk"},
-		{Cmd: AdminShowDatabases, Databases: []RingAdminDatabase{}, Storage: "disk"},
-		{Cmd: AdminShowBuckets, Buckets: []RingAdminListed{}, MemoryBytes: 1},
-	}
-	for _, reply := range listed {
-		if _, err := EncodeRingAdminReply(reply); err == nil {
-			t.Errorf("a %s reply with storage or memory figures was accepted: %+v", reply.Cmd, reply)
-		}
-	}
-
-	bad := []RingAdminReply{
-		{Cmd: AdminCreateDatabase, DatabaseID: 1, RF: 1},
-		{Cmd: AdminCreateDatabase, DatabaseID: 1, RF: 1, Storage: "ram"},
-		{Cmd: AdminCreateDatabase, DatabaseID: 1, RF: 1, Storage: "disk", MemoryBytes: 5},
-		{Cmd: AdminDescribeDatabase, Name: "app", DatabaseID: 1, RF: 1, Buckets: []RingAdminListed{}},
-		{Cmd: AdminDescribeDatabase, Name: "app", DatabaseID: 1, RF: 1, Buckets: []RingAdminListed{}, Storage: "ram"},
-		{Cmd: AdminDescribeDatabase, Name: "app", DatabaseID: 1, RF: 1, Buckets: []RingAdminListed{}, Storage: "disk", MemoryBytes: 5},
-		{Cmd: AdminDescribeDatabase, Name: "app", DatabaseID: 1, RF: 1, Buckets: []RingAdminListed{}, Storage: "disk", MemoryCapBytes: 5},
-	}
-	for _, reply := range bad {
-		if _, err := EncodeRingAdminReply(reply); err == nil {
-			t.Errorf("the strict reply check accepted %+v", reply)
-		}
-	}
-	good := RingAdminReply{Cmd: AdminDescribeDatabase, Name: "app", DatabaseID: 1, RF: 1, Buckets: []RingAdminListed{}, Storage: "memory", MemoryBytes: 5, MemoryCapBytes: 10}
-	raw, err := EncodeRingAdminReply(good)
-	if err != nil {
-		t.Fatalf("a memory describe reply with figures was refused: %v", err)
-	}
-	back, err := DecodeRingAdminReply(raw)
-	if err != nil || back.Storage != "memory" || back.MemoryBytes != 5 || back.MemoryCapBytes != 10 {
-		t.Fatalf("describe reply round trip %+v, %v", back, err)
-	}
-}
-
-// TestDescribeDatabaseOfADiskDatabaseAnswersDisk: [GUARD fill Storage from the Memory bool as a
-// string: a disk database answers "" and the strict reply check refuses every describe database].
-func TestDescribeDatabaseOfADiskDatabaseAnswersDisk(t *testing.T) {
-	env := u66Start(t)
-	c := env.login(t)
-	u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "plain"}))
-	if _, err := env.node.CreateDatabaseWithStorage(context.Background(), "scratch", 1, "memory"); err != nil {
-		t.Fatal(err)
-	}
-	disk := u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminDescribeDatabase, Database: "plain"}))
-	if disk.Storage != "disk" || disk.MemoryBytes != 0 || disk.MemoryCapBytes != 0 {
-		t.Errorf("describe of a disk database: %+v", disk)
-	}
-	memory := u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminDescribeDatabase, Database: "scratch"}))
-	if memory.Storage != "memory" {
-		t.Errorf("describe of a memory database: %+v", memory)
-	}
-}
-
-// memoryStorageRefusalFor is the sentence a create database with storage memory is refused with.
-// It is written out in full so a reworded production text fails these tests.
-func memoryStorageRefusalFor(name string) string {
-	return "storage: memory is not available yet: this build keeps every database on disk, so a memory database would not be lost on restart as its name says. Create it with storage: disk (the default): create database " + name
-}
-
-// TestCreateMemoryDatabaseIsRefusedOnTheWireWhateverTheCopies: a create with storage memory is
-// refused with the rule 3 sentence for one copy and for two, and commits nothing.
-func TestCreateMemoryDatabaseIsRefusedOnTheWireWhateverTheCopies(t *testing.T) {
+// TestCreateMemoryDatabaseIsAccepted: a create with storage memory commits one copy, and a second
+// copy is refused with the memory sentence and commits nothing. [GUARD the three refusals this
+// replaces: the wire, the cli and ringclient each refused memory before the store existed].
+func TestCreateMemoryDatabaseIsAccepted(t *testing.T) {
 	env := u66Start(t)
 	c := env.login(t)
 	one, two := int32(1), int32(2)
-	for _, rf := range []*int32{nil, &one, &two} {
-		refusal := u66Refusal(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "scratch", RF: rf, Storage: "memory"}), cluster.CodeInvalidArgument)
-		if refusal.Message != memoryStorageRefusalFor("scratch") {
-			t.Errorf("message = %q, want exactly %q", refusal.Message, memoryStorageRefusalFor("scratch"))
+	for _, rf := range []*int32{nil, &one} {
+		name := "scratch"
+		if rf != nil {
+			name = "scratchOne"
+		}
+		reply := u75Reply(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: name, RF: rf, Storage: "memory"}))
+		if reply.Storage != "memory" || reply.RF != 1 {
+			t.Errorf("create with rf %v answered %+v, want one copy in memory", rf, reply)
 		}
 	}
-	if _, ok := env.node.topology.DatabaseID("scratch"); ok {
+	refusal := u66Refusal(t, u75Send(t, c, RingAdminRequest{Cmd: AdminCreateDatabase, Name: "twoCopies", RF: &two, Storage: "memory"}), cluster.CodeInvalidArgument)
+	if refusal.Message != cluster.MemoryRFRefusal {
+		t.Errorf("message = %q, want exactly %q", refusal.Message, cluster.MemoryRFRefusal)
+	}
+	if _, ok := env.node.topology.DatabaseID("twoCopies"); ok {
 		t.Error("a refused create_database committed the database")
 	}
 }
 
-// TestCreateDatabaseWithStorageMemoryIsRefusedByTheServerHandler: the handler is the authority, so
-// it refuses before it takes the admin lock or reads the node: the server here has no node, and any
+// TestCreateDatabaseWithStorageMemoryAndTwoCopiesIsRefusedBeforeTheAdminLock: the early refusal names the
+// fix before the create takes the admin lock or reads the node: the server here has no node, and any
 // step past the refusal would block on the held lock or fail on the nil node.
-// [BREAK: delete the storage branch of createDatabase]
-func TestCreateDatabaseWithStorageMemoryIsRefusedByTheServerHandler(t *testing.T) {
+func TestCreateDatabaseWithStorageMemoryAndTwoCopiesIsRefusedBeforeTheAdminLock(t *testing.T) {
 	server := &ringServer{}
 	server.adminMu.Lock()
 	defer server.adminMu.Unlock()
+	two := int32(2)
 	done := make(chan error, 1)
 	go func() {
-		_, err := server.createDatabase(context.Background(), RingAdminRequest{Cmd: AdminCreateDatabase, Name: "scratch", Storage: AdminStorageMemory})
+		_, err := server.createDatabase(context.Background(), RingAdminRequest{Cmd: AdminCreateDatabase, Name: "scratch", RF: &two, Storage: AdminStorageMemory})
 		done <- err
 	}()
 	select {
 	case err := <-done:
 		var coded *cluster.Error
-		if !errors.As(err, &coded) || coded.Code != cluster.CodeInvalidArgument || coded.Message != memoryStorageRefusalFor("scratch") {
-			t.Fatalf("refusal = %v, want INVALID_ARGUMENT with exactly %q", err, memoryStorageRefusalFor("scratch"))
+		if !errors.As(err, &coded) || coded.Code != cluster.CodeInvalidArgument || coded.Message != cluster.MemoryRFRefusal {
+			t.Fatalf("refusal = %v, want INVALID_ARGUMENT with exactly %q", err, cluster.MemoryRFRefusal)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("a memory create waited for the admin lock; the early refusal is gone")
+		t.Fatal("a two-copy memory create waited for the admin lock; the early refusal is gone")
 	}
 }
 
@@ -285,4 +194,13 @@ func TestACreateReplyDoesNotDenyACommittedCreate(t *testing.T) {
 	if !errors.As(err, &coded) || !strings.Contains(coded.Message, "Nothing was changed") {
 		t.Errorf("other id: %v, want the text that says nothing was changed", err)
 	}
+}
+
+// TestCreateMemoryDatabaseIsRefusedUntilEveryMemberHasTheStore is the pending test of the feature-row gate.
+// It is skipped, not deleted, so the gate stays visible: the day the row exists it is the first test to write.
+func TestCreateMemoryDatabaseIsRefusedUntilEveryMemberHasTheStore(t *testing.T) {
+	t.Skip("not built yet: the gate is a " +
+		"FeatureMemoryStorage row like FeatureBufferedDurability. Once it exists, " +
+		"the create refuses with the one-line text of the row while any member lacks the volatile store; the check sits in " +
+		"ringServer.createDatabase next to the rf branch")
 }

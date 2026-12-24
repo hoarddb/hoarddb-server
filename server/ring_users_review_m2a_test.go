@@ -12,8 +12,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// Review fixes of M2a (2026-11-20): F2, the binding's fences and grantor and the login's kid check
-// each held by a test. (F1, a dropped account's session must not resume on its re-creation, is now
+// The binding's fences and grantor and the login's kid check, each held by a test. (That a dropped
+// account's session does not resume on its re-creation is
 // TestDroppedAndRecreatedAccountRefusesOldKeys.)
 
 // recordingNode is a scripted node whose proposals are kept, answered applied.
@@ -36,9 +36,9 @@ func bodyInt64(t *testing.T, body []byte, key string) int64 {
 	return v
 }
 
-// TestTheGrantorIsTheSessionsAccountNotTheTables (review F2 C, B17): by_seq is the incarnation
-// the session logged in as, even when the table now holds another account of that name, so the
-// applier refuses a session of a dropped account. Break: take by_seq from the table's row; red.
+// TestTheGrantorIsTheSessionsAccountNotTheTables: by_seq is the incarnation the session logged
+// in as, even when the table now holds another account of that name, so the applier refuses a
+// session of a dropped account. Break: take by_seq from the table's row; red.
 func TestTheGrantorIsTheSessionsAccountNotTheTables(t *testing.T) {
 	binding, node, ctx, bodies := recordingBinding(t)
 	for i := range node.view.Users {
@@ -54,9 +54,9 @@ func TestTheGrantorIsTheSessionsAccountNotTheTables(t *testing.T) {
 	}
 }
 
-// TestEveryRowChangeCarriesTheClientsExpectSeq (review F2 B): a client's expect_seq, not the
-// table's changed_seq, is the fence alter, drop, grant and revoke carry. Break: always use the
-// table's row; red.
+// TestEveryRowChangeCarriesTheClientsExpectSeq: a client's expect_seq, not the table's
+// changed_seq, is the fence alter, drop, grant and revoke carry. Break: always use the table's
+// row; red.
 func TestEveryRowChangeCarriesTheClientsExpectSeq(t *testing.T) {
 	binding, _, ctx, bodies := recordingBinding(t)
 	stale := ptr(int64(1)) // ada's row is at changed_seq 3
@@ -89,9 +89,9 @@ func TestEveryRowChangeCarriesTheClientsExpectSeq(t *testing.T) {
 	}
 }
 
-// TestAStaleClientRevisionIsRefusedForEveryRowChange (review F2 B, end to end): each of alter,
-// drop, grant and revoke sent with a revision older than the row's is refused CONFLICT with the
-// re-read text, and the row is unchanged. Break: always use the table's row; red.
+// TestAStaleClientRevisionIsRefusedForEveryRowChange (end to end): each of alter, drop, grant
+// and revoke sent with a revision older than the row's is refused CONFLICT with the re-read
+// text, and the row is unchanged. Break: always use the table's row; red.
 func TestAStaleClientRevisionIsRefusedForEveryRowChange(t *testing.T) {
 	qs, root := clusterUsersServer(t)
 	created := u1Do(t, root, u1Create(t, "ada", "ada-password-1", u1DropSeq(t, root)))
@@ -113,9 +113,9 @@ func TestAStaleClientRevisionIsRefusedForEveryRowChange(t *testing.T) {
 	}
 }
 
-// TestARowPepperedUnderAnotherKeyIsRefusedNotVerified (review F2 D, spec 5.5): a cluster row whose
-// pepper_kid is not the key this node holds is refused, even when its hash would verify under this
-// node's key. Break: drop the kid comparison; red (the login succeeds).
+// TestARowPepperedUnderAnotherKeyIsRefusedNotVerified: a cluster row whose pepper_kid is not the
+// key this node holds is refused, even when its hash would verify under this node's key. Break:
+// drop the kid comparison; red (the login succeeds).
 func TestARowPepperedUnderAnotherKeyIsRefusedNotVerified(t *testing.T) {
 	am := clusterMemberManager(t)
 	pepper, key := clusterPepperForTest(t)

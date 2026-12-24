@@ -36,7 +36,7 @@ func checkGolden(t *testing.T, path string, got []byte) {
 	}
 }
 
-// TestPlanBlogExampleMatchesGolden is spec T2: the blog plan, as the user page quotes it.
+// TestPlanBlogExampleMatchesGolden: the blog plan, as the user page quotes it.
 func TestPlanBlogExampleMatchesGolden(t *testing.T) {
 	plan := planFor(t, blogWithTrace(t, true), nil)
 	checkGolden(t, "testdata/plan/blog.plan.golden", []byte(renderMarkdown(plan)))
@@ -201,11 +201,10 @@ func planReductionRead(printed string) string {
 	return strings.NewReplacer("<id>", "ada", "<key>", "grace", "<Bucket>", "User", "<Field>", "Purchases").Replace(read)
 }
 
-// TestPlanPrintedCommandsParse is F5 of the ring check: not only the create
-// statements but every command the plan prints runs in the ring grammar. The Next
-// list, the load lines and the reduction reads are collected from the rendered
-// plan and parsed, and an ingest line is parsed by the argument parser ring ingest
-// itself uses.
+// TestPlanPrintedCommandsParse: not only the create statements but every command
+// the plan prints runs in the ring grammar. The Next list, the load lines and the
+// reduction reads are collected from the rendered plan and parsed, and an ingest
+// line is parsed by the argument parser ring ingest itself uses.
 func TestPlanPrintedCommandsParse(t *testing.T) {
 	digit := &PlanModel{Version: PlanModelVersion, Source: "hand", Kinds: []ModelKind{{
 		Name:   "2024events",
@@ -257,8 +256,8 @@ func TestPlanPrintedCommandsParse(t *testing.T) {
 	}
 }
 
-// TestPlanStatementsParse is spec T3: every statement parses with the ring parser
-// and names only type words.
+// TestPlanStatementsParse: every statement parses with the ring parser and names
+// only type words.
 func TestPlanStatementsParse(t *testing.T) {
 	allowed := map[string]bool{}
 	for _, word := range ringTypeWords() {
@@ -291,7 +290,8 @@ func TestPlanStatementsParse(t *testing.T) {
 	}
 }
 
-// TestPlanCostTableUsesRule11Constants is spec T11.
+// TestPlanCostTableUsesRule11Constants: the cost table prints the measured
+// per-bucket constants.
 func TestPlanCostTableUsesRule11Constants(t *testing.T) {
 	model := blogWithTrace(t, false)
 	th := DefaultPlanThresholds()
@@ -308,7 +308,8 @@ func TestPlanCostTableUsesRule11Constants(t *testing.T) {
 	}
 }
 
-// TestPlanNoInputLeavesChoicesOpen is spec T8.
+// TestPlanNoInputLeavesChoicesOpen: with no input the plan leaves its choices
+// open.
 func TestPlanNoInputLeavesChoicesOpen(t *testing.T) {
 	text := renderMarkdown(planFor(t, blogWithTrace(t, true), nil))
 	if !strings.Contains(text, "open; this section has more than one statement for `Comment`") {
@@ -319,7 +320,7 @@ func TestPlanNoInputLeavesChoicesOpen(t *testing.T) {
 	}
 }
 
-// TestPlanIsDeterministic is spec T1: shuffling the model's kinds changes no byte.
+// TestPlanIsDeterministic: shuffling the model's kinds changes no byte.
 func TestPlanIsDeterministic(t *testing.T) {
 	first := planFor(t, blogWithTrace(t, true), nil)
 	wantMD, wantJSON := renderMarkdown(first), mustJSON(t, first)
@@ -362,8 +363,8 @@ func TestScorecardPrintsNoAsPlainlyAsYes(t *testing.T) {
 	}
 }
 
-// TestPlanVerdictStatesItsLimits (M5): every verdict is followed by what decided
-// it and what the tool cannot see.
+// TestPlanVerdictStatesItsLimits: every verdict is followed by what decided it
+// and what the tool cannot see.
 func TestPlanVerdictStatesItsLimits(t *testing.T) {
 	text := renderMarkdown(planFor(t, blogWithTrace(t, true), nil))
 	for _, want := range []string{"Confidence and limits", "how often each read runs", "change the design the trace describes"} {

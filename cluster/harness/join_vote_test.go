@@ -1,8 +1,8 @@
 package harness_test
 
-// The vote rule of a join (the join-with-data build doc, ruling 4 and J-3), at statement level.
-// Every test enters the join statement an operator enters, on a cluster that holds data, with the
-// sources held at a full disk so the joiner stays joining for as long as the test looks at its vote:
+// The vote rule of a join, at statement level. Every test enters the join statement an operator enters, on a
+// cluster that holds data, with the sources held at a full disk so the joiner stays joining for as long as the
+// test looks at its vote:
 //
 //	voters before   cluster.voters   the joiner votes
 //	1               3                after its activation (promoting it now would make 2)
@@ -19,7 +19,8 @@ package harness_test
 // harness's promotion failure (Cluster.FailPromotions), which only the promotion that waited for the
 // activation passes through: a joiner promoted on admission never meets it.
 //
-// Run on a VM disk: scripts/vm-run.sh --heavy -- go test -count=1 -run 'TestAJoinerOn|TestAWitnessJoiner|TestAReplacedVoter|TestAFailedPromotion' ./cluster/harness
+// Run on a disk, not a tmpfs: go test -count=1 -run
+// 'TestAJoinerOn|TestAWitnessJoiner|TestAReplacedVoter|TestAFailedPromotion' ./cluster/harness
 
 import (
 	"slices"
@@ -182,7 +183,7 @@ func TestAWitnessJoinerVotesOnAdmissionWhateverTheCount(t *testing.T) {
 // TestAReplacedVoterIsPromotedAtOnce: four voters of five, one of them loses its ring directory and is
 // replaced. Its vote comes back with the statement, while it still seeds, although three plus one is
 // an even count: replace-node of a voter must not leave the cluster a vote short for the length of a
-// seed (admission D-4). [BREAK: apply the parity test to replace-node]
+// seed. [BREAK: apply the parity test to replace-node]
 func TestAReplacedVoterIsPromotedAtOnce(t *testing.T) {
 	var usedPct atomic.Int32
 	usedPct.Store(0)

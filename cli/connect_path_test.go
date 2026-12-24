@@ -22,13 +22,13 @@ var connectCallSites = map[string][]string{
 	// (dialRingForVerb, dialRingForVerbUser and dialRingForMembers wrap it; dump and restore need the
 	// dial options to reach every member). ringdial.go:dialDriverSession and
 	// ringdial.go:dialDriverForVerbUser are the same two for the hoarddb-go driver;
-	// U54 deletes the legacy engine and with it this entry.
-	"NewCLI":              {"connect.go:connectSession", "run.go:runSession", "ringdial.go:dialDriverSession", "ringdial.go:dialDriverForVerbUser", "ringdial.go:dialDriverForMembers", "ringdial_ringclient.go:dialRingVerb"},
+	// this entry goes when the legacy engine does.
+	"NewCLI":              {"connect.go:connectSession", "run.go:runSession", "ringdial.go:dialDriverSessionWithWaiting", "ringdial.go:dialDriverForVerbUser", "ringdial.go:dialDriverForMembers", "ringdial_ringclient.go:dialRingVerb"},
 	"dialAndAuthenticate": {"connect.go:connectSession", "cli.go:Connect"},
 }
 
-// TestConnectPathIsShared is T27. It scans the package's non-test sources for
-// calls to NewCLI and dialAndAuthenticate and fails on any call outside
+// TestConnectPathIsShared. It scans the package's non-test sources for calls
+// to NewCLI and dialAndAuthenticate and fails on any call outside
 // connectCallSites; then it runs each entry point against a dead listener and
 // a wrong password and checks they report the same failure.
 func TestConnectPathIsShared(t *testing.T) {
@@ -69,7 +69,6 @@ func TestConnectPathIsShared(t *testing.T) {
 	t.Run("every entry point reports a dead listener and a wrong password alike", func(t *testing.T) {
 		session := newGoldenSession(t)
 		deadAddress := closedTCPAddr(t)
-		dumpDir := t.TempDir()
 		input := writeBSONFile(t, "users.bson", bson.D{{Key: "_id", Value: "a"}})
 
 		entries := []struct {
@@ -83,14 +82,6 @@ func TestConnectPathIsShared(t *testing.T) {
 				code, _, stderr := runMainCapturing(t, connection...)
 				return code, stderr
 			}, `refused the scram-argon2id login for "admin"`},
-			{"dump", func(connection []string) (int, string) {
-				run := runProcessVerb(t, "dump", RunDumpCommand, connection, []string{"--out", dumpDir}, []string{"app"})
-				return run.code, run.stderr
-			}, ""},
-			{"restore", func(connection []string) (int, string) {
-				run := runProcessVerb(t, "restore", RunRestoreCommand, connection, []string{"--dir", dumpDir}, nil)
-				return run.code, run.stderr
-			}, ""},
 			{"ingest", func(connection []string) (int, string) {
 				code, _, stderr := runRingIngestForTest(t, append([]string{input, "--into", "app.x"}, connection...)...)
 				return code, stderr

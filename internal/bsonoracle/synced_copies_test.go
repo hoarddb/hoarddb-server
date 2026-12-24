@@ -19,8 +19,7 @@ import (
 // The library keeps copies of the files hoardDB owns and it must agree with
 // (scripts/sync-bson-library.sh makes them): the vectors, the lint-tool pin
 // and the Go version. A library CI cannot read clients/, which stays private,
-// so this is the check that a copy has not drifted from its source
-// (bson-codec-spec §9.1.4, build doc step 1d).
+// so this is the check that a copy has not drifted from its source.
 const (
 	clientsTestdataPath = "../../../clients/testdata"
 	lintToolSourcePath  = "../../../scripts/lint-tool.sh"
@@ -116,7 +115,7 @@ func TestLibraryCopiesMatchTheirSources(t *testing.T) {
 		if _, markerErr := os.Stat(privateTreeMarker); errors.Is(markerErr, fs.ErrNotExist) {
 			t.Skipf("published server tree: clients/ is not part of it, so there are no sources at %s to compare the library's copies with", clientsTestdataPath)
 		}
-		t.Fatalf("%s is missing from the private tree", clientsTestdataPath)
+		t.Fatalf("%s is missing from the development tree", clientsTestdataPath)
 	}
 
 	libraryDir, libraryVersion := libraryModule(t)

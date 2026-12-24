@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestLiveFieldsProjectionAgainstTheRealServer: the sample session of the unit, on a real
-// server: only Name and _id_, only what was asked, and the refusals with their fixes.
+// TestLiveFieldsProjectionAgainstTheRealServer: a sample session on a real server: only
+// Name and _id_, only what was asked, and the refusals with their fixes.
 func TestLiveFieldsProjectionAgainstTheRealServer(t *testing.T) {
 	session, ctx := u52LiveSession(t)
 	got := u52Transcript(t, ctx, session,

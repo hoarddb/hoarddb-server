@@ -105,7 +105,7 @@ func TestPopBudgetCeilingIsTheOneGiven(t *testing.T) {
 	}
 }
 
-// TestPopRefusalNamesTheVerbsThatWork pins spec 8.5's three texts.
+// TestPopRefusalNamesTheVerbsThatWork pins the three texts.
 func TestPopRefusalNamesTheVerbsThatWork(t *testing.T) {
 	const orderless = `pop is not defined for %s buckets: a %s has no order to take from, so there is no "next" to remove. `
 	cases := map[BucketType]string{

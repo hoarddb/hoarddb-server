@@ -222,8 +222,8 @@ func TestTheRangeRefusalOfANewerPeerDoesNotTellItToUpgrade(t *testing.T) {
 	if strings.Contains(text, "Upgrade n2") {
 		t.Fatalf("a newer peer was told to upgrade: %s", text)
 	}
-	// The branch is worded by RU-2 (spec 7.6, note D11): one release at a time, the peer never told
-	// to upgrade or to start on a build the cluster cannot reach in one step.
+	// The branch says: one release at a time, the peer never told to upgrade or to start on a
+	// build the cluster cannot reach in one step.
 	for _, want := range []string{"it is more than one release newer", "a cluster moves one release at a time", "or start n2 on a build whose state_range includes 1"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("%q missing from %s", want, text)
@@ -251,10 +251,10 @@ func TestTheRangeRefusalOfAPeerThatWritesAboveTheClusterIsNotAnUpgradeOrder(t *t
 }
 
 // TestAPeerThatWritesAboveThisBuildsMaxIsToldThisNodeIsTheOlderBuild pins the acceptor text a
-// release-1 node shows a finalized release-2 peer (cluster-version spec 4.8). The text freezes
-// once release 1 ships: it must not tell the operator to start the healthy upgraded peer on the
-// old build, nor call this node's own version the cluster's. It keeps the other reading too: a
-// peer whose build is too new for a cluster that still runs this node's version.
+// release-1 node shows a finalized release-2 peer. The text freezes once release 1 ships: it
+// must not tell the operator to start the healthy upgraded peer on the old build, nor call this
+// node's own version the cluster's. It keeps the other reading too: a peer whose build is too
+// new for a cluster that still runs this node's version.
 func TestAPeerThatWritesAboveThisBuildsMaxIsToldThisNodeIsTheOlderBuild(t *testing.T) {
 	saved := stateVersions
 	t.Cleanup(func() { stateVersions = saved })
@@ -293,9 +293,9 @@ func TestTheRaftAcceptorLogsARangeRefusalOncePerMinute(t *testing.T) {
 	if got := strings.Count(logs.String(), "refused"); got != 1 {
 		t.Fatalf("%d WARN lines for three refused dials in a row, want 1:\n%s", got, logs.String())
 	}
-	// The line is spec 9.4 text 1, the level 0 form, naming the node.
+	// The line is the level 0 form, naming the node.
 	if want := `refused raft connection from node "n2": it sends no state version`; !strings.Contains(logs.String(), want) {
-		t.Fatalf("the WARN line is not spec 9.4 text 1, want %q in:\n%s", want, logs.String())
+		t.Fatalf("the WARN line is not the text, want %q in:\n%s", want, logs.String())
 	}
 }
 
@@ -345,10 +345,10 @@ func TestABuildThatStillWritesTheV11LevelIsRefused(t *testing.T) {
 	}
 }
 
-// TestTheSingleVersionSentenceNamesOnlyARangeOfOne (RU-1 T3): "This build runs state version N
-// only" is true of a node that declares one version and false of one that reads two. The refusing
-// node's range decides it, not the build's global Min, so the persona {6, 7, 6} that the rolling
-// tests stand in for the next release never says it, and a {6, 6, 6} node still says today's text.
+// TestTheSingleVersionSentenceNamesOnlyARangeOfOne: "This build runs state version N only" is true
+// of a node that declares one version and false of one that reads two. The refusing node's range
+// decides it, not the build's global Min, so the persona {6, 7, 6} that the rolling tests stand in
+// for the next release never says it, and a {6, 6, 6} node still says today's text.
 func TestTheSingleVersionSentenceNamesOnlyARangeOfOne(t *testing.T) {
 	v11 := StateRange{Min: 1, Max: 1, Writes: 1}
 	for name, peer := range map[string]StateRange{"a v1.1 peer": v11, "a peer that sends no range": {}} {

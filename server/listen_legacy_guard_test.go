@@ -14,8 +14,7 @@ import (
 // TestNewServiceRefusesTheOldReplicatedModeBeforeItWrites: [GUARD the earlier replicated mode is
 // no longer supported, and the package constructor refuses it instead of
 // building it: a replication factor above one is an error naming the setting and the ring fix,
-// returned before a key, the WAL or the data directory is created (cluster-always-on spec 7.3, step
-// A3).
+// returned before a key, the WAL or the data directory is created.
 
 func TestNewServiceRefusesTheOldReplicatedModeBeforeItWrites(t *testing.T) {
 	cfg := config.DefaultConfig()

@@ -12,9 +12,9 @@ import (
 
 var testRequestID = [16]byte{0x0F, 0x1E, 0x2D, 0x3C, 0x4B, 0x5A, 0x69, 0x78, 0x87, 0x96, 0xA5, 0xB4, 0xC3, 0xD2, 0xE1, 0xF0}
 
-// workedInsertBody is the 76-byte record body of conv §9's worked record: the class byte,
-// the flags byte (0x00: no index stamp), Formats 1's 40-byte payload header and the insert
-// form (storage-format spec §1.2).
+// workedInsertBody is the 76-byte record body of the worked record: the class byte, the
+// flags byte (0x00: no index stamp), Formats 1's 40-byte payload header and the insert
+// form.
 const workedInsertBody = "01" + "00" +
 	"0000000000000029" + "0000000000000007" + "0000000000000007" +
 	"00000000000000000000000000000000" +
@@ -56,7 +56,7 @@ func TestWALRecordV2Layout(t *testing.T) {
 // TestRetainedLogRecordCarriesTheRequestID appends a record through the real
 // log under its position key and reads it back after a reopen: the request id
 // survives in the record, which is the dedupe key's only durable home on a
-// copy that replays (conv §9, §18).
+// copy that replays.
 func TestRetainedLogRecordCarriesTheRequestID(t *testing.T) {
 	dir := t.TempDir()
 	w, err := OpenWAL(dir, nil)
@@ -98,7 +98,7 @@ func TestRetainedLogRecordCarriesTheRequestID(t *testing.T) {
 // TestVectorsCarryTheRequestIDAtOffsetOne reads the frozen retained-log rows of
 // wal-origin-vectors.json: the record begins with the 18-byte header, the request id sits
 // at offset 1 and the body starts 01 00 (class, flags), so a rebuild that indexes the body
-// at offset 0 finds no ring entries (write spec §8 test 18).
+// at offset 0 finds no ring entries.
 func TestVectorsCarryTheRequestIDAtOffsetOne(t *testing.T) {
 	body, err := hex.DecodeString(workedInsertBody)
 	if err != nil {
@@ -170,8 +170,8 @@ func TestWorkedRecordIsNinetyFourBytes(t *testing.T) {
 	}
 }
 
-// TestARecordWhoseBodyClassDiffersIsRefused is R2's first form at the record decoder: the
-// entry's op byte and the body's first byte must agree, or the record is not trusted.
+// TestARecordWhoseBodyClassDiffersIsRefused, at the record decoder: the entry's op byte
+// and the body's first byte must agree, or the record is not trusted.
 func TestARecordWhoseBodyClassDiffersIsRefused(t *testing.T) {
 	record := EncodeWALRecord(0, testRequestID, []byte{0x01, 0x00, 'x'})
 	if _, err := DecodeWALRecord(0x01, record); err != nil {

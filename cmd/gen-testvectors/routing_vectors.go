@@ -16,15 +16,15 @@ import (
 )
 
 // The routing vectors: clients/testdata/driver-vectors/ring-routing.json, the file beside v1.json that the
-// three drivers test their placement and their frame plan against (client-side-routing-v13 build document,
-// step V1). v1.json itself does not change: this build changes no wire payload.
+// three drivers test their placement and their frame plan against. v1.json itself does not change: this build
+// changes no wire payload.
 //
 // Every placement comes from the server's own code and never from a table typed here: the id is encoded by
 // store.EncodeComponent, the slot is storage.SlotOf over storage.PlacementKey, and the copy set and owner are
 // cluster.BuildTable's SlotTable at the database's replication factor. The plan rows are computed by
-// referencePlan, an implementation of rules 1 to 6 of the build document's planFrames written from the
-// document's text, because no driver lives in this module; a driver and this file disagreeing about a rule is
-// a finding to report, never a row to edit.
+// referencePlan, an implementation of rules 1 to 6 of planFrames written from their text, because no driver
+// lives in this module; a driver and this file disagreeing about a rule is a finding to report, never a row
+// to edit.
 //
 //	go run ./cmd/gen-testvectors -routing-out ../clients/testdata/driver-vectors
 //	go run ./cmd/gen-testvectors -routing-check ../clients/testdata/driver-vectors/ring-routing.json
@@ -47,7 +47,7 @@ type routingVectors struct {
 }
 
 // routingMember is one member of the fixed cluster: its id, the state the cluster marks it with, and the
-// driver address it publishes (empty when it publishes none, which the fallback of D10 covers).
+// driver address it publishes (empty when it publishes none, which the fallback covers).
 type routingMember struct {
 	ID         string `json:"id"`
 	State      string `json:"state"`
@@ -263,7 +263,7 @@ func routingMemberIDs() []string {
 
 // routingUsableMembers is the set of members this client can use in most rows: every member the cluster does
 // not mark down that publishes a driver address. node-d is down, so no plan ranks it, and node-e publishes no
-// address, so this client cannot reach it (D10, D11).
+// address, so this client cannot reach it.
 func routingUsableMembers() []string {
 	usable := make([]string, 0, len(routingMemberSpecs))
 	for _, spec := range routingMemberSpecs {
@@ -328,8 +328,8 @@ func routingPlans(placements []routingPlacement) ([]routingPlan, error) {
 	return plans, nil
 }
 
-// routingPlanRows is the scenes the file covers: rules 1 to 6 of the build document's planFrames, and the four
-// plans of a lone keyed call (one key at split_min 1) of phase K.
+// routingPlanRows is the scenes the file covers: rules 1 to 6 of planFrames, and the four plans of a lone
+// keyed call (one key at split_min 1).
 func routingPlanRows(placements []routingPlacement) ([]routingPlanRow, error) {
 	const app = "app"
 	const logs = "logs"
@@ -550,9 +550,9 @@ type referencePlanResult struct {
 	unreachable []int
 }
 
-// referencePlan is planFrames of the build document, written from its rules 1 to 6 rather than from a driver:
-// the drivers are other modules, so this function is where every expected frame in the file comes from. usable
-// reports whether this client can use a member for this call, and is asked about "" for the dialled node.
+// referencePlan is planFrames, written from its rules 1 to 6 rather than from a driver: the drivers are other
+// modules, so this function is where every expected frame in the file comes from. usable reports whether this
+// client can use a member for this call, and is asked about "" for the dialled node.
 func referencePlan(keys []referencePlanKey, splitMin int, usable func(member string) bool, members []string) referencePlanResult {
 	ordered := slices.Clone(members)
 	slices.Sort(ordered)

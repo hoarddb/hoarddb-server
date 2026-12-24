@@ -44,7 +44,7 @@ func newSQLTraceBuilder(model *PlanModel, index *sqlSchemaIndex, th PlanThreshol
 }
 
 // sqlApplyWorkload makes the trace, the references the log proves and the
-// notes of a SQL model from the workload of its query log (spec section 5).
+// notes of a SQL model from the workload of its query log.
 func sqlApplyWorkload(model *PlanModel, index *sqlSchemaIndex, workload *sqlWorkload, th PlanThresholds) {
 	builder := newSQLTraceBuilder(model, index, th)
 	builder.referencesFromJoins(workload)
@@ -448,7 +448,7 @@ func (b *sqlTraceBuilder) setJoinRef(holder sqlColumnRef, target string) string 
 	return ""
 }
 
-// sqlVisibility is a permission predicate found in a read (spec section 5.4).
+// sqlVisibility is a permission predicate found in a read.
 type sqlVisibility struct {
 	class string
 	// tables are the grant table and the membership tables behind it.
@@ -541,10 +541,10 @@ func (b *sqlTraceBuilder) visibilityTables(shape sqlShape, grant string) map[str
 	return tables
 }
 
-// visibilityClass applies section 5.4: membership has two references and no
-// permission column; a grant that names the read table is per object, scoped
-// when the read pins a container; a grant that names the container is a
-// container grant.
+// visibilityClass names a predicate's shape: membership has two references
+// and no permission column; a grant that names the read table is per object,
+// scoped when the read pins a container; a grant that names the container is
+// a container grant.
 func (b *sqlTraceBuilder) visibilityClass(shape sqlShape, grant *ModelKind, refs []ModelField, principal ModelField) (string, string) {
 	permission := ""
 	for _, field := range grant.Fields {

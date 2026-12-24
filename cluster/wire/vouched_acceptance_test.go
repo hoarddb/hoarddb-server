@@ -20,8 +20,8 @@ import (
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// The acceptance tests of the vouched cut (store-vouched-cut-spec.md §9): T1, the bug file's
-// acceptance test, T3a's node half, and T3b, the route slice 2 (the value-log sync at a flush)
+// The acceptance tests of the vouched cut: BUG-0827's acceptance test, a large value
+// under an unfinished sync, and one through a flush, which the value-log sync at a flush
 // closes.
 
 // openNodeWithMemtable opens a node without a cluster in dir with memtables of memTableMB.
@@ -94,7 +94,7 @@ func openImageStoreAlone(t *testing.T, image string) *storage.BadgerKV {
 
 func requestID(n byte) WriteOption { return WithRequestID([16]byte{0x0c, 0x27, n}) }
 
-// TestAckedWritesSurviveAHoledStoreImage is T1, BUG-0827's acceptance test, on the image of
+// TestAckedWritesSurviveAHoledStoreImage is BUG-0827's acceptance test, on the image of
 // bug0824_test.go:TestReplayRecoversAckedWriteLostInRotatedMemtableLog: a store that keeps a later
 // write of a pair and the pair record naming it without the earlier one. Two acknowledged
 // increments of one field and two pushes to one FIFO field of one document, each with a request
@@ -234,11 +234,11 @@ func bigValue() string {
 	return b.String()
 }
 
-// TestLargeValueUnderAnUnfinishedSyncIsReplayedWhole is T3a's node half, BUG-0827's route (c): a
-// 1 MiB document whose pointer reached the disk in a memtable log a sync made durable, while the
-// value log's msync had not run. The image keeps the log and the value log and marker as of the
-// last completed sync. The commit is above the marker, so the cut discards it and the node replays
-// it: the document must read back whole, never empty.
+// TestLargeValueUnderAnUnfinishedSyncIsReplayedWhole (BUG-0827): a 1 MiB document whose pointer
+// reached the disk in a memtable log a sync made durable, while the value log's msync had not run.
+// The image keeps the log and the value log and marker as of the last completed sync. The commit
+// is above the marker, so the cut discards it and the node replays it: the document must read back
+// whole, never empty.
 func TestLargeValueUnderAnUnfinishedSyncIsReplayedWhole(t *testing.T) {
 	dir := t.TempDir()
 	node := openSingleNode(t, dir, false)
@@ -316,14 +316,14 @@ func TestLargeValueUnderAnUnfinishedSyncIsReplayedWhole(t *testing.T) {
 	}
 }
 
-// TestLargeValueVouchedByAFlushIsWhole is T3b, BUG-0827's route (c) through a flush: the same
-// 1 MiB value, its memtable flushed before any store sync. Once the MANIFEST names the table, the
-// table vouches the pointer whatever the marker says (C = max(V, T)). The image is the store at the
-// instant the MANIFEST change naming the table is synced (badger.FlushTableNamed): the tables, the
-// MANIFEST, the memtable logs and the marker as they are then, and each value-log file at the
-// prefix its last msync made durable (badger.SyncTestHooks.AfterValueLogFileSync), zeros after it.
-// Before slice 2 a flush synced no value log, so that prefix was the last store sync's and the
-// document read back empty; slice 2 syncs the value log before the table is named.
+// TestLargeValueVouchedByAFlushIsWhole (BUG-0827, through a flush): the same 1 MiB value, its
+// memtable flushed before any store sync. Once the MANIFEST names the table, the table vouches the
+// pointer whatever the marker says (C = max(V, T)). The image is the store at the instant the
+// MANIFEST change naming the table is synced (badger.FlushTableNamed): the tables, the MANIFEST,
+// the memtable logs and the marker as they are then, and each value-log file at the prefix its last
+// msync made durable (badger.SyncTestHooks.AfterValueLogFileSync), zeros after it. Before that sync
+// a flush synced no value log, so that prefix was the last store sync's and the document read back
+// empty; a flush now syncs the value log before the table is named.
 func TestLargeValueVouchedByAFlushIsWhole(t *testing.T) {
 	dir := t.TempDir()
 	storeDir := filepath.Join(dir, "badger")

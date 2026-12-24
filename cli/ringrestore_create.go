@@ -317,11 +317,11 @@ func (r *ringRestoreRun) confirmDurability() error {
 				first = fmt.Errorf("confirming database %q: %w", name, err)
 			}
 		case r.buffered:
-			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %d nodes; database %s is now durable\n", confirmed.SyncedNodes, safeName)
+			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %s; database %s is now durable\n", syncedNodesText(confirmed.SyncedNodes), safeName)
 			r.confirmed = append(r.confirmed, ringRestoreConfirmed{Database: name, Durability: "durable", SyncedNodes: confirmed.SyncedNodes})
 		default:
-			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %d nodes (database %s stays buffered: when the load is done run 'alter database %s { durability: durable }')\n",
-				confirmed.SyncedNodes, safeName, safeName)
+			_, _ = fmt.Fprintf(r.stderr, "durable: confirmed on %s (database %s stays buffered: when the load is done run 'alter database %s { durability: durable }')\n",
+				syncedNodesText(confirmed.SyncedNodes), safeName, safeName)
 			r.confirmed = append(r.confirmed, ringRestoreConfirmed{Database: name, Durability: "buffered", SyncedNodes: confirmed.SyncedNodes})
 		}
 	}
@@ -357,7 +357,7 @@ func (r *ringRestoreRun) createBucket(record *dumpBucket, database string) error
 
 // restoreDeadLinkFormat is the line printed for a field created without its link: the bucket
 // it linked to was gone, or hidden from the session that dumped it, so the link pointed at
-// nothing and no element is lost (spec 4.3 item 3).
+// nothing and no element is lost.
 const restoreDeadLinkFormat = "Bucket %q field %q of database %q was created without its link: the bucket it linked to was gone (or hidden from the session that dumped it) when the dump was taken. Its elements are restored as written."
 
 // restoreBlobFieldLines is what the restore tells an operator about the fields a dump could

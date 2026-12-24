@@ -234,9 +234,9 @@ func TestStrictDecodeRefusesAnExtraMissingRepeatedOrMistypedMember(t *testing.T)
 	}
 }
 
-// TestStrictDecodeRefusesAnUnknownRecordKind pins the rule of rev 7.1: missing is not
-// a kind of format version 1, and no other word is either, so both are refused and the
-// refusal carries the word a newer version would have written.
+// TestStrictDecodeRefusesAnUnknownRecordKind pins the rule: missing is not a kind of
+// format version 1, and no other word is either, so both are refused and the refusal
+// carries the word a newer version would have written.
 func TestStrictDecodeRefusesAnUnknownRecordKind(t *testing.T) {
 	for _, word := range []string{"missing", "bogus"} {
 		t.Run(word, func(t *testing.T) {
@@ -303,10 +303,10 @@ func TestMaxDumpRecordBytesCoversTheLargestDocument(t *testing.T) {
 	}
 }
 
-// TestMaxDumpRecordBytesIsTheFramePlusOneMiB is the quick guard of spec 3.3: the bound is the
-// frame plus a megabyte, so it cannot go back to the 30 MiB document ceiling plus 1 MiB (31 MiB),
-// which refuses a record the frame can carry. No real-server leg reaches it, because a ring node
-// takes at most about 15.9 MiB per write.
+// TestMaxDumpRecordBytesIsTheFramePlusOneMiB is the quick guard: the bound is the frame plus a
+// megabyte, so it cannot go back to the 30 MiB document ceiling plus 1 MiB (31 MiB), which
+// refuses a record the frame can carry. No real-server leg reaches it, because a ring node takes
+// at most about 15.9 MiB per write.
 func TestMaxDumpRecordBytesIsTheFramePlusOneMiB(t *testing.T) {
 	if want := transport.MaxFrameLength + (1 << 20); maxDumpRecordBytes != want {
 		t.Errorf("maxDumpRecordBytes is %d, want the frame plus 1 MiB: %d", maxDumpRecordBytes, want)
@@ -349,7 +349,7 @@ func TestStrictDecodeRefusesAnUnknownConsistencyWord(t *testing.T) {
 }
 
 // TestDumpStatementsAreFixed pins the texts that dump, restore and restore --verify
-// print, so that the words a user reads cannot drift away from section 3.1.
+// print, so that the words a user reads cannot drift away.
 func TestDumpStatementsAreFixed(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -361,6 +361,13 @@ func TestDumpStatementsAreFixed(t *testing.T) {
 			"Dumping while the database stays online. This dump is not a point-in-time copy: each entity is read once, entities are read at different moments, and an entity that is written to while it is read can be saved half-updated. For a copy of one moment, stop the writers (or dump during a quiet period) first."},
 		{"dumpEndStatementFormat", dumpEndStatementFormat,
 			"Done: %s, %d entities, %d elements. This dump is not a point-in-time copy (see the start of this output); if writers were active, it may mix moments."},
+		{"dumpSnapshotConsistencyWord", dumpSnapshotConsistencyWord, "one-moment-per-node"},
+		{"dumpSnapshotStartStatement", dumpSnapshotStartStatement,
+			"Dumping through a snapshot of every node while the database stays online. Each node's data is from one moment: no entity is half-updated, and what is written after the snapshot is not in the file. Each node has its own moment, so entities on different nodes can be from different moments. Fields follow the declaration in force when an entity is read: a field dropped during the dump is missing from the entities read after the drop. For one moment of the whole cluster, stop the writers (or dump during a quiet period) first."},
+		{"dumpSnapshotEndStatementFormat", dumpSnapshotEndStatementFormat,
+			"Done: %s, %d entities, %d elements. Each node's data is from the moment of its snapshot (see the start of this output); entities on different nodes can be from different moments."},
+		{"restoreSnapshotStatement", restoreSnapshotStatement,
+			"This dump was taken online through a snapshot of every node: each node's data is from one moment, and entities that were on different nodes can be from different moments."},
 		{"dumpQueueLeftOutLine", dumpQueueLeftOutLine,
 			"Queue messages that are claimed or dead-lettered are not included in this dump. To include a claimed message, let its consumer acknowledge or release it before you dump."},
 		{"restoreConsistencyStatement", restoreConsistencyStatement,
@@ -375,6 +382,10 @@ func TestDumpStatementsAreFixed(t *testing.T) {
 	statement, known := consistencyStatement(dumpConsistencyWord)
 	if !known || statement != restoreConsistencyStatement {
 		t.Errorf("consistencyStatement(%q) = %q, %v; want the restore statement and true", dumpConsistencyWord, statement, known)
+	}
+	statement, known = consistencyStatement(dumpSnapshotConsistencyWord)
+	if !known || statement != restoreSnapshotStatement {
+		t.Errorf("consistencyStatement(%q) = %q, %v; want the restore statement and true", dumpSnapshotConsistencyWord, statement, known)
 	}
 	if statement, known := consistencyStatement("bogus"); known || statement != "" {
 		t.Errorf("consistencyStatement(\"bogus\") = %q, %v; want no statement and false", statement, known)

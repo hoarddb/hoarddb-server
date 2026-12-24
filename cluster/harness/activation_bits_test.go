@@ -276,7 +276,7 @@ func TestLayer6JoinSeedsEverySlotAndRetires(t *testing.T) {
 // nodes restart together (the harness cannot reopen all three, see the fallback below), every pair of an idle RF 2 database still has a ready record
 // on its holders. Two idle pairs hold each other's bit, so a rule that reseeds a ready pair
 // against another member's bit would flip both and leave no ready source; no such row exists
-// (the owner dropped it on 2026-11-05), and this test is the guard against adding one.
+// (the check was dropped), and this test is the guard against adding one.
 func TestAnIdleDatabaseSurvivesARestartOfEveryNodeWithEveryPairServing(t *testing.T) {
 	c, _ := t3Cluster(t, 2, 3, harness.Options{Seed: wire.SeedOptions{SlotsInFlight: 8}})
 	nodes := c.IDs()

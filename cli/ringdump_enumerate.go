@@ -20,7 +20,7 @@ const (
 	// writes or lists (cluster/wire/node_ops.go:takesVerb takes only count on it).
 	dumpBlobStoreWord = "blobStore"
 	// dumpBucketDroppingState is the state of a bucket that is leaving. It is still listed
-	// by ShowBuckets and is not dumped (section 3.2 item 2).
+	// by ShowBuckets and is not dumped.
 	dumpBucketDroppingState = "dropping"
 )
 
@@ -30,10 +30,10 @@ const (
 const ringDumpDroppingBucketFormat = "Bucket %s is being dropped, so it is not in this dump.\n"
 
 // The warnings of a bucket that was dropped after the dump had begun to read it. What was
-// read before the drop stays in the file and the run goes on (Db4b). They say which part of
-// the entity in progress is in the file, because that differs by mode: --parallel 1 writes
-// an entity straight to the file, so a part of it can be there; a parallel run reads it into
-// a buffer that is thrown away. The texts never carry the server's numeric ids: a developer
+// read before the drop stays in the file and the run goes on. They say which part of the
+// entity in progress is in the file, because that differs by mode: --parallel 1 writes an
+// entity straight to the file, so a part of it can be there; a parallel run reads it into a
+// buffer that is thrown away. The texts never carry the server's numeric ids: a developer
 // cannot act on "bucket 7 in database 2".
 const (
 	ringDumpBucketDroppedSerialFormat   = "Bucket %s was dropped while the dump was reading it, so this file holds only what was read before the drop; the entity being read at that moment may be only partly in it.\n"
@@ -83,8 +83,7 @@ func bucketLeftDuringTheDump(err error, forDocumentPage bool) bool {
 }
 
 // ringDumpNoBucketsFormat is the refusal of a run that wrote no bucket at all: a file with
-// no bucket would restore into nothing while looking like a backup (section 5, 3.2 item
-// 1).
+// no bucket would restore into nothing while looking like a backup.
 const ringDumpNoBucketsFormat = `The ring holds no buckets in %s, so there is nothing to dump. Run 'show buckets in <database>' to list what exists, or 'create bucket <name> in <database> { Name string }' to create one.`
 
 // ringDumpAnyDatabase names the scope of a run with no --db flag. Listing the databases
@@ -93,10 +92,19 @@ const ringDumpNoBucketsFormat = `The ring holds no buckets in %s, so there is no
 const ringDumpAnyDatabase = "any database this session may see"
 
 // enumerate writes the dump's db and bucket records: every database in scope, in the
-// order the server lists it, each followed by its buckets (sections 3.1 and 3.2 items 1
-// and 2). It pages and writes as it goes, so it holds one page and one declaration at a
-// time and no list of names: the only names it keeps are the --db ones from the flags.
+// order the server lists it, each followed by its buckets. It pages and writes as it
+// goes, so it holds one page and one declaration at a time and no list of names: the
+// only names it keeps are the --db ones from the flags.
 func (r *ringDumpRun) enumerate() error {
+	if err := r.eachDatabase(r.dumpDatabase); err != nil {
+		return err
+	}
+	return r.refuseWhenNoBucketWasWritten()
+}
+
+// eachDatabase calls visit for every database in scope, in the order the server lists them, one page
+// at a time.
+func (r *ringDumpRun) eachDatabase(visit func(name string) error) error {
 	wanted := make(map[string]bool, len(r.flags.databases))
 	for _, name := range r.flags.databases {
 		wanted[name] = true
@@ -111,12 +119,12 @@ func (r *ringDumpRun) enumerate() error {
 			if len(wanted) > 0 && !wanted[database.Name] {
 				continue
 			}
-			if err := r.dumpDatabase(database.Name); err != nil {
+			if err := visit(database.Name); err != nil {
 				return err
 			}
 		}
 		if !page.More {
-			return r.refuseWhenNoBucketWasWritten()
+			return nil
 		}
 		cursor = page.Cursor
 	}
@@ -169,7 +177,7 @@ func (r *ringDumpRun) dumpBuckets(database string) error {
 // dumpBucket writes one bucket's record. named says the bucket came from --bucket, so a
 // NOT_FOUND is the refusal that names the listing statement rather than an error the
 // operator cannot act on: a named bucket keeps its refusal when it has vanished, and a
-// listed one becomes a warning and the run goes on with the next bucket (Db4b).
+// listed one becomes a warning and the run goes on with the next bucket.
 func (r *ringDumpRun) dumpBucket(database, name string, named bool) error {
 	declaration, err := r.source.DescribeBucket(r.ctx, database, name)
 	if err != nil {
@@ -204,8 +212,12 @@ func (r *ringDumpRun) dumpBucket(database, name string, named bool) error {
 		if errors.Is(err, errBucketLeftDuringTheDump) {
 			// The bucket left while its documents or stores were read. What was read is
 			// already in the file, so the run warns by name and goes on: a dropped bucket is
-			// not a failure of the dump, whose exit stays 0 (Db4b, section 3.5).
+			// not a failure of the dump, whose exit stays 0.
 			r.warnBucketDroppedWhileRead(database, name)
+			return nil
+		}
+		if errors.Is(err, errBucketNotInSnapshot) {
+			r.warnBucketNotInSnapshot(database, name)
 			return nil
 		}
 		return err
@@ -213,9 +225,9 @@ func (r *ringDumpRun) dumpBucket(database, name string, named bool) error {
 	return nil
 }
 
-// refuseWhenNoBucketWasWritten is the empty-dump refusal of section 5: a run that
-// enumerated every database in scope and wrote no bucket stops before the file is
-// completed, so no final file and no .partial are left behind.
+// refuseWhenNoBucketWasWritten is the empty-dump refusal: a run that enumerated
+// every database in scope and wrote no bucket stops before the file is completed,
+// so no final file and no .partial are left behind.
 func (r *ringDumpRun) refuseWhenNoBucketWasWritten() error {
 	if r.counters.Buckets > 0 {
 		return nil
@@ -265,8 +277,8 @@ func (r *ringDumpRun) warnBucketDroppedBeforeRead(database, name string) {
 // dumpBucketRecord is the bucket record of a declaration: the fields in the order the
 // ring reports them (its declaration order) without _id_, each with the expire_path of
 // its queue field, the bucket's own expire_field and its aggregates. unsupported stays
-// empty: a format 2 dump leaves nothing of a field out (spec 4.5), and a blob field holds no
-// payload on the ring.
+// empty: a format 2 dump leaves nothing of a field out, and a blob field holds no payload on
+// the ring.
 func dumpBucketRecord(declaration ring.BucketInfo) *dumpBucket {
 	expirePaths := make(map[string]string, len(declaration.ExpireStores))
 	for _, store := range declaration.ExpireStores {
@@ -303,11 +315,11 @@ func dumpBucketRecord(declaration ring.BucketInfo) *dumpBucket {
 	return record
 }
 
-// noteLinks looks at the links of a bucket whose record was just written (spec 4.3). A link
-// the server prints as <unavailable> is dead at once. Any other link to a bucket of a database
-// in the dump's scope adds its target to linkTargets, a set of distinct targets: no place string
-// is kept, because the places are read back from the file at the end (resolveLinks), and a
-// million buckets that link to one shared bucket cost one entry.
+// noteLinks looks at the links of a bucket whose record was just written. A link the server
+// prints as <unavailable> is dead at once. Any other link to a bucket of a database in the
+// dump's scope adds its target to linkTargets, a set of distinct targets: no place string is
+// kept, because the places are read back from the file at the end (resolveLinks), and a million
+// buckets that link to one shared bucket cost one entry.
 func (r *ringDumpRun) noteLinks(database, bucket string, declaration ring.BucketInfo) {
 	own := linkBucketKey{db: database, name: bucket}
 	for _, field := range declaration.Fields {
@@ -343,11 +355,11 @@ type linkTargetState struct {
 // linkSite is a field that links to a target, for the lines the dump prints.
 type linkSite struct{ database, bucket, field, target string }
 
-// resolveLinks decides every link target the run noted, once, after the last bucket (spec 4.3).
-// It asks the ring about each distinct target (gone, hidden from this session or dropping: gone),
-// then reads the bucket records already written to the partial file, once, to learn which of
-// the targets the file holds and which fields link to them. The file, not a set of every
-// bucket written, is what remembers: memory stays one entry per distinct target.
+// resolveLinks decides every link target the run noted, once, after the last bucket. It asks the
+// ring about each distinct target (gone, hidden from this session or dropping: gone), then reads
+// the bucket records already written to the partial file, once, to learn which of the targets the
+// file holds and which fields link to them. The file, not a set of every bucket written, is what
+// remembers: memory stays one entry per distinct target.
 //
 //   - A gone target the file does not hold: its fields are dead links (restore creates them
 //     without the link). A gone target the file holds is a link restore keeps: the bucket is

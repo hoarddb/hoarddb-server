@@ -11,8 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The catalog record of a declaration (typed-fields spec §8.1, §8.2, §8.4,
-// §9.3; build doc TF-5 step 5.2).
+// The catalog record of a declaration.
 
 // rawCatalogEntry is the bytes of a bucket's catalog entry as the store holds
 // them.
@@ -56,9 +55,9 @@ func withRawFields(t *testing.T, entry bson.Raw, fields bson.A) []byte {
 	return encoded
 }
 
-// TestCatalogWithoutFieldsLoadsUndeclaredAndIsNotRewritten (spec §8.2): an
-// entry that declares no typed fields carries no key for them, and a start
-// does not rewrite it.
+// TestCatalogWithoutFieldsLoadsUndeclaredAndIsNotRewritten: an entry that
+// declares no typed fields carries no key for them, and a start does not
+// rewrite it.
 func TestCatalogWithoutFieldsLoadsUndeclaredAndIsNotRewritten(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)
@@ -85,9 +84,9 @@ func encodedSize(t *testing.T, entry catalogEntry) int {
 	return len(encoded)
 }
 
-// TestCatalogFieldBytesMatchTheSpec pins spec §9.3's arithmetic: 13 bytes for
-// the array; per field 30 + name + word at positions 0 to 9 and 31 from 10;
-// 11 more when required; 22 for a non-default mode.
+// TestCatalogFieldBytesMatchTheSpec pins the arithmetic: 13 bytes for the
+// array; per field 30 + name + word at positions 0 to 9 and 31 from 10; 11
+// more when required; 22 for a non-default mode.
 func TestCatalogFieldBytesMatchTheSpec(t *testing.T) {
 	base := catalogEntry{database: "app", bucket: "User", ID: 7, Slot: 3, Type: BucketTypeHash}
 	plain := encodedSize(t, base)
@@ -134,11 +133,9 @@ func unreadableFields() bson.A {
 }
 
 // TestUnreadableRecordedDeclarationOpensRefusesWritesAndSurvivesAlterAndMigration
-// is spec §8.4's rule for a declaration this binary cannot read. Each clause
-// is added by the step that makes it true: this step's are that the bucket
-// opens and that a rewrite of its entry keeps the declaration byte for byte;
-// step 5.4 adds migration (fieldtypes_migrate_test.go), TF-6 the refused
-// writes and TF-8 the alter.
+// is the rule for a declaration this binary cannot read. The bucket opens, a
+// rewrite of its entry keeps the declaration byte for byte, and its writes are
+// refused; migration is in fieldtypes_migrate_test.go.
 func TestUnreadableRecordedDeclarationOpensRefusesWritesAndSurvivesAlterAndMigration(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)
@@ -175,9 +172,9 @@ func TestUnreadableRecordedDeclarationOpensRefusesWritesAndSurvivesAlterAndMigra
 		t.Errorf("after a second start the recorded declaration reads %x, want %x", fields.Value, recordedFields)
 	}
 
-	// TF-6's clause: every write is refused, naming the newer binary, with
-	// UNSUPPORTED_VERSION (SA-16), even one that the readable fields accept;
-	// reads are served, and describe says why writes are refused.
+	// Every write is refused, naming the newer binary, with UNSUPPORTED_VERSION,
+	// even one that the readable fields accept; reads are served, and describe
+	// says why writes are refused.
 	requireWritesRefusedAsNewer := func(what string, err error) {
 		t.Helper()
 		if err == nil {
@@ -195,8 +192,8 @@ func TestUnreadableRecordedDeclarationOpensRefusesWritesAndSurvivesAlterAndMigra
 	requireWritesRefusedAsNewer("a push", err)
 	_, err = cs.core.BatchInsert(BatchInsertRequest{Database: "app", Bucket: "Newer", Data: []map[string]interface{}{{"Age": int32(36)}}})
 	requireWritesRefusedAsNewer("a batch", err)
-	// TF-7's clause: an update is refused the same way, before the document
-	// is read, even a multi-update that matches nothing.
+	// An update is refused the same way, before the document is read, even a
+	// multi-update that matches nothing.
 	_, err = cs.core.Update(UpdateRequest{Database: "app", Bucket: "Newer", Key: "k1", Set: map[string]interface{}{"Age": int32(36)}})
 	requireWritesRefusedAsNewer("an update", err)
 	_, err = cs.core.Update(UpdateRequest{Database: "app", Bucket: "Newer", Multi: true, Set: map[string]interface{}{"Age": int32(36)}})

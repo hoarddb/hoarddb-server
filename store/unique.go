@@ -13,25 +13,24 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The unique constraint (spec §4). unique is an
-// obligation the write path discharges inside Apply's operation, before the
-// batch commits, against the snapshot Apply opened — which no other writer of
-// the bucket can change underneath it, because every writer holds the bucket
-// mutex from before that snapshot until after the commit. It is not an index
-// type: a unique index's entries are laid out like
-// any other's, with the document key in the key, so a duplicate that ever
-// slipped past the check would be two visible entries, never one silent
-// overwrite (RD-1, S-2).
+// The unique constraint. unique is an obligation the write path discharges
+// inside Apply's operation, before the batch commits, against the snapshot
+// Apply opened — which no other writer of the bucket can change underneath
+// it, because every writer holds the bucket mutex from before that snapshot
+// until after the commit. It is not an index type: a unique index's entries
+// are laid out like any other's, with the document key in the key, so a
+// duplicate that ever slipped past the check would be two visible entries,
+// never one silent overwrite.
 
 // ErrDuplicateKey is under every refusal of a write that would give a unique
 // index a second document with the same key.
 var ErrDuplicateKey = errors.New("duplicate value for a unique index")
 
-// DuplicateKeyError is the refusal (spec §4.6). It is an operation refusal,
-// never a store failure: Apply returns it unmarked, so a refused sequence is
-// settled rather than owed. Value is rendered from the
+// DuplicateKeyError is the refusal of a duplicate unique key. It is an
+// operation refusal, never a store failure: Apply returns it unmarked, so a
+// refused sequence is settled rather than owed. Value is rendered from the
 // decoded document, never from key bytes; it reaches a response, never a log
-// line (RD-10).
+// line.
 type DuplicateKeyError struct {
 	// Bucket is filled in by the server, which knows the bucket's name.
 	Bucket string

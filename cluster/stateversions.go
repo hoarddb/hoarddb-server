@@ -55,10 +55,30 @@ var stateVersions = []StateVersionRow{
 	// the 1.4 cycle: buffered durability's bump shares it, and a level 9 is never added for it.
 	// CREATE_DATABASE carries durability ("durable" or "buffered", absent is durable), ALTER_DATABASE
 	// carries durability in place of rf (one of the two), and a database row of the snapshot carries
-	// durability when it is buffered (buffered-durability spec 3.0). A build without them cannot read
+	// durability when it is buffered. A build without them cannot read
 	// the row, and a buffered database must not be created in a cluster that still runs a build that
-	// would acknowledge it as durable.
-	{Level: 8},
+	// would acknowledge it as durable. The peers exchange FORWARD_REWRITE and FORWARD_REWRITE_REPLY
+	// (kinds 0x35 and 0x36), a step of a drop bucket or an alter bucket sent to the member that owns
+	// the "_buckets" key it rewrites; a member sends one only once this level is committed
+	// (FeatureForwardedRewrite), so a build without the kinds never receives it. The peers also
+	// exchange DUMP_PIN and DUMP_PIN_REPLY (kinds 0x37 and 0x38), sent only once this level is
+	// committed (FeatureDumpSnapshot). CATCHUP_REQ carries a kind byte, sent only once this level is committed
+	// (FeatureCatchUpKind). HANDOFF_READY (kind 0x06) carries a position per pair in a form
+	// that only a member that has applied this level sends (FeatureReadyPositions); every 1.4 build
+	// decodes both forms, and nothing of it is stored. FORWARD_READ sub-kind 4, the vouched declaration
+	// read, is sent only once this level is committed (FeatureVouchedDeclarationRead). The local seed
+	// record carries a retired-intact bit in its flags byte, written only once this level is committed
+	// (FeatureRetiredIntactRecord); the on-disk golden's line for it was added inside this level. The
+	// member row carries down_since_epoch and live_since_epoch, the two paths in the snapshot, gated
+	// by FeatureHoldFacts, which also gates the hold facts record and the hold rule.
+	// FORWARD_READ's snapshot flag (bit 7 of the sub-kind, a read through a dump session) is sent
+	// only once this level is committed (FeatureDumpSnapshot); it is stored nowhere, and its golden
+	// line was added inside this level too.
+	// The log writes segment format 3, a 32-byte header with a checksum, once the ring FORMAT marker is at
+	// this level's format (FeatureCheckedLogHeader); it reads formats 1 to 3, and nothing of it is replicated.
+	// Release 1.4 ships at this level, so the row records it: without it the next release's
+	// MinStateLevel stays 7, not 8, and status and the refusals cannot name the release to run.
+	{Level: 8, FirstRelease: "1.4"},
 }
 
 // LevelPositionBatch is the cluster version that brought POSITION_BATCH_QUERY: a build below it
@@ -82,7 +102,7 @@ func ReleaseOf(level uint8) string {
 }
 
 // firstRollingLevel is the first level v1.3 reads. v1.2 shipped at level 6, and there is no v1.2 to
-// v1.3 path (owner, 2026-12-03: no v1.2 cluster exists), so no build runs a cluster version or opens
+// v1.3 path, so no build runs a cluster version or opens
 // a directory below it, whatever the release table says; a v1.2 directory is refused at the FORMAT
 // marker (RingFormatV12Refusal). Rolling upgrades begin from this level.
 const firstRollingLevel uint8 = 7
@@ -96,8 +116,7 @@ func FirstRollingLevel() uint8 { return firstRollingLevel }
 // which is the newest row below StateLevel that records a release, or StateLevel itself when no
 // earlier release is recorded, and never below firstRollingLevel. A level is not a release: the
 // level moves once per merge that changes the vocabulary, so one release cycle spans several
-// levels, and only a released level is a cluster version an operator can have left a directory at
-// (cluster-version spec 4.1).
+// levels, and only a released level is a cluster version an operator can have left a directory at.
 func MinStateLevel() uint8 {
 	return minStateLevelFor(stateVersions, StateLevel)
 }

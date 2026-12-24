@@ -137,8 +137,8 @@ func TestADerivedIDIsAUUIDv7PerRequestAndOp(t *testing.T) {
 
 // TestACoordinatorMintsOnlyWhenTheClientDidNot: a bare wire request (no id, no request
 // id) is minted at the coordinator before the slot is computed, the id comes back in the answer, and the
-// logged record carries it. A retry of that insert mints again (the one non-dedupable
-// case, G10), so two documents exist when no request id dedupes it.
+// logged record carries it. A retry of that insert mints again (the one non-dedupable case), so two
+// documents exist when no request id dedupes it.
 func TestACoordinatorMintsOnlyWhenTheClientDidNot(t *testing.T) {
 	fx := newFixture(t)
 	minted := []string{"mint-one-id", "mint-two-id"}
@@ -201,7 +201,9 @@ func TestMintedIDIsNeverMintedByTheOwner(t *testing.T) {
 		t.Fatalf("listing the package: %v", err)
 	}
 	for _, name := range files {
-		// pepper.go generates the cluster password key once, at bootstrap, outside any apply path.
+		// pepper.go generates the cluster password key once, at bootstrap, outside any apply path;
+		// dumpid.go draws a dump snapshot id when a session opens, which no logged write carries.
+		// dumpid.go is exempt only for the crypto/rand draw, checked below, not for the other bans.
 		if strings.HasSuffix(name, "_test.go") || name == "coordinator.go" || name == "pepper.go" {
 			continue
 		}
@@ -210,6 +212,12 @@ func TestMintedIDIsNeverMintedByTheOwner(t *testing.T) {
 			t.Fatalf("reading %s: %v", name, err)
 		}
 		for _, banned := range []string{"NewDocumentID", "MintID", "DeriveID", "uuid.", "rand."} {
+			if name == "dumpid.go" && banned == "rand." {
+				if got := strings.Count(string(source), "rand."); got != 1 || !strings.Contains(string(source), "rand.Read(id[:])") {
+					t.Fatalf("dumpid.go must hold exactly one rand.Read(id[:]) and no other rand use, found %d rand. mentions", got)
+				}
+				continue
+			}
 			if strings.Contains(string(source), banned) {
 				t.Fatalf("%s mentions %q: applying a logged write must never generate a value", name, banned)
 			}

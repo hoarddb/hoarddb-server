@@ -646,9 +646,10 @@ func TestAnAggregateRefusalNamesTheElement(t *testing.T) {
 	}
 }
 
-// TestAPopThatWouldOverflowTheSumIsRefusedBeforeAPosition is spec error 8's sequence. A push that would take the
-// absolute values past 2^62 is refused before a position, so the pop that follows finds the store as it was: the
-// bound keeps every removal inside the range, and the pop of the admitted element returns it and zeroes the sum.
+// TestAPopThatWouldOverflowTheSumIsRefusedBeforeAPosition: the sum is checked before a position is taken. A
+// push that would take the absolute values past 2^62 is refused before a position, so the pop that follows
+// finds the store as it was: the bound keeps every removal inside the range, and the pop of the admitted
+// element returns it and zeroes the sum.
 func TestAPopThatWouldOverflowTheSumIsRefusedBeforeAPosition(t *testing.T) {
 	node := aggRig(t)
 	ctx := context.Background()

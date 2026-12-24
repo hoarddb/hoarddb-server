@@ -1,6 +1,10 @@
 package server
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -118,10 +122,64 @@ func TestRingNodeStillServesRingAndHandshakeAfterLegacyRefusal(t *testing.T) {
 	}
 }
 
-// TestTheOldClusterRefusalNamesRemoveNodeNotLeave: [remove-node note D12: the refusal of an old
-// cluster opcode no longer names 'leave <node>' as the way to remove a node, because leave is
-// refused in ring mode; it names 'remove-node <node>', which works for a node that is down or
-// dead]. Red: the text still says 'leave <node>' to remove one. BREAK: keep the old sentence.
+// TestEveryOpcodeIsClassifiedForLegacyRefusal is the mechanical guard for the legacy data-opcode
+// refusal list: every transport.Op* constant must be a ring opcode, refused as legacy data, or
+// explicitly listed as non-data. A new opcode left out of all three would pass silently through
+// refuseLegacyData to the legacy handler on a ring node (BUG-1223).
+func TestEveryOpcodeIsClassifiedForLegacyRefusal(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "../transport/opcodes.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse transport/opcodes.go: %v", err)
+	}
+
+	found := make(map[string]uint8)
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		ident, ok := spec.Type.(*ast.Ident)
+		if !ok || ident.Name != "Opcode" {
+			return true
+		}
+		for i, name := range spec.Names {
+			if i >= len(spec.Values) {
+				continue
+			}
+			lit, ok := spec.Values[i].(*ast.BasicLit)
+			if !ok || lit.Kind != token.INT {
+				continue
+			}
+			value, err := strconv.ParseUint(lit.Value, 0, 8)
+			if err != nil {
+				t.Fatalf("parse opcode value for %s: %v", name.Name, err)
+			}
+			found[name.Name] = uint8(value)
+		}
+		return true
+	})
+	if len(found) < 40 {
+		t.Fatalf("parsed only %d opcode constants; the parser or the file layout changed", len(found))
+	}
+
+	ringOpcodes := map[transport.Opcode]bool{
+		transport.OpRingList: true, transport.OpRingCount: true, transport.OpRingKeyed: true,
+		transport.OpRingAdmin: true, transport.OpRingTopology: true, transport.OpRingReply: true,
+		transport.OpRingBatch: true, transport.OpRingGetMany: true,
+	}
+	for name, value := range found {
+		op := transport.Opcode(value)
+		if ringOpcodes[op] || legacyDataOpcodes[op] || nonDataOpcodes[op] {
+			continue
+		}
+		t.Errorf("opcode %s (0x%02X) is not classified: add it to legacyDataOpcodes or nonDataOpcodes in server/ring_legacy_refusal.go, or to ringOpcodes in this test", name, value)
+	}
+}
+
+// TestTheOldClusterRefusalNamesRemoveNodeNotLeave: [the refusal of an old cluster opcode no
+// longer names 'leave <node>' as the way to remove a node, because leave is refused in ring
+// mode; it names 'remove-node <node>', which works for a node that is down or dead]. Red: the
+// text still says 'leave <node>' to remove one. BREAK: keep the old sentence.
 func TestTheOldClusterRefusalNamesRemoveNodeNotLeave(t *testing.T) {
 	text := ErrOldClusterOpcode.Error()
 	if !strings.Contains(text, "'remove-node <node>'") || strings.Contains(text, "'leave <node>'") {

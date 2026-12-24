@@ -16,9 +16,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// UPDATE (conventions section 9.1) takes all nine operation codes. The ones beyond set,
-// unset and inc are in update_ops.go. Whatever the apply could fail on is refused before a
-// position is taken: the static checks here, and the state checks under the pair lock.
+// UPDATE takes all nine operation codes. The ones beyond set, unset and inc are in
+// update_ops.go. Whatever the apply could fail on is refused before a position is taken:
+// the static checks here, and the state checks under the pair lock.
 
 // updateCodeNames words the operation codes.
 var updateCodeNames = map[byte]string{
@@ -86,7 +86,7 @@ func (n scalarNumber) float() float64 {
 // range, when it becomes a long; a long and an int are a long; a double makes the result a
 // double. A long that would leave its range, and a double that would leave the finite
 // numbers, are refused: MongoDB turns the first into a double, but a field that silently
-// changes type is not what a developer wrote (build SPEC-GAP U67-4).
+// changes type is not what a developer wrote.
 func addNumbers(have, amount scalarNumber) (scalarNumber, error) {
 	if have.kind == bsontype.Double || amount.kind == bsontype.Double {
 		sum := have.float() + amount.float()
@@ -297,7 +297,10 @@ func (a *DocumentApplier) updateStateRefusal(slot uint16, db uint64, op cluster.
 	for _, field := range op.Fields {
 		switch {
 		case field.OpCode == cluster.UpdateSet:
-			written += keyBytes + a.batchValueBytes(int64(len(field.Value)))
+			if reason := a.valueTooLargeRefusal(db, op.BucketID, []int{len(field.Value)}); reason != "" {
+				return reason, nil
+			}
+			written += keyBytes + a.batchValueBytes(db, op.BucketID, int64(len(field.Value)))
 			next[field.FieldID] = int64(len(field.Value))
 		case field.OpCode == cluster.UpdateUnset:
 			written += keyBytes
@@ -314,8 +317,11 @@ func (a *DocumentApplier) updateStateRefusal(slot uint16, db uint64, op cluster.
 			if len(result) > maxUpdateValueBytes && (field.OpCode == cluster.UpdatePush || field.OpCode == cluster.UpdateAddToSet) {
 				return fmt.Sprintf("%s of field %d would leave a value of %d bytes and a field holds at most %d (16 MiB, MongoDB's document limit). Nothing was changed. Keep the array shorter, or store the elements in a store field", updateCodeName(field.OpCode), field.FieldID, len(result), maxUpdateValueBytes), nil
 			}
+			if reason := a.valueTooLargeRefusal(db, op.BucketID, []int{len(result)}); reason != "" {
+				return reason, nil
+			}
 			if result != nil {
-				written += keyBytes + a.batchValueBytes(int64(len(result)))
+				written += keyBytes + a.batchValueBytes(db, op.BucketID, int64(len(result)))
 				next[field.FieldID] = int64(len(result))
 			}
 		case field.OpCode == cluster.UpdateRenameTo:
@@ -324,7 +330,7 @@ func (a *DocumentApplier) updateStateRefusal(slot uint16, db uint64, op cluster.
 				return "", err
 			}
 			if stored != nil {
-				written += 2*keyBytes + a.batchValueBytes(int64(len(stored)))
+				written += 2*keyBytes + a.batchValueBytes(db, op.BucketID, int64(len(stored)))
 				next[field.FieldID] = 0
 				next[binary.BigEndian.Uint16(field.Value)] = int64(len(stored))
 			}
@@ -364,11 +370,9 @@ func (a *DocumentApplier) resultBoundRefusal(snapshot storage.KVSnapshot, prefix
 
 // batchValueBytes is what a value of size bytes adds to a batch: in full, except a value the
 // store keeps out of line.
-func (a *DocumentApplier) batchValueBytes(size int64) int64 {
-	if sized, ok := a.kv.(valueThresholder); ok {
-		if threshold := sized.ValueThreshold(); threshold > 0 && size >= threshold {
-			return outOfLineValueBytes
-		}
+func (a *DocumentApplier) batchValueBytes(db, bucketID uint64, size int64) int64 {
+	if threshold := a.valueThreshold(db, bucketID); threshold > 0 && size >= threshold {
+		return outOfLineValueBytes
 	}
 	return size
 }
@@ -417,7 +421,7 @@ func (a *DocumentApplier) updatePrecondition(slot uint16, db uint64, op cluster.
 func (a *DocumentApplier) explainUpdate(code cluster.Code, slot uint16, db uint64, op cluster.Op, where string) (string, bool) {
 	switch code {
 	case cluster.CodeNotFound:
-		return fmt.Sprintf("%s does not exist, so it cannot be updated. Nothing was changed. Insert the document first with db.<bucket>.insert({_id_: \"<id>\", …}), or write it with db.<bucket>.upsert({…})", where), true
+		return fmt.Sprintf("%s does not exist, so it cannot be updated. Nothing was changed. Insert the document first with db.<bucket>.insert({_id_: \"<id>\", …}), or write it with db.<bucket>.upsert({…})", missingDocumentWhere(op)), true
 	case cluster.CodeFieldType:
 		field, _ := a.updateStoreField(db, op)
 		return fmt.Sprintf("%s: field %d is a store field, and an update changes scalar fields. Nothing was changed. Change a store with its own verbs: push, pop, put or take", where, field), true

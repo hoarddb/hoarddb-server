@@ -50,12 +50,12 @@ func slowBatchNode(t *testing.T, perSlot time.Duration) (*u33Node, []uint16) {
 	return node, owned
 }
 
-// TestABatchThatNeverFitsTheTickStillLetsItsPairsOpen is review R2 (adopted from the reviewer's
-// probe): one database, every slot A owns restart-held (about 2,700), B and C ready, and a batch
-// costs perSlot per slot named, so at 100 us the batch (~270 ms) never fits the 250 ms budget. With
-// no fallback the same oversized batch was planned every Tick and every pair stayed held after ten
-// Ticks with no single query sent; the base opened all of them on the first Tick.
-// [BREAK: on a late batch, hold its pairs instead of asking the single query]
+// TestABatchThatNeverFitsTheTickStillLetsItsPairsOpen: one database, every slot A owns restart-held
+// (about 2,700), B and C ready, and a batch costs perSlot per slot named, so at 100 us the batch
+// (~270 ms) never fits the 250 ms budget. With no fallback the same oversized batch was planned
+// every Tick and every pair stayed held after ten Ticks with no single query sent; the base opened
+// all of them on the first Tick. [BREAK: on a late batch, hold its pairs instead of asking the
+// single query]
 func TestABatchThatNeverFitsTheTickStillLetsItsPairsOpen(t *testing.T) {
 	for _, perSlot := range []time.Duration{50 * time.Microsecond, 100 * time.Microsecond} {
 		node, owned := slowBatchNode(t, perSlot)

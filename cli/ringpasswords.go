@@ -60,6 +60,7 @@ func (s *RingSession) newUserPassword(users RingUsers, name string) (string, err
 	if err != nil {
 		return "", err
 	}
+	s.secrets.Add(password)
 	return password, checkPasswordMinimum(users.PasswordMinLength(), name, password)
 }
 

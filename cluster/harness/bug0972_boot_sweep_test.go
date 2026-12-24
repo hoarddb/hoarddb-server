@@ -12,8 +12,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// TestBUG0972BootSweepMeasurement is the fix note's build step 2.4, a measurement and not a gate:
-// it runs only with HOARDDB_TEST_BUG0972_SWEEP=1. Three nodes hold HOARDDB_TEST_MANY_DBS (default
+// TestBUG0972BootSweepMeasurement is a measurement and not a gate: it runs only with
+// HOARDDB_TEST_BUG0972_SWEEP=1. Three nodes hold HOARDDB_TEST_MANY_DBS (default
 // 25) RF 2 databases; a follower is restarted, and the test logs how long its copy catch-up queue
 // takes to offer and finish the boot sweep (every ready copy pair it does not own, offered once
 // because the current mark is memory-only), the queue's peak, and the restart hold's position

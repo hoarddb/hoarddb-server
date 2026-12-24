@@ -47,7 +47,7 @@ func noTerminal() firstStartTerminal { return &scriptedTerminal{} }
 
 // reloadConfig reads the configuration again for a restart in the same
 // working directory, as a second process would, and makes it a one-node cluster
-// again: cluster mode is the only layout this release starts (A3-cmd).
+// again: cluster mode is the only layout this release starts.
 func reloadConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg, err := config.Load("")
@@ -72,7 +72,7 @@ func requireRootAuthenticates(t *testing.T, cfg *config.Config, password string)
 // assertRootAuthenticates starts srv and fails unless username logs in with password. A one-node
 // cluster keeps its users in its own log, so they are readable only from a started node, and the
 // first administrator is committed just after the start: the check polls instead of racing the
-// root task (cluster-always-on spec 7.3, step A3-cmd).
+// root task.
 func assertRootAuthenticates(t *testing.T, srv *server.Service, username, password string) {
 	t.Helper()
 	if err := srv.Start(); err != nil {
@@ -212,7 +212,7 @@ func TestInteractiveFirstStartPromptsTwice(t *testing.T) {
 		}
 		// The node runs once, until its administrator exists, so the restart below is the
 		// restart of a node that has a cluster state; a prepared but never started node has
-		// none (A3-cmd).
+		// none.
 		startedOnceWithRoot(t, srv, "admin", chosen)
 		if len(terminal.prompts) != 2 {
 			t.Fatalf("the interactive first start prompted %d times (%q), want 2", len(terminal.prompts), terminal.prompts)

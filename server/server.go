@@ -30,11 +30,11 @@ type Server struct {
 	// ringLoading, when set, is the ring node's answer to "why does this node serve nothing yet":
 	// empty when it serves, else the reason HEALTH_CHECK reports (replaying its log, diverged).
 	ringLoading atomic.Pointer[func() string]
-	// ringPasswordKey, when set, is the ring node's password_key status for health (ring user
-	// store spec 5.2); nil before the ring node opens and after it closes.
+	// ringPasswordKey, when set, is the ring node's password_key status for health; nil
+	// before the ring node opens and after it closes.
 	ringPasswordKey atomic.Pointer[func() string]
-	// ringMembershipFacts, when set, is the ring cluster member's membership facts for health
-	// (admission spec 4.10), read from the cluster state the node has applied.
+	// ringMembershipFacts, when set, is the ring cluster member's membership facts for
+	// health, read from the cluster state the node has applied.
 	ringMembershipFacts atomic.Pointer[func() string]
 	// loginUsersCurrent, when set, is how a cluster member confirms its user table is current
 	// before it answers a client-first (auth_users_current.go); nil on a one-voter node.
@@ -57,6 +57,10 @@ type Server struct {
 	keyUnwrapAt time.Time
 	// seedMetrics is the seeding counters' registry, nil on a node with no entry-ring node.
 	seedMetrics *prometheus.Registry
+	// transportMetrics is the handshake, login and certificate series.
+	transportMetrics *prometheus.Registry
+	// ringStateMetrics is the leader, member and version series, nil with no entry-ring node.
+	ringStateMetrics *prometheus.Registry
 	// documentCacheMetrics is the document read cache's registry, nil when the node has no cache.
 	documentCacheMetrics *prometheus.Registry
 	// catalogLoaded is set once LoadCatalog has attached the buckets on disk.
@@ -154,7 +158,7 @@ type Server struct {
 	// ttlSkips paces the sweeper's line about a document it skipped.
 	ttlSkips ttlSkipLog
 	// deadLetters paces the line about dead-lettered entries and hard-cap
-	// refusals (claim-ack-spec 11.2); the capacity sampler's tick flushes it.
+	// refusals; the capacity sampler's tick flushes it.
 	deadLetters deadLetterLog
 	// leaseClock is this node's wall clock for lease time, read only where
 	// nothing is logged (a standalone node, or a pop or lease verb that is
@@ -163,7 +167,7 @@ type Server struct {
 	// other. Nil is time.Now.
 	leaseClock func() time.Time
 	// leaseClockSteps paces the WARN about a lease clock step to one line a
-	// minute node-wide (claim-ack-spec 4.8).
+	// minute node-wide.
 	leaseClockSteps ttlSkipLog
 	// reclaimWake tells the node's one reclaimer (reclaim.go) that a drop left
 	// work; reclaimWG is what Stop waits on before it closes the store.
@@ -206,12 +210,9 @@ type Server struct {
 	// operation in flight here (spread_gate.go); an entry only while held or
 	// awaited, like fences. Zero value is ready to use.
 	routerGates routerGateMap
-	// spreadDumps is the dump of each spread collection this node routes that
-	// a client is dumping (spread_dump.go); an entry only while it runs.
-	spreadDumps spreadDumpMap
 
 	// authReqMu guards authReqSeen, the bounded request_id dedup table for
-	// user mutations (spec 6.1).
+	// user mutations.
 	authReqMu   sync.Mutex
 	authReqSeen map[string]time.Time
 
@@ -219,45 +220,11 @@ type Server struct {
 	denials denialTracker
 
 	// userSessionCloser, when set, closes a user's live sessions on this node.
-	// The Service installs the driver listener's registry at startup (spec
-	// 8.8). Nil on a server with no listener (unit tests) and in that case
-	// closeUserSessions is a no-op. Atomic: a cluster member's user-table
-	// follower reads it from its own goroutine while Start installs it.
+	// The Service installs the driver listener's registry at startup. Nil on a
+	// server with no listener (unit tests) and in that case closeUserSessions is
+	// a no-op. Atomic: a cluster member's user-table follower reads it from its
+	// own goroutine while Start installs it.
 	userSessionCloser atomic.Pointer[func(username string) int]
-
-	// dumpMu guards dump, lastDump AND restorePins: dump-restore-spec.md §10
-	// allows at most one live dump per server (so a session pointer, rather
-	// than a map, is enough there), while §9.7's restore pin is per bucket —
-	// two concurrent merge restores into different buckets, or even the same
-	// bucket, are allowed (§9.2 makes a merge idempotent); only a --drop
-	// restore is mutually exclusive with anything else on its bucket. Both
-	// live under this one mutex, not two separate ones, because the dump
-	// pin and the restore pin have to be checked and set as a single atomic
-	// step against each other (server/dump.go's claimDump, server/restore.go's
-	// claimBucketRestorePin) — a dump-pin check and a restore-pin insert
-	// under two different mutexes had a window where both could win the
-	// same bucket (fix round 1, Important #1). The pin ceiling itself is
-	// operator configurable (config.Server.DumpPinCeilingSeconds,
-	// HOARDDB_LISTEN-style), read directly off s.config where it's used
-	// rather than copied into a field here — the same pattern
-	// WALRetentionSeconds already uses.
-	dumpMu      sync.Mutex
-	dump        *dumpSession
-	lastDump    *dumpSession
-	restorePins map[string]*restoreBucketPin
-	// dumpWG is what both Stop paths wait on for a dump's walk, which reads
-	// the store they close. dumpWalksStopped, guarded by dumpMu,
-	// refuses a walk launched once that wait has begun; launchDumpWalk
-	// (dump.go) says why the two go together.
-	dumpWG           sync.WaitGroup
-	dumpWalksStopped bool
-
-	// restoreSessionMu guards restoreSessions: unlike the dump session
-	// above, more than one restore can be live at once (server/restore.go),
-	// so this is a map keyed by the server-generated session id rather than
-	// a single pointer.
-	restoreSessionMu sync.Mutex
-	restoreSessions  map[string]*restoreSession
 }
 
 // Config returns the server configuration.
@@ -266,8 +233,8 @@ func (s *Server) Config() *config.Config {
 }
 
 // SetUserSessionCloser installs the callback that closes a dropped or
-// disabled user's live sessions on this node (spec 8.8). The Service installs
-// the driver listener's registry once it is listening.
+// disabled user's live sessions on this node. The Service installs the driver
+// listener's registry once it is listening.
 func (s *Server) SetUserSessionCloser(fn func(username string) int) {
 	s.userSessionCloser.Store(&fn)
 }
@@ -328,14 +295,12 @@ func (s *Server) Stop() error {
 	s.logger.Info("shutting down server")
 
 	// Cancel context to signal all goroutines, and wait for the reclaimer,
-	// the capacity sampler, the TTL sweeper and any dump walk: they use the store, which
-	// closes below. The cancel comes first because a dump walk blocked on a
-	// document nobody reads leaves only when it sees it.
+	// the capacity sampler and the TTL sweeper: they use the store, which
+	// closes below.
 	s.cancel()
 	s.reclaimWG.Wait()
 	s.capacityWG.Wait()
 	s.ttlWG.Wait()
-	s.stopDumpWalks()
 
 	// Close audit logger if running.
 	if s.audit != nil {

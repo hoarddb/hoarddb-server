@@ -11,10 +11,35 @@ on the same directory. The way back is the copy of every data directory you took
 the upgrade, restored on every node (writes made after the finalize are lost). There is no
 prompt: the statement names the version, so check it first.
 
+## What version 8 turns on
+
+Release 1.4 runs cluster versions 7 and 8. A cluster upgraded from 1.3 stays at 7, and keeps
+running 1.3's behaviour in these places, until you run `finalize to 8`:
+
+- **Dumps through a snapshot.** `hoarddb dump` works as before until you finalize: it reads
+  without a snapshot, says so first, and an entity written to meanwhile can be half-updated
+  ([Before you finalize to version 8](backup-restore.md#before-you-finalize-to-version-8)).
+- **Buffered databases**: `durability: buffered`, and `alter database` to durable
+  ([Durability](durability.md)).
+- **Slots that wait for a member that is down.** At version 7 they open without it, and a write
+  only it held is lost ([Restart a node](replication.md#restart-a-node)).
+- **The `STOPPING` refusal** of a node in a clean stop. At version 7 it answers `UNAVAILABLE`
+  with the same text.
+- **`drop bucket` and `alter bucket` through any member.** At version 7 only the member that
+  holds the bucket's declaration runs them.
+- **Removing old log**, by the retention settings and by `ring/CUT_LOG_ONCE`
+  ([How long the log is kept](replication.md#how-long-the-log-is-kept)). At version 7 the log only grows.
+- **The checksummed log header and ring directory format 16.** The directory stays at format 15,
+  which 1.3 reads, until the finalize.
+
+A new 1.4 cluster starts at version 8, with nothing to finalize.
+
 ## Before you start
 
-- Take a copy of every node's data directory (see [Backup and restore](backup-restore.md)).
-- Upgrade every node to the new build. Which builds can mix, and for which releases an upgrade
+- Take a copy of every node's data directory while the node is stopped
+  (see [Backup and restore](backup-restore.md)).
+- Upgrade every node to the new build, one at a time. After each, run `status` on it and wait
+  until its `Catch-up:` line shows `0 pairs behind` before you stop the next. Which builds can mix, and for which releases an upgrade
   one node at a time is available, is in [Compatibility and versions](compatibility.md); when a
   release does not say that its directory opens in place, stop every node and upgrade them
   together.
@@ -41,6 +66,7 @@ Cluster version: 7 (1.3). Newest version a member can run: 8.
 2 of 4 members can run version 8. Version 8 stays off until every member can and you run 'finalize to 8'.
 ```
 
+`BUILD` is the version `hoarddb-server -v` prints, so a build from source shows its own.
 Members that cannot run the newest version, and members that did not answer, are listed first.
 A member that did not answer shows `-` for its build and versions and says why. When more than 64
 members would be listed, the line `(<k> more members not shown)` says how many are left out.
@@ -71,7 +97,7 @@ A refusal changes nothing. Each says what to run next.
 | The line starts | It means | What to do |
 |---|---|---|
 | `cannot finalize to version <n>: node <id> runs build <build>, which supports cluster versions <min> to <max>` | A member's build cannot run `n` | Upgrade that node, then run `finalize to <n>` again |
-| `cannot finalize to version <n>: node <id> did not answer (<cause>)` | A member did not answer, so the cluster cannot tell whether it can run `n`; a member that is gone blocks a finalize | Start the node or fix the network to it, or bring it back with `replace-node <id> --with <id>@<addr>` if it is gone for good |
+| `cannot finalize to version <n>: node <id> did not answer (<cause>)` | A member did not answer, so the cluster cannot tell whether it can run `n`; a member that is gone blocks a finalize | Start the node or fix the network to it, or bring it back with `replace-node <id> --with <id>@<addr> --key-id <key id>` if it is gone for good |
 | `cannot finalize while node <id> is joining` (or `leaving`) | A membership change is in progress | Wait until `nodes` shows it active (or gone), then run it again |
 | `the cluster already runs version <V>; nothing to finalize` | The cluster is at or past `n` | Nothing to do; `status upgrade` shows what each member can run |
 | `cannot finalize to version <n>: the cluster runs version <V>, and ...` | `n` is above what every member can run | Run `status upgrade` and finalize to the version it names |

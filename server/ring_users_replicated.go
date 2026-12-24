@@ -15,30 +15,28 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The replicated binding of the ring user commands (ring user store spec 6.1, 6.2, 4.3; steps
-// M2a.3 and M2a.5): on a cluster member each change becomes one of the cluster's user commands
-// (USER_CREATE, USER_ALTER, USER_DROP, USER_GRANT, USER_REVOKE), proposed through the ring node
-// and applied by every member to the same table. The binding:
+// The replicated binding of the ring user commands: on a cluster member each change becomes one of
+// the cluster's user commands (USER_CREATE, USER_ALTER, USER_DROP, USER_GRANT, USER_REVOKE),
+// proposed through the ring node and applied by every member to the same table. The binding:
 //
 //   - answers a request id the cluster remembers (user_requests) as done, before anything else and
-//     whatever the drop sequence says (R3-F2), so a client retry is applied once;
+//     whatever the drop sequence says, so a client retry is applied once;
 //   - refuses at once, with the case's text, when this node holds no cluster password key;
 //   - peppers the client's hash once with the cluster key, inside the window every member accepts
 //     and this node's own clamp;
-//   - takes create_user's expect_drop_seq from the client and never from its own table (R3), and
-//     fills expect_seq from its table only when the client sent none;
+//   - takes create_user's expect_drop_seq from the client and never from its own table, and fills
+//     expect_seq from its table only when the client sent none;
 //   - checks the session's frozen grants against the change (the grantor ceiling), names the
-//     session's account by its created_seq (B17), and keeps a row within the grants a reply can
-//     carry;
+//     session's account by its created_seq, and keeps a row within the grants a reply can carry;
 //   - proposes under a 20 s deadline, below a default client's 30 s, and answers "nothing changed"
 //     only for a decided ending and "may or may not have been applied" after any undecided one;
 //   - answers once this node's follower has installed the commit, so a login right after works.
 //
-// Rule 11: nothing per bucket or store; per command one O(users) table read (shared, not copied)
+// Cost: nothing per bucket or store; per command one O(users) table read (shared, not copied)
 // and one cluster commit; no goroutine.
 
-// userProposalDeadline bounds one user change's proposal (spec 6.1 step 3, B4): below the client's
-// default request timeout, so a default client reads this server's text, not its own deadline.
+// userProposalDeadline bounds one user change's proposal: below the client's default request
+// timeout, so a default client reads this server's text, not its own deadline.
 const userProposalDeadline = 20 * time.Second
 
 // expectSeqWait bounds how long a change carrying a client's expect_seq waits for this node to
@@ -124,6 +122,7 @@ func (r *ringUsersReplicated) apply(ctx context.Context, change userChange) (wir
 	}
 	body, err := change.body(r.node.Users(), actor, key, kid)
 	if err != nil {
+		r.recordRefusal(ctx, change, err)
 		return wire.UserOutcome{}, err
 	}
 	proposal, cancel := context.WithTimeout(ctx, r.deadline)
@@ -160,7 +159,7 @@ func (r *ringUsersReplicated) revision(name string, seq int64) int64 {
 	return seq
 }
 
-// refusal turns a proposal's error into the session's answer (spec 6.2, B3, B5).
+// refusal turns a proposal's error into the session's answer.
 func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, err error) (wire.UserOutcome, error) {
 	seconds := int(r.deadline / time.Second)
 	var undecided *wire.UndecidedError
@@ -179,6 +178,7 @@ func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, er
 				return r.remembered(ctx, change, seq), nil
 			}
 		}
+		r.recordRefusal(ctx, change, decided)
 		return wire.UserOutcome{}, decided
 	}
 	r.server.logger.Warn("a user change found no leader", "statement", change.statement, "error", err)
@@ -187,6 +187,27 @@ func (r *ringUsersReplicated) refusal(ctx context.Context, change userChange, er
 	return wire.UserOutcome{}, wire.OutcomeNotApplied(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 		"%s was not applied: no leader of the cluster answered within %d seconds, so nothing changed. Run 'nodes' to see which members are down, and run the statement again when a majority is up.",
 		change.statement, seconds)})
+}
+
+// recordRefusal writes the audit line and the warning for a refused user command: who asked, what
+// it was aimed at and the refusal's code. Identical repeats fold through the denial limiter.
+func (r *ringUsersReplicated) recordRefusal(ctx context.Context, change userChange, err error) {
+	var refused *cluster.Error
+	if !errors.As(err, &refused) {
+		return
+	}
+	user := sessionUser(ctx)
+	resource := "user:" + change.name
+	emit, suppressed := r.server.denials.shouldEmit(denialKey{User: user, Action: ActionUserAdmin, Resource: resource + "/" + change.event}, time.Now())
+	if !emit {
+		return
+	}
+	result := fmt.Sprintf("refused (%s): %s", refused.Code, refused.Message)
+	if suppressed > 0 {
+		result += fmt.Sprintf(" [%d identical refusals suppressed since the last report]", suppressed)
+	}
+	r.server.logger.Warn("user command refused", "user", user, "target", resource, "event", change.event, "code", refused.Code)
+	r.server.audit.Log(AuditEntry{Event: EventAuthzDenied, User: user, Target: resource, Result: result})
 }
 
 // settleRemembered reads this node's request list for a short while.
@@ -212,6 +233,13 @@ func (r *ringUsersReplicated) masked(statement string, c *wire.RingUserCredentia
 	if outside := authrules.CredentialWindowViolation(c.Memory, c.Iterations, int64(c.Parallelism), len(c.Salt), len(c.StoredKey)); outside != "" {
 		return cluster.UserCredential{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
 			"%s was refused: the credential is outside what every member of a cluster accepts: %s. Derive it again with ringclient or a current driver", statement, outside)}
+	}
+	// Every login challenge carries the default shape, so a name that exists cannot be told from
+	// one that does not by its memory cost; a credential at other factors would break that.
+	if want := defaultArgon2Params(); c.Memory != int64(want.Memory) || c.Iterations != int64(want.Iterations) || c.Parallelism != int32(want.Parallelism) {
+		return cluster.UserCredential{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+			"%s was refused: the credential was derived with memory %d KiB, %d iterations and %d lanes; this server accepts only %d KiB, %d iterations and %d lanes. Derive it again with ringclient or a current driver",
+			statement, c.Memory, c.Iterations, c.Parallelism, want.Memory, want.Iterations, want.Parallelism)}
 	}
 	material := ringCredentialMaterial(c)
 	if err := validateCredentialMaterial(material); err != nil {
@@ -281,7 +309,7 @@ func (r *ringUsersReplicated) CreateUser(ctx context.Context, request [16]byte, 
 				return nil, err
 			}
 			// expect_drop_seq is the client's, never this node's table: a retry carries its
-			// first attempt's value, which predates any drop since (R3).
+			// first attempt's value, which predates any drop since.
 			return cluster.UserCreateBody{Request: request, By: actor.by, BySeq: actor.bySeq, Name: user.Name, ExpectDropSeq: user.ExpectDropSeq,
 				Roles: toRuleGrantList(*user.Roles), Credential: cred, Enabled: true, CreatedMs: r.now().UnixMilli()}.Encode(), nil
 		}})
@@ -388,7 +416,7 @@ func (r *ringUsersReplicated) role(ctx context.Context, request [16]byte, user w
 				return nil, ringUserRefusal(err)
 			}
 			// The row the fence names is the row the command changes, so counting its grants
-			// here keeps every row within what a reply carries (U1 carried item a).
+			// here keeps every row within what a reply carries.
 			held := slices.Contains(row.Roles, authrules.Grant{Role: change.Role, DB: change.DB})
 			if grant && ok && row.ChangedSeq == fence && !held {
 				if err := checkGrantCount(statement, user.Name, len(row.Roles)+1); err != nil {
@@ -401,7 +429,7 @@ func (r *ringUsersReplicated) role(ctx context.Context, request [16]byte, user w
 }
 
 // clusterUserRow is a row as the wire reports it: never a salt, key or key id; its revision is
-// the row's own changed_seq, what expect_seq means in a cluster (spec 4.2).
+// the row's own changed_seq, what expect_seq means in a cluster.
 func clusterUserRow(row cluster.UserRow) wire.RingUserRow {
 	roles := make([]wire.RingUserGrant, len(row.Roles))
 	for i, grant := range row.Roles {

@@ -12,16 +12,15 @@ import (
 )
 
 // AssertBadgerStructureEncrypted verifies that the node's store, the one Badger
-// directory under dataDir, was encrypted. This is the §7.2 rule-2 structural
-// assertion: it parses the MANIFEST and requires KeyID != 0 for every table,
-// then opens the key registry with an empty key and requires
-// ErrEncryptionKeyMismatch.
+// directory under dataDir, was encrypted. This is the structural assertion: it
+// parses the MANIFEST and requires KeyID != 0 for every table, then opens the
+// key registry with an empty key and requires ErrEncryptionKeyMismatch.
 //
 // Every engine lives in that one store (shared-storage build Steps 8 to 13),
 // so one call proves every bucket's documents and index entries are sealed —
-// and proves nothing about blob payload files, which are outside it (spec §5.5).
-// It takes the data directory, not a Badger path, so a caller cannot point it
-// at a directory that is not the store.
+// and proves nothing about blob payload files, which are outside it. It takes
+// the data directory, not a Badger path, so a caller cannot point it at a
+// directory that is not the store.
 func AssertBadgerStructureEncrypted(t testingT, dataDir string) {
 	for _, problem := range storeStructureProblems(filepath.Join(dataDir, nodeStoreDirName)) {
 		t.Errorf("%s", problem)
@@ -36,8 +35,7 @@ func AssertBadgerStructureEncrypted(t testingT, dataDir string) {
 // It reads the MANIFEST, KEYREGISTRY and log heads of the Badger store in
 // badgerPath without opening it, so it is safe beside a running Badger: the
 // node computes it once for each store, right after the store opens, and a
-// require node runs it on the ring store before it opens (ring encryption at
-// rest spec §5.7).
+// require node runs it on the ring store before it opens.
 func storeStructureProblems(badgerPath string) []string {
 	manifestPath := filepath.Join(badgerPath, "MANIFEST")
 	fp, err := os.Open(manifestPath)

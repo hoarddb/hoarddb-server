@@ -7,11 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The search planner (spec §5.2–§5.3). A compound
-// index's key is its fields' EncodeKey in declaration order, and every
-// component is self-delimiting, so the encoded values of a prefix of its
-// fields are a byte prefix of every matching entry: a filter covering the
-// first k fields is served by one bounded walk.
+// The search planner. A compound index's key is its fields' EncodeKey in
+// declaration order, and every component is self-delimiting, so the encoded
+// values of a prefix of its fields are a byte prefix of every matching entry:
+// a filter covering the first k fields is served by one bounded walk.
 
 // SearchPlan is how an index serves a search: the chosen index and the prefix
 // of its fields the filter covers. Every filter predicate is re-applied to

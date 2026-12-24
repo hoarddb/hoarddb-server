@@ -57,7 +57,7 @@ func seedRoundTripExtras(t *testing.T, clients []*ringclient.Client) {
 	extras := client.Bucket("three", "Extras")
 	// A document of 16 MiB or more is not replicated (the peer link refuses the frame: the
 	// copies turn suspect and the next writes answer applied_degraded), so the 15 MiB document
-	// goes into a database of one copy. The limit is the server's (build report, finding).
+	// goes into a database of one copy. The limit is the server's.
 	must("creating Huge", func() error {
 		_, err := client.CreateBucket(ctx, "one", "Huge", []ringclient.FieldDecl{{Name: "Text", Type: "string"}})
 		return err
@@ -115,27 +115,34 @@ func seedRoundTripExtras(t *testing.T, clients []*ringclient.Client) {
 	}
 }
 
-// TestRoundTripKeepsEverythingAUserStored is T1 (without users): databases at one, two and
-// three copies on three members, every scalar type, all six store fields, aggregates, a link,
-// two documents of 15 MiB, a queue element of 1,023 KiB and a link to a
-// dropped bucket. A dump through one member restores into a fresh three-member ring, and an
-// oracle that reads both rings through every member (never the file) must find them equal,
-// apart from the dropped link, which restore creates without its link (spec 4.3).
+// TestRoundTripKeepsEverythingAUserStored (without users): databases at one, two and three
+// copies on three members, every scalar type, all six store fields, aggregates, a link, two
+// documents of 15 MiB, a queue element of 1,023 KiB and a link to a dropped bucket. A dump
+// through one member restores into a fresh three-member ring, and an oracle that reads both
+// rings through every member (never the file) must find them equal, apart from the dropped
+// link, which restore creates without its link. roundTripIdleTimeoutSeconds is the source
+// cluster's idle limit in the round-trip test, well under the time the dump, the target start
+// and the restore take together.
+const roundTripIdleTimeoutSeconds = 30
+
 func TestRoundTripKeepsEverythingAUserStored(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs two three-member clusters and moves about 100 MiB of documents")
 	}
-	source := startDumpCluster(t, dumpClusterOptions{advertise: true})
-	sourceClients := roundTripClients(t, source)
+	// A short idle limit on the source makes any client this test leaves idle through the dump,
+	// the target start and the restore fail its next call (BUG-1163); the default 300 s hides it.
+	source := startDumpCluster(t, dumpClusterOptions{advertise: true, idleTimeoutSeconds: roundTripIdleTimeoutSeconds})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	for index, database := range []string{"one", "two", "three"} {
-		seeder := &dumpcheck.Seeder{Client: sourceClients[index], Database: database, Copies: int32(index + 1), Documents: 300, Log: &bytes.Buffer{}}
+		// A client per step, dialled just before it is used: the server closes one left idle
+		// past its idle limit, and ringclient does not redial (BUG-1163).
+		seeder := &dumpcheck.Seeder{Client: ringUsersDial(t, source[index].driver, "root", dumpClusterPassword, 30*time.Second), Database: database, Copies: int32(index + 1), Documents: 300, Log: &bytes.Buffer{}}
 		if _, err := seeder.Seed(ctx); err != nil {
 			t.Fatalf("seeding %s: %v", database, err)
 		}
 	}
-	seedRoundTripExtras(t, sourceClients)
+	seedRoundTripExtras(t, roundTripClients(t, source))
 
 	file := filepath.Join(t.TempDir(), "everything.hoarddump")
 	if code, stdout, stderr := dumpThroughMember(t, source[1].driver, "--out", file); code != ExitOK {
@@ -153,7 +160,7 @@ func TestRoundTripKeepsEverythingAUserStored(t *testing.T) {
 
 	// The source says a dead link's target is <unavailable>; the restored field has none.
 	const deadOf = `of="<unavailable>"`
-	want := roundTripOracle(t, sourceClients)
+	want := roundTripOracle(t, roundTripClients(t, source))
 	if strings.Count(want, deadOf) != 1 {
 		t.Fatalf("the source reads %d dead links, want 1:\n%s", strings.Count(want, deadOf), firstLinesContaining(want, "Linker"))
 	}
@@ -167,7 +174,11 @@ func TestRoundTripKeepsEverythingAUserStored(t *testing.T) {
 	// node-c, which a reader of node-a alone would never see.
 	aBefore := roundTripOracle(t, targetClients[:1])
 	planted := firstDocumentOn(t, targetClients[2], "one", "Big")
-	if _, err := targetClients[0].Bucket("one", "Big").Delete(ctx, planted); err != nil {
+	// Its own budget: the seeding context above has already spent most of its ten minutes on a
+	// loaded host by the time the dump and restore are done.
+	plantCtx, cancelPlant := context.WithTimeout(context.Background(), time.Minute)
+	defer cancelPlant()
+	if _, err := targetClients[0].Bucket("one", "Big").Delete(plantCtx, planted); err != nil {
 		t.Fatalf("planting a missing document %s: %v", planted, err)
 	}
 	if roundTripOracle(t, targetClients) == want {
@@ -219,8 +230,8 @@ func firstDifference(want, got string) string {
 }
 
 // upsertDocumentOverTheForwardLimitRingClient is upsertDocumentOverTheForwardLimit on the older
-// client: this file reads the cluster back through internal/dumpcheck, which D7 keeps on
-// ringclient until restore needs it (C3).
+// client: this file reads the cluster back through internal/dumpcheck, which stays on
+// ringclient.
 func upsertDocumentOverTheForwardLimitRingClient(ctx context.Context, t *testing.T, bucket *ringclient.Bucket, prefix string, size int) string {
 	t.Helper()
 	text := strings.Repeat("q", size)

@@ -10,8 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
-// TestDateFunctionSetEvaluatesEachMember runs each D-5 function member through
-// the evaluator. The spec names them all; these tests confirm each works.
+// TestDateFunctionSetEvaluatesEachMember runs each date function member
+// through the evaluator and confirms that it works.
 func TestDateFunctionSetEvaluatesEachMember(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -213,7 +213,7 @@ func TestDateAddRejectsUnknownUnit(t *testing.T) {
 }
 
 // TestNamedTimeZoneIsRefusedWithTheFix confirms that a named time zone
-// is rejected and the error names the offset form as the fix (D-7).
+// is rejected and the error names the offset form as the fix.
 func TestNamedTimeZoneIsRefusedWithTheFix(t *testing.T) {
 	expr := `ISODate("2026-09-19T16:47:43+01:00[Europe/Tirane]")`
 	_, err := evaluateDateExpression(expr)

@@ -50,9 +50,9 @@ func countingProbes(calls *atomic.Int64) func(p *capacityProbes) {
 	}
 }
 
-// TestScrapeDoesNoCapacityIO (spec T-10) proves a scrape reads series that
-// are already set: 100 scrapes call no probe, so the scrape rate can never
-// drive a /proc/self/maps read.
+// TestScrapeDoesNoCapacityIO proves a scrape reads series that are already
+// set: 100 scrapes call no probe, so the scrape rate can never drive a
+// /proc/self/maps read.
 func TestScrapeDoesNoCapacityIO(t *testing.T) {
 	s := newTestServer(t)
 	waitFirstSample(t, s.capacity)
@@ -73,10 +73,10 @@ func TestScrapeDoesNoCapacityIO(t *testing.T) {
 	}
 }
 
-// TestMetricsEndpointKeepsDefaultSeries (build doc BT-13) pins what /metrics
-// served before the capacity registry joined it: the process and Go
-// collectors, promhttp's own handler series, and the default registry's
-// hoardDB series. It passes on the parent by design; its proof is its breaks.
+// TestMetricsEndpointKeepsDefaultSeries pins what /metrics served before the
+// capacity registry joined it: the process and Go collectors, promhttp's own
+// handler series, and the default registry's hoardDB series. It passes on the
+// parent by design; its proof is its breaks.
 func TestMetricsEndpointKeepsDefaultSeries(t *testing.T) {
 	// hoarddb_requests_total is a vector, served once it has a child: one
 	// instrumented request gives it one.

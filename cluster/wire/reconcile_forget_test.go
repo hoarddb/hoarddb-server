@@ -558,13 +558,13 @@ func keysHeld(kv storage.KV, slot uint16) int64 {
 	return held
 }
 
-// TestTheKeptRangeOfAForgottenPairIsDeletedOnlyOnceASourceAcceptsThePull (BUG-0819, the
-// owner's ruling on the review's F1): the seed queued for a forgotten pair resets the range,
-// and that reset deletes what may be the last copy of the pair's data. It must not run while
-// there is nothing to pull from: with no other copy in the copy set, or with a source that
-// does not accept the registration, the kept keys stay and the pair stays seeding with the
-// reason in its status row. Once a source accepts, the range is reset before the attempt is
-// registered. [guard: the reset runs before a source is asked; no reset after the accept]
+// TestTheKeptRangeOfAForgottenPairIsDeletedOnlyOnceASourceAcceptsThePull (BUG-0819): the
+// seed queued for a forgotten pair resets the range, and that reset deletes what may be the
+// last copy of the pair's data. It must not run while there is nothing to pull from: with no
+// other copy in the copy set, or with a source that does not accept the registration, the
+// kept keys stay and the pair stays seeding with the reason in its status row. Once a source
+// accepts, the range is reset before the attempt is registered. [guard: the reset runs
+// before a source is asked; no reset after the accept]
 func TestTheKeptRangeOfAForgottenPairIsDeletedOnlyOnceASourceAcceptsThePull(t *testing.T) {
 	seeding := func(t *testing.T) *forgottenPair {
 		t.Helper()
@@ -742,12 +742,12 @@ func forgottenInItsCopySet(t *testing.T) (n *Node, g *rig, parts *seedParts, slo
 	return n, g, parts, slot, settled
 }
 
-// TestThePassAForgetAskedForIsRunAgainWhenItFails (BUG-0819, the review's F2): the pass a
-// forget asks for is the only thing that queues the forgotten pair's seed while the state
-// stands still. A pass that fails, before its commit or in its dispatch, must leave the
-// request standing, as a failed state_seq pass leaves the state_seq unreconciled; otherwise
-// the pair applies no write until the cluster state happens to move.
-// [guard: the request is dropped when the pass fails]
+// TestThePassAForgetAskedForIsRunAgainWhenItFails (BUG-0819): the pass a forget asks for is
+// the only thing that queues the forgotten pair's seed while the state stands still. A pass
+// that fails, before its commit or in its dispatch, must leave the request standing, as a
+// failed state_seq pass leaves the state_seq unreconciled; otherwise the pair applies no
+// write until the cluster state happens to move. [guard: the request is dropped when the
+// pass fails]
 func TestThePassAForgetAskedForIsRunAgainWhenItFails(t *testing.T) {
 	queued := func(t *testing.T, g *rig, slot uint16) {
 		t.Helper()
@@ -822,10 +822,10 @@ func (b *deleteHookBatch) Commit(sync bool) error {
 	return err
 }
 
-// TestTheStatusRowStopsSayingTheDataIsKeptOnceTheResetRuns (BUG-0819, the second review's
-// F4): a pair that waited for a source carries "the data ... is kept" in its status row. Once
-// a source has accepted and the reset is deleting that data, the row must say so instead of
-// repeating the sentence of the wait that is over. [guard: register notes nothing before the reset]
+// TestTheStatusRowStopsSayingTheDataIsKeptOnceTheResetRuns (BUG-0819): a pair that waited for a
+// source carries "the data ... is kept" in its status row. Once a source has accepted and the reset
+// is deleting that data, the row must say so instead of repeating the sentence of the wait that is
+// over. [guard: register notes nothing before the reset]
 func TestTheStatusRowStopsSayingTheDataIsKeptOnceTheResetRuns(t *testing.T) {
 	f := newForgottenPair(t)
 	f.g.state = f.back

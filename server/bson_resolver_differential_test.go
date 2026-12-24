@@ -15,20 +15,20 @@ import (
 )
 
 // The library's Document.Lookup with typed segments stands in for
-// resolveRawPath at the raw readers (bson-codec-spec 5.2, build doc step 2b).
-// These tests put both through the same bytes and the same paths and compare
-// found, type and value bytes. The oracle is resolveRawPath itself, which
-// walks bsoncore. The step 6 swap rewrites this file's imports like any other,
-// and the call below passes the plain []byte, which both the vendor's and the
-// library's Raw accept, so the file compiles and means the same on either tree.
+// resolveRawPath at the raw readers. These tests put both through the same
+// bytes and the same paths and compare found, type and value bytes. The oracle
+// is resolveRawPath itself, which walks bsoncore. The step 6 swap rewrites this
+// file's imports like any other, and the call below passes the plain []byte,
+// which both the vendor's and the library's Raw accept, so the file compiles
+// and means the same on either tree.
 //
 // On a document the library's Validate accepts, the two must agree on every
 // path. On a framed document whose inside is malformed (only a TrustStored
 // Document can hold one), the library's cursor takes the strict reading:
 // it refuses lengths the vendor's ReadElement accepts, such as a negative
-// string length, and ends the walk there (coordinator ruling, 2026-10-24).
-// Those cases are counted as the ruled divergence and classified by the
-// library's own reason; any other disagreement fails the test.
+// string length, and ends the walk there. Those cases are counted as the
+// accepted divergence and classified by the library's own reason; any other
+// disagreement fails the test.
 
 // resolverStep is one step of a probe path, kept in a form that builds both
 // the library's Segment and the server's pathSeg without reading either.
@@ -222,7 +222,7 @@ func arrayOfInt32(keys []string, numbers []int) []byte {
 	return docOf(elements...)
 }
 
-// handBuiltDocuments are the spec's named shapes: arrays, a document key "0",
+// handBuiltDocuments are the named shapes: arrays, a document key "0",
 // out-of-range positions, duplicate keys at the root and nested, an array
 // whose keys are out of sequence, a code-with-scope on the way, the empty
 // name.
@@ -372,7 +372,7 @@ func mutatedDocuments(source probeDocument, random *rand.Rand, count int) []prob
 // resolverTally counts what a corpus did.
 type resolverTally struct {
 	documents, paths, agreed, bothFound int
-	// divergences by the library's own reason, for the ruled strict reading.
+	// divergences by the library's own reason, for the strict reading.
 	ruled map[string]int
 }
 
@@ -402,8 +402,9 @@ func libraryWalkReason(raw []byte) string {
 // checkResolvers runs every probe path of one document through both
 // resolvers. strict says the document passed the library's Validate, so any
 // disagreement is a failure; otherwise a disagreement in the direction
-// "library does not find what resolveRawPath finds" is counted as the ruled
-// divergence, provided the library's cursor refuses the document somewhere.
+// "library does not find what resolveRawPath finds" is counted as the
+// accepted divergence, provided the library's cursor refuses the document
+// somewhere.
 func checkResolvers(tb testing.TB, document probeDocument, strict bool, tally *resolverTally) {
 	tb.Helper()
 	tally.documents++
@@ -435,7 +436,7 @@ func checkResolvers(tb testing.TB, document probeDocument, strict bool, tally *r
 	}
 }
 
-// divergenceCause names a ruled divergence. The library's walk reason says
+// divergenceCause names an accepted divergence. The library's walk reason says
 // where the library's cursor first refuses the document, which can be another
 // element than the one the path met; a found value of type 0 is the vendor's
 // reader taking the document terminator byte, in the middle of a document, for
@@ -532,9 +533,9 @@ func TestLookupMatchesResolveRawPathOnMalformedBytes(t *testing.T) {
 	t.Logf("malformed (%d documents): %s", malformed, tally.summary())
 }
 
-// TestLookupNegativeStringLengthIsTheRuledDivergence pins the ruled case by
-// name: a string, JavaScript or symbol element with a negative length, in a
-// framed document, with an element after it. The library refuses every one
+// TestLookupNegativeStringLengthIsTheRuledDivergence pins the accepted case
+// by name: a string, JavaScript or symbol element with a negative length, in
+// a framed document, with an element after it. The library refuses every one
 // (the strict reading) and finds nothing past it. The test records, per
 // length, what resolveRawPath says, and fails if the library finds anything
 // the vendor reader does not. It requires at least one length where the
@@ -567,13 +568,12 @@ func TestLookupNegativeStringLengthIsTheRuledDivergence(t *testing.T) {
 	}
 	t.Logf("negative lengths where resolveRawPath still finds the element or the one after it and the library does not: %d", ruled)
 	if ruled == 0 {
-		t.Log("resolveRawPath refuses every negative length tried too: the ruled divergence has no instance of this kind")
+		t.Log("resolveRawPath refuses every negative length tried too: the accepted divergence has no instance of this kind")
 	}
 }
 
-// TestLookupPositionIsNotADecimalKey pins the build doc's acceptance case in
-// the server's terms: a position segment counts the elements and never reads
-// keys, and a name segment never opens an array.
+// TestLookupPositionIsNotADecimalKey: a position segment counts the elements
+// and never reads keys, and a name segment never opens an array.
 func TestLookupPositionIsNotADecimalKey(t *testing.T) {
 	scrambled := docOf(elemOf(0x04, "arr", arrayOfInt32([]string{"2", "0", "1"}, []int{70, 80, 90})...))
 	withDocumentKeyZero := docOf(elemOf(0x03, "d", docOf(int32Element("0", 5))...))

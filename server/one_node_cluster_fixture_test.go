@@ -13,8 +13,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// oneNodeCluster is a started one-member cluster (cluster-always-on spec 7.3, step A3): the
-// driver address a test dials, the root password the start generated, and the running node.
+// oneNodeCluster is a started one-member cluster: the driver address a test dials, the root
+// password the start generated, and the running node.
 type oneNodeCluster struct {
 	// DriverAddr is the node's driver port, where root and every later user log in.
 	DriverAddr string
@@ -55,7 +55,7 @@ func startOneNodeClusterForTest(t *testing.T) (oneNodeCluster, error) {
 			t.Errorf("stopping the one-node cluster fixture: %v", err)
 		}
 	})
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	// cmd/server's root task: the cluster's first administrator comes from here, on the data
 	// node the operator gave the password to.
 	if err := qs.BootstrapUsers("root", password, true, "HOARDDB_ROOT_PASSWORD"); err != nil {

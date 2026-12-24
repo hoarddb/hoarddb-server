@@ -225,10 +225,10 @@ func TestARecoveryReplayCreatesARecordOnlyWhereARowNineLeftItOwed(t *testing.T) 
 	}
 }
 
-// TestARecoveryScanThatMissesTheOwedRecordLeavesThePairFenced (review F1): recoverPair lifted the fence
-// whenever the scan returned no error, though the owed record may not be in the scanned range (the log
-// is truncated past it, or the pair's last appended position names no record). The pair must stay
-// fenced, with the owed position in the error. [BREAK: call Recovered without reading the flag]
+// TestARecoveryScanThatMissesTheOwedRecordLeavesThePairFenced: recoverPair lifted the fence whenever
+// the scan returned no error, though the owed record may not be in the scanned range (the log is
+// truncated past it, or the pair's last appended position names no record). The pair must stay fenced,
+// with the owed position in the error. [BREAK: call Recovered without reading the flag]
 func TestARecoveryScanThatMissesTheOwedRecordLeavesThePairFenced(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	release := s0HoldPasses(node)
@@ -250,10 +250,10 @@ func TestARecoveryScanThatMissesTheOwedRecordLeavesThePairFenced(t *testing.T) {
 	}
 }
 
-// TestAnOwedRecordOfAnotherPairDoesNotFailAScan (review F2): the owed replay of a pair outside the copy
-// set is refused, and the refusal ended the whole tail scan, so recovering any pair whose scan starts at
-// or below that record failed. Writer.replay skips the refusal; the owed pair stays fenced.
-// [BREAK: return the refusal from Writer.replay]
+// TestAnOwedRecordOfAnotherPairDoesNotFailAScan: the owed replay of a pair outside the copy set is
+// refused, and the refusal ended the whole tail scan, so recovering any pair whose scan starts at or
+// below that record failed. Writer.replay skips the refusal; the owed pair stays fenced. [BREAK: return
+// the refusal from Writer.replay]
 func TestAnOwedRecordOfAnotherPairDoesNotFailAScan(t *testing.T) {
 	advancer := &failingAdvancer{err: errors.Join(ErrPairNotReady, errOwedNotHeld)}
 	writer := &Writer{cfg: WriterConfig{Pairs: &cluster.PairSet{}, Advancer: advancer}}

@@ -14,8 +14,8 @@ func ackBatchOwner(t *testing.T, copies ...string) *u32Node {
 }
 
 // TestAnAckBatchCountsOnlyEntriesFromACopyOfThePair: an entry for a pair the sender is not a
-// copy of is refused and named, and every other entry of the batch is still counted (I4).
-// [GUARD: skip the isCopy check]
+// copy of is refused and named, and every other entry of the batch is still counted. [GUARD:
+// skip the isCopy check]
 func TestAnAckBatchCountsOnlyEntriesFromACopyOfThePair(t *testing.T) {
 	const strangerSlot = 7
 	owner := ackBatchOwner(t, "copy")

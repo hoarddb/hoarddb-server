@@ -32,6 +32,8 @@ type retainedSegment struct {
 	size       int64
 	start      uint64
 	startKnown bool
+	// modTime is the file's modification time, its last append (a sealed segment's is its rotation).
+	modTime time.Time
 }
 
 // RetentionView reads the log's segments and reports what they hold. It removes and rewrites
@@ -66,7 +68,7 @@ func (w *WAL) RetentionView() (WALRetention, error) {
 		if err != nil {
 			return WALRetention{}, fmt.Errorf("reading the first sequence of WAL segment %s for the retention view: %w", seg.name, err)
 		}
-		view.segments = append(view.segments, retainedSegment{size: info.Size(), start: start, startKnown: found})
+		view.segments = append(view.segments, retainedSegment{size: info.Size(), start: start, startKnown: found, modTime: info.ModTime()})
 		view.Bytes += info.Size()
 		if view.OldestModTime.IsZero() || info.ModTime().Before(view.OldestModTime) {
 			view.OldestModTime = info.ModTime()
@@ -145,4 +147,47 @@ func (v WALRetention) RemovableThrough(upToSeq uint64) (segments int, bytes int6
 		bytes += seg.size
 	}
 	return segments, bytes
+}
+
+// KeepFromAge returns the keepFrom for RemoveOldestSynced that keeps the oldest segment modified at or
+// after cutoff and every segment after it (BUG-0829). bounded is false when no segment is within the
+// window, or when the first kept segment's start is unknown: the policy then bounds nothing and the
+// caller's safety bound alone decides. A modification time is policy, never safety, so a segment dated
+// in the future is simply kept.
+func (v WALRetention) KeepFromAge(cutoff time.Time) (keepFrom uint64, bounded bool) {
+	for i, seg := range v.segments {
+		if !seg.modTime.Before(cutoff) {
+			return v.keepSegmentFrom(i)
+		}
+	}
+	return 0, false
+}
+
+// KeepFromBytes returns the keepFrom that keeps the oldest segment whose size, the sizes of every segment
+// after it and the spare add up to at most max, and everything after it. bounded is false when even the
+// newest segment and the spare pass max, or when the first kept segment's start is unknown.
+func (v WALRetention) KeepFromBytes(max int64) (keepFrom uint64, bounded bool) {
+	kept := v.SpareBytes
+	first := -1
+	for i := len(v.segments) - 1; i >= 0; i-- {
+		kept += v.segments[i].size
+		if kept > max {
+			break
+		}
+		first = i
+	}
+	if first < 0 {
+		return 0, false
+	}
+	return v.keepSegmentFrom(first)
+}
+
+// keepSegmentFrom expresses "keep segment i and everything after it" as RemoveOldestSynced's keepFrom.
+// That call keeps a segment whose successor starts at keepFrom, so the first sequence of segment i
+// itself would keep segment i-1 too; start(i)+1 lets segment i-1 go and keeps segment i.
+func (v WALRetention) keepSegmentFrom(i int) (uint64, bool) {
+	if !v.segments[i].startKnown {
+		return 0, false
+	}
+	return v.segments[i].start + 1, true
 }

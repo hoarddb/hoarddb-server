@@ -7,11 +7,11 @@ import (
 )
 
 // TestDroppingTheLastUserManagerIsRefusedWhileAClusterManagerRemains is the zero-config half of
-// the one last-administrator predicate (ring user store spec 4.2, F3 and B8): a cluster-manager
-// cannot create, alter or grant users, so it does not count, and the last account holding
-// user-manager on every database is refused a drop, a disable, a stripping alter and a revoke. The
-// refusal names the grant to give first. The cluster's half is in package cluster under the same
-// name. Break: count cluster-manager in authrules.CanAdministerUsers; red.
+// the one last-administrator predicate: a cluster-manager cannot create, alter or grant users, so
+// it does not count, and the last account holding user-manager on every database is refused a
+// drop, a disable, a stripping alter and a revoke. The refusal names the grant to give first. The
+// cluster's half is in package cluster under the same name. Break: count cluster-manager in
+// authrules.CanAdministerUsers; red.
 func TestDroppingTheLastUserManagerIsRefusedWhileAClusterManagerRemains(t *testing.T) {
 	s := userTestServer(t)
 	for name, grant := range map[string]Grant{"ops": {Role: "user-manager", DB: "*"}, "infra": {Role: "cluster-manager", DB: "*"}} {

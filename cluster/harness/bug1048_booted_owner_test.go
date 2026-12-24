@@ -24,11 +24,11 @@ func bug1048NoHolds(c *harness.Cluster, db uint64) bool {
 // move as the old owner (sending) and repeats HANDOFF_REQ at every Tick until the new owner answers.
 // A new owner that booted from a snapshot at the later epoch fed no barrier for the move and dropped
 // every REQ, so the old owner held about a thousand pairs for as long as the cluster stayed at that
-// epoch, and the copy catch-up of those pairs waited behind the holds (RU-6 rev 11 Leg B: 1,377 pairs,
-// 18 minutes, no run failed). Three nodes hold one RF 2 database. A follower is killed, committed
-// down, written to the survivors and restarted until it is active again; it takes a Raft snapshot and
-// restarts at once, so it boots at the epoch that returned it; then the third node restarts. Every
-// pair the third node held on replay must be released.
+// epoch, and the copy catch-up of those pairs waited behind the holds (seen in an upgrade run: 1,377
+// pairs, 18 minutes, no run failed). Three nodes hold one RF 2 database. A follower is killed,
+// committed down, written to the survivors and restarted until it is active again; it takes a Raft
+// snapshot and restarts at once, so it boots at the epoch that returned it; then the third node
+// restarts. Every pair the third node held on replay must be released.
 func TestBUG1048ARestartedMemberDoesNotHoldPairsForAMoveItsPeerBootedPast(t *testing.T) {
 	c := proofSetup(t, harness.Options{JoinerActivation: true, WCTimeout: 5 * time.Second})
 	bug0754AwaitPlaced(t, c)

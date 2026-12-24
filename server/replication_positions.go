@@ -16,8 +16,7 @@ import (
 )
 
 // A node's replication positions live in its store, under namespace
-// storage.NSReplication (spec §19.3.8). Three record kinds, told apart by the
-// first byte after the namespace:
+// storage.NSReplication. Three record kinds, told apart by the first byte after the namespace:
 //
 //	"p" ‖ uvarint(len(source)) ‖ source                          the stream position of one source
 //	"f" ‖ uvarint(len(source)) ‖ source ‖ PlacementKey(db, bkt)  a snapshot position, 8 bytes big-endian
@@ -53,8 +52,8 @@ type positionRecord struct {
 	RebasedAt      uint64 `bson:"rebased_at"`
 	Log            []byte `bson:"log,omitempty"`
 	// Clamped says a rebase once lowered the position: the source's log went
-	// backwards (recordedStream.clamped). New with replication dispatch 10b;
-	// absent from a record of an earlier build, which reads as false.
+	// backwards (recordedStream.clamped). Absent from a record of an earlier
+	// build, which reads as false.
 	Clamped bool `bson:"clamped,omitempty"`
 	// VoidedAbove and VoidedThrough are the source's orphan void
 	// (replica_orphans.go): its entries in this node's log at or below local

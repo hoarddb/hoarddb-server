@@ -10,7 +10,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// The sub-scan kinds of conventions section 6.1, all on the data channel.
+// The sub-scan kinds, all on the data channel.
 const (
 	// KindSlotList is SLOT_LIST (0x0E): one page request to one owner.
 	KindSlotList byte = 0x0E
@@ -23,24 +23,24 @@ const (
 )
 
 const (
-	// maxSubScanBody is the frame ceiling of conventions section 6 (32 MiB); no body is
-	// read past it, so a lying length header cannot make a decoder allocate more.
+	// maxSubScanBody is the frame ceiling (32 MiB); no body is read past it, so a lying
+	// length header cannot make a decoder allocate more.
 	maxSubScanBody = 32 << 20
-	// slotMaskBytes is the 8192-slot bitmap of conventions section 6.3.
+	// slotMaskBytes is the 8192-slot bitmap.
 	slotMaskBytes = 1024
 	// slotCount is the number of slots; a slot number is 0 to slotCount-1.
 	slotCount = slotMaskBytes * 8
-	// maxSlotFilterBytes bounds the filter document (build SPEC-GAP U32c-3).
+	// maxSlotFilterBytes bounds the filter document.
 	maxSlotFilterBytes = 1 << 20
 	// slotFilterDepth is the nesting a filter document may use: an equality document of
 	// scalar fields needs 1, the rest is headroom for a later operator.
 	slotFilterDepth = 4
 )
 
-// SlotListRequest is the SLOT_LIST body (conventions section 6.3).
+// SlotListRequest is the SLOT_LIST body.
 type SlotListRequest struct {
 	// DBID and BucketID are the resolved ids. The wire carries them as BSON int64; the
-	// bits are kept as they are (build SPEC-GAP U32c-2).
+	// bits are kept as they are.
 	DBID, BucketID uint64
 	// Filter is an optional BSON equality document; nil means no filter.
 	Filter []byte
@@ -53,8 +53,10 @@ type SlotListRequest struct {
 	Want     int32
 	MaxBytes int64
 	// Fields is the projection a caller asked for. The body does not carry it yet, so
-	// a non-nil value is refused rather than sent as every field (SPEC-GAP U87-5).
+	// a non-nil value is refused rather than sent as every field.
 	Fields []uint16
+	// Snapshot is the dump session the sub-scan reads through, all zeros for none.
+	Snapshot [16]byte
 }
 
 // SlotListReply is the SLOT_LIST_REPLY body.
@@ -88,8 +90,8 @@ type SlotRecord struct {
 	Body  []byte
 }
 
-// The wire documents. Field order is the spec's order and is the canonical byte layout:
-// a decoder accepts only a body that re-encodes to itself.
+// The wire documents. Field order is the order and is the canonical byte layout: a
+// decoder accepts only a body that re-encodes to itself.
 type slotListDoc struct {
 	DBID       int64    `bson:"db_id"`
 	BucketID   int64    `bson:"bucket_id"`
@@ -99,6 +101,7 @@ type slotListDoc struct {
 	ResumeID   []byte   `bson:"resume_id"`
 	Want       int32    `bson:"want"`
 	MaxBytes   int64    `bson:"max_bytes"`
+	Snapshot   []byte   `bson:"snapshot,omitempty"`
 }
 
 type slotListReplyDoc struct {
@@ -155,7 +158,7 @@ func checkSlotListRequest(req SlotListRequest) error {
 		return slotScanRefusal("max_bytes is %d and an owner's byte share is at least 1.", req.MaxBytes)
 	}
 	if req.Fields != nil {
-		return slotScanRefusal("fields is set, but the peer SLOT_LIST body does not carry fields yet (SPEC-GAP U87-5), so the owner would return every field. Leave fields unset until the scatter unit adds the member.")
+		return slotScanRefusal("fields is set, but a SLOT_LIST request between nodes cannot carry a field list yet, so the owner would return every field. Leave fields unset.")
 	}
 	return nil
 }
@@ -215,6 +218,7 @@ func EncodeSlotList(req SlotListRequest) ([]byte, error) {
 	return encodeSlotScanDoc("SLOT_LIST", slotListDoc{
 		DBID: int64(req.DBID), BucketID: int64(req.BucketID), Filter: req.Filter, Mask: req.Mask,
 		ResumeSlot: int32(req.ResumeSlot), ResumeID: nonNil(req.ResumeID), Want: req.Want, MaxBytes: req.MaxBytes,
+		Snapshot: snapshotMemberOf(req.Snapshot),
 	})
 }
 
@@ -229,9 +233,13 @@ func DecodeSlotList(body []byte) (SlotListRequest, error) {
 		// Checked before the uint16 conversion, which would wrap a value like 65536 to a legal slot.
 		return SlotListRequest{}, slotScanRefusal("resume_slot %d is outside 0 to %d.", doc.ResumeSlot, slotCount-1)
 	}
+	if doc.Snapshot != nil && (len(doc.Snapshot) != 16 || snapshotIDOf(doc.Snapshot) == ([16]byte{})) {
+		return SlotListRequest{}, slotScanRefusal("snapshot is %d bytes and must be a 16-byte dump session id other than all zeros, or absent.", len(doc.Snapshot))
+	}
 	req := SlotListRequest{
 		DBID: uint64(doc.DBID), BucketID: uint64(doc.BucketID), Filter: orNil(doc.Filter), Mask: doc.Mask,
 		ResumeSlot: uint16(doc.ResumeSlot), ResumeID: orNil(doc.ResumeID), Want: doc.Want, MaxBytes: doc.MaxBytes,
+		Snapshot: snapshotIDOf(doc.Snapshot),
 	}
 	if err := checkSlotListRequest(req); err != nil {
 		return SlotListRequest{}, fmt.Errorf("reading SLOT_LIST: %w", err)

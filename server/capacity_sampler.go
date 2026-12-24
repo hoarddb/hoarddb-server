@@ -11,7 +11,7 @@ import (
 
 const (
 	// capacitySampleInterval is Prometheus's default scrape interval; it is
-	// not configurable (node-capacity-spec.md OQ-4).
+	// not configurable.
 	capacitySampleInterval = 15 * time.Second
 	// capacityStaleAfter is when status stops trusting the last sample: a
 	// sampler stuck in a probe keeps its old rows, and they must not read ok.
@@ -166,9 +166,9 @@ func newCapacitySampler(s *Server) (*capacitySampler, error) {
 		thresholds[resource] = capacityPolicyThreshold
 		// With the guard on, a disk's red line is the guard's own mark, so
 		// the gauge and this node's vote cannot disagree. With it off, a full
-		// disk is still a full disk, so the policy line still warns (spec
-		// §5.1). The blob filesystem takes the same line as the data one: the
-		// guard reads both against one mark.
+		// disk is still a full disk, so the policy line still warns. The blob
+		// filesystem takes the same line as the data one: the guard reads both
+		// against one mark.
 		if isDiskResource(resource) && diskLimitPct > 0 {
 			thresholds[resource] = float64(diskLimitPct) / 100
 		}
@@ -397,7 +397,7 @@ func (cs *capacitySampler) announceMemoryLimit(limit memoryLimit, now time.Time)
 }
 
 // validateLimit refuses a limit a ratio cannot be taken against: zero or less
-// would give +Inf, NaN or a healthy-looking 0 (spec §3).
+// would give +Inf, NaN or a healthy-looking 0.
 func validateLimit(resource string, limit int64) error {
 	if limit <= 0 {
 		return fmt.Errorf("the %s limit reads %d; a limit must be positive", resource, limit)

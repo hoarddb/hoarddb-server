@@ -57,10 +57,10 @@ var testConfig = CacheConfig{MaxEntries: 3, MaxBytes: 100, MaxDeclBytes: 40}
 
 // fetchedAt delivers a fetch that was issued and completed at one published version.
 func fetchedAt(c *CacheState, e Entry, version int64, cfg CacheConfig) CacheDecision {
-	return c.Apply(Fetched{Entry: e, IssuedAt: version, Published: version}, cfg)
+	return c.Apply(Fetched{Entry: e, IssuedAt: version, Published: version, Vouched: NoVouch}, cfg)
 }
 
-// TestDecisionTable covers every row of the brief's decision table: one case per row,
+// TestDecisionTable covers every row of the decision table: one case per row,
 // each with its starting cache, its event, the decision and the cache that must remain.
 // [Guard for the whole table: change any one row's behaviour and its case fails.]
 func TestDecisionTable(t *testing.T) {
@@ -124,7 +124,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched, IssuedAt != Published (a bump raced the fetch): discard",
 			setup:    []Entry{a},
-			event:    Fetched{Entry: entryOf(1, "n", 0, d, 10), IssuedAt: 5, Published: 6},
+			event:    Fetched{Entry: entryOf(1, "n", 0, d, 10), IssuedAt: 5, Published: 6, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{},
 			wantKeys: []string{"1/a"},
@@ -132,7 +132,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched, a dropping declaration: discard",
 			setup:    []Entry{a},
-			event:    Fetched{Entry: entryOf(1, "n", 0, dropping, 10), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(1, "n", 0, dropping, 10), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{},
 			wantKeys: []string{"1/a"},
@@ -140,7 +140,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched, Size > MaxDeclBytes: not stored, counted",
 			setup:    []Entry{a},
-			event:    Fetched{Entry: entryOf(1, "n", 0, d, 41), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(1, "n", 0, d, 41), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{Counted: true},
 			wantKeys: []string{"1/a"},
@@ -148,7 +148,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched, Size == MaxDeclBytes is still stored",
 			setup:    nil,
-			event:    Fetched{Entry: entryOf(1, "n", 0, d, 40), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(1, "n", 0, d, 40), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{Entry: entryOf(1, "n", 5, d, 40), Store: true},
 			wantKeys: []string{"1/n"},
@@ -156,7 +156,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched, Size > MaxBytes while <= MaxDeclBytes: cannot ever fit, counted",
 			setup:    []Entry{a},
-			event:    Fetched{Entry: entryOf(1, "n", 0, d, 31), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(1, "n", 0, d, 31), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      CacheConfig{MaxEntries: 3, MaxBytes: 30, MaxDeclBytes: 40},
 			want:     CacheDecision{Counted: true},
 			wantKeys: []string{"1/a"},
@@ -164,7 +164,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched, otherwise: insert at MRU, declaration stored as read with pending, tagged with IssuedAt",
 			setup:    []Entry{a},
-			event:    Fetched{Entry: entryOf(1, "n", 99, withPending, 10), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(1, "n", 99, withPending, 10), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{Entry: entryOf(1, "n", 5, withPending, 10), Store: true},
 			wantKeys: []string{"1/a", "1/n"},
@@ -172,7 +172,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "Fetched for a key already cached replaces it at MRU, no duplicate",
 			setup:    []Entry{a, b},
-			event:    Fetched{Entry: entryOf(1, "a", 0, withPending, 12), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(1, "a", 0, withPending, 12), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{Entry: entryOf(1, "a", 5, withPending, 12), Store: true},
 			wantKeys: []string{"1/b", "1/a"},
@@ -180,7 +180,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "entries bound: len > MaxEntries after an insert evicts the front, Evict=[0]",
 			setup:    []Entry{a, b, c},
-			event:    Fetched{Entry: entryOf(2, "d", 0, d, 10), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(2, "d", 0, d, 10), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      testConfig,
 			want:     CacheDecision{Entry: entryOf(2, "d", 5, d, 10), Store: true, Evict: []int{0}},
 			wantKeys: []string{"1/b", "2/c", "2/d"},
@@ -188,7 +188,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "bytes bound: sum > MaxBytes evicts from the front until it fits, Evict=[0 0]",
 			setup:    []Entry{entryOf(1, "a", 5, d, 30), entryOf(1, "b", 5, d, 30), entryOf(2, "c", 5, d, 30)},
-			event:    Fetched{Entry: entryOf(2, "d", 0, d, 50), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(2, "d", 0, d, 50), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      CacheConfig{MaxEntries: 10, MaxBytes: 100, MaxDeclBytes: 60},
 			want:     CacheDecision{Entry: entryOf(2, "d", 5, d, 50), Store: true, Evict: []int{0, 0}},
 			wantKeys: []string{"2/c", "2/d"},
@@ -196,7 +196,7 @@ func TestDecisionTable(t *testing.T) {
 		{
 			name:     "bytes bound wins over a generous entries bound; both bounds at once evict by the larger need",
 			setup:    []Entry{entryOf(1, "a", 5, d, 30), entryOf(1, "b", 5, d, 30), entryOf(2, "c", 5, d, 30)},
-			event:    Fetched{Entry: entryOf(2, "d", 0, d, 30), IssuedAt: 5, Published: 5},
+			event:    Fetched{Entry: entryOf(2, "d", 0, d, 30), IssuedAt: 5, Published: 5, Vouched: NoVouch},
 			cfg:      CacheConfig{MaxEntries: 3, MaxBytes: 100, MaxDeclBytes: 40},
 			want:     CacheDecision{Entry: entryOf(2, "d", 5, d, 30), Store: true, Evict: []int{0}},
 			wantKeys: []string{"1/b", "2/c", "2/d"},
@@ -256,7 +256,7 @@ func TestFlightIsRecordedAndCleared(t *testing.T) {
 	if _, ok := state.InFlight(1, "other"); ok {
 		t.Fatal("another name reports a flight")
 	}
-	state.Apply(Fetched{Entry: entryOf(1, "a", 0, declOf(7, 1, nil), 10), IssuedAt: 5, Published: 6}, testConfig)
+	state.Apply(Fetched{Entry: entryOf(1, "a", 0, declOf(7, 1, nil), 10), IssuedAt: 5, Published: 6, Vouched: NoVouch}, testConfig)
 	if _, ok := state.InFlight(1, "a"); ok {
 		t.Fatal("a discarded fetch left its flight recorded")
 	}
@@ -280,15 +280,15 @@ func TestFlightIsRecordedAndCleared(t *testing.T) {
 
 // TestDeclarationFetchStartedBeforeABumpIsDiscarded: a fetch issued at s whose completion
 // finds the published version at s' != s is discarded, because storing it would tag a
-// pre-bump declaration with a post-bump version (conv 20).
-// [Guard: tag with the current version instead of the issue version, storing the raced fetch.]
+// pre-bump declaration with a post-bump version. [Guard: tag with the current version instead
+// of the issue version, storing the raced fetch.]
 func TestDeclarationFetchStartedBeforeABumpIsDiscarded(t *testing.T) {
 	var state CacheState
 	read := declOf(7, 1, nil)
 
 	state.Apply(FetchIssued{DBID: 1, Name: "users", At: 5}, testConfig)
 	state.Apply(Bumped{DBID: 1, To: 6}, testConfig)
-	got := state.Apply(Fetched{Entry: entryOf(1, "users", 0, read, 10), IssuedAt: 5, Published: 6}, testConfig)
+	got := state.Apply(Fetched{Entry: entryOf(1, "users", 0, read, 10), IssuedAt: 5, Published: 6, Vouched: NoVouch}, testConfig)
 
 	if got.Store {
 		t.Fatal("a fetch issued at 5 and completed at published 6 was stored")
@@ -309,7 +309,7 @@ func TestDeclarationFetchStartedBeforeABumpIsDiscarded(t *testing.T) {
 
 	// A raced fetch must not overwrite a good entry either.
 	before := cloneState(&state)
-	state.Apply(Fetched{Entry: entryOf(1, "users", 0, declOf(7, 0, nil), 10), IssuedAt: 5, Published: 6}, testConfig)
+	state.Apply(Fetched{Entry: entryOf(1, "users", 0, declOf(7, 0, nil), 10), IssuedAt: 5, Published: 6, Vouched: NoVouch}, testConfig)
 	if !sameEntries(before.Entries, state.Entries) {
 		t.Fatal("a raced fetch changed the cache")
 	}
@@ -414,8 +414,7 @@ func TestNotADeclarationIsNeverCached(t *testing.T) {
 }
 
 // TestDroppingDeclarationIsNeverStored: a dropping declaration is a refusal, never an
-// entry, because a cached one would outlive the name (conv 20).
-// [Guard: store it.]
+// entry, because a cached one would outlive the name. [Guard: store it.]
 func TestDroppingDeclarationIsNeverStored(t *testing.T) {
 	var state CacheState
 	dropping := Declaration{BucketID: 7, Version: 2, State: "dropping", Fields: tableOf(1, 2)}
@@ -581,7 +580,7 @@ func TestColdOwnerFetchIsNotARefusal(t *testing.T) {
 		t.Fatalf("cold lookup = %+v, want exactly Fetch", cold)
 	}
 	state.Apply(FetchIssued{DBID: 1, Name: "users", At: 5}, testConfig)
-	filled := state.Apply(Fetched{Entry: entryOf(1, "users", 0, declOf(7, 1, nil), 10), IssuedAt: 5, Published: 5}, testConfig)
+	filled := state.Apply(Fetched{Entry: entryOf(1, "users", 0, declOf(7, 1, nil), 10), IssuedAt: 5, Published: 5, Vouched: NoVouch}, testConfig)
 	if !filled.Store {
 		t.Fatalf("the cold owner's fetch = %+v, want Store", filled)
 	}
@@ -592,7 +591,7 @@ func TestColdOwnerFetchIsNotARefusal(t *testing.T) {
 }
 
 // TestSystemDeclarationHasAllEightFields: the compiled _buckets declaration carries
-// ids 1 to 8 (_id_ included; conv 19's "seven" excludes _id_), version 0, state active.
+// ids 1 to 8 (_id_ included; the "seven" excludes _id_), version 0, state active.
 // [Guard: drop _id_ so only seven fields remain.]
 func TestSystemDeclarationHasAllEightFields(t *testing.T) {
 	if SystemBucketID != 0xFFFFFFFFFFFFFFFF {
@@ -950,7 +949,7 @@ func runModelSeed(t *testing.T, seed int64, seen coverage) {
 			existed := hadEntry(&before, f.key)
 			got := step(i, Fetched{
 				Entry:    Entry{DBID: f.key.dbID, Name: f.key.name, Decl: f.decl, Size: f.size},
-				IssuedAt: f.at, Published: published,
+				IssuedAt: f.at, Published: published, Vouched: NoVouch,
 			})
 			classifyFetch(t, fetchCase{step: i, got: got, f: f, published: published, before: before, after: state, existed: existed}, seen)
 		case roll < 66: // an alter writes a pending table at committed+1
@@ -987,7 +986,7 @@ func runModelSeed(t *testing.T, seed int64, seen coverage) {
 				f := flight{key: key, at: published, decl: decl, size: int64(20 + rng.Intn(15))}
 				got := step(i, Fetched{
 					Entry:    Entry{DBID: key.dbID, Name: key.name, Decl: f.decl, Size: f.size},
-					IssuedAt: published, Published: published,
+					IssuedAt: published, Published: published, Vouched: NoVouch,
 				})
 				classifyFetch(t, fetchCase{step: i, got: got, f: f, published: published, before: before, after: state, existed: existed}, seen)
 			}
@@ -1133,5 +1132,34 @@ func assertPendingRule(t *testing.T, step int, d Declaration, published int64, s
 		seen["pending-published"]++
 	} else {
 		seen["pending-inert"]++
+	}
+}
+
+// TestAFetchVouchedBelowItsIssueVersionIsNotStored (BUG-1050): a declaration the owner read before it
+// had published the version the fetch was issued at may miss a table that takes effect there, so only a
+// vouch at or above the issue version, or no vouch at all (a sub-kind 1 read), is stored.
+func TestAFetchVouchedBelowItsIssueVersionIsNotStored(t *testing.T) {
+	tests := []struct {
+		name      string
+		vouched   int64
+		wantStore bool
+	}{
+		{"vouched below the issue version", 4, false},
+		{"vouched at the issue version", 5, true},
+		{"vouched above the issue version", 6, true},
+		{"no vouch", NoVouch, true},
+		{"the zero value is version 0, not NoVouch", 0, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var state CacheState
+			got := state.Apply(Fetched{Entry: entryOf(1, "n", 0, declOf(7, 1, nil), 10), IssuedAt: 5, Published: 5, Vouched: tc.vouched}, testConfig)
+			if got.Store != tc.wantStore {
+				t.Fatalf("a fetch issued at 5 and vouched at %d: Store = %v, want %v", tc.vouched, got.Store, tc.wantStore)
+			}
+			if stored := len(state.Entries) == 1; stored != tc.wantStore {
+				t.Fatalf("the cache holds %d entries after the fetch, want stored = %v", len(state.Entries), tc.wantStore)
+			}
+		})
 	}
 }

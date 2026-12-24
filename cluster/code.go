@@ -1,5 +1,5 @@
 // Package cluster holds the entry-ring's shared vocabulary: the one refusal
-// table, the member states and, in later units, the cluster state.
+// table, the member states and the cluster state.
 package cluster
 
 import (
@@ -7,11 +7,11 @@ import (
 	"sort"
 )
 
-// Code is one refusal code of the entry-ring (conventions "Errors"). A code
-// is one fact; a code that serves two conditions has two Condition texts.
+// Code is one refusal code of the entry ring. A code is one fact; a code that
+// serves two conditions has two Condition texts.
 type Code uint16
 
-// The refusal codes. 0x01-0x12 are the product's, 0x13-0x2C this design's.
+// The refusal codes. 0x01-0x12 are the product's, 0x13-0x2D this design's.
 // STALE_INCARNATION has no code: it is refused at the handshake and never
 // surfaced.
 const (
@@ -48,6 +48,9 @@ const (
 	CodeSeedHeld             Code = 0x2A
 	CodeUserExists           Code = 0x2B
 	CodeStopping             Code = 0x2C
+	// CodeSnapshotEnded refuses a read through a dump snapshot that ended: not transient, the
+	// dump starts again. Only a pin answers it, and no pin exists below cluster version 8.
+	CodeSnapshotEnded Code = 0x2D
 )
 
 // codeInfo is the name and exit status of a code. Exit 2 is a mistake the
@@ -92,6 +95,7 @@ var codeTable = map[Code]codeInfo{
 	CodeSeedHeld:             {"SEED_HELD", 8},
 	CodeUserExists:           {"USER_EXISTS", 2},
 	CodeStopping:             {"STOPPING", 8},
+	CodeSnapshotEnded:        {"SNAPSHOT_ENDED", 2},
 }
 
 // Codes returns every registered code in ascending order.
@@ -104,7 +108,7 @@ func Codes() []Code {
 	return all
 }
 
-// String returns the code's spec name, or its number when unregistered.
+// String returns the code's wire name, or its number when unregistered.
 func (c Code) String() string {
 	if info, ok := codeTable[c]; ok {
 		return info.name

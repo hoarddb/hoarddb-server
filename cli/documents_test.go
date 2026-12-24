@@ -474,8 +474,8 @@ func TestHumanBytes(t *testing.T) {
 // TestCLIPassesTheIndexObjectFormThrough: the object form of an index
 // declaration reaches the server as an object. The CLI coerced every element
 // to a string, so {field: "Email", unique: true} arrived as the text of a map
-// and only bare names were expressible (spec §7.3). The CLI does not
-// validate: the server's refusal is the one message.
+// and only bare names were expressible. The CLI does not validate: the
+// server's refusal is the one message.
 func TestCLIPassesTheIndexObjectFormThrough(t *testing.T) {
 	cmd, err := ParseCommand(`create bucket U { type: hash, indices: [{field: "Email", unique: true}, "Login"] }`)
 	if err != nil {
@@ -523,8 +523,8 @@ func TestBucketListShowsTheFactorAndWhereItCameFrom(t *testing.T) {
 	}
 }
 
-// wrapperCases is every Extended JSON wrapper the CLI revives (spec 7.2 item 2)
-// and the Go type the parser must hand the client for it.
+// wrapperCases is every Extended JSON wrapper the CLI revives and the Go type
+// the parser must hand the client for it.
 var wrapperCases = []struct {
 	name     string
 	document string
@@ -662,9 +662,9 @@ func TestCLIRefusesAMalformedWrapperByName(t *testing.T) {
 	}
 }
 
-// TestCLIRefusesDeprecatedExtendedJSONWrappers is spec 7.2 item 3. The BSON
-// parser revives these (primitive.Symbol, JavaScript, MinKey ...), so without
-// a walk after the decode a typed document would carry a deprecated type.
+// TestCLIRefusesDeprecatedExtendedJSONWrappers: The BSON parser revives these
+// (primitive.Symbol, JavaScript, MinKey ...), so without a walk after the
+// decode a typed document would carry a deprecated type.
 func TestCLIRefusesDeprecatedExtendedJSONWrappers(t *testing.T) {
 	deprecated := []struct{ wrapper, document string }{
 		{"$symbol", `{"$symbol": "x"}`},
@@ -692,9 +692,9 @@ func TestCLIRefusesDeprecatedExtendedJSONWrappers(t *testing.T) {
 	}
 }
 
-// TestCLIRefusesAnIntegerAboveInt64 is spec 7.2 item 4. The relaxed parser
-// turns 18446744073709551615 into a double, and the server would then say the
-// value was "written with a decimal point".
+// TestCLIRefusesAnIntegerAboveInt64: The relaxed parser turns
+// 18446744073709551615 into a double, and the server would then say the value
+// was "written with a decimal point".
 func TestCLIRefusesAnIntegerAboveInt64(t *testing.T) {
 	for _, document := range []string{
 		`{n: 18446744073709551615}`,
@@ -766,11 +766,11 @@ func TestCLIOptionNumbersStillParse(t *testing.T) {
 	}
 }
 
-// TestDefaultPrinterRoundTripsEveryType is spec 7.2 item 6: what the default
-// printer shows for the types that have a wrapper is a wrapper the CLI reads
-// back. Before, a UUID printed as {"Subtype":4,"Data":"..."}, a timestamp as
-// {"T":1,"I":2} and a regular expression as {"Pattern":...}, none of them
-// something a developer can type into a filter.
+// TestDefaultPrinterRoundTripsEveryType: what the default printer shows for
+// the types that have a wrapper is a wrapper the CLI reads back. Before, a
+// UUID printed as {"Subtype":4,"Data":"..."}, a timestamp as {"T":1,"I":2}
+// and a regular expression as {"Pattern":...}, none of them something a
+// developer can type into a filter.
 func TestDefaultPrinterRoundTripsEveryType(t *testing.T) {
 	uuid := wrapperCases[5].want.(primitive.Binary)
 	values := map[string]interface{}{

@@ -14,8 +14,8 @@ import (
 	vendorbsoncore "go.mongodb.org/mongo-driver/x/bsonx/bsoncore"
 )
 
-// stateHex decodes a hex fragment written by hand from the spec's byte
-// tables (membership Formats 2).
+// stateHex decodes a hex fragment written by hand from the byte tables
+// (membership Formats 2).
 func stateHex(t *testing.T, parts ...string) []byte {
 	t.Helper()
 	out, err := hex.DecodeString(strings.Join(parts, ""))
@@ -38,8 +38,8 @@ func stateClusterID() [16]byte {
 	return id
 }
 
-// stateMinimal is the spec's minimal state: one node n1, data_addr h:1,
-// epoch 1, state_seq 1, next_database_id 1, default settings.
+// stateMinimal is the minimal state: one node n1, data_addr h:1, epoch 1,
+// state_seq 1, next_database_id 1, default settings.
 func stateMinimal() ClusterState {
 	return ClusterState{
 		ClusterVersion: 1, ClusterID: stateClusterID(), Epoch: 1, StateSeq: 1, NextDatabaseID: 1,
@@ -492,7 +492,7 @@ func stateMustEncode(t *testing.T, st ClusterState) []byte {
 func TestClusterStateVectorsCarryJoinedStateSeq(t *testing.T) {
 	const elementBytes = 1 + len("joined_state_seq") + 1 + 8
 	if elementBytes != 26 {
-		t.Fatalf("the element is %d bytes, the spec says 26", elementBytes)
+		t.Fatalf("the element is %d bytes, want 26", elementBytes)
 	}
 	min := stateMustEncode(t, stateMinimal())
 	if len(min) != 490+elementBytes+21+72+59 {

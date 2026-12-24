@@ -13,9 +13,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The dead verbs shared by the queue and the heap (claim-ack-spec §4.12): list,
-// requeue, discard and the restore-only write. None runs the return step or
-// takes a now, so a dead verb never changes a lease (design §5.2).
+// The dead verbs shared by the queue and the heap: list, requeue, discard and
+// the restore-only write. None runs the return step or takes a now, so a dead
+// verb never changes a lease.
 
 // ErrDeadRecordInvalid is a dead record RestoreDead refuses: a reason that is
 // neither DeadReasonMaxDeliveries nor DeadReasonCollided, fewer than one
@@ -98,7 +98,7 @@ type DeadMove struct {
 // any other error aborts it. A nil next with stoppedShort false is the only
 // "list complete": when the very first visit is refused, next is the caller's
 // own cursor unchanged (nil on a first page), so stoppedShort is what tells a
-// refusal from an end (coordinator decision 2026-10-18).
+// refusal from an end.
 func deadList(snap storage.KVSnapshot, ref storage.BucketRef, limit int, after []byte, visit func(DeadRecord) error) (next []byte, stoppedShort bool, err error) {
 	slot, databaseID, id := ref.Slot, ref.DatabaseID, ref.BucketID
 	defer snap.Discard()
@@ -174,7 +174,7 @@ func deadMove(engine deliveryEngine, info ApplyInfo, sel DeadSelector, requeue b
 
 // moveDead walks the selected dead entries in key order, from After when All names one. For All it stops at the
 // delivery budget and at MaxDeadMoveLimit entries considered, the first entry
-// written being exempt (claim-ack-spec §4.4 Edge 3).
+// written being exempt.
 func (op *deliveryOp) moveDead(sel DeadSelector, requeue bool, move *DeadMove) error {
 	if !sel.All {
 		value, err := op.scope.snap.Get(deadKey(op.slot, op.databaseID, op.id, sel.DeadID))
@@ -273,9 +273,9 @@ func (op *deliveryOp) deadOrigin(suffix []byte, record deadRecord) (origin, entr
 	return suffix[:len(suffix)-8], stored, nil
 }
 
-// requeueDead puts a dead entry back at its origin by the write-back rule
-// (claim-ack-spec §4.6) and removes its dead key. It writes no 'c' record: the
-// entry's return count starts again (OQ-C).
+// requeueDead puts a dead entry back at its origin by the write-back rule and
+// removes its dead key. It writes no 'c' record: the entry's return count
+// starts again.
 func (op *deliveryOp) requeueDead(deadKeyBytes, value, origin, entry []byte, move *DeadMove) error {
 	st := op.scope.st
 	key := op.originKey(origin)
@@ -320,9 +320,9 @@ func (op *deliveryOp) removeDeadKey(deadKeyBytes, value []byte) error {
 	return nil
 }
 
-// restoreDead is RestoreDead for either engine (claim-ack-spec §4.12, §7.3). It
-// writes only an 'x' key, never a live 0x04 key, so it never touches a cursor,
-// and its record is validated on every copy before anything is written.
+// restoreDead is RestoreDead for either engine. It writes only an 'x' key,
+// never a live 0x04 key, so it never touches a cursor, and its record is
+// validated on every copy before anything is written.
 func restoreDead(engine deliveryEngine, info ApplyInfo, record DeadRecord) error {
 	return engine.apply(info, func(snap storage.KVSnapshot, st *BucketState, batch storage.KVBatch) error {
 		op := newDeliveryOp(engine, opScope{snap: snap, st: st, batch: batch})

@@ -7,9 +7,8 @@ import (
 	"testing"
 )
 
-// The declaration validator (typed-fields spec §4.7, E-9; build doc TF-5 step
-// 5.1). One function decides what a declaration may say, for the create, the
-// attach, the alter and the CLI alike.
+// The declaration validator. One function decides what a declaration may say,
+// for the create, the attach, the alter and the CLI alike.
 
 // typedValidation is a validation of fields on a hash bucket "User" in "app".
 func typedValidation(fields ...FieldDeclaration) FieldValidation {
@@ -47,9 +46,9 @@ func TestUnknownTypeWordIsRefusedListingTheWords(t *testing.T) {
 		`"integr" is not a field type`, `field "Age"`,
 		"string, int32, int (or integer, int64), double (or float), decimal, number, bool (or boolean), "+
 			"datetime (or date, timestamp), bsontimestamp, binary, uuid, objectid, object, array, regex, null, any.")
-	// A deprecated BSON type is not declarable either (spec §3.1).
+	// A deprecated BSON type is not declarable either.
 	refusedWith(t, typedValidation(FieldDeclaration{Name: "Code", Type: "javascript"}), `"javascript" is not a field type`)
-	// Every word and synonym of spec §3.1 is accepted, in any case.
+	// Every word and synonym is accepted, in any case.
 	for word := range wordKinds {
 		accepted(t, typedValidation(FieldDeclaration{Name: "F", Type: strings.ToUpper(word)}))
 	}
@@ -195,7 +194,7 @@ func TestFieldTypesModeIsStrictWarnOrOff(t *testing.T) {
 		v.Mode = mode
 		accepted(t, v)
 	}
-	// A mode may be set before any field is declared (spec §4.8).
+	// A mode may be set before any field is declared.
 	accepted(t, FieldValidation{Database: "app", Bucket: "User", BucketType: BucketTypeHash, Mode: "warn"})
 	v := typedValidation(FieldDeclaration{Name: "Age", Type: "int"})
 	v.Mode = "lenient"
@@ -209,8 +208,8 @@ func TestMembersOnlyOnObjectAndElementOnlyOnArray(t *testing.T) {
 		`is declared object with an element type`)
 }
 
-// SA-13: field_types is reserved for a store field too, as every other option
-// word of the declaration body is.
+// field_types is reserved for a store field too, as every other option word
+// of the declaration body is.
 func TestFieldTypesCannotNameAStoreField(t *testing.T) {
 	err := ValidateStoreDeclarations(StoreValidation{Database: "app", Bucket: "User", BucketType: BucketTypeHash,
 		Added: []StoreDeclaration{{Name: "field_types", Engine: "fifoStore"}}})
@@ -219,8 +218,8 @@ func TestFieldTypesCannotNameAStoreField(t *testing.T) {
 	}
 }
 
-// TestDeclarationRefusalTextsAreExact pins E-9's texts word for word (spec
-// §6.2), each with its placeholders filled.
+// TestDeclarationRefusalTextsAreExact pins E-9's texts word for word, each
+// with its placeholders filled.
 func TestDeclarationRefusalTextsAreExact(t *testing.T) {
 	address := FieldDeclaration{Name: "Address", Type: "object", Members: []FieldDeclaration{{Name: "City", Type: "string"}}}
 	cases := []struct {
@@ -265,11 +264,10 @@ func TestDeclarationRefusalTextsAreExact(t *testing.T) {
 	}
 }
 
-// TestFieldNameLongerThan255BytesIsRefused is the coordinator's decision of
-// 2026-10-05 (build doc TF-6): a field name, at every level, is at most 255
-// bytes of UTF-8, as a bucket or database name is (catalog GC CG-2), so spec
-// §9.3's bound on a declaration's size holds by construction. The refusal
-// repeats at most 64 bytes of the name, so it does not grow with it.
+// TestFieldNameLongerThan255BytesIsRefused: a field name, at every level, is
+// at most 255 bytes of UTF-8, as a bucket or database name is, so the bound
+// on a declaration's size holds by construction. The refusal repeats at most
+// 64 bytes of the name, so it does not grow with it.
 func TestFieldNameLongerThan255BytesIsRefused(t *testing.T) {
 	atLimit := strings.Repeat("a", 255)
 	accepted(t, typedValidation(FieldDeclaration{Name: atLimit, Type: "string"}))

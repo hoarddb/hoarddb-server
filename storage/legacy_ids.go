@@ -8,7 +8,7 @@ import "github.com/cespare/xxhash/v2"
 // SlotOf(PlacementKey(database, bucket, nil)): an empty encodedID means the
 // bucket is placed as a whole, with no document in the key.
 //
-// DELETE with the units that introduce real database ids (U38/U39).
+// DELETE with the units that introduce real database ids.
 func LegacyDatabaseID(database string) uint64 {
 	id := xxhash.Sum64String(database)
 	if id == 0 {

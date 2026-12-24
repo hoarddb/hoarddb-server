@@ -46,10 +46,10 @@ func sqlHasNote(model *PlanModel, fragment string) bool {
 	return slices.ContainsFunc(model.Notes, func(note string) bool { return strings.Contains(note, fragment) })
 }
 
-// TestSQLSchemaMapsTypesKeysAndFamilies is the section 4.1 table on the blog
-// schema in both dialects: the key becomes _id, a unique column is distinct,
-// types map to the model's words, numbered tables become one kind, and a
-// composite key gets no _id and a note.
+// TestSQLSchemaMapsTypesKeysAndFamilies is the type and key mapping on the
+// blog schema in both dialects: the key becomes _id, a unique column is
+// distinct, types map to the model's words, numbered tables become one kind,
+// and a composite key gets no _id and a note.
 func TestSQLSchemaMapsTypesKeysAndFamilies(t *testing.T) {
 	for _, tc := range []struct {
 		file    string
@@ -121,7 +121,7 @@ func TestSQLSchemaMapsTypesKeysAndFamilies(t *testing.T) {
 	}
 }
 
-// TestSQLKeyChoice covers the three other key cases of the spec table.
+// TestSQLKeyChoice covers the three other key cases.
 func TestSQLKeyChoice(t *testing.T) {
 	schema, err := readSQLSchema(strings.NewReader(
 		"CREATE TABLE a (code varchar(10) NOT NULL, label text, UNIQUE KEY (code));\n"+

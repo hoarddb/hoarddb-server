@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sync"
 	"testing"
@@ -16,10 +15,34 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
+	"github.com/hoarddb/hoarddb-server/storage"
+	"github.com/hoarddb/hoarddb-server/store"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-var relayOwnsPattern = regexp.MustCompile(`(\S+) owns the declaration`)
+// relayDeclOwner is the member that owns the declaration of bucket name in database db: the owner
+// of the slot the name places at in "_buckets". An alter through any member completes, so the
+// owner is read from the table and no longer from a refusal.
+func relayDeclOwner(t *testing.T, c *harness.Cluster, db, name string) string {
+	t.Helper()
+	encodedName, err := store.EncodeComponent(name)
+	if err != nil {
+		t.Fatalf("encoding %q: %v", name, err)
+	}
+	probe := c.Node(c.Running()[0])
+	for _, database := range probe.State().Databases {
+		if database.Name != db {
+			continue
+		}
+		owner, known := probe.OwnerOfSlot(storage.SlotOf(storage.PlacementKey(db, "_buckets", encodedName)), uint64(database.ID))
+		if !known {
+			t.Fatalf("the slot of the declaration of %s.%s has no owner in the committed table", db, name)
+		}
+		return owner
+	}
+	t.Fatalf("database %q is not in the committed state", db)
+	return ""
+}
 
 // TestAlterOnADeclarationOwnerThatIsNotTheLeaderCompletes: the declaration's owner is a
 // follower, so its BUMP_SCHEMA must reach the Raft leader, which is another node. Before the
@@ -34,19 +57,9 @@ func TestAlterOnADeclarationOwnerThatIsNotTheLeaderCompletes(t *testing.T) {
 		if _, err := leader.CreateBucket(proofCtx(t), proofDB, name, wire.Field{Name: "name", Type: "string"}); err != nil {
 			t.Fatalf("creating bucket %s: %v", name, err)
 		}
-		// The leader either owns this declaration (the alter runs, try another bucket) or
-		// refuses by naming the owner without writing anything.
-		_, err := leader.AlterBucket(proofCtx(t), proofDB, name, wire.AlterChange{Add: []wire.FieldEntry{{Name: "probe", Type: "int"}}})
-		if err == nil {
-			continue
-		}
-		found := relayOwnsPattern.FindStringSubmatch(err.Error())
-		if found == nil || !slices.Contains(c.IDs(), found[1]) {
-			t.Fatalf("the leader's refusal does not name the declaration owner: %v", err)
-		}
-		owner := found[1]
+		owner := relayDeclOwner(t, c, proofDB, name)
 		if owner == leaderID {
-			t.Fatalf("the leader %s refused an alter for a declaration it owns: %v", leaderID, err)
+			continue
 		}
 		table, err := c.Node(owner).AlterBucket(proofCtx(t), proofDB, name, wire.AlterChange{Add: []wire.FieldEntry{{Name: "age", Type: "int"}}})
 		if err != nil {

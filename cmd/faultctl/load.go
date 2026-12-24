@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/hoarddb/hoarddb-server/internal/dialtrust"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -118,6 +119,11 @@ func parseLoadFlags(command string, args []string) (loadConfig, error) {
 	case command == "read" && config.idsPath == "":
 		return config, errors.New("read needs --ids acks.csv, the file faultctl write printed")
 	}
+	if config.insecure {
+		if err := dialtrust.Check("--addr", "--fingerprint", config.addr, config.fingerprint); err != nil {
+			return config, err
+		}
+	}
 	config.login = ring.NewLogin(config.user, config.password)
 	return config, nil
 }
@@ -153,7 +159,7 @@ func runLoad(command string, args []string, out io.Writer) error {
 
 func (c loadConfig) dial(ctx context.Context) (*ring.Client, error) {
 	return ring.Dial(ctx, ring.Options{
-		Addr: c.addr, Login: c.login, Fingerprint: c.fingerprint, Insecure: c.insecure,
+		Addr: c.addr, Login: c.login, Fingerprints: dialtrust.Pins(c.fingerprint), Insecure: c.insecure,
 		DialTimeout: c.timeout, RequestTimeout: c.timeout,
 	})
 }

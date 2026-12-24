@@ -6,12 +6,12 @@ import (
 )
 
 // EnvelopeSize is the length of the node-to-node envelope that opens every
-// node payload (conventions section 6).
+// node payload.
 const EnvelopeSize = 30
 
 // EnvelopeVersion is the version byte every node-to-node envelope carries. It moves with
 // the record format: a peer of another build is refused at its first frame, before any body
-// is decoded, because nodes of different builds are never mixed (storage-format spec §1.5).
+// is decoded, because nodes of different builds are never mixed.
 const EnvelopeVersion byte = 0x02
 
 const (

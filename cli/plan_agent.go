@@ -11,9 +11,8 @@ import (
 const planCriticalRule = "If you will look a thing up, list it or index it on its own, across its owners, it is a bucket. " +
 	"If it only ever exists as part of one document, it is a store field of that document."
 
-// planPatterns is the pattern catalogue of spec section 5: the structure each
-// pattern maps to. The guide prints it, so it cannot drift from what the
-// detectors name.
+// planPatterns is the pattern catalogue: the structure each pattern maps to.
+// The guide prints it, so it cannot drift from what the detectors name.
 var planPatterns = []struct{ ID, Structure string }{
 	{"P1", "look an instance up by its own key: a bucket, _id_ is the key"},
 	{"P2", "append to an owner's list, read oldest first or consume in order: fifoStore on the owner"},
@@ -28,8 +27,8 @@ var planPatterns = []struct{ ID, Structure string }{
 	{"P11", "a nested object read whole with its instance: an object field"},
 }
 
-// renderGuide returns the rules as Markdown for a system prompt (spec section
-// 18). It is built only from the tables the detectors and reports use.
+// renderGuide returns the rules as Markdown for a system prompt. It is built
+// only from the tables the detectors and reports use.
 func renderGuide() string {
 	th := DefaultPlanThresholds()
 	var out strings.Builder

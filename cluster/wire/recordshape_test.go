@@ -20,8 +20,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Seeding slice S0: one record shape on a cluster node, the admission seams, the active-node
-// reconcile driver and the interim record (the entry ring seeding completion spec §0).
+// One record shape on a cluster node, the admission seams, the active-node reconcile driver
+// and the interim record.
 
 // s0Errors collects the background errors a cluster node reports.
 type s0Errors struct {
@@ -79,8 +79,7 @@ func s0Schema(t *testing.T, node *Node) uint64 {
 
 // s0Insert inserts a User document, retrying the one refusal a write racing the first
 // reconcile pass of a new database can meet: the pass has the pair's record staged in a batch
-// not yet committed and the advancer answers ErrPairBusy, "retry in a moment" (S0 build
-// status, finding 2).
+// not yet committed and the advancer answers ErrPairBusy, "retry in a moment".
 func s0Insert(t *testing.T, node *Node, id string) Inserted {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -205,8 +204,8 @@ func rawRecord(t *testing.T, kv storage.KV, slot uint16, db uint64) ([]byte, boo
 
 // --- step 1: the loader rewrite, its guard, the tail-scan start and recoverPair's cursor ---
 
-// TestAThirtyTwoByteRecordIsRewrittenAsReadyAtBoot (plan §0.2): on a cluster node the boot
-// loader rewrites the 32-byte position record as a ready seed record at the same position,
+// TestAThirtyTwoByteRecordIsRewrittenAsReadyAtBoot: on a cluster node the boot loader
+// rewrites the 32-byte position record as a ready seed record at the same position,
 // synced, before the tail scan. [BREAK: skip the rewrite]
 func TestAThirtyTwoByteRecordIsRewrittenAsReadyAtBoot(t *testing.T) {
 	kv := openKV(t, t.TempDir())
@@ -214,7 +213,7 @@ func TestAThirtyTwoByteRecordIsRewrittenAsReadyAtBoot(t *testing.T) {
 	applied := cluster.Position{Epoch: 3, Seq: 9}
 	putPositionRecord(t, kv, 17, reconDB, applied, 5, 4)
 	pairs := &cluster.PairSet{}
-	if _, err := LoadLocalPairRecords(kv, pairs, true); err != nil {
+	if _, _, err := LoadLocalPairRecords(kv, pairs, true); err != nil {
 		t.Fatal(err)
 	}
 	record, found := diskRecord(t, kv, 17)
@@ -229,15 +228,14 @@ func TestAThirtyTwoByteRecordIsRewrittenAsReadyAtBoot(t *testing.T) {
 	}
 }
 
-// TestTheRewrittenRecordKeepsCursorAndOrdinal (the T3 review's duplicate-apply window): the
-// rewritten record carries the WAL cursor and the ordinal, so a Reconciler that loads it at the
-// next boot installs the same ordinal and the dedupe window does not regress. [BREAK: zero the
-// ordinal]
+// TestTheRewrittenRecordKeepsCursorAndOrdinal (the duplicate-apply window): the rewritten
+// record carries the WAL cursor and the ordinal, so a Reconciler that loads it at the next boot
+// installs the same ordinal and the dedupe window does not regress. [BREAK: zero the ordinal]
 func TestTheRewrittenRecordKeepsCursorAndOrdinal(t *testing.T) {
 	kv := openKV(t, t.TempDir())
 	t.Cleanup(func() { _ = kv.Close() })
 	putPositionRecord(t, kv, 17, reconDB, cluster.Position{Epoch: 3, Seq: 9}, 5, 42)
-	if _, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true); err != nil {
+	if _, _, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true); err != nil {
 		t.Fatal(err)
 	}
 	record, _ := diskRecord(t, kv, 17)
@@ -287,10 +285,10 @@ func TestASingleNodeKeepsItsThirtyTwoByteRecordsAcrossARestart(t *testing.T) {
 	}
 }
 
-// TestTheTailScanStartsAtTheLowestCursorOfTheSeedRecords (pi BL-4b, N4): the loader folds the
-// lowest non-zero WAL cursor of every ready seed record into the tail-scan start, so a cluster
-// node whose records were all rewritten does not replay from segment one at every boot. A
-// seeding record's cursor is the pull's and a retired record is not folded. [BREAK: return 1]
+// TestTheTailScanStartsAtTheLowestCursorOfTheSeedRecords: the loader folds the lowest non-zero
+// WAL cursor of every ready seed record into the tail-scan start, so a cluster node whose
+// records were all rewritten does not replay from segment one at every boot. A seeding
+// record's cursor is the pull's and a retired record is not folded. [BREAK: return 1]
 func TestTheTailScanStartsAtTheLowestCursorOfTheSeedRecords(t *testing.T) {
 	kv := openKV(t, t.TempDir())
 	t.Cleanup(func() { _ = kv.Close() })
@@ -308,7 +306,7 @@ func TestTheTailScanStartsAtTheLowestCursorOfTheSeedRecords(t *testing.T) {
 	retired := retiredRecord()
 	retired.WALCursor = 2
 	putRecord(t, kv, 14, retired)
-	from, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true)
+	from, _, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,9 +315,9 @@ func TestTheTailScanStartsAtTheLowestCursorOfTheSeedRecords(t *testing.T) {
 	}
 }
 
-// TestRecoverPairStartsAtTheSeedRecordsCursor (pi SF3): after a failed apply recoverPair replays
-// from the pair's record; on a cluster node that record is the seed record, read through the
-// Reconciler, not the 32-byte record it no longer has. [BREAK: return 1]
+// TestRecoverPairStartsAtTheSeedRecordsCursor: after a failed apply recoverPair replays from the
+// pair's record; on a cluster node that record is the seed record, read through the Reconciler,
+// not the 32-byte record it no longer has. [BREAK: return 1]
 func TestRecoverPairStartsAtTheSeedRecordsCursor(t *testing.T) {
 	dir := t.TempDir()
 	node := s0OpenClusterNode(t, dir, nil)
@@ -337,7 +335,7 @@ func TestRecoverPairStartsAtTheSeedRecordsCursor(t *testing.T) {
 	if !found || record.Applied != last.Pos || record.WALCursor <= 1 {
 		t.Fatalf("after the restart the pair's record is %+v (found %v), want a seed record at %s with a cursor past 1", record, found, last.Pos)
 	}
-	from, err := reopened.recoverFrom(slot, dbID)
+	from, _, err := reopened.recoverFrom(slot, dbID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,11 +345,11 @@ func TestRecoverPairStartsAtTheSeedRecordsCursor(t *testing.T) {
 }
 
 // TestTheRewriteOfThousandsOfPairsIsOneSyncedBatchAndTheSecondBootStartsAtTheirCursor measures
-// the loader at the per-node pair count of N=5, RF=2 (3,277 pairs, plan §6): the first boot
-// rewrites every 32-byte record in one synced batch, the second reads seed records only and
-// returns their lowest cursor, not 1. The timings are logged for the build status. [BREAK:
-// fold a ready seed record's cursor only when it is below the 32-byte records' lowest, so
-// the second boot, which reads seed records alone, answers 1]
+// the loader at the per-node pair count of N=5, RF=2 (3,277 pairs): the first boot rewrites
+// every 32-byte record in one synced batch, the second reads seed records only and returns
+// their lowest cursor, not 1. The timings are logged. [BREAK: fold a ready seed record's
+// cursor only when it is below the 32-byte records' lowest, so the second boot, which reads
+// seed records alone, answers 1]
 func TestTheRewriteOfThousandsOfPairsIsOneSyncedBatchAndTheSecondBootStartsAtTheirCursor(t *testing.T) {
 	kv := openKV(t, t.TempDir())
 	t.Cleanup(func() { _ = kv.Close() })
@@ -372,13 +370,13 @@ func TestTheRewriteOfThousandsOfPairsIsOneSyncedBatchAndTheSecondBootStartsAtThe
 	}
 	batch.Discard()
 	started := time.Now()
-	first, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true)
+	first, _, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rewrite := time.Since(started)
 	started = time.Now()
-	second, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true)
+	second, _, err := LoadLocalPairRecords(kv, &cluster.PairSet{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,9 +507,9 @@ func s0IDsInOneSlot(t *testing.T, count int) (ids []string, slot uint16) {
 	return ids, slot
 }
 
-// TestEveryPairHasOneRecordShape (plan §0.2): on a cluster node every pair the write path
-// touches has a seed record; the 32-byte position record is gone from the cluster path.
-// [BREAK: keep LocalAdvancer for a pair with no record]
+// TestEveryPairHasOneRecordShape: on a cluster node every pair the write path touches has
+// a seed record; the 32-byte position record is gone from the cluster path. [BREAK: keep
+// LocalAdvancer for a pair with no record]
 func TestEveryPairHasOneRecordShape(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	s0Schema(t, node)
@@ -531,10 +529,10 @@ func TestEveryPairHasOneRecordShape(t *testing.T) {
 	}
 }
 
-// TestAnAbsentInTargetPairsFirstWriteCreatesItsRecord (plan §0.2, entered through
-// Writer.Write so the admission seam is on the path): the first write to a pair with no
-// record, in the target set, creates its ready record at the write's position.
-// [BREAK: keep ErrPairNotReady for a pair with no record]
+// TestAnAbsentInTargetPairsFirstWriteCreatesItsRecord (entered through Writer.Write so
+// the admission seam is on the path): the first write to a pair with no record, in the
+// target set, creates its ready record at the write's position. [BREAK: keep
+// ErrPairNotReady for a pair with no record]
 func TestAnAbsentInTargetPairsFirstWriteCreatesItsRecord(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	release := s0HoldPasses(node) // no pass writes the interim first
@@ -611,14 +609,14 @@ func TestAnAbsentPairOutsideTheTargetSetIsStillRefused(t *testing.T) {
 	}
 }
 
-// TestABootReplayOfAForgottenPairsLogDoesNotRefuse (plan §0.2, pi BLOCKER-1): a node that
-// removed a pair's record while its log still holds the pair's records must reopen, and the
-// replay must not resurrect the range. A replay of a record-less pair is a no-op whatever the
-// state says: at the advancer, for a pair outside the target set (first half); and through
-// Node.open on a cluster node whose log holds a record of a pair no target set names, where
-// after the restart and a reconcile pass the pair holds nothing and has no record (second
-// half). [BREAK 1: return ErrPairNotReady on the replay path (the node cannot reopen);
-// BREAK 2: create on the replay path (the data is back)]
+// TestABootReplayOfAForgottenPairsLogDoesNotRefuse: a node that removed a pair's record while
+// its log still holds the pair's records must reopen, and the replay must not resurrect the
+// range. A replay of a record-less pair is a no-op whatever the state says: at the advancer,
+// for a pair outside the target set (first half); and through Node.open on a cluster node
+// whose log holds a record of a pair no target set names, where after the restart and a
+// reconcile pass the pair holds nothing and has no record (second half). [BREAK 1: return
+// ErrPairNotReady on the replay path (the node cannot reopen); BREAK 2: create on the replay
+// path (the data is back)]
 func TestABootReplayOfAForgottenPairsLogDoesNotRefuse(t *testing.T) {
 	g, st, slots := s0ReconcilerRig(t, nil)
 	staged := false
@@ -675,14 +673,14 @@ func TestABootReplayOfAForgottenPairsLogDoesNotRefuse(t *testing.T) {
 	}
 }
 
-// TestABootWithNoSnapshotCreatesNoRecordOnReplay (decisions §16 item 61): at tail.Scan the
-// committed state is not applied yet (StateSeq 0 without a snapshot), so a replay must never
-// create a record from it: an in-target record-less pair whose log holds records is skipped,
-// the first pass writes its interim, and the store lacks the logged positions. forgetPair
-// stands for a crash between the first write's log fsync and its batch commit: the batch that
-// creates a pair's record commits synced and is answered only after (BUG-0809), so a pair with
-// no record at boot never had a write answered as applied. The answers s0Insert got below are the test's
-// setup, not what such a crash answers. [BREAK: create on an unknown state]
+// TestABootWithNoSnapshotCreatesNoRecordOnReplay: at tail.Scan the committed state is not applied yet
+// (StateSeq 0 without a snapshot), so a replay must never create a record from it: an in-target
+// record-less pair whose log holds records is skipped, the first pass writes its interim, and the store
+// lacks the logged positions. forgetPair stands for a crash between the first write's log fsync and its
+// batch commit: the batch that creates a pair's record commits synced and is answered only after
+// (BUG-0809), so a pair with no record at boot never had a write answered as applied. The answers
+// s0Insert got below are the test's setup, not what such a crash answers. [BREAK: create on an unknown
+// state]
 func TestABootWithNoSnapshotCreatesNoRecordOnReplay(t *testing.T) {
 	dir := t.TempDir()
 	node := s0OpenClusterNode(t, dir, nil)
@@ -745,10 +743,10 @@ func s0ReplayRecordlessPair(t *testing.T) (reopened *Node, dbID uint64, slot uin
 	return reopened, dbID, slot, ids, last
 }
 
-// TestAReplayOfARecordlessPairStillLearnsAppendedSeq (pi SF-1 of the re-check): the replay
-// skips a record-less pair's records but still raises its AppendedSeq to the log's highest
-// seq of the committed epoch, through Writer.Replay's own pair acquisition. [BREAK: raise
-// AppendedSeq inside the Stage only]
+// TestAReplayOfARecordlessPairStillLearnsAppendedSeq: the replay skips a record-less
+// pair's records but still raises its AppendedSeq to the log's highest seq of the
+// committed epoch, through Writer.Replay's own pair acquisition. [BREAK: raise AppendedSeq
+// inside the Stage only]
 func TestAReplayOfARecordlessPairStillLearnsAppendedSeq(t *testing.T) {
 	reopened, dbID, slot, _, last := s0ReplayRecordlessPair(t)
 	pair := reopened.pairs.Snapshot(slot, dbID)
@@ -760,13 +758,13 @@ func TestAReplayOfARecordlessPairStillLearnsAppendedSeq(t *testing.T) {
 	}
 }
 
-// TestTheNextOrderAfterASkippedReplayTakesThePositionAfterTheLog (S0 step 6, finding 1): the
-// replay of a record-less pair raises AppendedSeq for the committed epoch and the next order
-// must take the position after the log's highest, never one the log holds. Before the
-// append-epoch marker, writepath.go:appendedAt answered 0 whenever AppliedPos.Epoch was
-// below the committed epoch, which a record-less pair at 0:0 always is, and the next order
-// took 1:1 while the log held 1:1 and 1:2. [BREAK: appendedAt answers 0 when
-// AppliedPos.Epoch < committed, ignoring the marker]
+// TestTheNextOrderAfterASkippedReplayTakesThePositionAfterTheLog: the replay of a
+// record-less pair raises AppendedSeq for the committed epoch and the next order must take
+// the position after the log's highest, never one the log holds. Before the append-epoch
+// marker, writepath.go:appendedAt answered 0 whenever AppliedPos.Epoch was below the
+// committed epoch, which a record-less pair at 0:0 always is, and the next order took 1:1
+// while the log held 1:1 and 1:2. [BREAK: appendedAt answers 0 when AppliedPos.Epoch <
+// committed, ignoring the marker]
 func TestTheNextOrderAfterASkippedReplayTakesThePositionAfterTheLog(t *testing.T) {
 	reopened, _, _, ids, last := s0ReplayRecordlessPair(t)
 	third := s0InsertRetrying(t, reopened, ids[2])
@@ -775,7 +773,7 @@ func TestTheNextOrderAfterASkippedReplayTakesThePositionAfterTheLog(t *testing.T
 	}
 }
 
-// --- step 3: the admission seams (the owner's O3; plan §0.2) ---
+// --- the admission seams ---
 
 // s0Slots is a recordSlots over a reconciler with no records, on a node that has observed
 // the state and is not joining.
@@ -789,8 +787,8 @@ func s0Slots(t *testing.T) (recordSlots, *rig) {
 
 // TestAFirstWriteToAnAbsentInTargetPairIsAdmitted: on a non-joining node that has observed the
 // state, the Writer's NotReady seam admits a write to a pair with no record, so the write
-// reaches the advancer's create branch instead of being answered UNAVAILABLE (pi BL-A).
-// [BREAK: notReady calls State again]
+// reaches the advancer's create branch instead of being answered UNAVAILABLE. [BREAK: notReady
+// calls State again]
 func TestAFirstWriteToAnAbsentInTargetPairIsAdmitted(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	release := s0HoldPasses(node) // no pass writes the interim first
@@ -811,10 +809,9 @@ func TestAFirstWriteToAnAbsentInTargetPairIsAdmitted(t *testing.T) {
 	}
 }
 
-// TestAReplicatedWriteToARecordlessCopyIsApplied (the reconciler's R1): the replicator's Ready
-// admits a pushed record for a pair with no record on an active copy, so the copy applies it
-// instead of answering AckNotApplied until the first pass. [BREAK: replicaReady calls State
-// again]
+// TestAReplicatedWriteToARecordlessCopyIsApplied: the replicator's Ready admits a pushed
+// record for a pair with no record on an active copy, so the copy applies it instead of
+// answering AckNotApplied until the first pass. [BREAK: replicaReady calls State again]
 func TestAReplicatedWriteToARecordlessCopyIsApplied(t *testing.T) {
 	view, _ := s0Slots(t)
 	copyNode := newU32Node(t, "copy", func(cfg *ReplicatorConfig) { cfg.Ready = replicaReady(view) })
@@ -898,10 +895,10 @@ func TestAJoinersAbsentPairStillRefusesWrites(t *testing.T) {
 	}
 }
 
-// TestAPositionQueryForAPairWithNoRecordIsNotReady (plan §0.2): recordSlots.State is honest:
-// no record is SlotAbsent on every node, so POSITION_REPLY answers seeding, never ready at 0:0,
-// for a pair the node does not hold. Admission is Admits' answer, not State's.
-// [BREAK: restore the born-ready shortcut in State]
+// TestAPositionQueryForAPairWithNoRecordIsNotReady: recordSlots.State is honest: no record is
+// SlotAbsent on every node, so POSITION_REPLY answers seeding, never ready at 0:0, for a pair
+// the node does not hold. Admission is Admits' answer, not State's. [BREAK: restore the
+// born-ready shortcut in State]
 func TestAPositionQueryForAPairWithNoRecordIsNotReady(t *testing.T) {
 	view, _ := s0Slots(t)
 	if got := view.State(3, reconDB); got != machine.SlotAbsent {
@@ -915,7 +912,7 @@ func TestAPositionQueryForAPairWithNoRecordIsNotReady(t *testing.T) {
 	}
 }
 
-// --- step 5: the interim rule for an absent in-target pair on an active node (plan §0.3) ---
+// --- step 5: the interim rule for an absent in-target pair on an active node ---
 
 // s0ActivePass runs one OnStateSeq pass on a rig for n2, active, with its records loaded.
 func s0ActivePass(t *testing.T, g *rig, st cluster.ClusterState) {
@@ -925,10 +922,9 @@ func s0ActivePass(t *testing.T, g *rig, st cluster.ClusterState) {
 	}
 }
 
-// TestAnAbsentInTargetPairOnAnActiveNodeIsReadyEmptyUntilTheBits (the owner's Q5 ruling): on
-// an active node an absent pair in the target set is written ready, empty at 0:0, by the
-// first pass, instead of a fresh seeding attempt; a pair outside the target set gets nothing.
-// [BREAK: queue a seed]
+// TestAnAbsentInTargetPairOnAnActiveNodeIsReadyEmptyUntilTheBits: on an active node an absent
+// pair in the target set is written ready, empty at 0:0, by the first pass, instead of a
+// fresh seeding attempt; a pair outside the target set gets nothing. [BREAK: queue a seed]
 func TestAnAbsentInTargetPairOnAnActiveNodeIsReadyEmptyUntilTheBits(t *testing.T) {
 	g, st, slots := s0ReconcilerRig(t, nil)
 	s0ActivePass(t, g, st)
@@ -946,8 +942,8 @@ func TestAnAbsentInTargetPairOnAnActiveNodeIsReadyEmptyUntilTheBits(t *testing.T
 	}
 }
 
-// TestAnInterimPairAnswersTheHorizonRow (pi SF1): the interim is decided after the table ran
-// on the Reconciled event, so the machine's world is known and the pair answers the
+// TestAnInterimPairAnswersTheHorizonRow: the interim is decided after the table ran on the
+// Reconciled event, so the machine's world is known and the pair answers the
 // horizon/ready-in-target row like any other ready pair. [BREAK: write the record without
 // the Reconciled event]
 func TestAnInterimPairAnswersTheHorizonRow(t *testing.T) {
@@ -980,10 +976,10 @@ func TestAnInterimRecordHasTheSignature(t *testing.T) {
 	}
 }
 
-// TestAnInterimRecordKeepsALivePosition (pi's fourth review, SF-1): a copy that applied before
-// the first pass has a position, an ordinal and a tail cursor in cluster.Pair; the interim
-// carries all three, and a restart's load installs them, or the next write would take
-// ordinal 1 against dedupe entries already at N. [BREAK: copy AppliedPos only]
+// TestAnInterimRecordKeepsALivePosition: a copy that applied before the first pass has a
+// position, an ordinal and a tail cursor in cluster.Pair; the interim carries all three, and a
+// restart's load installs them, or the next write would take ordinal 1 against dedupe entries
+// already at N. [BREAK: copy AppliedPos only]
 func TestAnInterimRecordKeepsALivePosition(t *testing.T) {
 	g, st, slots := s0ReconcilerRig(t, nil)
 	live := cluster.Position{Epoch: uint64(st.Epoch), Seq: 5}
@@ -1004,7 +1000,7 @@ func TestAnInterimRecordKeepsALivePosition(t *testing.T) {
 	}
 }
 
-// --- step 4: the driver runs for every data member (plan §0.3) ---
+// --- step 4: the driver runs for every data member ---
 
 // TestAnActiveNodeReconcilesOnItsFirstPassAndOnEveryStateSeq: a member that is not joining
 // runs OnStateSeq on its first pass after the state is loaded and on every later state_seq
@@ -1023,9 +1019,9 @@ func TestAnActiveNodeReconcilesOnItsFirstPassAndOnEveryStateSeq(t *testing.T) {
 	})
 }
 
-// TestAnActiveNodesFirstPassNeedsNoSecondLoad (the reconciler's R1): the records are loaded
-// once, by LoadRecords in Node.open; the first pass is OnStateSeq and never OnBoot, whose
-// load refuses to run twice. [BREAK: call OnBoot after LoadRecords]
+// TestAnActiveNodesFirstPassNeedsNoSecondLoad: the records are loaded once, by LoadRecords
+// in Node.open; the first pass is OnStateSeq and never OnBoot, whose load refuses to run
+// twice. [BREAK: call OnBoot after LoadRecords]
 func TestAnActiveNodesFirstPassNeedsNoSecondLoad(t *testing.T) {
 	errs := &s0Errors{}
 	node := s0OpenClusterNode(t, t.TempDir(), errs)
@@ -1055,9 +1051,9 @@ func s0RunPass(t *testing.T, g *rig, pass seedPass, st cluster.ClusterState) {
 	}
 }
 
-// TestARestartingJoinerKeepsItsResumeCursor (T3-2): a joiner that restarts mid-seed with a
-// seeding record takes ResumeJoining on its first pass, never a forced reset, so the record
-// keeps its cursor and seed id. [BREAK: send a restarting joiner through a forced reset]
+// TestARestartingJoinerKeepsItsResumeCursor: a joiner that restarts mid-seed with a seeding
+// record takes ResumeJoining on its first pass, never a forced reset, so the record keeps
+// its cursor and seed id. [BREAK: send a restarting joiner through a forced reset]
 func TestARestartingJoinerKeepsItsResumeCursor(t *testing.T) {
 	st := joiningNodes(t)
 	slots := findSlots(t, st)
@@ -1195,11 +1191,11 @@ func (b *holdingBatch) Commit(sync bool) error {
 	return b.KVBatch.Commit(sync)
 }
 
-// TestAWriteWaitsForThePassThatStagedItsPair (S0 build status, finding 2): the first pass
-// over a new database stages a pair's interim in a batch of up to 256 records and the pair
-// is busy until that batch commits; a write that arrives meanwhile waits the commit out
-// instead of failing with "the pair is being changed", as every write of the database's
-// first moments otherwise would. [BREAK: return ErrPairBusy from the advancer at once]
+// TestAWriteWaitsForThePassThatStagedItsPair: the first pass over a new database stages a
+// pair's interim in a batch of up to 256 records and the pair is busy until that batch
+// commits; a write that arrives meanwhile waits the commit out instead of failing with
+// "the pair is being changed", as every write of the database's first moments otherwise
+// would. [BREAK: return ErrPairBusy from the advancer at once]
 func TestAWriteWaitsForThePassThatStagedItsPair(t *testing.T) {
 	store := &holdingStore{hold: make(chan struct{}), release: make(chan struct{})}
 	g, st, slots := s0ReconcilerRig(t, nil)
@@ -1235,10 +1231,10 @@ func TestAWriteWaitsForThePassThatStagedItsPair(t *testing.T) {
 	}
 }
 
-// TestAnOwnerRestartInTheSameEpochResumesAfterItsLastAppend (write path §3.1): a restart
-// inside the committed epoch resumes at appendedSeq + 1, whether the pair's record restored
-// the applied position (the floor) or the replay learned the append. [BREAK: drop the
-// AppliedPos floor in appendedAt]
+// TestAnOwnerRestartInTheSameEpochResumesAfterItsLastAppend: a restart inside the committed
+// epoch resumes at appendedSeq + 1, whether the pair's record restored the applied position
+// (the floor) or the replay learned the append. [BREAK: drop the AppliedPos floor in
+// appendedAt]
 func TestAnOwnerRestartInTheSameEpochResumesAfterItsLastAppend(t *testing.T) {
 	const e = 4
 	applied := cluster.Position{Epoch: e, Seq: 2}
@@ -1257,11 +1253,11 @@ func TestAnOwnerRestartInTheSameEpochResumesAfterItsLastAppend(t *testing.T) {
 	}
 }
 
-// TestAnAppendLearnedForAnOlderEpochDoesNotCarryIntoTheNewOne (write path §3.1): a committed
-// epoch that leaves this node the owner resets appendedSeq, so an append learned for epoch e
-// counts for nothing at e+1: the next order is e+1:1 (the opener), and a catch-up source's
-// appended position is what it applied, never e+1:<old seq>. [BREAK: appendedAt and
-// appendedPos read AppendedSeq without the marker]
+// TestAnAppendLearnedForAnOlderEpochDoesNotCarryIntoTheNewOne: a committed epoch that leaves
+// this node the owner resets appendedSeq, so an append learned for epoch e counts for
+// nothing at e+1: the next order is e+1:1 (the opener), and a catch-up source's appended
+// position is what it applied, never e+1:<old seq>. [BREAK: appendedAt and appendedPos read
+// AppendedSeq without the marker]
 func TestAnAppendLearnedForAnOlderEpochDoesNotCarryIntoTheNewOne(t *testing.T) {
 	const e = 4
 	applied := cluster.Position{Epoch: e, Seq: 2}
@@ -1282,17 +1278,17 @@ func TestAnAppendLearnedForAnOlderEpochDoesNotCarryIntoTheNewOne(t *testing.T) {
 	}
 }
 
-// --- B-1: the replay raises the append with the record's own epoch, whatever the state ---
+// --- the replay raises the append with the record's own epoch, whatever the state ---
 
-// TestAReplayWhileTheStateIsUnappliedStillLearnsTheAppendsEpoch (pi B-1): on a multi-node
-// boot the committed state is epoch 0 while tail.Scan runs (the library applies the log after
-// NewRaft returns, and a follower applies nothing before a leader's heartbeat), so a raise
-// conditioned on the committed epoch is skipped for every record and the next order after
-// the restart reuses a position the log holds. The replay must learn the append from the
-// record's own epoch; appendedAt's committed-epoch test decides whether it counts, so an
-// older or a not-yet-committed epoch learned at boot is inert until that epoch commits.
-// The unapplied state is forced by a topology whose committed epoch is 0. [BREAK: raise only
-// when rec.Pos.Epoch == committed]
+// TestAReplayWhileTheStateIsUnappliedStillLearnsTheAppendsEpoch: on a multi-node boot the
+// committed state is epoch 0 while tail.Scan runs (the library applies the log after NewRaft
+// returns, and a follower applies nothing before a leader's heartbeat), so a raise
+// conditioned on the committed epoch is skipped for every record and the next order after the
+// restart reuses a position the log holds. The replay must learn the append from the record's
+// own epoch; appendedAt's committed-epoch test decides whether it counts, so an older or a
+// not-yet-committed epoch learned at boot is inert until that epoch commits. The unapplied
+// state is forced by a topology whose committed epoch is 0. [BREAK: raise only when
+// rec.Pos.Epoch == committed]
 func TestAReplayWhileTheStateIsUnappliedStillLearnsTheAppendsEpoch(t *testing.T) {
 	g, _, slots := s0ReconcilerRig(t, nil)
 	unapplied := &fakeTopology{committed: 0}
@@ -1322,13 +1318,13 @@ func TestAReplayWhileTheStateIsUnappliedStillLearnsTheAppendsEpoch(t *testing.T)
 	}
 }
 
-// --- S-1: the applied-log gate on a snapshot-only boot and the stable-state fallback ---
+// --- the applied-log gate on a snapshot-only boot and the stable-state fallback ---
 
-// TestASnapshotOnlyBootStillRunsTheFirstPass (pi S-1): a node whose snapshot is at the tip of
-// its log restarts with no further command: the library restores the snapshot and applies
-// nothing, so a gate that waits for the FSM to apply the last command never opens, no first
-// pass runs and no interim is written. The restored snapshot's index counts as applied.
-// [BREAK: ignore the restored snapshot index in LogApplied]
+// TestASnapshotOnlyBootStillRunsTheFirstPass: a node whose snapshot is at the tip of its log
+// restarts with no further command: the library restores the snapshot and applies nothing, so
+// a gate that waits for the FSM to apply the last command never opens, no first pass runs and
+// no interim is written. The restored snapshot's index counts as applied. [BREAK: ignore the
+// restored snapshot index in LogApplied]
 func TestASnapshotOnlyBootStillRunsTheFirstPass(t *testing.T) {
 	dir := t.TempDir()
 	node := s0OpenClusterNode(t, dir, nil)
@@ -1345,11 +1341,11 @@ func TestASnapshotOnlyBootStillRunsTheFirstPass(t *testing.T) {
 	s0AwaitFirstPass(t, reopened, dbID)
 }
 
-// TestTheGateLatchesOnlyOnAnExactLoadedAnswer (pi S-1, review N1): the driver's latch opens on
-// the first loaded answer of Raft.LoadedNow and stays open; no number of quiet ticks opens it
-// (the old fallback did, and opened mid-replay behind a stalled FSM). The trailing-command boot
-// that LoadedNow answers true for is TestAnUncommittedTrailingCommandReplacedByANoopStillLoadsTheState
-// in package cluster. [BREAK: put back the stable-state_seq fallback in cluster.LoadLatch]
+// TestTheGateLatchesOnlyOnAnExactLoadedAnswer: the driver's latch opens on the first loaded answer of
+// Raft.LoadedNow and stays open; no number of quiet ticks opens it (the old fallback did, and opened
+// mid-replay behind a stalled FSM). The trailing-command boot that LoadedNow answers true for is
+// TestAnUncommittedTrailingCommandReplacedByANoopStillLoadsTheState in package cluster. [BREAK: put
+// back the stable-state_seq fallback in cluster.LoadLatch]
 func TestTheGateLatchesOnlyOnAnExactLoadedAnswer(t *testing.T) {
 	parts := &seedParts{}
 	for tick := range 10 {

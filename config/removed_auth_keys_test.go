@@ -16,8 +16,8 @@ var removedAuthKeyCases = []struct{ key, env, value string }{
 	{"auth.token_max_lifetime_hours", "HOARDDB_TOKEN_MAX_LIFETIME", "12"},
 	{"auth.auth_skew_seconds", "HOARDDB_AUTH_SKEW", "60"},
 	{"auth.auth_keyring_window_seconds", "HOARDDB_AUTH_KEYRING_WINDOW", "1800"},
-	// Every credential is derived at the client's fixed work factor since final review F2: a
-	// node-configured one could only make an unknown name's challenge differ from a real account's.
+	// Every credential is derived at the client's fixed work factor: a node-configured one could
+	// only make an unknown name's challenge differ from a real account's.
 	{"auth.argon2_memory", "", "131072"},
 	{"auth.argon2_iterations", "", "4"},
 	{"auth.argon2_parallelism", "", "2"},

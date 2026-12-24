@@ -19,8 +19,8 @@ import (
 	vendorprimitive "go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// refAddress and refDocument are the build doc's ref450 shape (§4.0): ten
-// top-level fields, 450 ± 8 bytes encoded. The library defines its copy in
+// refAddress and refDocument are the ref450 shape: ten top-level fields, 450
+// ± 8 bytes encoded. The library defines its copy in
 // lib:oracle/internal/benchdata, which a module outside the library cannot
 // import, so the shim tests keep their own.
 type refAddress struct {
@@ -74,7 +74,7 @@ func shimCases(t *testing.T) []shimCase {
 		t.Fatalf("encoding ref450 with the vendor: %v", err)
 	}
 	if len(ref450Bytes) < 442 || len(ref450Bytes) > 458 {
-		t.Fatalf("ref450 encodes to %d bytes; the build doc (§4.0) sets 450 ± 8", len(ref450Bytes))
+		t.Fatalf("ref450 encodes to %d bytes; want 450 ± 8", len(ref450Bytes))
 	}
 	var ref450D vendorbson.D
 	if err := vendorbson.Unmarshal(ref450Bytes, &ref450D); err != nil {
@@ -99,8 +99,8 @@ type corpusFile struct {
 }
 
 // vendorCorpusCases decodes every valid canonical document of the pinned
-// vendor module's BSON corpus into a bson.D with the vendor. Step 1d replaces
-// this with the shared corpus loader.
+// vendor module's BSON corpus into a bson.D with the vendor. The shared
+// corpus loader reads the rest.
 func vendorCorpusCases(t *testing.T) []shimCase {
 	t.Helper()
 	listOutput, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "go.mongodb.org/mongo-driver").Output()

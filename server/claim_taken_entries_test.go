@@ -12,10 +12,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Claim/ack build step 15: BUG-0548's rule for claim (claim-ack-spec 5.4,
-// CA-16). A claim the owner applied is answered with its lease and entries
-// although its write fell short, in claim's own words: the entries come back
-// when the lease ends, and claiming again is safe, the reverse of pop's advice.
+// Claim/ack build step 15: BUG-0548's rule for claim. A claim the owner applied
+// is answered with its lease and entries although its write fell short, in
+// claim's own words: the entries come back when the lease ends, and claiming
+// again is safe, the reverse of pop's advice.
 
 // popsAdvice is the phrase of pop's texts a claim's must never carry.
 var popsAdvice = []string{"do not pop again", "Do not pop again"}

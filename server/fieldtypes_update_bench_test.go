@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// The update checks' cost (rule 11; build doc TF-7): what an update pays for
-// them on a bucket that declares nothing, and on one that declares five of a
-// 20-field document's fields, three of which the update writes.
+// The update checks' cost: what an update pays for them on a bucket that
+// declares nothing, and on one that declares five of a 20-field document's
+// fields, three of which the update writes.
 
 // benchUpdate sets Name, increments Age and raises Score: two static checks
 // and one result check on the typed bucket of enforcementServer.
@@ -75,9 +75,9 @@ func BenchmarkUpdateDeclaredVsUndeclared(b *testing.B) {
 	}
 }
 
-// TestUndeclaredBucketPaysNoUpdateCheckAllocation (spec §9.1): on a bucket
-// that declares nothing, the update checks are the declaration's load and
-// nil tests, and allocate nothing.
+// TestUndeclaredBucketPaysNoUpdateCheckAllocation: on a bucket that declares
+// nothing, the update checks are the declaration's load and nil tests, and
+// allocate nothing.
 func TestUndeclaredBucketPaysNoUpdateCheckAllocation(t *testing.T) {
 	s := enforcementServer(t)
 	ctx := context.Background()

@@ -12,10 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The declaration leaves the bucket struct (catalog-gc spec §5.2 "declaration
-// table", §5.3 "post-publication writes"; build doc CG-9). A bucket that
-// declares indexes or store fields keeps that declaration in a side table
-// keyed by its id; a plain bucket carries no declaration at all.
+// The declaration leaves the bucket struct. A bucket that declares indexes or
+// store fields keeps that declaration in a side table keyed by its id; a
+// plain bucket carries no declaration at all.
 
 // TestDeclarationIsNotHeldInTheBucketStruct: the record every bucket has
 // holds neither the index list, nor the store-field set, nor the typed-field
@@ -44,9 +43,9 @@ func TestDeclarationIsNotHeldInTheBucketStruct(t *testing.T) {
 	t.Logf("bucketRec is %d bytes", recordType.Size())
 }
 
-// TestDeclarationVisibleToReaders (spec §8): a reader racing the declare that
-// gives a plain bucket its first declaration sees the bucket plain, or flagged
-// with its declaration — never flagged with no declaration to find. The writer
+// TestDeclarationVisibleToReaders: a reader racing the declare that gives a
+// plain bucket its first declaration sees the bucket plain, or flagged with
+// its declaration — never flagged with no declaration to find. The writer
 // enters the declaration in the table and only then sets the flag; a reader
 // that sees the flag first and finds nothing would serve the bucket with no
 // store fields and no indexes. Run it under -race.
@@ -138,11 +137,11 @@ func TestDeclarationVisibleToReaders(t *testing.T) {
 	}
 }
 
-// TestAttachEntersTheDeclarationBeforeTheId (I-1): a create of a flagged
-// bucket enters its declaration in the table before it stores the id, so a
-// reader that sees the id finds the declaration. With every shard of the table
-// held, a create that puts first cannot store its id; one that stores the id
-// first is seen doing it.
+// TestAttachEntersTheDeclarationBeforeTheId: a create of a flagged bucket
+// enters its declaration in the table before it stores the id, so a reader
+// that sees the id finds the declaration. With every shard of the table held,
+// a create that puts first cannot store its id; one that stores the id first
+// is seen doing it.
 func TestAttachEntersTheDeclarationBeforeTheId(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "first", BucketTypeHash)
@@ -181,12 +180,12 @@ func TestAttachEntersTheDeclarationBeforeTheId(t *testing.T) {
 	}
 }
 
-// TestWriteAfterTheUpgradeRebuildUsesTheRebuiltIndex (spec N-8): the attach
-// builds the bucket's engine over its recorded, pre-build index, and the
-// rebuild then records it as this build's. A write after that must be indexed
-// under this build's rule — a document without the field gets a null entry —
-// which only an engine built again from the declaration does: the manager the
-// attach built still follows the old rule and writes no entry.
+// TestWriteAfterTheUpgradeRebuildUsesTheRebuiltIndex: the attach builds the
+// bucket's engine over its recorded, pre-build index, and the rebuild then
+// records it as this build's. A write after that must be indexed under this
+// build's rule — a document without the field gets a null entry — which only
+// an engine built again from the declaration does: the manager the attach
+// built still follows the old rule and writes no entry.
 func TestWriteAfterTheUpgradeRebuildUsesTheRebuiltIndex(t *testing.T) {
 	dataDir := t.TempDir()
 	const seeded = 9

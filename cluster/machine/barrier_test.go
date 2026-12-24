@@ -16,7 +16,7 @@ const (
 	nodeC = "c"
 
 	t0         = 10 * time.Second
-	stopBound  = 2100 * time.Millisecond // step_down_ms + heartbeat_ms at the defaults (conv §15)
+	stopBound  = 2100 * time.Millisecond // step_down_ms + heartbeat_ms at the defaults
 	retryEvery = 200 * time.Millisecond  // replication.handoff_retry_ms
 )
 
@@ -123,6 +123,7 @@ func barrierRows() []barrierRow {
 	readySentState := func(b *BarrierPair) {
 		b.Hold = HoldNone
 		b.ReadySent = true
+		b.OpenedAt = b.AppliedPos
 		b.Held = nil
 	}
 
@@ -422,9 +423,9 @@ func TestBarrierDecisionTable(t *testing.T) {
 }
 
 // TestNeitherSideAnswersDuringABarrier pins the property the whole barrier
-// exists for (write §8, conv §8 check 2): while a hold is open, no write gets
-// a position and no read is answered by either node. The sending node may no
-// longer be the owner; the awaiting node may not be current.
+// exists for: while a hold is open, no write gets a position and no read is
+// answered by either node. The sending node may no longer be the owner; the
+// awaiting node may not be current.
 func TestNeitherSideAnswersDuringABarrier(t *testing.T) {
 	t.Run("the sending side holds its reads and its writes", func(t *testing.T) {
 		a := idlePair(5)
@@ -489,7 +490,7 @@ func TestNeitherSideAnswersDuringABarrier(t *testing.T) {
 
 // TestAHoldEndsAtAFurtherEpochChange pins that no hold outlives the next
 // epoch, for either side, and that an epoch alone proves nothing about the
-// node that was serving (write §8, conv §8 check 2).
+// node that was serving.
 func TestAHoldEndsAtAFurtherEpochChange(t *testing.T) {
 	t.Run("sending: dropped, held ops go to the current owner, a late READY is ignored", func(t *testing.T) {
 		a := sendingPair()
@@ -547,8 +548,8 @@ func TestAHoldEndsAtAFurtherEpochChange(t *testing.T) {
 
 // TestBarrierMessagesAreExemptFromTheFrameEpochRule pins that HANDOFF_REQ and
 // HANDOFF_STOPPED are judged by their own two epochs and two ranks, not by the
-// receiver's committed epoch (conv §7): the old owner sends them the instant
-// it applies the commit, which the new owner may not have applied yet.
+// receiver's committed epoch: the old owner sends them the instant it applies
+// the commit, which the new owner may not have applied yet.
 func TestBarrierMessagesAreExemptFromTheFrameEpochRule(t *testing.T) {
 	b := idlePair(6) // this node is still at epoch 6
 	// The data rule would drop both: their epoch (7) is not the committed epoch (6).
@@ -600,7 +601,7 @@ func TestDuplicateReadyIsIdempotent(t *testing.T) {
 
 // TestHandoffReadyNeedsBothFacts pins that READY goes out only when the pair
 // is current through its target AND the old owner is proved stopped. The two
-// are independent inputs; either alone is not enough (write §8 step 5).
+// are independent inputs; either alone is not enough.
 func TestHandoffReadyNeedsBothFacts(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -643,8 +644,8 @@ func TestHandoffReadyNeedsBothFacts(t *testing.T) {
 
 // TestStopProvedByTheBoundAfterAnUnrelatedBump pins that a proof is per
 // barrier: after an epoch change that is not about this pair, the old owner is
-// not known to be stopped, and the lease bound runs again from the NEW commit
-// (record §10.5). The first commit's proof must not carry over.
+// not known to be stopped, and the lease bound runs again from the NEW commit.
+// The first commit's proof must not carry over.
 func TestStopProvedByTheBoundAfterAnUnrelatedBump(t *testing.T) {
 	b := idlePair(5)
 	b.Apply(commit(t0, 6, nodeB, nodeA, nodeB, true, 0))
@@ -690,7 +691,7 @@ func TestStopProvedByTheBoundAfterAnUnrelatedBump(t *testing.T) {
 // channel that loses messages. Each side's messages are repeated until the
 // other side's hold is known to have ended: A repeats REQ and STOPPED every
 // retry tick until a READY arrives, and B answers every REQ with READY until
-// the next epoch (write §8, retransmission).
+// the next epoch (retransmission).
 func TestReadyIsRetransmittedUntilTheHoldEnds(t *testing.T) {
 	a := idlePair(5)
 	b := idlePair(5)
@@ -819,5 +820,55 @@ func TestRestartHoldStaleAndFutureRequests(t *testing.T) {
 	c.Apply(commit(t0+time.Second, 7, nodeB, nodeA, nodeB, true, 0))
 	if c.Hold != HoldAwaiting || c.Peer != nodeA || c.Rank1At != t0+time.Second || c.StopProved {
 		t.Fatalf("a further epoch: %+v; want awaiting from the new commit with peer a", c)
+	}
+}
+
+// TestBarrierR1EndsOnAnOpenedReadyBelowTheDrain (BUG-1057, row R1): a READY marked opened ends the
+// sending hold although its position is below DrainTo, because the new owner is open and orders on top
+// of what it held then; one that is not marked keeps the hold, as before.
+//
+// [BREAK] onHandoffReady ignores e.Opened: the opened case keeps the hold.
+func TestBarrierR1EndsOnAnOpenedReadyBelowTheDrain(t *testing.T) {
+	ready := func(opened bool, from string, epoch uint64) HandoffReadyArrived {
+		return HandoffReadyArrived{From: from, To: nodeA, ToEpoch: epoch, AppliedPos: barrierPos(5, 3), Opened: opened}
+	}
+	for _, tc := range []struct {
+		name     string
+		ev       HandoffReadyArrived
+		wantEnds bool
+	}{
+		{"opened, below the drain", ready(true, nodeB, 6), true},
+		{"not opened, below the drain", ready(false, nodeB, 6), false},
+		{"opened, from a stranger", ready(true, nodeC, 6), false},
+		{"opened, for another epoch", ready(true, nodeB, 7), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pair := withHeld(sendingPair(), HeldOp{RequestID: [16]byte{1}})
+			act := pair.Apply(tc.ev)
+			if ended := pair.Hold == HoldNone; ended != tc.wantEnds || act.ClearHold != tc.wantEnds || pair.ReadyRecv != tc.wantEnds {
+				t.Fatalf("hold ended %v, ClearHold %v, ReadyRecv %v, want %v", ended, act.ClearHold, pair.ReadyRecv, tc.wantEnds)
+			}
+			if tc.wantEnds && len(act.ForwardHeld) != 1 {
+				t.Fatalf("forwarded %d held operations, want 1", len(act.ForwardHeld))
+			}
+		})
+	}
+}
+
+// TestBarrierOpenedAtIsTheDecidedPosition: OpenedAt is the applied position the catch-up reported when
+// the machine decided READY, and a resend (row Q4) leaves it alone.
+//
+// [BREAK] maybeReady does not set OpenedAt.
+func TestBarrierOpenedAtIsTheDecidedPosition(t *testing.T) {
+	pair := readyPair()
+	pair.StopProved = false
+	pair.Apply(CatchUpDone{AppliedPos: barrierPos(5, 12), Target: barrierPos(5, 9), Current: true})
+	act := pair.Apply(HandoffStoppedArrived{From: nodeA, To: nodeB, ToEpoch: 6, Valid: true})
+	if !act.SendReady || pair.OpenedAt != barrierPos(5, 12) {
+		t.Fatalf("SendReady %v, OpenedAt %s, want READY decided with OpenedAt 5:12", act.SendReady, pair.OpenedAt)
+	}
+	resend := pair.Apply(HandoffReqArrived{From: nodeA, To: nodeB, FromEpoch: 5, ToEpoch: 6, Valid: true})
+	if !resend.SendReady || pair.OpenedAt != barrierPos(5, 12) {
+		t.Fatalf("after a resend SendReady %v, OpenedAt %s, want 5:12 kept", resend.SendReady, pair.OpenedAt)
 	}
 }

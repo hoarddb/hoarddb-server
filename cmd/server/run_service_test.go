@@ -55,11 +55,11 @@ func (f *fakeService) WaitForExit(signals <-chan os.Signal) int {
 	}
 }
 
-// TestRunServiceRegistersSignalsBeforeStartAndASignalAbortsTheBootWait (review M2 and n3): the
-// signal channel is registered before Start runs, and the first signal received during Start's
-// boot wait aborts that wait, so Start returns at once and the signal reaches WaitForExit (which
-// stops the server) instead of sitting buffered for up to 30 s. Break one: register after Start
-// (the fake's Start reports it); break two: do not abort the boot wait (Start times out).
+// TestRunServiceRegistersSignalsBeforeStartAndASignalAbortsTheBootWait: the signal channel is
+// registered before Start runs, and the first signal received during Start's boot wait aborts
+// that wait, so Start returns at once and the signal reaches WaitForExit (which stops the
+// server) instead of sitting buffered for up to 30 s. Break one: register after Start (the
+// fake's Start reports it); break two: do not abort the boot wait (Start times out).
 func TestRunServiceRegistersSignalsBeforeStartAndASignalAbortsTheBootWait(t *testing.T) {
 	registered := false
 	srv := newFakeService(t, &registered)

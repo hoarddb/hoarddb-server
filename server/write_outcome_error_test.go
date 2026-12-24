@@ -8,8 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Step 7.4: an error for a write says whether the write was stored (spec
-// §19.3.11 P4, §20.12.3).
+// An error for a write says whether the write was stored.
 
 // errorAnswerOf decodes an error frame, or fails the test when the frame is not
 // one.

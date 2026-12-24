@@ -1,9 +1,9 @@
 package cli
 
 // The exit codes of the hoarddb binary and its standalone verbs (dump,
-// restore, ingest) are one table, defined here and nowhere else
-// (the gap24-one-shot-spec record §6.2). A number is never reused for a new
-// meaning, and a script that branches on one can rely on it across verbs.
+// restore, ingest) are one table, defined here and nowhere else. A number is
+// never reused for a new meaning, and a script that branches on one can rely
+// on it across verbs.
 //
 // Which numbers each verb returns today is a subset of this table. Codes 6, 7
 // and 8 are the retry policies a wrapper needs to tell apart: 6 means nothing
@@ -64,8 +64,8 @@ type exitRow struct {
 }
 
 // exitTable is the single source of the constants' meanings: the docs generator
-// (DOC-18) and ExitClass both read it, so a number cannot mean one thing here
-// and another in a page. It lists every code exactly once, in ascending order.
+// and ExitClass both read it, so a number cannot mean one thing here and
+// another in a page. It lists every code exactly once, in ascending order.
 var exitTable = [...]exitRow{
 	{ExitOK, "", "every statement succeeded"},
 	{ExitUsage, "usage", "bad flag or flag combination, unreadable input, pre-flight refusal, or client-side validation; no write was sent"},

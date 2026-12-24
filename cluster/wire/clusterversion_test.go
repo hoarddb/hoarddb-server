@@ -70,7 +70,7 @@ func cvWriteSnapshot(t *testing.T, dir string, version uint8) {
 	}
 }
 
-// TestADirectoryAboveTheBuildsMaxIsRefusedAtOpen (A6): a directory whose CLUSTER_VERSION marker, or
+// TestADirectoryAboveTheBuildsMaxIsRefusedAtOpen: a directory whose CLUSTER_VERSION marker, or
 // whose newest raft snapshot, is above this build's Max is refused by OpenNode with the 4.4 text in
 // its no-release form, and every file in it is byte-identical afterwards, the incarnation record
 // included, because the check runs before nextIncarnation. Against: the check left in OpenRaft's
@@ -116,15 +116,14 @@ func TestADirectoryAboveTheBuildsMaxIsRefusedAtOpen(t *testing.T) {
 	}
 }
 
-// TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart (rolling-upgrades contract, "What
-// this release guarantees", G4): a later release's finalize raises CLUSTER_VERSION and then the ring
-// FORMAT, so a node rolled back onto that directory finds both above what it runs. The refusal is the
-// cluster version's, which names the build to start and says to keep the directory, and the
-// directory is left as it was. An older format keeps the format text
+// TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart: a later release's finalize raises
+// CLUSTER_VERSION and then the ring FORMAT, so a node rolled back onto that directory finds both
+// above what it runs. The refusal is the cluster version's, which names the build to start and says
+// to keep the directory, and the directory is left as it was. An older format keeps the format text
 // (TestAFormat8DirectoryIsRefusedForItsFormatWhateverClusterVersionItHolds). Against: the format
-// refusal for a format above this build's, whose text tells a single node to move its ring aside
-// and start with no data, and a member to rebuild onto an empty directory with a build the
-// finalized cluster refuses. This release's text cannot be changed once it ships.
+// refusal for a format above this build's, whose text tells a single node to move its ring aside and
+// start with no data, and a member to rebuild onto an empty directory with a build the finalized
+// cluster refuses. This release's text cannot be changed once it ships.
 func TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart(t *testing.T) {
 	build := cluster.BuildStateRange()
 	above := build.Max + 1
@@ -153,13 +152,13 @@ func TestADirectoryALaterReleaseFinalizedNamesTheBuildToStart(t *testing.T) {
 	}
 }
 
-// TestADirectoryBelowTheBuildsMinPassesTheFileCheck (A7, the file half): a directory this build
-// wrote, at its level, is not refused by OpenNode's file check for a build whose range starts above
-// it (a stub: the branch cannot fire in a build before its second release, whose Min is
-// StateLevel). The marker and the newest snapshot are lower bounds of the cluster's committed
-// version, so a value below Min proves nothing; the lower bound is judged
-// only by a holder of the committed version (cluster TestADirectoryBelowTheBuildsMinStartsFromTheLog
-// and TestALaggingMemberUpgradedAfterAFinalizeCatchesUp). Against: the lower bound judged from the
+// TestADirectoryBelowTheBuildsMinPassesTheFileCheck (the file half): a directory this build wrote,
+// at its level, is not refused by OpenNode's file check for a build whose range starts above it (a
+// stub: the branch cannot fire in a build before its second release, whose Min is StateLevel). The
+// marker and the newest snapshot are lower bounds of the cluster's committed version, so a value
+// below Min proves nothing; the lower bound is judged only by a holder of the committed version
+// (cluster TestADirectoryBelowTheBuildsMinStartsFromTheLog and
+// TestALaggingMemberUpgradedAfterAFinalizeCatchesUp). Against: the lower bound judged from the
 // files, which refuses a node the cluster's entries would bring up.
 func TestADirectoryBelowTheBuildsMinPassesTheFileCheck(t *testing.T) {
 	dir := cvClosedNode(t)
@@ -170,10 +169,10 @@ func TestADirectoryBelowTheBuildsMinPassesTheFileCheck(t *testing.T) {
 	}
 }
 
-// TestDescribeNodeCarriesTheClusterVersion (A18): describe_node reports the applied cluster
-// version as cluster_version, after refused_peers, and leaves it out at 0; the reply decodes back
-// to the same value through the strict decoder ringclient uses. Against: the member absent (a CLI
-// of this release would then refuse every later node's reply).
+// TestDescribeNodeCarriesTheClusterVersion: describe_node reports the applied cluster version as
+// cluster_version, after refused_peers, and leaves it out at 0; the reply decodes back to the
+// same value through the strict decoder ringclient uses. Against: the member absent (a CLI of
+// this release would then refuse every later node's reply).
 func TestDescribeNodeCarriesTheClusterVersion(t *testing.T) {
 	node := &RingAdminNode{NodeID: "node-a", Version: "v", MemberState: "active", Members: 1, Voters: 1, DefaultRF: 1, Serving: ServingOK,
 		StateRange: "2-2", RefusedPeers: []string{"node-e (raft channel) speaks 0-0 (writes 0)"}, ClusterVersion: 2, Host: &RingAdminHost{CPUs: 1}}

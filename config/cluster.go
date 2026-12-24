@@ -3,18 +3,18 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/hoarddb/hoarddb-server/transport"
+	"time"
 )
 
 // The defaults the start-up check quotes in its refusal texts. They are the
-// values conventions §16 gives for the keys they name.
+// defaults of the keys they name.
 const (
 	defaultHeartbeatMS  = 100
 	defaultStepDownMS   = 2000
@@ -37,10 +37,10 @@ const (
 	envClusterAllowMembership = "HOARDDB_CLUSTER_ALLOW_MEMBERSHIP"
 )
 
-// ClusterConfig holds the Raft timers and limits of a cluster (conventions §16, the
-// cluster group). Every key here is new to the entry-ring design, so each env name is
-// derived from its key path by EnvName. The failure-detection and lease timings are not
-// keys: the cluster runs on its committed values (RemovedClusterKeys, BUG-0838).
+// ClusterConfig holds the Raft timers and limits of a cluster (the cluster group).
+// Every key here is new to the entry-ring design, so each env name is derived from its
+// key path by EnvName. The failure-detection and lease timings are not keys: the
+// cluster runs on its committed values (RemovedClusterKeys, BUG-0838).
 type ClusterConfig struct {
 	// Enabled is retired: every node is a cluster member. It is read only so that true in an
 	// older configuration is accepted with one notice and false is refused (see
@@ -60,8 +60,8 @@ type ClusterConfig struct {
 	// AllowMembership is the operator lock on join, promote, leave, remove-node and
 	// replace-node. Unset means true in cluster mode: a membership statement works with the
 	// keys the five-minute page already sets. False refuses every membership statement on this
-	// node and, when it leads, on behalf of the members that forward to it (plan section 6).
-	// A pointer, so an explicit true can be told from the default.
+	// node and, when it leads, on behalf of the members that forward to it. A pointer, so an
+	// explicit true can be told from the default.
 	AllowMembership       *bool `yaml:"allow_membership" env:"HOARDDB_CLUSTER_ALLOW_MEMBERSHIP"`
 	RaftHeartbeatMS       int   `yaml:"raft_heartbeat_ms" env:"HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS"`
 	RaftElectionMS        int   `yaml:"raft_election_ms" env:"HOARDDB_CLUSTER_RAFT_ELECTION_MS"`
@@ -71,7 +71,7 @@ type ClusterConfig struct {
 	// Voters is the voting member count: 3 or 5, witnesses included.
 	Voters int `yaml:"voters" env:"HOARDDB_CLUSTER_VOTERS"`
 	// DeclCacheEntries and DeclCacheBytes bound the declaration cache per
-	// node; the byte bound wins (conventions §20).
+	// node; the byte bound wins.
 	DeclCacheEntries int `yaml:"decl_cache_entries" env:"HOARDDB_CLUSTER_DECL_CACHE_ENTRIES"`
 	DeclCacheBytes   int `yaml:"decl_cache_bytes" env:"HOARDDB_CLUSTER_DECL_CACHE_BYTES"`
 	// PeerMaxPending is the most internode connections the port holds before they are
@@ -93,11 +93,11 @@ type ClusterConfig struct {
 }
 
 // ReplicationConfig holds the write-path, dedupe and seeding bounds of a node
-// (conventions §16, the replication group). Every key is new.
+// (the replication group). Every key is new.
 type ReplicationConfig struct {
 	RetainedLogSeconds int `yaml:"retained_log_seconds" env:"HOARDDB_REPLICATION_RETAINED_LOG_SECONDS"`
 	// RetentionCheckSeconds is the period of the ring node's retention ticker, which also
-	// wakes the reclaim loop for the dedupe sweep (storage-format spec §3.7); 1 to 3600.
+	// wakes the reclaim loop for the dedupe sweep; 1 to 3600.
 	RetentionCheckSeconds int `yaml:"retention_check_seconds" env:"HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS"`
 	// LogMaxBytes is int64 because its default, 4 GiB, does not fit the int of
 	// a 32-bit build, which must still compile (the low-power targets).
@@ -124,15 +124,15 @@ type ReplicationConfig struct {
 	IncomingSeedsMax      int `yaml:"incoming_seeds_max" env:"HOARDDB_REPLICATION_INCOMING_SEEDS_MAX"`
 }
 
-// DefaultClusterConfig returns the cluster group at the values conventions §16
-// gives. ValidateTimings passes at these values, so a start with no cluster
-// settings is unaffected.
+// DefaultClusterConfig returns the cluster group at its defaults.
+// ValidateTimings passes at these values, so a start with no cluster settings
+// is unaffected.
 func DefaultClusterConfig() ClusterConfig {
 	return ClusterConfig{
 		Enabled:               true,
-		RaftHeartbeatMS:       200,
-		RaftElectionMS:        200,
-		RaftLeaderLeaseMS:     100,
+		RaftHeartbeatMS:       400,
+		RaftElectionMS:        400,
+		RaftLeaderLeaseMS:     300,
 		RaftSnapshotThreshold: 128,
 		RaftTrailingLogs:      64,
 		Voters:                3,
@@ -148,8 +148,7 @@ func DefaultClusterConfig() ClusterConfig {
 	}
 }
 
-// DefaultReplicationConfig returns the replication group at the values
-// conventions §16 gives.
+// DefaultReplicationConfig returns the replication group at its defaults.
 func DefaultReplicationConfig() ReplicationConfig {
 	return ReplicationConfig{
 		RetainedLogSeconds:    1800,
@@ -178,22 +177,21 @@ func DefaultReplicationConfig() ReplicationConfig {
 
 // EnvName derives the environment variable of a configuration key: the
 // prefix, then the key path upper-cased with each dot made an underscore.
-// replication.log_max_bytes becomes HOARDDB_REPLICATION_LOG_MAX_BYTES
-// (conventions §16).
+// replication.log_max_bytes becomes HOARDDB_REPLICATION_LOG_MAX_BYTES.
 func EnvName(key string) string {
 	return "HOARDDB_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
 }
 
-// ValidateTimings is the start-up check of membership §Errors (E11) for the keys a node can
-// set: the voter count and the peer and Raft limits. It runs in Load for every start, before
-// anything joins: the defaults pass it, so a one-node start with no cluster settings is
-// unaffected, and the join path inherits the same function rather than a copy of it. The
-// lease and failure-detection timings are not configurable, so they are checked as
-// CommittedTimings, by the test harness that changes them through SET_SETTING.
+// ValidateTimings is the start-up check for the keys a node can set: the voter count and
+// the peer and Raft limits. It runs in Load for every start, before anything joins: the
+// defaults pass it, so a one-node start with no cluster settings is unaffected, and the
+// join path inherits the same function rather than a copy of it. The lease and
+// failure-detection timings are not configurable, so they are checked as CommittedTimings,
+// by the test harness that changes them through SET_SETTING.
 func (c *Config) ValidateTimings() error {
 	cluster := c.Cluster
 	if cluster.Voters != 3 && cluster.Voters != 5 {
-		return fmt.Errorf( //nolint:staticcheck // ST1005: the text is the spec's verbatim E11 refusal (membership Errors), which ends in a full stop
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text is the protocol's refusal, word for word, which ends in a full stop
 			"cluster.voters is %d, and hoardDB runs 3 or 5 voters: with 2 neither node can commit while the other is down, "+
 				"so writes stop instead of degrading, and with 4 a majority needs 3 nodes to agree. Set 'cluster.voters: 3' "+
 				"(the default) or 'cluster.voters: 5' in the configuration file, or HOARDDB_CLUSTER_VOTERS=3, then restart this node.",
@@ -272,7 +270,7 @@ type CommittedTimings struct {
 	ProbeFailures   int
 }
 
-// DefaultCommittedTimings returns the values conventions §16 gives, which pass Validate.
+// DefaultCommittedTimings returns the default values, which pass Validate.
 func DefaultCommittedTimings() CommittedTimings {
 	return CommittedTimings{
 		HeartbeatMS:     defaultHeartbeatMS,
@@ -284,11 +282,11 @@ func DefaultCommittedTimings() CommittedTimings {
 	}
 }
 
-// Validate checks the E11 inequalities between the committed timings (membership §Errors).
+// Validate checks the inequalities between the committed timings.
 func (t CommittedTimings) Validate() error {
 	detection := (t.ProbeFailures-1)*t.ProbeIntervalMS + t.ProbeTimeoutMS
 	if t.StepDownMS+t.HeartbeatMS > detection {
-		return fmt.Errorf( //nolint:staticcheck // ST1005: the text is the spec's verbatim E11 refusal (membership Errors), which ends in a full stop
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text is the protocol's refusal, word for word, which ends in a full stop
 			"step_down_ms (%d) plus heartbeat_ms (%d) must not exceed the failure-detection floor "+
 				"(probe_failures - 1) x probe_interval_ms + probe_timeout_ms = %d ms: that is the earliest instant a majority "+
 				"can commit a node down, so a node whose lease runs past it could still accept writes after it has been replaced. "+
@@ -300,7 +298,7 @@ func (t CommittedTimings) Validate() error {
 	}
 	floor := t.ProbeFailures*t.ProbeIntervalMS + t.ProbeTimeoutMS
 	if t.FailoverMS < floor {
-		return fmt.Errorf( //nolint:staticcheck // ST1005: the text is the spec's verbatim E11 refusal (membership Errors), which ends in a full stop
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text is the protocol's refusal, word for word, which ends in a full stop
 			"failover_ms (%d) must be at least probe_failures x probe_interval_ms + "+
 				"probe_timeout_ms = %d ms, so the second observer's report reaches the leader while the window is open; "+
 				"otherwise no member is ever declared down. Set 'failover_ms' to %d or more "+
@@ -341,9 +339,9 @@ func (c ClusterConfig) validatePeerLimits() error {
 }
 
 // ValidateDedupeWindow refuses a replication.dedupe_window that is not a
-// positive count of applied records (conventions §16). A zero window would
-// look valid and let a retried write apply twice, so the start refuses it
-// rather than letting the machine quietly treat it as 1.
+// positive count of applied records. A zero window would look valid and let a
+// retried write apply twice, so the start refuses it rather than letting the
+// machine quietly treat it as 1.
 func (c *Config) ValidateDedupeWindow() error {
 	window := c.Replication.DedupeWindow
 	if window > 0 {
@@ -375,6 +373,42 @@ func (c *Config) ValidateRetentionCheck() error {
 			"retained log and sweeps dead dedupe entries. Set 'replication.retention_check_seconds: 60' (the default) in the "+
 			"configuration file, or %s=60, then restart this node.",
 		seconds, MaxRetentionCheckSeconds, EnvRetentionCheckSeconds)
+}
+
+// MinLogMaxBytes is the smallest replication.log_max_bytes the start accepts: three 64 MiB segments, the room
+// the ring node's log needs for its active segment, its spare and one sealed segment.
+const MinLogMaxBytes = 201326592
+
+// RetainedLogWindow is replication.retained_log_seconds as a Duration. Seconds beyond what a Duration holds
+// (about 292 years) saturate: a wrapped negative value would read as "no window", and the log pass would then
+// remove the most it may instead of keeping the whole log, which is what a very large setting asks for.
+func (c *Config) RetainedLogWindow() time.Duration {
+	const maxSeconds = int64(math.MaxInt64 / int64(time.Second))
+	seconds := int64(c.Replication.RetainedLogSeconds)
+	if seconds > maxSeconds {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// ValidateLogPolicy refuses a replication.retained_log_seconds below 0 and a replication.log_max_bytes below
+// three segments. Very large values of both are accepted: they keep the whole log.
+func (c *Config) ValidateLogPolicy() error {
+	if seconds := c.Replication.RetainedLogSeconds; seconds < 0 {
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+			"replication.retained_log_seconds is %d, and it must be 0 or more seconds: it is how long the ring node keeps the "+
+				"records of its write-ahead log that nothing else needs (0 keeps only what the node still needs). Set "+
+				"'replication.retained_log_seconds: 1800' (the default) in the configuration file, or "+
+				"HOARDDB_REPLICATION_RETAINED_LOG_SECONDS=1800, then restart this node.", seconds)
+	}
+	if maxBytes := c.Replication.LogMaxBytes; maxBytes < MinLogMaxBytes {
+		return fmt.Errorf( //nolint:staticcheck // ST1005: as above
+			"replication.log_max_bytes is %d, and it must be at least %d (192 MiB): the ring node's write-ahead log needs room "+
+				"for its active segment, its spare and one sealed segment. Set 'replication.log_max_bytes: 4294967296' (the "+
+				"default, 4 GiB) in the configuration file, or HOARDDB_REPLICATION_LOG_MAX_BYTES=4294967296, then restart "+
+				"this node.", maxBytes, MinLogMaxBytes)
+	}
+	return nil
 }
 
 // MaxStopDrainMS is the longest replication.stop_drain_ms the start accepts: two minutes is already
@@ -625,27 +659,15 @@ func applyEntryRingEnv(cfg *Config) error {
 	return errors.Join(bad...)
 }
 
-// refuseSharedClusterPort refuses a peer listener on the port of the driver listener or of the
-// node-to-node listener of the hash ring. Left alone, the peer listener binds first and
-// the start then fails blaming the other listener for a collision the cluster keys made.
+// refuseSharedClusterPort refuses a peer listener on the port of the driver listener. Left alone,
+// the peer listener binds first and the start then fails blaming the driver listener for a
+// collision the cluster keys made.
 func (c *Config) refuseSharedClusterPort(listen string) error {
-	internode := c.TCP.InternodeListen
-	if internode == "" {
-		derived, err := transport.InternodePeerAddr(c.Server.Listen)
-		if err == nil {
-			internode = derived
-		}
-	}
-	for _, other := range []struct{ name, addr, fix string }{
-		{"tcp.listen", c.TCP.Listen, "tcp.listen"},
-		{"the node-to-node listener (server.listen plus one, or tcp.internode_listen)", internode, "tcp.internode_listen"},
-	} {
-		if other.addr != "" && sameListenPort(listen, other.addr) {
-			return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
-				"cluster.listen is %s, the port %s already binds: the peer listener and that listener cannot share a port. "+
-					"Set 'cluster.listen: <host>:<another port>' (the default is server.listen) or change %s, then restart this node.",
-				listen, other.name, other.fix)
-		}
+	if c.TCP.Listen != "" && sameListenPort(listen, c.TCP.Listen) {
+		return fmt.Errorf( //nolint:staticcheck // ST1005: the text names the key and the fix, and ends in a full stop like the other start-up refusals
+			"cluster.listen is %s, the port tcp.listen already binds: the peer listener and the driver listener cannot share a port. "+
+				"Set 'cluster.listen: <host>:<another port>' (the default is server.listen) or change tcp.listen, then restart this node.",
+			listen)
 	}
 	return nil
 }

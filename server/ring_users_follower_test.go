@@ -16,9 +16,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 )
 
-// The user-table follower (ring user store spec 6.3, step M2a.2): a cluster member's AuthManager
-// follows the replicated table, installs it by created_seq, ends the logins a change revokes, and
-// keeps a state_seq watermark the binding waits on.
+// The user-table follower: a cluster member's AuthManager follows the replicated table, installs
+// it by created_seq, ends the logins a change revokes, and keeps a state_seq watermark the
+// binding waits on.
 
 // fakeUserTable is a user table source a test moves by hand.
 type fakeUserTable struct {
@@ -112,8 +112,8 @@ func TestTheFollowerInstallsTheTableAndLoginsUseIt(t *testing.T) {
 	}
 }
 
-// TestADropOnAFollowerAnswersSuccessPromptly (F5): the watermark is the state_seq the follower
-// last installed, so a wait for a drop's commit ends at once although no row carries that seq.
+// TestADropOnAFollowerAnswersSuccessPromptly: the watermark is the state_seq the follower last
+// installed, so a wait for a drop's commit ends at once although no row carries that seq.
 // Break: wait on the highest changed_seq of the table; red (the wait times out).
 func TestADropOnAFollowerAnswersSuccessPromptly(t *testing.T) {
 	_, table, follower, key, kid, closed := followedManager(t)
@@ -132,10 +132,10 @@ func TestADropOnAFollowerAnswersSuccessPromptly(t *testing.T) {
 	}
 }
 
-// TestADropAndRecreateCoalescedIntoOneInstallEndsTheOldSessions (F17): a drop and a re-create of
-// one name seen in one install (the proposer's clock fixed, so created_ms is the same) end the
-// old account's logins, because accounts are told apart by created_seq. Break: compare
-// CreatedAt; red.
+// TestADropAndRecreateCoalescedIntoOneInstallEndsTheOldSessions: a drop and a re-create of one
+// name seen in one install (the proposer's clock fixed, so created_ms is the same) end the old
+// account's logins, because accounts are told apart by created_seq. Break: compare CreatedAt;
+// red.
 func TestADropAndRecreateCoalescedIntoOneInstallEndsTheOldSessions(t *testing.T) {
 	am, table, follower, key, kid, closed := followedManager(t)
 	table.set(cluster.UserView{Users: []cluster.UserRow{tableRow("ada", "ada-password-1", key, kid, 4, 4)}, PepperKID: kid, StateSeq: 4})
@@ -156,9 +156,9 @@ func TestADropAndRecreateCoalescedIntoOneInstallEndsTheOldSessions(t *testing.T)
 	}
 }
 
-// TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot (spec 6.3, F11): the follower ends the
-// logins of a row whose login generation moved or that was disabled, and keeps those of a row
-// that only gained a grant.
+// TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot: the follower ends the logins of a row
+// whose login generation moved or that was disabled, and keeps those of a row that only gained a
+// grant.
 func TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot(t *testing.T) {
 	am, table, follower, key, kid, _ := followedManager(t)
 	rows := []cluster.UserRow{tableRow("ada", "pw-ada-1234", key, kid, 2, 2), tableRow("bob", "pw-bob-1234", key, kid, 3, 3), tableRow("cy", "pw-cy-12345", key, kid, 4, 4)}
@@ -186,8 +186,8 @@ func TestANewPasswordOrADisableEndsTheLoginsAndAGrantDoesNot(t *testing.T) {
 	}
 }
 
-// TestAuthConfigVersionReportsTheLastInstalledStateSeq (spec 6.3): in cluster mode the
-// gauge hoarddb_auth_config_version is the state_seq the follower last installed, no new series.
+// TestAuthConfigVersionReportsTheLastInstalledStateSeq: in cluster mode the gauge
+// hoarddb_auth_config_version is the state_seq the follower last installed, no new series.
 func TestAuthConfigVersionReportsTheLastInstalledStateSeq(t *testing.T) {
 	am, table, follower, key, kid, _ := followedManager(t)
 	table.set(cluster.UserView{Users: []cluster.UserRow{tableRow("ada", "ada-password-1", key, kid, 4, 4)}, PepperKID: kid, StateSeq: 42})
@@ -208,9 +208,9 @@ func TestAuthConfigVersionReportsTheLastInstalledStateSeq(t *testing.T) {
 	}
 }
 
-// TestTheFollowerInstallsOnlyWhenTheTableChanged (spec 6.3): copy-on-write makes a new
-// table a new slice, so a commit that leaves the table alone costs an identity check, not an
-// O(users) install. Break: install on every wake; red (the installs counter moves).
+// TestTheFollowerInstallsOnlyWhenTheTableChanged: copy-on-write makes a new table a new
+// slice, so a commit that leaves the table alone costs an identity check, not an O(users)
+// install. Break: install on every wake; red (the installs counter moves).
 func TestTheFollowerInstallsOnlyWhenTheTableChanged(t *testing.T) {
 	_, table, follower, key, kid, _ := followedManager(t)
 	users := []cluster.UserRow{tableRow("ada", "ada-password-1", key, kid, 4, 4)}

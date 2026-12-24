@@ -68,11 +68,11 @@ func TestLocalAdvancerPrepareLockedChecksNothing(t *testing.T) {
 	var _ PipelineAdvancer = seedAwareAdvancer{}
 }
 
-// TestAnAdmittedStepAppliesToARecordlessPairWhoseCopySetMoved: [FAIL-FIRST, review MAJ-1]. The first
-// section of an owner write is admitted while this node is in the copy set of a pair that has no record;
-// the committed state then moves it out during the fsync. The second section applies what the first
-// admitted: it must not re-judge the copy set, because its record is already durable and a refusal there
-// leaves a position no replay can apply.
+// TestAnAdmittedStepAppliesToARecordlessPairWhoseCopySetMoved: [FAIL-FIRST]. The first section of an
+// owner write is admitted while this node is in the copy set of a pair that has no record; the committed
+// state then moves it out during the fsync. The second section applies what the first admitted: it must
+// not re-judge the copy set, because its record is already durable and a refusal there leaves a position
+// no replay can apply.
 func TestAnAdmittedStepAppliesToARecordlessPairWhoseCopySetMoved(t *testing.T) {
 	st := threeNodes(t)
 	slot := findSlots(t, st).owner
@@ -121,8 +121,8 @@ func TestAnAdmittedStepAppliesToARecordlessPairWhoseCopySetMoved(t *testing.T) {
 	}
 }
 
-// TestTheNodesAdvancerCarriesAdmittedToTheReconciler: [GUARD: advanceRequestOf drops Admitted, re-review M2].
-// The production path of the second section is seedAwareAdvancer.AdvanceLocked: an admitted step applies to a
+// TestTheNodesAdvancerCarriesAdmittedToTheReconciler: [GUARD: advanceRequestOf drops Admitted]. The
+// production path of the second section is seedAwareAdvancer.AdvanceLocked: an admitted step applies to a
 // record-less pair whose copy set moved after the first section, and an unadmitted one is still refused.
 func TestTheNodesAdvancerCarriesAdmittedToTheReconciler(t *testing.T) {
 	st := threeNodes(t)

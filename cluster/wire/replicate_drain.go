@@ -3,7 +3,7 @@ package wire
 import "time"
 
 // drainChunk is how many pairs one section of r.mu evaluates, so a scan over a large pair map never
-// holds off the shipping path (dispatch, OnWriteAck, Enqueue) for the whole pass.
+// holds off the shipping path (OnWriteAck, Enqueue) for the whole pass.
 const drainChunk = 256
 
 // Owed is what one pass over the pairs this node owns found lacking on their copies. It names no pair

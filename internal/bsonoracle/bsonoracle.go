@@ -1,20 +1,20 @@
-// Package bsonoracle is the vendor shim of the BSON codec differentials
-// (bson-codec-spec §9.1): it encodes and decodes through the MongoDB driver's
-// codec (the vendor) on a registry of its own, so a test can put one value
-// through the vendor and through hoarddb-bson and compare the two.
+// Package bsonoracle is the vendor shim of the BSON codec differentials: it
+// encodes and decodes through the MongoDB driver's codec (the vendor) on a
+// registry of its own, so a test can put one value through the vendor and
+// through hoarddb-bson and compare the two.
 //
 // Only _test.go files import this package. It links the vendor codec, which
-// must never reach cmd/server or cmd/cli (spec §9.3, O14);
+// must never reach cmd/server or cmd/cli;
 // TestNoProductionPackageImportsTheShim fails on a non-test importer.
 //
 // Every vendor import here and in hoardDB test code carries a vendor* alias
 // (vendorbson, vendorprimitive, ...). The step 6 swap script never rewrites an
 // aliased import and skips this package whole, so the oracle stays the vendor
-// after the server moves to the library (build doc §2, trap 1).
+// after the server moves to the library.
 //
-// The registry holds the vendor's defaults and, from step 3c, a codec for each
-// library scalar and container type (librarytypes.go), so one library-typed
-// value goes through both libraries and the results compare.
+// The registry holds the vendor's defaults and a codec for each library scalar
+// and container type (librarytypes.go), so one library-typed value goes
+// through both libraries and the results compare.
 package bsonoracle
 
 import (
@@ -26,9 +26,9 @@ import (
 	vendorbsonrw "go.mongodb.org/mongo-driver/bson/bsonrw"
 )
 
-// vendorRegistry is private to the shim, so the library types later steps
+// vendorRegistry is private to the shim, so the library types later callers
 // register on it never reach the vendor's DefaultRegistry, which the
-// production code still uses until step 6.
+// production code still uses.
 var vendorRegistry = vendorbson.NewRegistry()
 
 // encodeDocument and decodeDocument are the shim's two codec calls. They are

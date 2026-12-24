@@ -9,14 +9,13 @@ import (
 	"github.com/cespare/xxhash/v2"
 )
 
-// tableSlots is the slot count (conventions section 3). It repeats
-// storage.SlotCount because the cluster package does not import storage.
+// tableSlots is the slot count. It repeats storage.SlotCount because the
+// cluster package does not import storage.
 const tableSlots = 8192
 
 // SlotTable is the full ranking of every slot at one membership. It is a pure
-// function of the ranked members and their states (conventions section 4): the
-// epoch and state_seq of the ClusterState never enter it, so equal membership
-// gives equal bytes.
+// function of the ranked members and their states: the epoch and state_seq of
+// the ClusterState never enter it, so equal membership gives equal bytes.
 //
 // Cost: tableSlots x n 2-byte indices (n = ranked members), held once per
 // cluster and never per bucket, so a bucket adds nothing; a membership change
@@ -28,8 +27,8 @@ type SlotTable struct {
 	ranks []uint16
 }
 
-// rankScore is rank(node, slot) of conventions section 4:
-// xxhash64(utf8(node id) || slot as 2 bytes, big-endian).
+// rankScore is rank(node, slot): xxhash64(utf8(node id) || slot as 2 bytes,
+// big-endian).
 func rankScore(id string, slot uint16) uint64 {
 	key := make([]byte, 0, len(id)+2)
 	key = append(key, id...)
@@ -109,11 +108,11 @@ func (t *SlotTable) Ranking(slot uint16) []Member {
 }
 
 // Owner is the first name of the copy set (the first rf names of the ranking)
-// whose state is not down (conventions section 4). A joining, dead or witness
-// member is not in the ranking, so it is never an owner, and a ranked node
-// outside the copy set is never one either, because it holds no copy. It
-// reports false when rf < 1, the slot is out of range, or every copy is down:
-// the slot is then unavailable.
+// whose state is not down. A joining, dead or witness member is not in the
+// ranking, so it is never an owner, and a ranked node outside the copy set is
+// never one either, because it holds no copy. It reports false when rf < 1,
+// the slot is out of range, or every copy is down: the slot is then
+// unavailable.
 func (t *SlotTable) Owner(slot uint16, rf int) (Member, bool) {
 	for _, m := range t.Copies(slot, rf) {
 		if m.State != MemberDown {

@@ -27,15 +27,15 @@ import (
 // The committed vectors live outside this module, in the repository's
 // Apache-2.0 clients/ tree. The published server tree carries this module
 // alone (scripts/publish-tree.sh), so there a missing file is expected; in the
-// private repository, which has scripts/ci.sh beside the module, it is a
+// development repository, which has scripts/ci.sh beside the module, it is a
 // failure.
 const (
 	committedVectorsPath = "../../../clients/testdata/driver-vectors/v1.json"
 	privateTreeMarker    = "../../../scripts/ci.sh"
 )
 
-// committedVectors reads the committed file, failing when the private tree
-// lacks it and skipping, by name, only in the published tree.
+// committedVectors reads the committed file, failing when the development
+// tree lacks it and skipping, by name, only in the published tree.
 func committedVectors(t *testing.T) []byte {
 	t.Helper()
 	committed, err := os.ReadFile(committedVectorsPath)
@@ -149,9 +149,9 @@ func TestEveryServedClientOpcodeHasAVector(t *testing.T) {
 }
 
 // TestAllowedFieldsAreTheRequestTypes: each request vector's allowed_fields
-// is its request type's wire names minus the internal ones (handbook wire.md
-// section 3), and the request it carries uses only those names, so a new
-// request field cannot reach drivers unannounced.
+// is its request type's wire names minus the internal ones, and the request
+// it carries uses only those names, so a new request field cannot reach
+// drivers unannounced.
 func TestAllowedFieldsAreTheRequestTypes(t *testing.T) {
 	file, err := decodeVectorFile(committedVectors(t))
 	if err != nil {
@@ -267,7 +267,7 @@ func TestNormaliseSortsAndFixesDocumentsInsideItems(t *testing.T) {
 // so the vector must say the PONG has no fields and must not claim {ok: true}.
 func TestPongIsWhatTheServerSends(t *testing.T) {
 	var written bytes.Buffer
-	session := &transport.Session{RemoteAddr: "vectors-test"}
+	session := &transport.Session{RemoteAddr: "vectors-test", Authenticated: true}
 	ping := transport.NewFrameWithID(transport.OpPing, [16]byte{1}, nil)
 	handler := func(context.Context, *transport.Frame) (*transport.Frame, error) {
 		t.Error("PING reached the request handler")
@@ -289,7 +289,7 @@ func TestPongIsWhatTheServerSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, v := range file.Vectors {
-		if v.Name != "ping before authentication" {
+		if v.Name != "ping after authentication" {
 			continue
 		}
 		if v.Response.PayloadHex != "" {
@@ -303,7 +303,7 @@ func TestPongIsWhatTheServerSends(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("no \"ping before authentication\" vector")
+	t.Fatal("no \"ping after authentication\" vector")
 }
 
 // TestNotesDoNotPromiseUnlandedWork fails when a vector note still says its
@@ -412,12 +412,12 @@ func retiredRows(t *testing.T) map[string]bool {
 	return retired
 }
 
-// reviewedIdentityChanges are the published rows whose identity a later, reviewed change rewrote on purpose,
-// with the identity the tree now carries. The pin file keeps what v0.8.1 published, so an entry here records a
-// change instead of hiding one: a second change to the same row fails both pin tests, because it no longer
-// matches the recorded identity. The oversize row's header now names RING_LIST rather than the retired BATCH_PUT
-// (the ring-only vectors plan, owner decision 2026-12-03), and the server's refusal quotes the
-// opcode's name, so the answer's text changed with the header.
+// reviewedIdentityChanges are the published rows whose identity a later change rewrote on purpose, with the
+// identity the tree now carries. The pin file keeps what v0.8.1 published, so an entry here records a change
+// instead of hiding one: a second change to the same row fails both pin tests, because it no longer matches the
+// recorded identity. The oversize row's header now names RING_LIST rather than the retired BATCH_PUT (the
+// ring-only vectors plan), and the server's refusal quotes the opcode's name, so the answer's text changed with
+// the header.
 var reviewedIdentityChanges = map[string][3]string{
 	"an oversize request is answered by its request ID": {"-", "-", "8ae0b40738e937e2fd1fb868d80d41340bbf2cffe6c4636a01555ff9015dbef9"},
 }
@@ -535,7 +535,7 @@ func TestGeneratorModesWriteNoServerCommit(t *testing.T) {
 }
 
 // TestEveryCommittedCorpusCarriesNoServerCommit: the BSON and trust corpora are public too (sync-bson-library.sh copies
-// the BSON one into the bson library), so all committed corpora say "unknown" (owner rulings 2026-11-21 and 2026-11-26).
+// the BSON one into the bson library), so all committed corpora say "unknown".
 func TestEveryCommittedCorpusCarriesNoServerCommit(t *testing.T) {
 	bsonCorpus, err := decodeBSONCorpus(committedBSONCorpus(t))
 	if err != nil {

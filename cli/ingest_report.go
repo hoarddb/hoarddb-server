@@ -25,8 +25,8 @@ func formatCount(count int64) string {
 	return grouped.String()
 }
 
-// formatBytes renders a size in decimal units, the way the refusal texts in
-// ingest-spec.md write them: 41.2 MB.
+// formatBytes renders a size in decimal units, the way the refusal texts
+// write them: 41.2 MB.
 func formatBytes(size int64) string {
 	switch {
 	case size >= 1_000_000_000:

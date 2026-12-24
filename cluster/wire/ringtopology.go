@@ -14,16 +14,16 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// This file is the codec of RING_TOPOLOGY (entry-ring-queries-and-clients.md Formats): a
-// two-number request and a reply that carries the ranked members, the full 8192-slot table
-// and the database rows, or only the node's view when the requester's still matches. Both
-// directions are strict like ringlist.go: sizes are checked before anything is allocated
-// for them, and a body is accepted only if it re-encodes to the same bytes.
+// This file is the codec of RING_TOPOLOGY: a two-number request and a reply that carries
+// the ranked members, the full 8192-slot table and the database rows, or only the node's
+// view when the requester's still matches. Both directions are strict like ringlist.go:
+// sizes are checked before anything is allocated for them, and a body is accepted only if
+// it re-encodes to the same bytes.
 
 const (
 	// ringTopologyRequestMax bounds a request: two int64 members in a BSON document.
 	ringTopologyRequestMax = 64
-	// ringTopologySlots is the slot count of the wire table (conventions section 3).
+	// ringTopologySlots is the slot count of the wire table.
 	ringTopologySlots = 8192
 	// ringTopologyMinMember is the least a member row takes by length: state, flags, the id length, an
 	// id of at least one byte (a zero-length one is refused after the count check), the data address

@@ -26,11 +26,11 @@ func refuseNext(_ context.Context, frame *transport.Frame) (*transport.Frame, er
 }
 
 // TestGetManyFrameMemoryIsBoundedAcrossThreeNodes is the real-cluster version of the unit test of
-// the same bound (spec section 10, test 18): 255 documents of 80 KiB owned by three nodes, one
-// frame sent to one of them under a 256 KiB reply budget. The bytes of answers the handler holds
-// (the test counter of G2, read on every landing) never pass the budget, the answers kept sum to
-// within it, every key is answered once and the keys that did not fit say so, naming their index.
-// A handler that kept every answer and trimmed afterwards would hold about 20 MB here.
+// the same bound: 255 documents of 80 KiB owned by three nodes, one frame sent to one of them
+// under a 256 KiB reply budget. The bytes of answers the handler holds (a test counter, read on
+// every landing) never pass the budget, the answers kept sum to within it, every key is answered
+// once and the keys that did not fit say so, naming their index. A handler that kept every answer
+// and trimmed afterwards would hold about 20 MB here.
 func TestGetManyFrameMemoryIsBoundedAcrossThreeNodes(t *testing.T) {
 	const database, bucket, size, budget, keys = "app", "users", 80 << 10, 256 << 10, 255
 	c := harness.NewCluster(t, 3, harness.Options{RaftTimeout: 400 * time.Millisecond})

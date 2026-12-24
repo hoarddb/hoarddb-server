@@ -63,9 +63,9 @@ func TestACredentialOnTheAdminWireCarriesTheTwoKeysAndNoHash(t *testing.T) {
 	}
 }
 
-// TestAUserRowCarriesLoginGenerationAndNoEpoch: [final review, epoch ruling] "epoch" means the
-// membership epoch everywhere else on the wire, so the row's counter is login_generation; a row
-// with the old key is malformed. Break: write or read "epoch"; red.
+// TestAUserRowCarriesLoginGenerationAndNoEpoch: [GUARD: the row's old epoch member is gone]
+// "epoch" means the membership epoch everywhere else on the wire, so the row's counter is
+// login_generation; a row with the old key is malformed. Break: write or read "epoch"; red.
 func TestAUserRowCarriesLoginGenerationAndNoEpoch(t *testing.T) {
 	row := func(counterKey string) []byte {
 		raw, err := bson.Marshal(bson.D{{Key: "cmd", Value: AdminDescribeUser}, {Key: "user_drop_seq", Value: int64(3)},

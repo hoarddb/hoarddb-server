@@ -94,10 +94,10 @@ func TestBannerLinesAreAllTheSameWidth(t *testing.T) {
 	}
 }
 
-// TestBannerShowsNoStoreDetail pins the shape the owner asked for: the greeting
-// is about the session, not the store. Bucket, memtable and encryption figures
-// live in `status`; repeating them here made the box a dashboard, so an edit
-// that puts them back should be deliberate and fail this first.
+// TestBannerShowsNoStoreDetail pins the intended shape: the greeting is about
+// the session, not the store. Bucket, memtable and encryption figures live in
+// `status`; repeating them here made the box a dashboard, so an edit that puts
+// them back should be deliberate and fail this first.
 func TestBannerShowsNoStoreDetail(t *testing.T) {
 	lines := renderBanner(t, bannerFacts{
 		Address: "127.0.0.1:7433", NodeID: "n1", Version: "0.1.0", Uptime: "2m",

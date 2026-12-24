@@ -11,12 +11,11 @@ import (
 	"testing"
 )
 
-// TestBlobChecksumMismatchIsItsOwnErrorAndCarriesNoHash is outcome 3 of the
-// at-rest encryption spec's §4.2.1 h on the path that exists today: a payload
-// that reads whole but does not match its metadata is ErrBlobChecksumMismatch,
-// and its text names neither the SHA-256 the put recorded nor the one the
-// content hashes to — both are hashes of user content, and an error is a log
-// line.
+// TestBlobChecksumMismatchIsItsOwnErrorAndCarriesNoHash, on the path that
+// exists today: a payload that reads whole but does not match its metadata is
+// ErrBlobChecksumMismatch, and its text names neither the SHA-256 the put
+// recorded nor the one the content hashes to — both are hashes of user
+// content, and an error is a log line.
 func TestBlobChecksumMismatchIsItsOwnErrorAndCarriesNoHash(t *testing.T) {
 	bs, _, root := newTestBlobStore(t)
 	content := blobContent(InlineThreshold+1, 'c')
@@ -69,13 +68,13 @@ func TestBlobChecksumMismatchIsItsOwnErrorAndCarriesNoHash(t *testing.T) {
 	}
 }
 
-// TestMagicPrefixedBlobOnAPlaintextNodeIsReadVerbatim pins at-rest encryption
-// spec §4.2.1 e on a plaintext node: a blob store with no key source never
-// inspects a payload's first bytes. This content begins with what a sealed
-// payload's header looks like — magic, version 0x02, purpose 0x06, flags and
-// reserved 0 — and must be stored and returned byte for byte. It is green
-// today because nothing sniffs; it is here so that the build that teaches the
-// store to read sealed payloads cannot start deciding from the bytes.
+// TestMagicPrefixedBlobOnAPlaintextNodeIsReadVerbatim: a blob store with no
+// key source never inspects a payload's first bytes. This content begins with
+// what a sealed payload's header looks like — magic, version 0x02, purpose
+// 0x06, flags and reserved 0 — and must be stored and returned byte for byte.
+// It is green today because nothing sniffs; it is here so that the build that
+// teaches the store to read sealed payloads cannot start deciding from the
+// bytes.
 func TestMagicPrefixedBlobOnAPlaintextNodeIsReadVerbatim(t *testing.T) {
 	bs, _, root := newTestBlobStore(t)
 	sealedLookingHeader := []byte{

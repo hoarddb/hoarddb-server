@@ -14,7 +14,7 @@ import (
 // The dead verbs: an entry claimed five times without an acknowledgement is
 // kept apart as dead instead of being delivered for ever. dead lists them,
 // requeue puts them back in the queue with their count reset, and discard drops
-// them (claim-ack-spec 12, CA-24, CA-25).
+// them.
 
 // checkDeadIDValue is the rule of a dead_id: the text dead() printed. Its form
 // is the server's to check.
@@ -169,12 +169,12 @@ func (h *CommandHandler) handleDiscard(dbName, bucketName string, args []string)
 // entries, so the all form repeats. It must not repeat just because left is
 // above zero: left counts the entries the bucket refuses by name, which stay
 // where they are however often they are asked for, and a loop on left would
-// never end (claim-ack D3 and D4 verification). A request whose 100 were all
-// refusals moved nothing yet left movable entries behind them, so the next
-// request starts after the last refused dead_id (BUG-0637). It stops when a
-// request moved nothing and either considered fewer than 100 (the list ended)
-// or named no refusal it had not already seen (a server that ignores after),
-// and always prints what was moved and what is left.
+// never end. A request whose 100 were all refusals moved nothing yet left
+// movable entries behind them, so the next request starts after the last
+// refused dead_id (BUG-0637). It stops when a request moved nothing and
+// either considered fewer than 100 (the list ended) or named no refusal it
+// had not already seen (a server that ignores after), and always prints what
+// was moved and what is left.
 func (h *CommandHandler) handleDeadMove(verb, past string, opcode transport.Opcode, dbName, bucketName string, args []string) error {
 	options, err := readVerbOptions(verb, "db."+bucketName, args, verbOptions[verb])
 	if err != nil {

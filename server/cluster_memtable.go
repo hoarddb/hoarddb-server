@@ -7,10 +7,9 @@ import (
 
 // Every member must run the same memtable, because 15% of it is the largest
 // batch a member can apply in one transaction: a replica at a smaller size
-// cannot apply an owner's batch whole (cluster-settings-spec.md §9.3). Stage 1
-// of the host-scaled memtable (memtable-host-scaled-design.md §3) refuses a
-// join that would mix sizes and logs members that already do; asking the
-// seeds before the store opens is not built yet.
+// cannot apply an owner's batch whole. Stage 1 of the host-scaled memtable
+// refuses a join that would mix sizes and logs members that already do; asking
+// the seeds before the store opens is not built yet.
 
 // A batch too large for the store is the operation's answer only when every
 // member has the same bound. A replica at a smaller memtable than the owner

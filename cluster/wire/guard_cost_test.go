@@ -42,10 +42,10 @@ func TestGuardAddsNoBytesToAPlainWrite(t *testing.T) {
 	}
 }
 
-// TestGuardAddsNoResidentBytes is the per-bucket cost of a guard (guarded-update spec
-// section 11): a bucket whose history holds guarded writes keeps no more on the heap than
-// one whose history holds the same writes unguarded. The guard is read from the document
-// under the pair lock and never kept, so it adds no catalog field, key or object per bucket.
+// TestGuardAddsNoResidentBytes is the per-bucket cost of a guard: a bucket whose history
+// holds guarded writes keeps no more on the heap than one whose history holds the same
+// writes unguarded. The guard is read from the document under the pair lock and never kept,
+// so it adds no catalog field, key or object per bucket.
 func TestGuardAddsNoResidentBytes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes 200 documents per history; skipped under -short")

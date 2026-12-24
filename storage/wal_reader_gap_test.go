@@ -129,10 +129,10 @@ func TestReadBatchNamesAHoleInTheLog(t *testing.T) {
 	})
 }
 
-// TestReadBatchNeverSkipsWhenItsReopenRacesAPrune is F-1's re-open with the
-// same gap: the cursor's segment is pruned with its sequence still retained, so
-// the read re-opens, and the segment holding that sequence is pruned as well
-// before the re-open has looked.
+// TestReadBatchNeverSkipsWhenItsReopenRacesAPrune, the re-open with the same
+// gap: the cursor's segment is pruned with its sequence still retained, so the
+// read re-opens, and the segment holding that sequence is pruned as well before
+// the re-open has looked.
 func TestReadBatchNeverSkipsWhenItsReopenRacesAPrune(t *testing.T) {
 	forEachLayout(t, func(t *testing.T, sealedLog bool) {
 		w := openReaderTestWAL(t, t.TempDir(), sealedLog, 4<<10)
@@ -165,10 +165,10 @@ func TestReadBatchNeverSkipsWhenItsReopenRacesAPrune(t *testing.T) {
 }
 
 // TestReadersSeeContiguousSequencesWhileTheLogIsPrunedUnderThem is the
-// verifier's stress shape, bounded: one appender, a pruner cutting the log just
-// behind the synced tail, and readers with small batches on small segments.
-// Every batch must start at the sequence after the previous one; a reader that
-// was overtaken by the pruner must be told so, never handed a later sequence.
+// stress shape, bounded: one appender, a pruner cutting the log just behind the
+// synced tail, and readers with small batches on small segments. Every batch
+// must start at the sequence after the previous one; a reader that was
+// overtaken by the pruner must be told so, never handed a later sequence.
 func TestReadersSeeContiguousSequencesWhileTheLogIsPrunedUnderThem(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a timed stress run")

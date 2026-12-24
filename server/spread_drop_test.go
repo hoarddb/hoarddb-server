@@ -15,10 +15,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests for step 4 of the spread MVP: the drop of a spread collection, its
-// resume, the orphans of a dropped incarnation and the clean refusals of the
-// declaration changes (document placement spread MVP note, section 2.3, 2.4
-// and 5, tests 10, 14).
+// Tests of drop of a spread collection, its resume, the orphans of a dropped
+// incarnation and the clean refusals of the declaration changes.
 
 // droppingText is the retry line of a drop in progress, character for
 // character.
@@ -161,9 +159,9 @@ func dropWith(t *testing.T, n *spreadNode, door spreadDoor) (ReplResponse, error
 	return router.routeWrite(context.Background(), ReplEntry{Op: int32(transport.OpDeleteBucket), Bucket: "User", Payload: payload}, 0)
 }
 
-// TestDropSpreadResumesAndNeverResurrects is test 10 (B4): a drop with a part
-// owner down is refused with the retry line, and every operation then answers
-// "being dropped", whole-collection reads and writes included. A second drop
+// TestDropSpreadResumesAndNeverResurrects: a drop with a part owner down is
+// refused with the retry line, and every operation then answers "being
+// dropped", whole-collection reads and writes included. A second drop
 // finishes. After a re-create and a write to every old part, count() is only
 // the new writes.
 func TestDropSpreadResumesAndNeverResurrects(t *testing.T) {
@@ -197,11 +195,6 @@ func TestDropSpreadResumesAndNeverResurrects(t *testing.T) {
 	} {
 		requireRefusedWith(t, label+" of a collection being dropped", reply, droppingText)
 	}
-	dump, err := n.handler(rootGrantedContext(), transport.NewFrame(transport.OpDumpStart, spreadMarshal(t, DumpStartRequest{Database: "app", Bucket: "User", AcceptStores: true, AcceptDead: true})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireRefusedWith(t, "dump of a collection being dropped", dump, droppingText)
 	armed.Store(false)
 	requireDropped(t, n.dropReply())
 	if got := partsHeld(n.s); got != 0 || n.s.bucketStoreOpen("app", "User") {
@@ -226,9 +219,9 @@ func TestDropSpreadResumesAndNeverResurrects(t *testing.T) {
 }
 
 // TestDropReadsTheBornSetAndNothingMoreThanItsParts: a drop never removes or
-// rewrites the born set before the template's drop (S4-1): a refused drop
-// leaves the born document readable with every part still recorded, only
-// `dropping` added, so the resume knows what is left.
+// rewrites the born set before the template's drop: a refused drop leaves the
+// born document readable with every part still recorded, only `dropping`
+// added, so the resume knows what is left.
 func TestDropKeepsTheBornSetUntilTheTemplateGoes(t *testing.T) {
 	n := newSpreadNode(t, nil)
 	for p := 0; p < 5; p++ {

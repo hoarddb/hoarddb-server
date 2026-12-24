@@ -12,9 +12,9 @@ import (
 )
 
 // TestIndexOnAPathIsRefused: plain, unique, compound and TTL indexes on a path
-// are refused at create with E-17, and nothing is created (spec §4.9.7). This
-// closes the original reproduction: two distinct {a: {b: …}} documents can no
-// longer meet a null-keyed unique index, because the index cannot be declared.
+// are refused at create (E-17), and nothing is created. This closes the
+// original reproduction: two distinct {a: {b: …}} documents can no longer meet
+// a null-keyed unique index, because the index cannot be declared.
 func TestIndexOnAPathIsRefused(t *testing.T) {
 	s := newTestServer(t)
 	if _, err := s.CreateDatabase("app"); err != nil {
@@ -74,8 +74,8 @@ func TestDottedPredicateIsServedByAScan(t *testing.T) {
 // the refusal (a development data directory that accepted it) is
 // unusable when the bucket loads. The planner skips it, writes neither
 // maintain nor enforce it, describe names it, a dump leaves it out and says
-// so, and its catalog bytes are written back unchanged (spec §4.9.7, review A
-// F-13). The catalog entry is written directly, as the spec says.
+// so, and its catalog bytes are written back unchanged. The catalog entry is
+// written directly, as the spec says.
 func TestRecordedIndexOnAPathIsUnusableOnLoad(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -135,23 +135,6 @@ func TestRecordedIndexOnAPathIsUnusableOnLoad(t *testing.T) {
 		return strings.HasPrefix(line, "a.b_1") && strings.Contains(line, "unusable: indexes a path; ignored")
 	}) {
 		t.Errorf("describe lists %v; want a.b_1 named unusable: indexes a path; ignored", stats.Indexes)
-	}
-
-	// A dump leaves it out of index_specs, and says so.
-	dumped, err := s.startDump(rootContext(), DumpStartRequest{Database: "app", Bucket: "legacy", AcceptStores: true})
-	if err != nil {
-		t.Fatalf("startDump: %v", err)
-	}
-	for _, spec := range dumped.Manifest.IndexSpecs {
-		if spec.Name == "a.b_1" {
-			t.Errorf("the dump manifest carries the unusable index: %+v", dumped.Manifest.IndexSpecs)
-		}
-	}
-	if !strings.Contains(dumped.Message, "a.b_1") || !strings.Contains(dumped.Message, "path") {
-		t.Errorf("the dump said %q; want a note that a.b_1 was left out because it indexes a path", dumped.Message)
-	}
-	if _, err := s.dumpDone(rootContext(), DumpDoneRequest{Database: "app", Bucket: "legacy"}); err != nil {
-		t.Fatalf("releasing the dump: %v", err)
 	}
 
 	// It stays recorded, byte for byte, through the start's rewrite of the

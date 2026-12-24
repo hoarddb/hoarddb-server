@@ -177,13 +177,12 @@ func TestBadgerKeyLimitIsWhatTheNameLimitAssumes(t *testing.T) {
 	}
 }
 
-// TestRingAdminCreateDatabaseUnsafeNameIsNotLogged is the ring-mode port of
-// TestClusteredCreateDatabaseUnsafeNameIsNotLogged (legacy inventory §3.4, item 2, BUG-0379). The
-// refusal itself is already asserted over RING_ADMIN by
-// cluster/wire.TestU76TheWireRefusesWhatTheLegacyDoorRefuses; what this port adds is the half that
-// mattered in BUG-0379: an unsafe name stops the create before anything reaches the Raft log, so no
-// member logs or applies a command that is refused on arrival. The valid create at the end is the
-// control: it proves the index the test reads does move for a create that is proposed.
+// TestRingAdminCreateDatabaseUnsafeNameIsNotLogged (BUG-0379). The refusal itself is already
+// asserted over RING_ADMIN by cluster/wire.TestU76TheWireRefusesWhatTheLegacyDoorRefuses; what this
+// port adds is the half that mattered in BUG-0379: an unsafe name stops the create before anything
+// reaches the Raft log, so no member logs or applies a command that is refused on arrival. The
+// valid create at the end is the control: it proves the index the test reads does move for a create
+// that is proposed.
 //
 // Break: move the name check after the propose (or delete it); the refused names answer RING_REPLY
 // or the index grows, and the test goes red.

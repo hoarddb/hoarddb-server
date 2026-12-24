@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ring-encryption-acceptance.sh - encryption at rest of the ring, checked on data
-# directories that real servers wrote (ring encryption at rest spec section 9.3).
+# directories that real servers wrote.
 #
 # It builds the server and the CLI, starts real nodes on loopback ports, writes
 # marker strings through the CLI into documents and into every store type the
@@ -21,12 +21,12 @@
 #   single-metrics       /metrics reports mode "on" and the store sealed
 #   control-*            the same writes on a plaintext node: the marker IS in its
 #                        ring/badger and in its ring/wal, or the scans are blind
-#   refuse-wrong-key     another key-encryption key: refused, ring/ unchanged (R-1)
-#   refuse-no-key-file   the key file gone: refused, ring/ unchanged (R-2)
+#   refuse-wrong-key     another key-encryption key: refused, ring/ unchanged
+#   refuse-no-key-file   the key file gone: refused, ring/ unchanged
 #   refuse-mode-off      encryption.mode off over the sealed ring: refused with the
-#                        ring's text, ring/ unchanged (R-3)
+#                        ring's text, ring/ unchanged
 #   refuse-damaged-key   a flipped byte in ring/keys/store.wrapped: refused, the
-#                        ring unchanged (R-8)
+#                        ring unchanged
 #   switch-off           ring/, store/ and keys/store.wrapped moved aside, keystore
 #                        kept, mode off: the node starts empty and says its ring is
 #                        not encrypted
@@ -72,9 +72,9 @@
 #                        auth.cluster.pepper sealed (purpose 0x0c)
 #   cluster-restart      every node restarts and every marker reads back through
 #                        every node
-#   cluster-refuse-off   a member started with mode off: refused (R-3)
+#   cluster-refuse-off   a member started with mode off: refused
 #
-# There is no plaintext-joiner leg (spec ruling 8): this release does not check
+# There is no plaintext-joiner leg: this release does not check
 # that the nodes of a cluster use the same setting.
 #
 # A run signals only the server PIDs it started, owns its scratch directory

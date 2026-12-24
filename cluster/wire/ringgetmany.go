@@ -14,9 +14,9 @@ import (
 // RING_BATCH's is, and 255 keys of about 56 bytes are a request, not a bottleneck.
 const maxGetManyKeys = 255
 
-// RingGetManyRequest is one RING_GET_MANY payload (entry-ring-multiget-spec.md, section 2.2):
-// one client prologue and 1 to 255 reads of class get or get_fields. The keys may name
-// different buckets and databases because each body carries its own header.
+// RingGetManyRequest is one RING_GET_MANY payload: one client prologue and 1 to 255 reads of
+// class get or get_fields. The keys may name different buckets and databases because each
+// body carries its own header.
 type RingGetManyRequest struct {
 	// Prologue is the client prologue of the whole frame.
 	Prologue RingPrologue
@@ -98,6 +98,9 @@ func EncodeRingGetMany(req RingGetManyRequest) ([]byte, error) {
 		if read.Class != RingClassGet && read.Class != RingClassGetFields {
 			return nil, ringGetManyClassRefusal(index, count, read.Class)
 		}
+		if read.Options.Pinned() {
+			return nil, snapshotUnserved("get_many")
+		}
 		if len(read.Options.Expand) != 0 {
 			return nil, ringGetManyExpandRefusal(index, count)
 		}
@@ -158,6 +161,9 @@ func DecodeRingGetMany(payload []byte) (RingGetManyRequest, error) {
 		read, err := decodeRingRead(body)
 		if err != nil {
 			return RingGetManyRequest{}, ringGetManyKeyError(index, count, err)
+		}
+		if read.Options.Pinned() {
+			return RingGetManyRequest{}, snapshotUnserved("get_many")
 		}
 		if len(read.Options.Expand) != 0 {
 			return RingGetManyRequest{}, ringGetManyExpandRefusal(index, count)

@@ -104,7 +104,7 @@ func guardedWrites(name, contentName string) []decodedLimitWrite {
 		{"field put", transport.OpFieldPut, bson.D{app, {Key: "bucket", Value: "Post"}, {Key: "key", Value: "p1"}, {Key: "field", Value: "Tags"}, {Key: "element", Value: "t1"}, {Key: name, Value: over}}, documentLimit},
 		{"field put content", transport.OpFieldPut, bson.D{app, {Key: "bucket", Value: "Post"}, {Key: "key", Value: "p1"}, {Key: "field", Value: "Photos"}, {Key: "element", Value: "ph"}, {Key: contentName, Value: filledBinary(decodedBlobCap + 1)}}, blobCap},
 		{"blob write", transport.OpBlobWrite, bson.D{app, {Key: "bucket", Value: "files"}, {Key: "key", Value: "f"}, {Key: name, Value: filledBinary(decodedBlobCap + 1)}}, blobCap},
-		// A document PUT into a blob bucket is refused as the wrong verb (BD-7), at any size.
+		// A document PUT into a blob bucket is refused as the wrong verb, at any size.
 		{"document put into a blob bucket", transport.OpPut, bson.D{app, {Key: "bucket", Value: "files"}, {Key: "key", Value: "d"}, {Key: name, Value: overCap}}, blobBucketVerb},
 		{"blob write over the cap to the blob bucket", transport.OpBlobWrite, bson.D{app, {Key: "bucket", Value: "files"}, {Key: "key", Value: "d"}, {Key: name, Value: filledBinary(decodedBlobCap + 1024)}}, blobCap},
 	}

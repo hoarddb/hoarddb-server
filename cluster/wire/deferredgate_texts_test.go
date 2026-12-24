@@ -9,9 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// What an operator reads while a pair waits on the deferred-pair gate (the review's F6 of the
-// gate's build): the texts must name the wait as it is and not send the operator to a fix that
-// changes nothing.
+// What an operator reads while a pair waits on the deferred-pair gate: the texts must name the
+// wait as it is and not send the operator to a fix that changes nothing.
 
 // TestASeedPullFromAReplayingSourceDoesNotSayItCannotReachIt: a source whose pair is deferred
 // refuses SEED_REGISTER with the gate's error, which reaches the puller as text only, as the

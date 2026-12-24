@@ -589,7 +589,7 @@ func BenchmarkDocCacheBracket(b *testing.B) {
 // BenchmarkDocCacheEntryCost measures what one cached document costs the heap over 10^5
 // entries of a typical shape (a 9 byte header, three scalars, two store records), against the
 // charged bytes, which is the buffer plus docCacheEntryOverhead. The overhead constant is
-// set from the heap-B/entry figure less buffer-B/entry (read-cache build doc, S5).
+// set from the heap-B/entry figure less buffer-B/entry.
 func BenchmarkDocCacheEntryCost(b *testing.B) {
 	const entries = 100_000
 	var heapPerEntry, bufferPerEntry float64

@@ -146,7 +146,7 @@ func TestDeadListWithNothingToListIsSaidAsSuch(t *testing.T) {
 // TestDeadListStoppedShortIsARetryNeverAnEmptyList: a list the server cut short
 // is shown as a retry. A page with a cursor and no entries is not "no dead
 // entries", and a first record the result ceiling refused is the server's
-// error, with its fix, and nothing is printed as a list (the D3 required note).
+// error, with its fix, and nothing is printed as a list.
 func TestDeadListStoppedShortIsARetryNeverAnEmptyList(t *testing.T) {
 	t.Run("a cursor without entries", func(t *testing.T) {
 		_, c, out := newLeaseStub(t, map[transport.Opcode]interface{}{transport.OpDeadList: server.DeadListResponse{Next: "00000000000000aa"}})
@@ -205,8 +205,7 @@ func movingStub(t *testing.T, opcode transport.Opcode, replies ...server.DeadMov
 // TestRequeueAllLoopsOnDoneNeverOnLeft: one apply moves at most 100, so the CLI
 // repeats the request while the last one moved something, and totals what was
 // moved. It does not loop while left is above zero: left counts the entries a
-// bucket refuses by name, and those never move (D3 required note, repeated at
-// D4).
+// bucket refuses by name, and those never move.
 func TestRequeueAllLoopsOnDoneNeverOnLeft(t *testing.T) {
 	refused := server.DeadRefusal{DeadID: "00000000000000f1", Message: `requeue of "00000000000000f1" refused: the heap app.Tasks already holds an element with id "job-7" at priority 3.` + "\n" + `  Discard the dead copy with db.Tasks.discard({dead_id: "00000000000000f1"}), or remove the live one first.`}
 	for _, verb := range []struct {

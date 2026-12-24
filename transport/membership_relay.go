@@ -9,10 +9,10 @@ import (
 	"unicode/utf8"
 )
 
-// The control kinds of the membership relay (membership node-side plan section 2): a member that
-// is not the Raft leader hands one membership command to the leader, once. It is not the proposal
-// relay (kinds 0x19 and 0x1A): join and promote change the Raft configuration, which only the
-// leader's library handle can, so what travels is the admin command itself.
+// The control kinds of the membership relay: a member that is not the Raft leader hands one
+// membership command to the leader, once. It is not the proposal relay (kinds 0x19 and 0x1A):
+// join and promote change the Raft configuration, which only the leader's library handle can, so
+// what travels is the admin command itself.
 
 // The commands a MEMBERSHIP_RELAY carries.
 const (
@@ -21,9 +21,8 @@ const (
 	MembershipLeave       byte = 3
 	MembershipRemoveNode  byte = 4
 	MembershipReplaceNode byte = 5
-	// MembershipActivate is the joiner's own ask to be activated (plan section 3.6). It is
-	// internal: no client statement produces it, and the leader takes it only from the member it
-	// names.
+	// MembershipActivate is the joiner's own ask to be activated. It is internal: no client
+	// statement produces it, and the leader takes it only from the member it names.
 	MembershipActivate byte = 6
 )
 

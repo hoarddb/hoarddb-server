@@ -45,3 +45,24 @@ func TestDeclHolderSilentNamesTheHolderTheSlotAndTheCheck(t *testing.T) {
 		}
 	}
 }
+
+// TestDeclOwnerBehindRefusalNamesTheFix: an owner that has not published the asker's version is a
+// retryable DECL_UNAVAILABLE that names the owner, the bucket, both versions and the check.
+func TestDeclOwnerBehindRefusalNamesTheFix(t *testing.T) {
+	text := CodeDeclUnavailable.Text(CondDeclOwnerBehind, map[string]string{
+		"owner": "n2", "bucket": "users", "db": "app", "v": "4", "a": "5",
+	})
+	for _, want := range []string{
+		`n2 stores the declaration of bucket "users" in database "app"`, "has applied schema version 4", "this node is at 5",
+		"Nothing was read or changed", "Send the request again", "retries DECL_UNAVAILABLE", "run 'nodes'", "'status' on n2",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text lacks %q:\n%s", want, text)
+		}
+	}
+	for _, left := range []string{"<owner>", "<bucket>", "<db>", "<v>", "<a>"} {
+		if strings.Contains(text, left) {
+			t.Errorf("the text leaves %s unfilled:\n%s", left, text)
+		}
+	}
+}

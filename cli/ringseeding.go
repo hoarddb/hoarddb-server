@@ -11,10 +11,10 @@ import (
 )
 
 // This file prints the seeding statements: status seeding, seeding retry and seeding forget.
-// The statements are the operator's view of the slots this node is copying (seeding section 11);
-// every number is the server's, and nothing here is computed per bucket.
+// The statements are the operator's view of the slots this node is copying; every number is the
+// server's, and nothing here is computed per bucket.
 
-// ringSlotText writes a slot as decimal and as the hex the specs print, 2638 (0x0a4e).
+// ringSlotText writes a slot as decimal and as as hex, 2638 (0x0a4e).
 func ringSlotText(slot int) string { return fmt.Sprintf("%d (0x%04x)", slot, slot) }
 
 // ringAgo writes how long ago a chunk was applied, or "-" when none has been.

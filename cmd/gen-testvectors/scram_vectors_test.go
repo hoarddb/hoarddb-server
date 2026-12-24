@@ -11,7 +11,7 @@ import (
 const committedScramVectorsPath = "../../../clients/testdata/driver-vectors/" + scramVectorsFileName
 
 // TestScramVectorFileCurrent: the committed corpus is byte for byte what -scram-out writes at this commit
-// (spec §11, the -scram-check of §7).
+// (the -scram-check).
 func TestScramVectorFileCurrent(t *testing.T) {
 	if _, err := os.Stat(committedScramVectorsPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

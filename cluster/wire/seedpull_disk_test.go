@@ -11,9 +11,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Seeding slice S4, step B4: a receiver pauses its pulls while its disk is at or above
+// A receiver pauses its pulls while its disk is at or above
 // replication.seed_disk_high_water_pct, keeps their data, and resumes by itself. An error
-// reading the disk does not pause a pull (owner question 3, 2026-11-04).
+// reading the disk does not pause a pull.
 
 // s4HighWater is the receiver's replication.seed_disk_high_water_pct in these tests.
 const s4HighWater = 85

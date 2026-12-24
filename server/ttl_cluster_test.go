@@ -11,11 +11,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// TTL on a cluster (spec §6.2.2–§6.2.3, §6.5).
+// TTL on a cluster.
 
-// TestSweepPausesWhileABucketIsRebuilding (spec §10): a TTL index that is not
-// ready — being rebuilt — issues no expiry; its entries are not the truth
-// yet. The first pass after it is ready drains the backlog.
+// TestSweepPausesWhileABucketIsRebuilding: a TTL index that is not ready —
+// being rebuilt — issues no expiry; its entries are not the truth yet. The
+// first pass after it is ready drains the backlog.
 func TestSweepPausesWhileABucketIsRebuilding(t *testing.T) {
 	s := newTestServer(t)
 	now := time.Now()
@@ -36,9 +36,9 @@ func TestSweepPausesWhileABucketIsRebuilding(t *testing.T) {
 	}
 }
 
-// TestExpiredDocumentRemovesItsIndexEntries (spec §10): an expiry is an
-// ordinary delete, so no entry of any index on the bucket — single,
-// compound, unique, null-valued — names the document afterwards.
+// TestExpiredDocumentRemovesItsIndexEntries: an expiry is an ordinary delete,
+// so no entry of any index on the bucket — single, compound, unique,
+// null-valued — names the document afterwards.
 func TestExpiredDocumentRemovesItsIndexEntries(t *testing.T) {
 	s := newTestServer(t)
 	now := time.Now()

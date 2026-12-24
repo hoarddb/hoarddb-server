@@ -40,19 +40,18 @@ func readRollingMarkers(t *testing.T, dataDir string) rollingMarkers {
 	return rollingMarkers{format: string(format), clusterVersion: string(clusterVersion)}
 }
 
-// TestANextReleaseNodeRollsInAndBackOnItsOwnDirectory is the rolling-upgrade acceptance test of
-// the rolling-upgrades contract spec: what a release must let the next one do. Three nodes of
-// this build at RF 2 hold acknowledged writes; one restarts on its own directory as a stand-in for
-// the next release (it declares nextReleaseRange and is otherwise this build: it reads and writes
-// this release's formats and writes at the committed cluster version, which is the minimum the
-// next release must do below finalize). It rejoins at this release's cluster version and serves,
-// becomes the Raft leader, admits and seeds a fourth node of this build, and then rolls back to this
-// build on the same directory. Every acknowledged write reads back through every node, and no
-// node's FORMAT or CLUSTER_VERSION marker ever changes. A refusal or a crash here is this release
-// standing in the next one's way, which no later release can repair. Against: the stand-in writing
-// its own Max (L+1) instead of the committed version, as a newer build without dynamic Writes
-// would: this build's acceptors refuse its connections and the restarted node never converges
-// (observed 2026-11-23). Every later release copies this test with its own persona.
+// TestANextReleaseNodeRollsInAndBackOnItsOwnDirectory is the rolling-upgrade acceptance test: what a
+// release must let the next one do. Three nodes of this build at RF 2 hold acknowledged writes; one
+// restarts on its own directory as a stand-in for the next release (it declares nextReleaseRange and
+// is otherwise this build: it reads and writes this release's formats and writes at the committed
+// cluster version, which is the minimum the next release must do below finalize). It rejoins at this
+// release's cluster version and serves, becomes the Raft leader, admits and seeds a fourth node of
+// this build, and then rolls back to this build on the same directory. Every acknowledged write
+// reads back through every node, and no node's FORMAT or CLUSTER_VERSION marker ever changes. A
+// refusal or a crash here is this release standing in the next one's way, which no later release can
+// repair. Against: the stand-in writing its own Max (L+1) instead of the committed version, as a
+// newer build without dynamic Writes would: this build's acceptors refuse its connections and the
+// restarted node never converges. Every later release copies this test with its own persona.
 func TestANextReleaseNodeRollsInAndBackOnItsOwnDirectory(t *testing.T) {
 	const persona = "n3"
 	c, acked := t3Cluster(t, 2, 24, harness.Options{})
@@ -134,7 +133,7 @@ func TestANextReleaseNodeRollsInAndBackOnItsOwnDirectory(t *testing.T) {
 // It pins this release's side of the join: the leader's range check (Overlaps, which in this
 // release equals the contains-V rule because this release always writes the cluster version) and
 // the REGISTER_MEMBER applier, which accepts a range {L, L+1} at version L. The joiner's FORMAT is
-// this release's because the stand-in writes it; the real next release must do the same (H3).
+// this release's because the stand-in writes it; the real next release must do the same.
 func TestANextReleaseNodeJoinsThisReleasesCluster(t *testing.T) {
 	const joiner = "n4"
 	c, acked := t3Cluster(t, 2, 24, harness.Options{StateRanges: map[string]cluster.StateRange{joiner: nextReleaseRange()}})
@@ -185,8 +184,8 @@ func requireActiveMember(t *testing.T, c *harness.Cluster, id string) {
 	})
 }
 
-// rollingWrites inserts count documents through node via, retrying through a restart window
-// (review H8), and returns the ids acknowledged.
+// rollingWrites inserts count documents through node via, retrying through a restart
+// window, and returns the ids acknowledged.
 func rollingWrites(t *testing.T, c *harness.Cluster, via, prefix string, count int) []string {
 	t.Helper()
 	ids := make([]string, count)

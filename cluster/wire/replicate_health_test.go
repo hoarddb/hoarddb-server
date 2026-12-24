@@ -123,8 +123,8 @@ func TestRF3AllStillWaitsForTheHealthyCopy(t *testing.T) {
 }
 
 // TestCommittedDownCopyEndsTheWaitAtOnce: a member the committed state calls down is no longer a
-// copy, so nothing is waitable and the wait ends with no mark made (finding 1 of the note).
-// [BREAK: Await ignores an empty waitable set].
+// copy, so nothing is waitable and the wait ends with no mark made. [BREAK: Await ignores an
+// empty waitable set].
 func TestCommittedDownCopyEndsTheWaitAtOnce(t *testing.T) {
 	rig := newHealthRig(t)
 	if count, atOnce := rig.awaitReturnsAtOnce(1, 1, 1); count != 0 || !atOnce {
@@ -698,10 +698,10 @@ func TestAWriteAlreadyWaitingWhenACopyIsCommittedDownIsWoken(t *testing.T) {
 	}
 }
 
-// TestATooLargeSendIsReportedWithItsSlotPositionAndSize (BUG-0946, review finding 2): a record
-// that can never be sent leaves its copy behind on that pair, and a stall nobody can see is the
-// defect. The reported error names the slot, the position and the size, and says the record
-// will not go through on a retry.
+// TestATooLargeSendIsReportedWithItsSlotPositionAndSize (BUG-0946): a record that can never be
+// sent leaves its copy behind on that pair, and a stall nobody can see is the defect. The
+// reported error names the slot, the position and the size, and says the record will not go
+// through on a retry.
 func TestATooLargeSendIsReportedWithItsSlotPositionAndSize(t *testing.T) {
 	owner, failWith := sendFailureOwner(t)
 	failWith(fmt.Errorf("sending 17825792 bytes to copy: %w (limit 16777216)", peer.ErrTooLarge))

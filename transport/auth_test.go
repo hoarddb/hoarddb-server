@@ -143,11 +143,11 @@ func TestClientVerifyPeerCertFuncRejectsUnknownServerWhenPromptDeclines(t *testi
 }
 
 // TestClientVerifyPeerCertFuncHardFailsOnKeyMismatch pins the other named
-// requirement (the driver-spec record §3.2): "mismatch = hard failure."
-// A server whose key no longer matches what was previously pinned for that
-// host must never be silently re-trusted, regardless of promptFunc — a
-// changed key is exactly the case TOFU exists to catch (a MITM presenting a
-// different key than the one the client trusted before).
+// requirement: "mismatch = hard failure." A server whose key no longer
+// matches what was previously pinned for that host must never be silently
+// re-trusted, regardless of promptFunc — a changed key is exactly the case
+// TOFU exists to catch (a MITM presenting a different key than the one the
+// client trusted before).
 func TestClientVerifyPeerCertFuncHardFailsOnKeyMismatch(t *testing.T) {
 	srv1 := newTLSServerFixture(t)
 	addr := srv1.ln.Addr().String()

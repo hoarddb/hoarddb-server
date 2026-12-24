@@ -11,12 +11,18 @@ import (
 )
 
 // Enforcement of a bucket's typed-field declaration on the writes that store
-// whole documents: insert, put, push and batch insert (typed-fields spec
-// §5.2). The check runs in the apply, under the bucket's lock, on the owner,
-// on every replica and in replay, after now() was fixed at the door or before
-// the log and after _id_ and the E-18 name scan, before the engine and the
-// unique index inside it (§5.1, §5.8). The only lock it takes is warn's
-// aggregate, a leaf.
+// whole documents: insert, put, push and batch insert. The check runs in the
+// apply, under the bucket's lock, on the owner, on every replica and in
+// replay, after now() was fixed at the door or before the log and after _id_
+// and the E-18 name scan, before the engine and the unique index inside it.
+// The only lock it takes is warn's aggregate, a leaf. The code and its tests
+// number the refusal texts: E-1 a value of the wrong type, E-2 an integer out
+// of range, E-3 an integer a double would round, E-4 a double where a whole
+// number or a decimal is declared, E-5 a required field missing or null, E-6
+// an arithmetic operator the field cannot take, E-7 an update that removes a
+// required field, E-8 a uuid sent as text, E-9 a declaration that is not
+// valid, E-14 to E-16 a path a write cannot use, E-17 an index on a path,
+// E-18 a top-level name no path can reach.
 
 // The recorded modes besides strict, which is recorded as "" (canonicalMode).
 const (
@@ -26,8 +32,7 @@ const (
 
 // refuseMistyped is the check of one document against holder, the bucket's
 // declaration as declaredFieldTypes loaded it. A bucket that declares nothing
-// pays that load and this nil test, which inlines into the handler (spec
-// §9.1).
+// pays that load and this nil test, which inlines into the handler.
 func (s *Server) refuseMistyped(ctx context.Context, holder *bucketFieldTypes, bucket *inMemoryBucket, database, name string, document map[string]interface{}) error {
 	if holder == nil {
 		return nil
@@ -37,7 +42,7 @@ func (s *Server) refuseMistyped(ctx context.Context, holder *bucketFieldTypes, b
 
 // refuseMistypedBatch is the check of a batch, document by document, before
 // the engine's atomic batch: the first mismatch refuses the whole batch and
-// says where in it the document is (spec §5.2).
+// says where in it the document is.
 func (s *Server) refuseMistypedBatch(ctx context.Context, holder *bucketFieldTypes, bucket *inMemoryBucket, database, name string, documents []map[string]interface{}) error {
 	if holder == nil {
 		return nil
@@ -83,10 +88,10 @@ func (s *Server) enforceDeclaration(ctx context.Context, holder *bucketFieldType
 }
 
 // answersClient reports whether ctx is the apply whose answer reaches the
-// client, the one apply of a write the counters count (spec §9.5, SA-5): the
-// owner's live apply, which records its store failures, or a standalone
-// node's, which carries no cluster marker (build doc §9 E-2); never a
-// replica's apply of a shipped entry and never replay.
+// client, the one apply of a write the counters count: the owner's live
+// apply, which records its store failures, or a standalone node's, which
+// carries no cluster marker; never a replica's apply of a shipped entry and
+// never replay.
 func answersClient(ctx context.Context) bool {
 	return !isReplay(ctx) && (recordsFailures(ctx) || !clusterApplied(ctx))
 }
@@ -129,10 +134,10 @@ const (
 	warnDistinctBuckets = 1000
 )
 
-// fieldTypeWarnings is warn's hourly aggregate (spec §9.5, D-14): one line an
-// hour at most, with no goroutine. The first counted mismatch after the hour
-// boundary logs the hour before it, and a shutdown logs the rest. Its lock is
-// a leaf, taken under a bucket's lock.
+// fieldTypeWarnings is warn's hourly aggregate: one line an hour at most,
+// with no goroutine. The first counted mismatch after the hour boundary logs
+// the hour before it, and a shutdown logs the rest. Its lock is a leaf, taken
+// under a bucket's lock.
 type fieldTypeWarnings struct {
 	mu          sync.Mutex
 	windowStart time.Time
@@ -215,17 +220,17 @@ func (w *fieldTypeWarnings) lineLocked() string {
 }
 
 // bucketIsEmpty reports whether the bucket holds no documents, read only on
-// a refusal (D-5): the received type's own word is offered only then, since
-// on a bucket that holds documents the alter it names would be scanned and
-// could be refused. A count that cannot be read offers the widening, which
-// is right on any bucket. The caller holds the bucket's lock.
+// a refusal: the received type's own word is offered only then, since on a
+// bucket that holds documents the alter it names would be scanned and could
+// be refused. A count that cannot be read offers the widening, which is right
+// on any bucket. The caller holds the bucket's lock.
 func bucketIsEmpty(bucket *inMemoryBucket) bool {
 	entries, err := countBucketEntries(bucket)
 	return err == nil && entries == 0
 }
 
-// fieldTypeRefusal is E-1 to E-5 and E-8 (spec §6.2) for one document. Its
-// text carries field names, types and the bucket, never a value (RD-10).
+// fieldTypeRefusal is E-1 to E-5 and E-8 for one document. Its text carries
+// field names, types and the bucket, never a value.
 type fieldTypeRefusal struct {
 	mismatch         *typeMismatch
 	database, bucket string
@@ -246,13 +251,12 @@ func (e *fieldTypeRefusal) Error() string {
 }
 
 // Unwrap makes the refusal FIELD_TYPE: a constraint's answer at replay and on
-// every copy (spec §6.1).
+// every copy.
 func (e *fieldTypeRefusal) Unwrap() error { return ErrFieldType }
 
-// refusalText is the mismatch's text from spec §6.2, in bucket of database.
-// conflicts are the other documents of its batch the offered alter would
-// refuse: with any, E-1 offers no alter, since taking it would only move the
-// refusal to them.
+// refusalText is the mismatch's text, in bucket of database. conflicts are
+// the other documents of its batch the offered alter would refuse: with any,
+// E-1 offers no alter, since taking it would only move the refusal to them.
 func (m *typeMismatch) refusalText(database, bucket string, empty bool, conflicts []int) string {
 	where := fmt.Sprintf("Field %q in bucket %q (database %q)", m.path, bucket, database)
 	var refused string
@@ -272,8 +276,8 @@ func (m *typeMismatch) refusalText(database, bucket string, empty bool, conflict
 	return refused + "\n" + m.fixLine(bucket, empty, "")
 }
 
-// receivedDetail is what was received, with the rule it breaks where spec
-// §6.2 states one.
+// receivedDetail is what was received, with the rule it breaks where there is
+// one.
 func (m *typeMismatch) receivedDetail() string {
 	switch m.reason {
 	case mismatchInt32Range:
@@ -290,9 +294,8 @@ func (m *typeMismatch) receivedDetail() string {
 
 // fixLine is the second line of the mismatch's text: what to send instead,
 // and the declaration that would accept what was sent. On an empty bucket
-// the received type's own word is offered (D-5). An update names its operator, and
-// each example is shaped as that operator ({$max: {Age: 36}}); a write names
-// none.
+// the received type's own word is offered. An update names its operator, and each
+// example is shaped as that operator ({$max: {Age: 36}}); a write names none.
 func (m *typeMismatch) fixLine(bucket string, empty bool, operator string) string {
 	field := m.path
 	example := func(kind fieldKind) string {
@@ -339,8 +342,7 @@ func (m *typeMismatch) offeredKind(empty bool) fieldKind {
 // batchConflicts are the 1-based positions of the documents in a batch, other
 // than the refused one at index refused, whose value for this field the
 // alter E-1 offers would refuse. Only E-1 offers an alter that depends on the
-// type; the others name fixed widenings (spec §6.2). A single document has no
-// others.
+// type; the others name fixed widenings. A single document has no others.
 func (m *typeMismatch) batchConflicts(documents []map[string]interface{}, refused int, empty bool) []int {
 	if m.reason != mismatchWrongType || len(documents) < 2 {
 		return nil
@@ -373,7 +375,7 @@ func positionsText(positions []int) string {
 
 // widening is the word an alter that accepts the received value without
 // narrowing anything names: number when both types are numbers, any
-// otherwise (spec §6.2).
+// otherwise.
 func (m *typeMismatch) widening() fieldKind {
 	if numericKind(m.declared.kind) && numericKind(m.receivedKind) {
 		return kindNumber
@@ -396,9 +398,9 @@ func (node typeNode) text() string {
 	return FieldTypeText(declarationOfType(node.catalogType()))
 }
 
-// exampleValues are spec §6.2's <example> values, by declared kind: literals
-// the CLI accepts, never filled from what the client sent (D-10). any holds
-// every type, so its example is a string.
+// exampleValues are the <example> values, by declared kind: literals the CLI
+// accepts, never filled from what the client sent. any holds every type, so
+// its example is a string.
 var exampleValues = [...]string{
 	kindString: `"text"`, kindInt32: "36", kindInt: "36", kindDouble: "9.5", kindDecimal: `{$numberDecimal: "9.99"}`,
 	kindNumber: "36", kindBool: "true", kindDatetime: `{$date: "2026-10-03T12:00:00Z"}`,
@@ -414,10 +416,10 @@ func exampleOf(kind fieldKind, field string) string {
 }
 
 // declarationUnusableError refuses a write to a bucket whose recorded
-// declaration cannot be enforced as recorded: written by a newer hoardDB
-// (spec §8.4), or refused by this version's validator. Reads are
-// served. It answers UNSUPPORTED_VERSION (SA-16): it is not a constraint's
-// answer, and replay counts it skipped, because an operator must act.
+// declaration cannot be enforced as recorded: written by a newer hoardDB, or
+// refused by this version's validator. Reads are served. It answers
+// UNSUPPORTED_VERSION: it is not a constraint's answer, and replay counts it
+// skipped, because an operator must act.
 type declarationUnusableError struct {
 	database, bucket string
 	newer            bool

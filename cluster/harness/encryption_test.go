@@ -67,8 +67,7 @@ func (f harnessLogKeys) FileKey(epoch uint64, _ int) ([]byte, error) {
 // fixed per node, as the server's loaded keys are; the server's own key creation and refusals are
 // pinned in server/. A joiner seeded with encryption on is not covered here: on this host the
 // harness's join (TestAMemberWhoseStoreWasMovedAsideIsRefusedAndCommittedStateIsKept) does not
-// finish its seeding in five minutes on next itself, with or without encryption; it is owed to the
-// VM run (integration review, CHANGELOG cluster sentence).
+// finish its seeding in five minutes, with or without encryption.
 func TestARingClusterWithEncryptionOnWritesAndRestartsSealed(t *testing.T) {
 	const (
 		database = "enc"
@@ -125,9 +124,8 @@ func TestARingClusterWithEncryptionOnWritesAndRestartsSealed(t *testing.T) {
 // activated, and is restarted on its own sealed directory: it holds documents byte for byte equal
 // to their owners' copies before and after the restart, and its store and log are sealed; red when
 // the joiner opens its store or log without the keys AtRest hands it]. Records travel decoded over
-// the pinned connection and the joiner seals what it copies under its own key (ring encryption at
-// rest spec §5.1, §5.2; the CHANGELOG's joiner sentence). The cluster rule (every node the same
-// setting) is the operator's; nothing here checks it.
+// the pinned connection and the joiner seals what it copies under its own key. The cluster rule
+// (every node the same setting) is the operator's; nothing here checks it.
 func TestAJoinerSeededIntoAnEncryptedClusterSealsWhatItCopies(t *testing.T) {
 	c, ids := t3Cluster(t, 2, 40, harness.Options{AtRest: perNodeAtRest()})
 	added := c.AddNode()
@@ -170,19 +168,12 @@ func requireSealedRing(t *testing.T, dir string) {
 		return
 	}
 	for _, segment := range segments {
-		header := make([]byte, 24)
-		file, err := os.Open(segment)
+		contents, err := os.ReadFile(segment)
 		if err != nil {
 			t.Error(err)
 			continue
 		}
-		_, readErr := file.ReadAt(header, 0)
-		closeErr := file.Close()
-		if readErr != nil || closeErr != nil {
-			t.Errorf("reading %s: %v %v", segment, readErr, closeErr)
-			continue
-		}
-		if !storage.IsSealedWALSegmentHeader(header) {
+		if !storage.IsSealedWALSegmentHeader(contents) {
 			t.Errorf("%s is not sealed", segment)
 		}
 	}

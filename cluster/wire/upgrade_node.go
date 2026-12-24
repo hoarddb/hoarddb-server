@@ -152,7 +152,7 @@ func finalizeResult(to uint8) string {
 
 // finalizeFailure words the error of a finalize that did not commit: the state machine's refusals
 // as the operator's texts (a refusal the leader already worded passes through), and an outcome
-// that is not known as text F7.
+// that is not known as the unknown-outcome text.
 func (n *Node) finalizeFailure(err error, undecided bool, from, to uint8) error {
 	attempt := cluster.FinalizeAttempt{From: from, To: to, Current: n.raft.ClusterVersion(), Self: n.cfg.NodeID, SelfBuild: version.Version}
 	mapped := cluster.MapFinalizeRefusal(err, attempt)

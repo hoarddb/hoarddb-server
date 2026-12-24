@@ -33,10 +33,10 @@ func TestJoinOnAnEmptyClusterIsActiveInOneCall(t *testing.T) {
 	}
 }
 
-// TestTheJoinTranscriptPrintsThreeLines is the acceptance of queries section 8: three joins on a fresh
-// cluster print the three lines, a data member that votes, a witness that votes, and a data member
-// that does not because the cluster already has its three voters.
-// [BREAK: JoinAutoPromotes never checks the cap in PromoteWithin].
+// TestTheJoinTranscriptPrintsThreeLines is the acceptance: three joins on a fresh cluster print the
+// three lines, a data member that votes, a witness that votes, and a data member that does not because
+// the cluster already has its three voters. [BREAK: JoinAutoPromotes never checks the cap in
+// PromoteWithin].
 func TestTheJoinTranscriptPrintsThreeLines(t *testing.T) {
 	c := joinCluster(t, 1, 3, func(o *harness.Options) { o.Witnesses = []string{"n3"} })
 	b, w, d := c.OpenJoiner(), c.OpenJoiner(), c.OpenJoiner() // n2, n3 (the witness), n4
@@ -87,11 +87,10 @@ func TestAWitnessJoinIsActiveAtOnceAndVotes(t *testing.T) {
 }
 
 // TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt: at
-// replication factor 1 a slot that moves to a joiner never opens on it (the RF 1 handoff note of
-// the join-with-data plan), so a join is refused while any database keeps one copy, naming each
-// such database and the fix, and nothing is registered. The refusal is not J1: it stays when J1
-// is lifted.
-// [BREAK: delete the RF 1 check in Node.runJoin]
+// replication factor 1 a slot that moves to a joiner never opens on it, so a join is refused
+// while any database keeps one copy, naming each such database and the fix, and nothing is
+// registered. The refusal does not depend on the data the cluster holds. [BREAK: delete the RF 1
+// check in Node.runJoin]
 func TestAJoinOnAClusterWithAnRF1DatabaseIsRefusedAndNamesIt(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
 	for _, name := range []string{"app", "logs"} {
@@ -159,7 +158,7 @@ func TestTheRF1RefusalDoesNotApplyToAWitnessJoin(t *testing.T) {
 	}
 }
 
-// TestJoinRefusesAWitnessFlagTheNodeDoesNotHave (J2).
+// TestJoinRefusesAWitnessFlagTheNodeDoesNotHave.
 func TestJoinRefusesAWitnessFlagTheNodeDoesNotHave(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
 	joiner := c.OpenJoiner()
@@ -173,7 +172,7 @@ func TestJoinRefusesAWitnessFlagTheNodeDoesNotHave(t *testing.T) {
 	}
 }
 
-// TestAJoinOfAKnownIdAtAnotherAddressIsConflict (J3).
+// TestAJoinOfAKnownIdAtAnotherAddressIsConflict.
 func TestAJoinOfAKnownIdAtAnotherAddressIsConflict(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
 	joiner := c.OpenJoiner()
@@ -243,7 +242,7 @@ func TestPromoteOfAVoterReturnsTheCommittedFacts(t *testing.T) {
 	}
 }
 
-// TestPromoteAtTheCapIsRefusedNamingLeave (P1).
+// TestPromoteAtTheCapIsRefusedNamingLeave.
 func TestPromoteAtTheCapIsRefusedNamingLeave(t *testing.T) {
 	c := joinCluster(t, 1, 3, nil)
 	for range 3 {
@@ -276,10 +275,10 @@ func TestTheJoinerAsksForActivationWhenItsPairsAreReady(t *testing.T) {
 	}
 }
 
-// TestAJoinOfACompletedJoinIsAnsweredEvenWhenADatabaseExists (pi S9): J1 holds back a join that
+// TestAJoinOfACompletedJoinIsAnsweredEvenWhenADatabaseExists: a gate holds back a join that
 // would make a node an owner of documents it does not hold; a repeat of a join that already
 // completed makes nothing, so it is answered from the row, with the registration's position.
-// [BREAK: check J1 before the known row in joinOnLeader]
+// [BREAK: check that gate before the known row in joinOnLeader]
 func TestAJoinOfACompletedJoinIsAnsweredEvenWhenADatabaseExists(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
 	joiner := c.OpenJoiner()
@@ -296,9 +295,9 @@ func TestAJoinOfACompletedJoinIsAnsweredEvenWhenADatabaseExists(t *testing.T) {
 	}
 }
 
-// TestAJoinAsAWitnessOfADataMemberIsConflictNamingTheRole (pi N1): the flag disagrees with the row,
-// which is not a node taken at another address, so the text says so.
-// [BREAK: return idTaken for the witness mismatch]
+// TestAJoinAsAWitnessOfADataMemberIsConflictNamingTheRole: the flag disagrees with the row, which
+// is not a node taken at another address, so the text says so. [BREAK: return idTaken for the
+// witness mismatch]
 func TestAJoinAsAWitnessOfADataMemberIsConflictNamingTheRole(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
 	joiner := c.OpenJoiner()
@@ -313,9 +312,10 @@ func TestAJoinAsAWitnessOfADataMemberIsConflictNamingTheRole(t *testing.T) {
 	}
 }
 
-// TestRegisteringAJoinerRunsTheGatesOfJoin (pi S3): the only exported way to register a node besides
-// the statement is JoinRegisterOnly, and it asks the node who it is and applies J3 like join. An
-// address nobody answers at registers nothing. [BREAK: JoinRegisterOnly calls raft.Join directly]
+// TestRegisteringAJoinerRunsTheGatesOfJoin: the only exported way to register a node besides the
+// statement is JoinRegisterOnly, and it asks the node who it is and applies the voter gate like
+// join. An address nobody answers at registers nothing. [BREAK: JoinRegisterOnly calls raft.Join
+// directly]
 func TestRegisteringAJoinerRunsTheGatesOfJoin(t *testing.T) {
 	c := joinCluster(t, 1, 2, nil)
 	ghost := c.OpenJoiner()

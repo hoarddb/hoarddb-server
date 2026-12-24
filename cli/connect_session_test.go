@@ -71,9 +71,9 @@ func overloadedAuthListener(t *testing.T) string {
 	return listener.Addr().String()
 }
 
-// TestOverloadedDuringAuthIsConnect is T5's second half: an OVERLOADED error
-// frame in answer to AUTH is a connect failure (exit 6, retry later), not an
-// authentication failure (exit 7, fix the credentials).
+// TestOverloadedDuringAuthIsConnect: an OVERLOADED error frame in answer to
+// AUTH is a connect failure (exit 6, retry later), not an authentication
+// failure (exit 7, fix the credentials).
 func TestOverloadedDuringAuthIsConnect(t *testing.T) {
 	address := overloadedAuthListener(t)
 	_, err := connectSession(connectSpecFor(t, address, "admin", "whatever"))
@@ -89,9 +89,9 @@ func TestOverloadedDuringAuthIsConnect(t *testing.T) {
 	}
 }
 
-// TestConnectFailuresAreTypedByWhatFailed is T5 and T6: a dead listener is a
-// dial failure (6), a rejected password passes through as the *AuthError the
-// handler produced (7) and is not wrapped as a connect failure.
+// TestConnectFailuresAreTypedByWhatFailed: a dead listener is a dial failure
+// (6), a rejected password passes through as the *AuthError the handler
+// produced (7) and is not wrapped as a connect failure.
 func TestConnectFailuresAreTypedByWhatFailed(t *testing.T) {
 	session := newGoldenSession(t)
 
@@ -142,8 +142,8 @@ func TestConnectErrorKeepsTheREPLText(t *testing.T) {
 	}
 }
 
-// TestNoCredentialsIsUsage is T6's second half: with no user, password or
-// token anywhere the answer is a usage error and nothing was dialled.
+// TestNoCredentialsIsUsage: with no user, password or token anywhere the
+// answer is a usage error and nothing was dialled.
 func TestNoCredentialsIsUsage(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -176,8 +176,8 @@ func TestNoCredentialsIsUsage(t *testing.T) {
 }
 
 // TestNoPromptRefusesTrustOnAnInteractiveSession: the verbs stop asking
-// "Trust this server?" (stop-and-ask S4). /dev/null is a character device, so
-// it stands in for a terminal without a pty.
+// "Trust this server?". /dev/null is a character device, so it stands in for
+// a terminal without a pty.
 func TestNoPromptRefusesTrustOnAnInteractiveSession(t *testing.T) {
 	terminal, err := os.Open(os.DevNull)
 	if err != nil {

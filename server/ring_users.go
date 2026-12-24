@@ -69,9 +69,9 @@ func ringGrants(grants []wire.RingUserGrant) []Grant {
 	return out
 }
 
-// ringUserRefusal gives an AuthManager error the ring code ring-user-store.md 4.2 gives the same
-// refusal in the cluster, so both bindings answer one command alike; the text is the
-// AuthManager's. An error it does not know stays as it is (UNAVAILABLE with its text).
+// ringUserRefusal gives an AuthManager error the ring code the same refusal has in the cluster,
+// so both bindings answer one command alike; the text is the AuthManager's. An error it does not
+// know stays as it is (UNAVAILABLE with its text).
 func ringUserRefusal(err error) error {
 	var coded *cluster.Error
 	if errors.As(err, &coded) {

@@ -80,13 +80,12 @@ func TestPlanCorpusHasSixteenModels(t *testing.T) {
 }
 
 // planCorpusMismatches is the list of applications whose plan differs from the
-// corpus note's table. Each model is built only from the note's own section 7
-// evidence (see <app>.evidence.md next to it), so a difference is a finding,
-// not something to tune away: the spec (section 20) and the build note (R1, G1)
-// say a model the rule cannot reproduce is a stop-and-report. The owner decides
-// whether the rule, the corpus row or an unstated input is wrong. Each entry
-// records what the plan gives today, so a rule change that moves it fails this
-// test and the entry must be removed or re-recorded with the reason.
+// corpus table. Each model is built only from its own recorded evidence (see
+// <app>.evidence.md next to it), so a difference is a finding, not something to
+// tune away: for a model the rule cannot reproduce, the rule, the corpus row or
+// an unstated input is wrong, and a person decides which. Each entry records
+// what the plan gives today, so a rule change that moves it fails this test and
+// the entry must be removed or re-recorded with the reason.
 var planCorpusMismatches = map[string]struct{ cells, verdict, reason string }{
 	"app-01": {"FFPPP", "only with redesign of dynamic filters, client sorting", "rule 3 only (corpus p, plan P): \"$group by view, country, version\" is a declared dimension set (spec reduces it). Rule 1 now fails as the corpus says, since the regex search line has no delegated search statement; the verdict now matches."},
 	"app-02": {"PPPFP", "only with redesign of permissions in the query", "rules 1 and 5 (corpus p p, plan P P): the note counts 118 WHERE concatenations, not optional filters per list, and 10 transaction files without their span (unstated). Verdict matches."},
@@ -233,9 +232,9 @@ func TestPlanCorpusModelsCiteTheirEvidence(t *testing.T) {
 	}
 }
 
-// planCorpusCauses is the cause class of each recorded mismatch, in the words
-// of the spec's "Known mismatches against the corpus" table. The spec names each
-// application; planCorpusNames maps the label to that name.
+// planCorpusCauses is the cause class of each recorded mismatch, in the words of
+// the design's "Known mismatches against the corpus" table. That table names
+// each application; planCorpusNames maps the label to that name.
 // TestPlanSpecTableAgreesWithTheMismatchTable keeps the two in step.
 var planCorpusCauses = map[string][]string{
 	"app-04": {"rule gap"},
@@ -258,7 +257,7 @@ var planCorpusCauses = map[string][]string{
 
 // planCorpusEvidenceDir holds the evidence file of each corpus model and the
 // README that maps each label to its application name. Those names are kept out of
-// the public module, so the files live in the private docs tree.
+// the public module, so the files are not in the published tree.
 const planCorpusEvidenceDir = "docs/internals/research/advisor-corpus-evidence"
 
 // planCorpusNames reads the label-to-application table from the evidence README.
@@ -279,7 +278,7 @@ func planCorpusNames(t *testing.T) map[string]string {
 }
 
 // TestPlanSpecTableAgreesWithTheMismatchTable: every app in the mismatch map has
-// a row in the spec's known-mismatches table that names each of its causes.
+// a row in the known-mismatches table that names each of its causes.
 func TestPlanSpecTableAgreesWithTheMismatchTable(t *testing.T) {
 	names := planCorpusNames(t)
 	path, err := repofile.Find("docs/specs/access-pattern-advisor-spec.md")

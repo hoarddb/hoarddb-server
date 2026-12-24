@@ -126,12 +126,11 @@ func (f *sweepFixture) bucketWithDocuments(t *testing.T, name string, slot uint1
 	return id
 }
 
-// TestSweepRecordsSurviveTheCut is T11: the records RetireSweep.RerunOnReady and
-// RetireSweep.SweepBucket write are the only memory of their work, and nothing derives them again
-// after a cut. The image is every store file and the marker as of the last sync completed before
-// the call, plus whatever the call itself made durable: the store's files taken right after the
-// call (or, for RecordSweeps, right after SweepBucket's first step), with their marker. The cut discards what
-// that marker does not vouch, which is exactly what no sync covered.
+// TestSweepRecordsSurviveTheCut: the records RetireSweep.RerunOnReady and RetireSweep.SweepBucket write are
+// the only memory of their work, and nothing derives them again after a cut. The image is every store file
+// and the marker as of the last sync completed before the call, plus whatever the call itself made durable:
+// the store's files taken right after the call (or, for RecordSweeps, right after SweepBucket's first step),
+// with their marker. The cut discards what that marker does not vouch, which is exactly what no sync covered.
 func TestSweepRecordsSurviveTheCut(t *testing.T) {
 	t.Run("RerunOnReady's records", func(t *testing.T) {
 		f := newSweepFixture(t)
@@ -269,12 +268,12 @@ func TestSweepRecordsSurviveTheCut(t *testing.T) {
 	})
 }
 
-// TestADropsRecordsSurviveTheCutAtItsFirstSweptWrite is the T11 row of BUG-0861: a drop writes
-// every missing dropped-bucket record in one synced pre-pass before its first sweep, so an image
-// taken right after the first bitmap write (the store files as of the last sync, with their marker,
-// the cut applied on open) holds the record of every slot the bitmap does not yet name. If the
-// pre-pass were unsynced those records would be above the cut, and a kill there would leave the
-// bucket's keys in those slots with nothing to sweep them.
+// TestADropsRecordsSurviveTheCutAtItsFirstSweptWrite (BUG-0861): a drop writes every missing
+// dropped-bucket record in one synced pre-pass before its first sweep, so an image taken right
+// after the first bitmap write (the store files as of the last sync, with their marker, the cut
+// applied on open) holds the record of every slot the bitmap does not yet name. If the pre-pass
+// were unsynced those records would be above the cut, and a kill there would leave the bucket's
+// keys in those slots with nothing to sweep them.
 func TestADropsRecordsSurviveTheCutAtItsFirstSweptWrite(t *testing.T) {
 	rig := newU42Rig(t)
 	rig.pause()

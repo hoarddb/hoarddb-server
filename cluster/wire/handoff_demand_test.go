@@ -240,11 +240,11 @@ func splitByCopy(owned []uint16) (viaB, viaC []uint16) {
 	return viaB, viaC
 }
 
-// TestDemandedPairsWithAHungPeerDoNotStarveTheOtherDemandedPairs is the review finding F1 on
-// BUG-0973's fix: demanded pairs went first in every Tick with no rotation of their own, so as many
-// demanded pairs as there are workers, each waiting on a peer that took the query and never
-// answered, held every worker for the whole budget on every Tick, and a pair demanded after them
-// was handed an ended context and never opened.
+// TestDemandedPairsWithAHungPeerDoNotStarveTheOtherDemandedPairs (BUG-0973): demanded pairs went
+// first in every Tick with no rotation of their own, so as many demanded pairs as there are
+// workers, each waiting on a peer that took the query and never answered, held every worker for the
+// whole budget on every Tick, and a pair demanded after them was handed an ended context and never
+// opened.
 func TestDemandedPairsWithAHungPeerDoNotStarveTheOtherDemandedPairs(t *testing.T) {
 	node, link, owned := hangNode(t, -1)
 	viaB, viaC := splitByCopy(owned)
@@ -284,10 +284,10 @@ func TestADemandedPairInsideTheStopBoundStaysHeld(t *testing.T) {
 	}
 }
 
-// TestHungDemandedPairsLeaveWorkersForThePairsNobodyAsked is the review finding A2: demanded pairs
-// hold at most handoffDemandWorkers workers at once. Without that cap, as many demanded pairs as
-// there are workers, each waiting on a copy that never answers and demanded again every Tick, took
-// every worker on every Tick and a held pair nobody asked about never opened.
+// TestHungDemandedPairsLeaveWorkersForThePairsNobodyAsked: demanded pairs hold at most
+// handoffDemandWorkers workers at once. Without that cap, as many demanded pairs as there are
+// workers, each waiting on a copy that never answers and demanded again every Tick, took every
+// worker on every Tick and a held pair nobody asked about never opened.
 func TestHungDemandedPairsLeaveWorkersForThePairsNobodyAsked(t *testing.T) {
 	_, _, all := hangNode(t, -1)
 	viaB, viaC := splitByCopy(all)

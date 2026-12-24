@@ -18,11 +18,11 @@ import (
 )
 
 // The ring store's refusals name the damage and no advice; the node adds the advice, and it depends
-// on what the node is (store-vouched-cut review R-1). A cluster member is never told to move its
-// ring directory aside or to start on an empty one: it keeps its key and id, its peers admit it,
-// and it rejoins as a voter that has forgotten its term, vote and log, which can lose committed
-// cluster state (BUG-0870 design note §2). A single node has no peers, so nothing can seed it: it
-// is told plainly that starting empty loses the data unless it is restored from a backup.
+// on what the node is. A cluster member is never told to move its ring directory aside or to start
+// on an empty one: it keeps its key and id, its peers admit it, and it rejoins as a voter that has
+// forgotten its term, vote and log, which can lose committed cluster state (BUG-0870). A single
+// node has no peers, so nothing can seed it: it is told plainly that starting empty loses the data
+// unless it is restored from a backup.
 
 // The two advice texts as an operator reads them, spelled out so a change to either is a change
 // to this test. The member text is ClusterMemberRingAdvice, which the server's encryption refusals
@@ -50,7 +50,7 @@ func singleNodeEmptyRingAdviceFor(ringDir string) string {
 // singleNodeUnreadAdviceFor is a single node's advice when this release cannot read a record of
 // its log (report "the sequence number above") or its sync marker's format (report "the text
 // above"): the directory is the only copy and is kept, a dump or backup is the way back to the
-// data, and the evidence is reported (review F1 of 2026-11-21).
+// data, and the evidence is reported.
 func singleNodeUnreadAdviceFor(ringDir, report string) string {
 	return "This node is not a member of a cluster, so no other node holds this data and " + ringDir +
 		" is the only copy: do not delete it. If you have a dump or backup, move " + ringDir +
@@ -68,8 +68,7 @@ func singleNodeUnreadMarkerAdviceFor(ringDir string) string {
 }
 
 // singleNodeRebuildAdviceFor is a single node's advice when its store is the problem: nothing seeds
-// or truncates a single node, so it rebuilds its store from its own log when the log is whole (owner
-// ruling 2026-11-19 on review R2 F-3).
+// or truncates a single node, so it rebuilds its store from its own log when the log is whole.
 func singleNodeRebuildAdviceFor(ringDir string) string {
 	store, log := filepath.Join(ringDir, "badger"), filepath.Join(ringDir, "wal")
 	return "This node is not a member of a cluster, so it can rebuild its store from its own log: move " + store +
@@ -192,9 +191,9 @@ func TestARefusedRingStoreGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, func(err error) bool { var e *storage.StoreDamagedError; return errors.As(err, &e) }},
-		// Review R2 F-6: Badger's own open refusals. A table whose index fails its checksum is
-		// refused by badger.Open (the guards check only the footer's lengths); without the strip
-		// the legacy text ('remove-node ... empty data directory') came before the node's advice.
+		// Badger's own open refusals. A table whose index fails its checksum is refused by
+		// badger.Open (the guards check only the footer's lengths); without the strip the legacy
+		// text ('remove-node ... empty data directory') came before the node's advice.
 		{"a table whose index fails its checksum at Badger's open", func(t *testing.T, store string) {
 			flipATableIndexByte(t, store)
 		}, func(err error) bool { var e *storage.StoreDamagedError; return errors.As(err, &e) }},
@@ -232,7 +231,7 @@ func TestARefusedRingStoreGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 // TestAMarkerWithBothSlotsTornGetsTheWholeRefusalForWhatTheNodeIs: [GUARD a sync marker in which
 // neither slot is whole is refused naming the file, then the advice for this node, byte for byte:
 // the member clause for a cluster member, the store's rebuild advice (which keeps the store
-// directory) for a single node; red while the marker is one record (slice S-3)].
+// directory) for a single node; red while the marker is one record].
 func TestAMarkerWithBothSlotsTornGetsTheWholeRefusalForWhatTheNodeIs(t *testing.T) {
 	for _, member := range []bool{false, true} {
 		t.Run(nodeKind(member), func(t *testing.T) {
@@ -264,7 +263,7 @@ func TestAMarkerWithBothSlotsTornGetsTheWholeRefusalForWhatTheNodeIs(t *testing.
 // so neither refusal has a build to go back to. A single node whose
 // directory is of another format starts on an empty one; one whose marker is of another format is
 // told the directory is the only copy, to keep it, and how to get its data back from a dump.
-// Both exit 70, "do not restart" (review R-5).
+// Both exit 70, "do not restart".
 func TestAnUnreadFormatGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 	rows := []struct {
 		name   string
@@ -319,7 +318,7 @@ func TestAReplayRefusalGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 	for _, member := range []bool{false, true} {
 		t.Run(nodeKind(member), func(t *testing.T) {
 			dir := t.TempDir()
-			err := ringRefusalWithAdvice(fmt.Errorf("replaying the log: %w", refusal), dir, member)
+			err := ringRefusalWithAdvice(fmt.Errorf("replaying the log: %w", refusal), dir, member, false, 0)
 			var kept *cluster.ReplayRecordError
 			if !errors.As(err, &kept) {
 				t.Fatalf("the advice hides the replay's refusal: %v", err)
@@ -330,7 +329,7 @@ func TestAReplayRefusalGetsTheAdviceForWhatTheNodeIs(t *testing.T) {
 			}
 		})
 	}
-	if err := ringRefusalWithAdvice(errors.New("the disk is full"), t.TempDir(), false); strings.Contains(err.Error(), "member of a cluster") {
+	if err := ringRefusalWithAdvice(errors.New("the disk is full"), t.TempDir(), false, false, 0); strings.Contains(err.Error(), "member of a cluster") {
 		t.Errorf("an error that is not a refusal of the ring directory got the advice: %v", err)
 	}
 }
@@ -417,7 +416,7 @@ func TestTheMemberClauseIsTheEncryptionBranchsString(t *testing.T) {
 
 // TestTheStoresRuntimeRefusalsCarryTheNodesAdvice: [GUARD the node sets its advice on its store, so
 // a damaged read and the write refusal of a store stalled behind a damaged table end in it; red when
-// the node sets none] (review R2 F-4).
+// the node sets none].
 func TestTheStoresRuntimeRefusalsCarryTheNodesAdvice(t *testing.T) {
 	dir := t.TempDir()
 	u30iOpen(t, dir)

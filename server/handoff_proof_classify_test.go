@@ -3,10 +3,10 @@ package server
 import "testing"
 
 // TestProofExemptsOnlyAConfirmedOneWriteLostWithItsRemovedOwner is BUG-0544's
-// deterministic proof: spec §20.6 lets a write answered copies_confirmed 1,
-// at any concern, be lost with its old owner when that owner is removed
-// while stopped, and nothing that promised more. The exemption needs positive
-// evidence of who answered.
+// deterministic proof: a write answered copies_confirmed 1, at any concern,
+// may be lost with its old owner when that owner is removed while stopped,
+// and nothing that promised more. The exemption needs positive evidence of
+// who answered.
 func TestProofExemptsOnlyAConfirmedOneWriteLostWithItsRemovedOwner(t *testing.T) {
 	removed := map[string]bool{"killed": true}
 	cases := []struct {

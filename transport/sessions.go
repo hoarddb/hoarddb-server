@@ -1,9 +1,9 @@
 // Package transport — the username-to-session registry.
 //
 // A user who is dropped or disabled must stop being served immediately, not
-// at their next AUTH. Review finding 4 corrected an earlier claim that this
-// needed only a lookup: an index from username to session does not exist, and
-// the layer that owns the connections has to add one (spec 8.8).
+// at their next AUTH. This needs more than a lookup: an index from username to
+// session does not exist, and the layer that owns the connections has to add
+// one.
 //
 // The registry is per node: closing here affects only the connections this
 // process serves, and nothing is shared across nodes. A drop on node A closes
@@ -88,9 +88,9 @@ func (r *SessionRegistry) Remove(sess *Session) {
 // then closes them: a close blocks on the client's socket, and holding a lock
 // across it would stall every other caller behind one slow peer. The server
 // calls it for a committed drop, disable or password change, and on every
-// member applying one, never for grant/revoke (spec 8.8). A session that asked
-// for the change is left out: it is waiting for its reply and the connection
-// closes it after that reply (Session.EndAfterReply, BUG-1007).
+// member applying one, never for grant/revoke. A session that asked for the
+// change is left out: it is waiting for its reply and the connection closes it
+// after that reply (Session.EndAfterReply, BUG-1007).
 func (r *SessionRegistry) CloseSessionsFor(username string) int {
 	if r == nil {
 		return 0

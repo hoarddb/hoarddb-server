@@ -329,8 +329,8 @@ func t3SeededJoiner(t *testing.T, c *harness.Cluster) string {
 	t.Helper()
 	added := c.AddNode()
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
-	// Bounded by seeding progress like its siblings (89c99121e): under -race a test VM seeds the
-	// 4138 pairs in more than the flat 90 s this helper had, while the seeding is still moving.
+	// Bounded by seeding progress like its siblings: under -race a test VM seeds the 4138 pairs
+	// in more than the flat 90 s this helper had, while the seeding is still moving.
 	c.AwaitWhileSeedingMoves("the joiner to be seeded", 90*time.Second, 240*time.Second, func() bool {
 		err := leader.CheckSeeded(proofCtx(t), added)
 		if err != nil && !errors.Is(err, wire.ErrStillSeeding) {
@@ -346,10 +346,10 @@ func t3MovedRefusal(err error) bool {
 	return errors.As(err, &refusal) && refusal.Code == cluster.CodeStateMoved
 }
 
-// TestAnActivationDecidedOnAnOlderStateIsRefusedWhateverMoved (review F7): the gate checked
-// the copy sets of one state_seq; an RF change moves them without moving the epoch, and any
-// command moves state_seq. The activation carries the state_seq the gate used, so the FSM
-// refuses it with STATE_MOVED instead of ranking a joiner for pairs nobody checked.
+// TestAnActivationDecidedOnAnOlderStateIsRefusedWhateverMoved: the gate checked the copy
+// sets of one state_seq; an RF change moves them without moving the epoch, and any command
+// moves state_seq. The activation carries the state_seq the gate used, so the FSM refuses
+// it with STATE_MOVED instead of ranking a joiner for pairs nobody checked.
 func TestAnActivationDecidedOnAnOlderStateIsRefusedWhateverMoved(t *testing.T) {
 	c, _ := t3Cluster(t, 2, 6, harness.Options{Seed: wire.SeedOptions{SlotsInFlight: 8}})
 	added := t3SeededJoiner(t, c)

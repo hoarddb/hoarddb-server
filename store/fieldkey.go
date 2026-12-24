@@ -42,16 +42,16 @@ func FieldOwnerPrefix(slot uint16, databaseID, id uint64, documentKey string) ([
 }
 
 // DocumentPrefix is slot ‖ database ‖ bucket ‖ 0x01 ‖ encID: a document's
-// header key, and the prefix of its scalar field keys (placement §3, `doc`).
-// encID is the EncodeComponent form of _id_, which is prefix-free, so no
-// other document's prefix is a prefix of this one's.
+// header key, and the prefix of its scalar field keys (`doc`). encID is the
+// EncodeComponent form of _id_, which is prefix-free, so no other document's
+// prefix is a prefix of this one's.
 func DocumentPrefix(slot uint16, db, bucket uint64, encID []byte) []byte {
 	return storage.Key(slot, db, bucket, storage.NSDocuments, encID)
 }
 
 // FieldKey is the key of one scalar field: docPrefix ‖ fieldID, two bytes
-// big-endian (placement §3, `fld`). Field id 1 is _id_ and lives in the header
-// key, never here.
+// big-endian (`fld`). Field id 1 is _id_ and lives in the header key, never
+// here.
 func FieldKey(docPrefix []byte, fieldID uint16) []byte {
 	key := make([]byte, len(docPrefix), len(docPrefix)+2)
 	copy(key, docPrefix)
@@ -59,8 +59,8 @@ func FieldKey(docPrefix []byte, fieldID uint16) []byte {
 }
 
 // StorePrefix is slot ‖ database ‖ bucket ‖ 0x07 ‖ encID ‖ fieldID: the prefix
-// of one store field's whole sub-tree (placement §3, `st`). It starts with the
-// field-store namespace, so it is never a prefix of a DocumentPrefix key.
+// of one store field's whole sub-tree (`st`). It starts with the field-store
+// namespace, so it is never a prefix of a DocumentPrefix key.
 func StorePrefix(slot uint16, db, bucket uint64, encID []byte, fieldID uint16) []byte {
 	return FieldStorePrefix(storage.Key(slot, db, bucket, storage.NSFieldStore, encID), fieldID)
 }

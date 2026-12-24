@@ -14,7 +14,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// claim34* helpers belong to U34. Every test runs on real Badger directories.
+// claim34* helpers belong to the claim tests. Every test runs on real Badger
+// directories.
 
 const claim34Field uint16 = 9
 
@@ -204,8 +205,8 @@ func claim34Remaining(t *testing.T, kv storage.KV, engine store.FieldEngine) []s
 	return left
 }
 
-// claim34WantLease is the lease id conventions section 9.1 fixes:
-// [deadline:8 BE][first 8 bytes of the logged nonce].
+// claim34WantLease is the lease id: [deadline:8 BE][first 8 bytes of the
+// logged nonce].
 func claim34WantLease(until int64, nonce [16]byte) [16]byte {
 	var want [16]byte
 	binary.BigEndian.PutUint64(want[0:8], uint64(until))
@@ -406,7 +407,7 @@ func TestAClaimOfAnEmptyFieldGrantsNoLease(t *testing.T) {
 }
 
 // claim34LiveHeader gives the document the claim tests push into a live header, which the
-// claim classes' precondition requires (placement §7).
+// claim classes' precondition requires.
 func claim34LiveHeader(t *testing.T, kv storage.KV) {
 	t.Helper()
 	batch := kv.NewBatch()

@@ -27,10 +27,10 @@ func countKVKeys(t *testing.T, kv storage.KV, lower, upper []byte) int {
 	return n
 }
 
-// TestDumpEmitsNoVersionKeys asserts the store-layer half of
-// dump-restore-spec.md §7.1: the "v:" read-repair version side-keys
-// (store/version.go) live outside a store's own document prefix, so
-// IterateDocuments must never see them, even when they are known to exist.
+// TestDumpEmitsNoVersionKeys asserts the store-layer half: the "v:"
+// read-repair version side-keys (store/version.go) live outside a store's own
+// document prefix, so IterateDocuments must never see them, even when they
+// are known to exist.
 func TestDumpEmitsNoVersionKeys(t *testing.T) {
 	t.Run("hash", func(t *testing.T) {
 		kv := kvfault.New()
@@ -260,9 +260,9 @@ func (s *deliverySubject) enumerator() DumpEnumerator {
 	return s.queue
 }
 
-// TestIterateDocumentsEmitsPendingInPopOrder (§7.1): claimed entries are
-// emitted with the available ones, in pop order, without the return-count
-// prefix; a dump that read 0x04 only would drop them while its count matched.
+// TestIterateDocumentsEmitsPendingInPopOrder: claimed entries are emitted
+// with the available ones, in pop order, without the return-count prefix; a
+// dump that read 0x04 only would drop them while its count matched.
 func TestIterateDocumentsEmitsPendingInPopOrder(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -286,9 +286,9 @@ func TestIterateDocumentsEmitsPendingInPopOrder(t *testing.T) {
 	}
 }
 
-// TestIterateDumpSendsAHeapTwinToTheDeadList (A-8): a claimed element and a live
-// one with the same id and priority: the live one is the document, the claimed
-// one a collided dead record, and restore-by-push of the documents keeps both.
+// TestIterateDumpSendsAHeapTwinToTheDeadList: a claimed element and a live one
+// with the same id and priority: the live one is the document, the claimed one a
+// collided dead record, and restore-by-push of the documents keeps both.
 func TestIterateDumpSendsAHeapTwinToTheDeadList(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 3)
@@ -413,10 +413,10 @@ func (s *deliverySubject) dumpDeadRecords() []DeadRecord {
 	return records
 }
 
-// TestIterateDumpListsDeadEntriesInKeyOrder (§7.2): every 'x' record reaches
-// the dead callback in key order with its deliveries, date and reason, and
-// none is a document. A dump that walked 0x04 and 'e' only would lose them
-// under a matching document count.
+// TestIterateDumpListsDeadEntriesInKeyOrder: every 'x' record reaches the
+// dead callback in key order with its deliveries, date and reason, and none
+// is a document. A dump that walked 0x04 and 'e' only would lose them under a
+// matching document count.
 func TestIterateDumpListsDeadEntriesInKeyOrder(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -443,9 +443,8 @@ func TestIterateDumpListsDeadEntriesInKeyOrder(t *testing.T) {
 	}
 }
 
-// TestIterateDumpReadsNoDeadKeyWhenNothingIsDead (§7.4): a bucket with
-// no dead entry opens no iterator on the 'x' range; one with a dead entry opens
-// one.
+// TestIterateDumpReadsNoDeadKeyWhenNothingIsDead: a bucket with no dead entry
+// opens no iterator on the 'x' range; one with a dead entry opens one.
 func TestIterateDumpReadsNoDeadKeyWhenNothingIsDead(t *testing.T) {
 	for _, kind := range []invariantKind{invariantFIFO, invariantLIFO, invariantHeap} {
 		t.Run(kind.String(), func(t *testing.T) {

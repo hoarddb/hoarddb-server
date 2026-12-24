@@ -76,9 +76,9 @@ func TestDescribeFactsOmitWhatTheServerDidNotSay(t *testing.T) {
 	}
 }
 
-// TestDescribeBucketFactsShowTheReplicationFactorAndItsOrigin is step 4.2a on
-// the CLI side: a declared factor reads "3 (declared)", the node's own reads
-// "1 (inherited)", and a server that predates the field sends neither, so the
+// TestDescribeBucketFactsShowTheReplicationFactorAndItsOrigin, on the CLI
+// side: a declared factor reads "3 (declared)", the node's own reads "1
+// (inherited)", and a server that predates the field sends neither, so the
 // block says nothing about copies rather than something wrong.
 func TestDescribeBucketFactsShowTheReplicationFactorAndItsOrigin(t *testing.T) {
 	valueOf := func(resp server.BucketStatsResponse) (string, bool) {

@@ -3,6 +3,8 @@ package wire
 import (
 	"fmt"
 	"time"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // drainFacts is what the stop's log lines are built from: aggregates and copy ids, never a pair.
@@ -11,6 +13,8 @@ type drainFacts struct {
 	budget  time.Duration
 	pairs   int
 	perCopy map[string]int
+	// refusal is the code this node refuses new writes with while it drains (Writer.StoppingCode).
+	refusal cluster.Code
 }
 
 // mostLacking is the copy that lacks the most pairs, the lowest id on a tie so the line is stable.
@@ -53,8 +57,8 @@ func drainStartedLine(facts drainFacts) string {
 	case others > 1:
 		also = fmt.Sprintf(" (%d other copies lack some too)", others)
 	}
-	return fmt.Sprintf("stop: draining. %s this node owns are not yet on %s%s. This node refuses new writes with STOPPING until they are, for at most %d ms",
-		pairsOf(facts.pairs), copyID, also, facts.budget.Milliseconds())
+	return fmt.Sprintf("stop: draining. %s this node owns are not yet on %s%s. This node refuses new writes with %s until they are, for at most %d ms",
+		pairsOf(facts.pairs), copyID, also, facts.refusal, facts.budget.Milliseconds())
 }
 
 // drainProgressLine is L2, every second of the wait.

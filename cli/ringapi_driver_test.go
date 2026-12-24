@@ -20,5 +20,5 @@ func ringAPIAt(t testing.TB, addr, user, password string) RingAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	return NewRingAPI(client)
+	return NewRingAPIWithWaiting(client, newRingWaitingDial(addr, user, password, "", nil, true))
 }

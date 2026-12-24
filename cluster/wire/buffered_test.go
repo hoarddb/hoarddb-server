@@ -87,9 +87,9 @@ func blockSyncs(fx *fixture, entered chan<- struct{}, release <-chan struct{}) {
 	fx.wal.syncOverride.Store(&override)
 }
 
-// TestABufferedWriteIsAnsweredBeforeItsFsyncAndADurableOneAfter is T5: with the log's fsync blocked, a
-// write to a buffered database is answered applied and its document is visible; the same write to a
-// durable database waits for the fsync.
+// TestABufferedWriteIsAnsweredBeforeItsFsyncAndADurableOneAfter: with the log's fsync blocked, a write
+// to a buffered database is answered applied and its document is visible; the same write to a durable
+// database waits for the fsync.
 func TestABufferedWriteIsAnsweredBeforeItsFsyncAndADurableOneAfter(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -144,7 +144,7 @@ func TestABufferedWriteIsAnsweredBeforeItsFsyncAndADurableOneAfter(t *testing.T)
 	}
 }
 
-// TestCatalogAndRecordCreatingWritesOfABufferedDatabaseWaitForTheirFsync is T6: the exclusions of the
+// TestCatalogAndRecordCreatingWritesOfABufferedDatabaseWaitForTheirFsync: the exclusions of the
 // buffered choice. A catalog write (the buckets bucket), a read-modify-write (Rewrite), the write that
 // creates the pair's record and a write to a database that is durable now or was at the request's start
 // all keep today's wait.
@@ -187,7 +187,7 @@ func TestCatalogAndRecordCreatingWritesOfABufferedDatabaseWaitForTheirFsync(t *t
 	}
 }
 
-// TestABufferedWriteWaitsOnceTheOldestUnsyncedIsOlderThanOneSecond is T11: the cap.
+// TestABufferedWriteWaitsOnceTheOldestUnsyncedIsOlderThanOneSecond: the cap.
 func TestABufferedWriteWaitsOnceTheOldestUnsyncedIsOlderThanOneSecond(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -208,9 +208,9 @@ func TestABufferedWriteWaitsOnceTheOldestUnsyncedIsOlderThanOneSecond(t *testing
 	}
 }
 
-// TestADurableWriterCoveringTheWindowKeepsBufferedWritesUncapped is T22 (F2): durable writers keep the
-// log synced for three seconds of the window's clock, and the flusher's covering ticks restart the
-// window each time, so no buffered write is capped.
+// TestADurableWriterCoveringTheWindowKeepsBufferedWritesUncapped: durable writers keep the log synced
+// for three seconds of the window's clock, and the flusher's covering ticks restart the window each
+// time, so no buffered write is capped.
 func TestADurableWriterCoveringTheWindowKeepsBufferedWritesUncapped(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -233,9 +233,9 @@ func TestADurableWriterCoveringTheWindowKeepsBufferedWritesUncapped(t *testing.T
 	}
 }
 
-// TestTheFlusherSyncsOnItsTickAndStopsBeforeTheLogCloses is T12: the tick makes the log durable through
-// the highest acknowledged cursor; stop ends the flusher and waits for it, and a write acknowledged
-// after it takes the durable path and starts no goroutine.
+// TestTheFlusherSyncsOnItsTickAndStopsBeforeTheLogCloses: the tick makes the log durable through the
+// highest acknowledged cursor; stop ends the flusher and waits for it, and a write acknowledged after
+// it takes the durable path and starts no goroutine.
 func TestTheFlusherSyncsOnItsTickAndStopsBeforeTheLogCloses(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -273,8 +273,8 @@ func TestTheFlusherSyncsOnItsTickAndStopsBeforeTheLogCloses(t *testing.T) {
 	}
 }
 
-// TestNoFlusherRunsBeforeTheFirstBufferedWrite is T13: until the first buffered acknowledgement there is
-// no goroutine, ticker or fsync, and the barrier is a no-op.
+// TestNoFlusherRunsBeforeTheFirstBufferedWrite: until the first buffered acknowledgement there is no
+// goroutine, ticker or fsync, and the barrier is a no-op.
 func TestNoFlusherRunsBeforeTheFirstBufferedWrite(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -300,8 +300,8 @@ func TestNoFlusherRunsBeforeTheFirstBufferedWrite(t *testing.T) {
 	}
 }
 
-// TestAStoreSyncWithNoBufferedWriteAddsNoLogFsync is T1d: the barrier the store calls is nil-returning
-// and adds no fsync when no buffered acknowledgement was made, even with an unsynced entry in the log.
+// TestAStoreSyncWithNoBufferedWriteAddsNoLogFsync: the barrier the store calls is nil-returning and
+// adds no fsync when no buffered acknowledgement was made, even with an unsynced entry in the log.
 func TestAStoreSyncWithNoBufferedWriteAddsNoLogFsync(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -331,10 +331,10 @@ func TestAStoreSyncWithNoBufferedWriteAddsNoLogFsync(t *testing.T) {
 	}
 }
 
-// TestABufferedEntryBehindAnUnprovedOneFallsBackToItsFsync is T14: an entry whose fsync has not returned
-// stands at the head of the pair's pending list. A buffered write behind it must not be applied on the
-// strength of "buffered": it makes its own fsync (which covers the one ahead) and is answered after it.
-// Applying with durable = its own cursor, not the log's synced sequence, would answer it unsynced.
+// TestABufferedEntryBehindAnUnprovedOneFallsBackToItsFsync: an entry whose fsync has not returned stands
+// at the head of the pair's pending list. A buffered write behind it must not be applied on the strength
+// of "buffered": it makes its own fsync (which covers the one ahead) and is answered after it. Applying
+// with durable = its own cursor, not the log's synced sequence, would answer it unsynced.
 func TestABufferedEntryBehindAnUnprovedOneFallsBackToItsFsync(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)
@@ -379,11 +379,11 @@ func TestABufferedEntryBehindAnUnprovedOneFallsBackToItsFsync(t *testing.T) {
 	}
 }
 
-// TestAFailedBufferedFlushPoisonsTheLogAndReportsTheRange is T4: the flusher's fsync fails. R14 is
-// logged once, with the range of sequences and the database; the failure counter is 1 however often
-// failed is called; and writes to the buffered database and to a durable one are refused (the log
-// refuses once an fsync failed: storage.WAL.waitForSync poisons it, and this fixture models that with
-// the append failure it causes).
+// TestAFailedBufferedFlushPoisonsTheLogAndReportsTheRange: the flusher's fsync fails. The
+// lost-writes line is logged once, with the range of sequences and the database; the failure
+// counter is 1 however often failed is called; and writes to the buffered database and to a durable
+// one are refused (the log refuses once an fsync failed: storage.WAL.waitForSync poisons it, and
+// this fixture models that with the append failure it causes).
 func TestAFailedBufferedFlushPoisonsTheLogAndReportsTheRange(t *testing.T) {
 	rig := newBufferedRig(t)
 	logged := captureNodeLog(t)
@@ -435,8 +435,8 @@ func TestAFailedBufferedFlushPoisonsTheLogAndReportsTheRange(t *testing.T) {
 
 // TestAWriteAfterAFailedFlushIsNotAnsweredBeforeItsFsync: the flusher ends on a failed fsync and the log is
 // poisoned, but the window is not stopped. A buffered write appended after the report must not be answered
-// applied, because it lies above the range R14 named: acknowledge must make it wait for its own fsync, which
-// returns the poison. Against: a window that stays open after failed().
+// applied, because it lies above the range the lost-writes line named: acknowledge must make it wait for its
+// own fsync, which returns the poison. Against: a window that stays open after failed().
 func TestAWriteAfterAFailedFlushIsNotAnsweredBeforeItsFsync(t *testing.T) {
 	rig := newBufferedRig(t)
 	rig.warm(t)

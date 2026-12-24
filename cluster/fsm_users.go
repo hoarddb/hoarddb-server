@@ -17,11 +17,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/namepolicy"
 )
 
-// The six user commands (ring user store spec 4.2). Every refusal below is meant for the leader's
-// dry run: a committed entry refused for anything but STATE_MOVED stops the node (clusterFSM.Apply),
-// so an applier is a pure function of the state, the command and the authrules constants, the same
-// on the leader's copy and on every follower. Appliers never write into the table they were given:
-// clone shares it, so each builds a new slice and a new row (copy-on-write, spec 4.1).
+// The six user commands. Every refusal below is meant for the leader's dry run: a committed entry
+// refused for anything but STATE_MOVED stops the node (clusterFSM.Apply), so an applier is a pure
+// function of the state, the command and the authrules constants, the same on the leader's copy and
+// on every follower. Appliers never write into the table they were given: clone shares it, so each
+// builds a new slice and a new row (copy-on-write).
 const (
 	CommandUserBootstrap byte = 0x11
 	CommandUserCreate    byte = 0x12
@@ -264,7 +264,7 @@ func (f *commandFields) actor() (userCommand, error) {
 }
 
 // credential reads the credential document: its shape only (types, lengths, the kid's form). The
-// window and the kid's value are judged later, in the order of spec 4.2.
+// window and the kid's value are judged later, in the order.
 func (f *commandFields) credential() (UserCredential, error) {
 	var c UserCredential
 	doc, err := f.document("credential")
@@ -334,7 +334,7 @@ func (f *commandFields) roles() ([]authrules.Grant, error) {
 }
 
 // refuseRepeat is the first check after the shape: a request the cluster remembers was applied, so
-// this is a retry, and applying it again could undo a later change (spec 4.2, B1).
+// this is a retry, and applying it again could undo a later change.
 func (s *ClusterState) refuseRepeat(request [UserRequestIDLen]byte) error {
 	if seq, ok := requestApplied(s.UserRequests, request); ok {
 		return conflict("user command request %s was already applied at state_seq %d, so this repeat was not applied again", hex.EncodeToString(request[:]), seq)
@@ -402,9 +402,9 @@ func credentialPolicy(what statement, c UserCredential, stateKID string) error {
 	return nil
 }
 
-// grantorRow is the first half of "by may not" (spec 4.2): the session's account must still exist
-// as the same account (its created_seq, B17), be enabled and hold root or user-manager on every
-// database, judged against the committed row. It returns that row for the ceiling check.
+// grantorRow is the first half of "by may not": the session's account must still exist as the
+// same account (its created_seq), be enabled and hold root or user-manager on every database,
+// judged against the committed row. It returns that row for the ceiling check.
 func (s *ClusterState) grantorRow(what statement, c userCommand) (UserRow, error) {
 	i, ok := userIndex(s.Users, c.by)
 	if ok && s.Users[i].CreatedSeq == c.bySeq && authrules.CanAdministerUsers(s.Users[i].Enabled, s.Users[i].Roles) {
@@ -461,7 +461,7 @@ func (s *ClusterState) guardLastAdmin(what statement, before UserRow, afterEnabl
 	if adminsExcept(s.Users, before.Name) > 0 {
 		return nil
 	}
-	// INVALID_ARGUMENT, not CONFLICT: a retry is refused the same way (ring-user-store.md 4.2).
+	// INVALID_ARGUMENT, not CONFLICT: a retry is refused the same way.
 	return commandRefusal(CodeInvalidArgument, "%s was refused: it is the last enabled account that can manage users (root, or user-manager on every database). Give another enabled account that authority first, for example 'grant role user-manager@* to ops', then run the statement again", what)
 }
 
@@ -740,8 +740,8 @@ func (s *ClusterState) applyUserAlter(f *commandFields) error {
 		row.Memory, row.Iterations, row.Parallelism = cred.Memory, cred.Iterations, cred.Parallelism
 		row.PasswordChangedMs = changedMs
 	}
-	// Today's rules (server AlterUser, spec 4.2 F11): a new credential or a disable ends every
-	// login, a whole role replacement ends none.
+	// Today's rules (server AlterUser): a new credential or a disable ends every login, a
+	// whole role replacement ends none.
 	if cred != nil || (before.Enabled && !row.Enabled) {
 		if row.LoginGeneration, err = bumped(row.LoginGeneration, what); err != nil {
 			return err
@@ -793,8 +793,7 @@ func (s *ClusterState) applyUserDrop(f *commandFields) error {
 
 // applyUserRole is USER_GRANT (grant true) and USER_REVOKE. Granting a held grant and revoking one
 // that is not held succeed and change nothing on the row (no changed_seq), today's
-// GrantRoleAs and RevokeRoleAs; the command still takes a state_seq and enters the request list
-// (spec 4.2, B12 and B15).
+// GrantRoleAs and RevokeRoleAs; the command still takes a state_seq and enters the request list.
 func (s *ClusterState) applyUserRole(f *commandFields, grant bool) error {
 	c, err := f.actor()
 	if err != nil {

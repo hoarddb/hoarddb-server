@@ -6,10 +6,10 @@ import (
 	"unicode/utf8"
 )
 
-// Key component type tags (conventions §5). They live here, a leaf package, so
-// the cluster codec can measure a component without importing store; store's
-// own tag constants are defined from these. Order between types is the tag
-// byte: arbitrary but fixed.
+// Key component type tags. They live here, a leaf package, so the cluster
+// codec can measure a component without importing store; store's own tag
+// constants are defined from these. Order between types is the tag byte:
+// arbitrary but fixed.
 const (
 	TagNull     byte = 0x10
 	TagBool     byte = 0x20

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -46,32 +45,25 @@ func TestJoinStatementPrintsTheServersResultLine(t *testing.T) {
 	}
 }
 
-// ringJoinPorts returns a loopback address whose port and the next one are both free: server.listen
-// takes the first and the legacy internode listener the second.
+// ringJoinPorts returns a free loopback address for a node's peer listener.
 func ringJoinPorts(t *testing.T) string {
 	t.Helper()
-	for range 50 {
-		first, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr := first.Addr().(*net.TCPAddr)
-		next, nextErr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(addr.Port+1)))
-		_ = first.Close()
-		if nextErr != nil {
-			continue
-		}
-		_ = next.Close()
-		return addr.String()
-	}
-	t.Fatal("no two adjacent free loopback ports")
-	return ""
+	return freeLoopbackAddress(t)
 }
 
 // ringJoinNode is one real server of the transcript's cluster.
 type ringJoinNode struct {
 	id, listen, driver, fingerprint string
 	service                         *server.Service
+	// startErrors holds what each start that had to be repeated reported.
+	startErrors []error
+}
+
+// ringJoinOptions says how ringJoinClusterWith picks a node's addresses and what it publishes.
+// A nil pickDriver takes any free loopback address.
+type ringJoinOptions struct {
+	pickListen, pickDriver func(*testing.T) string
+	advertise              bool
 }
 
 // ringJoinCluster starts node-a on its own and node-b, node-w (a witness) and node-c with
@@ -85,15 +77,18 @@ func ringJoinCluster(t *testing.T) []*ringJoinNode {
 // test can hand it an address that is already taken.
 func ringJoinClusterOn(t *testing.T, pickListen func(*testing.T) string) []*ringJoinNode {
 	t.Helper()
-	return ringJoinClusterWith(t, pickListen, false)
+	return ringJoinClusterWith(t, ringJoinOptions{pickListen: pickListen})
 }
 
-// ringJoinClusterWith is ringJoinClusterOn with the choice of whether each node publishes its
-// driver address in the cluster state (tcp.advertise). A loopback listen address is never
-// published on its own, so without it a driver sees no client address and reaches every
-// document through the node it dialled; the routing test needs the members reachable.
-func ringJoinClusterWith(t *testing.T, pickListen func(*testing.T) string, advertise bool) []*ringJoinNode {
+// ringJoinClusterWith is ringJoinClusterOn with the choice of how a driver address is picked and
+// whether each node publishes it in the cluster state (tcp.advertise). On this loopback ring a member publishes
+// its loopback driver address without it too; advertise states it explicitly, as the routing
+// test's members must be reachable.
+func ringJoinClusterWith(t *testing.T, options ringJoinOptions) []*ringJoinNode {
 	t.Helper()
+	if options.pickDriver == nil {
+		options.pickDriver = freeLoopbackAddress
+	}
 	nodes := []*ringJoinNode{{id: "node-a"}, {id: "node-b"}, {id: "node-w"}, {id: "node-c"}}
 	dirs := map[string]string{}
 	for _, node := range nodes {
@@ -105,7 +100,7 @@ func ringJoinClusterWith(t *testing.T, pickListen func(*testing.T) string, adver
 		node.fingerprint = fingerprint
 	}
 	for _, node := range nodes {
-		node.service = startRingJoinNode(t, node, nodes[0], dirs[node.id], pickListen, advertise)
+		node.service = startRingJoinNode(t, node, nodes[0], dirs[node.id], options)
 	}
 	return nodes
 }
@@ -113,28 +108,20 @@ func ringJoinClusterWith(t *testing.T, pickListen func(*testing.T) string, adver
 // startRingJoinNode starts one node of the cluster, choosing its peer and driver addresses. A bind
 // that fails because the port was taken between choosing and binding starts the node again on
 // fresh addresses in an emptied data directory, the node's key apart. Start opens the ring node
-// before it binds the driver and internode listeners, so a first node whose later bind failed has
+// before it binds the driver listener, so a first node whose later bind failed has
 // already founded its cluster under the peer address it was given; started again on that
 // directory it would listen on the new address while the cluster names the old one.
-func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pickListen func(*testing.T) string, advertise bool) *server.Service {
+func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, options ringJoinOptions) *server.Service {
 	t.Helper()
 	const attempts = 10
 	for range attempts {
-		node.listen = pickListen(t)
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		node.driver = listener.Addr().String()
-		if err := listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		node.listen, node.driver = options.pickListen(t), options.pickDriver(t)
 		cfg := config.DefaultConfig()
 		cfg.Storage.DataDir = dir
 		cfg.Metrics.Enabled, cfg.Audit.Enabled = false, false
 		cfg.Server.NodeID, cfg.Server.Listen, cfg.TCP.Listen = node.id, node.listen, node.driver
 		cfg.Cluster.Enabled = true
-		if advertise {
+		if options.advertise {
 			cfg.TCP.Advertise = node.driver
 		}
 		cfg.Cluster.Witness = node.id == "node-w"
@@ -155,6 +142,7 @@ func startRingJoinNode(t *testing.T, node, first *ringJoinNode, dir string, pick
 		}
 		err = service.Start()
 		if errors.Is(err, syscall.EADDRINUSE) {
+			node.startErrors = append(node.startErrors, err)
 			_ = service.Stop()
 			emptyRingJoinDir(t, dir)
 			continue
@@ -213,35 +201,39 @@ func TestARingJoinNodeWhosePeerPortIsTakenStartsOnAnother(t *testing.T) {
 
 // TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecondAddress: node-a's
 // first start opens its ring node on its peer address, which founds the cluster under that
-// address, and then fails to bind the internode listener (the port after it, held here). The
-// fixture starts node-a again on fresh addresses; the cluster must name node-a at the address it
-// listens on, or a joined member dials the first one for the password key and is refused there
-// (the gate's public-tree run, 2026-11-30: "dial control peer ...: connection refused" until the
-// login wait of TestTheCLIUserStatementsWorkThroughAClusterMember ran out).
+// address, and then fails to bind the driver listener (its port is held here). The fixture starts
+// node-a again on fresh addresses; the cluster must name node-a at the address it listens on, or a
+// joined member dials the first one for the password key and is refused there ("dial control peer
+// ...: connection refused" until the login wait of
+// TestTheCLIUserStatementsWorkThroughAClusterMember ran out). Two things now prevent that, and
+// either is enough: the fixture empties the directory, and a sole member that opens at a new
+// address moves its own committed address (cluster.Raft.UpdateOwnAddress).
 func TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecondAddress(t *testing.T) {
-	calls := 0
-	firstListen := ""
-	pick := func(t *testing.T) string {
-		calls++
+	firstListen, firstDriver := "", ""
+	pickListen := func(t *testing.T) string {
 		listen := ringJoinPorts(t)
-		if calls != 1 {
-			return listen
+		if firstListen == "" {
+			firstListen = listen
 		}
-		firstListen = listen
-		addr, err := net.ResolveTCPAddr("tcp", listen)
-		if err != nil {
-			t.Fatal(err)
-		}
-		held, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(addr.Port+1)))
-		if err != nil {
-			t.Fatalf("SCENARIO NOT REACHED: holding the internode port of node-a's first address: %v", err)
-		}
-		t.Cleanup(func() { _ = held.Close() })
 		return listen
 	}
-	nodes := ringJoinClusterOn(t, pick)
-	if nodes[0].listen == firstListen {
-		t.Fatalf("SCENARIO NOT REACHED: node-a started on its first address %s, whose internode port was held", firstListen)
+	pickDriver := func(t *testing.T) string {
+		if firstDriver != "" {
+			return freeLoopbackAddress(t)
+		}
+		held, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("SCENARIO NOT REACHED: holding node-a's first driver port: %v", err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+		firstDriver = held.Addr().String()
+		return firstDriver
+	}
+	nodes := ringJoinClusterWith(t, ringJoinOptions{pickListen: pickListen, pickDriver: pickDriver})
+	// The driver listener is bound after the ring node opens, so a refusal of that address is
+	// the proof that the failed start had already founded the cluster.
+	if failed := nodes[0].startErrors; len(failed) == 0 || !strings.Contains(failed[0].Error(), firstDriver+" (tcp.listen)") {
+		t.Fatalf("SCENARIO NOT REACHED: node-a's first start did not fail at its held driver address %q; failed starts: %v", firstDriver, failed)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -250,16 +242,19 @@ func TestARingJoinFirstNodeWhoseStartFailedAfterItsRingOpenedIsReachedAtItsSecon
 		t.Fatalf("join node-b: %v", err)
 	}
 	listing := ringRecord(ctx, NewRingSession(ringAPIAt(t, nodes[0].driver, "root", "live-test-password")), []string{"nodes"})
-	if strings.Contains(listing, firstListen) || !strings.Contains(listing, nodes[0].listen) {
-		t.Errorf("the cluster names node-a at its first address %s and not at %s, where it listens:\n%s", firstListen, nodes[0].listen, listing)
+	// 'nodes' prints the driver address a member publishes, which a member on a loopback ring
+	// does: node-a's row must name the driver address of its second start, and nothing may name
+	// the peer address the failed first start founded the cluster under.
+	if strings.Contains(listing, firstListen) || !strings.Contains(listing, nodes[0].driver) {
+		t.Errorf("the cluster names node-a at its first address %s, or not at %s, where its driver listener is:\n%s", firstListen, nodes[0].driver, listing)
 	}
 	// node-b fetches the password key from node-a at the address the cluster names.
 	ringUsersDial(t, nodes[1].driver, "root", "live-test-password", 30*time.Second)
 }
 
-// TestRingJoinTranscript is queries section 8: three joins and nodes on real servers, with real
-// pinned keys, print what the golden holds. node-b votes, the witness votes and holds no
-// documents, and node-c joins without a vote because the cluster already has its three.
+// TestRingJoinTranscript: three joins and nodes on real servers, with real pinned keys, print
+// what the golden holds. node-b votes, the witness votes and holds no documents, and node-c
+// joins without a vote because the cluster already has its three.
 func TestRingJoinTranscript(t *testing.T) {
 	nodes := ringJoinCluster(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

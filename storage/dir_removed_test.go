@@ -100,8 +100,7 @@ func TestAStoreReportsAGoneDirectoryWithoutAWrite(t *testing.T) {
 // replication log: an append to a removed log directory was fsynced to an
 // unlinked segment and acknowledged. AppendUnsyncedFrom is refused the same
 // way: its entry is acknowledged once SyncThrough returns, and SyncThrough
-// would flush the unlinked segment (spec §4.3: it checks WriteRefusal as
-// Append does).
+// would flush the unlinked segment (it checks WriteRefusal as Append does).
 func TestAWALWhoseDirectoryIsGoneRefusesTheNextAppend(t *testing.T) {
 	appends := map[string]func(w *WAL) error{
 		"Append": func(w *WAL) error {

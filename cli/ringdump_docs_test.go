@@ -43,16 +43,16 @@ func dumpDocNamed(t *testing.T, records []dumpRecord, database, bucket, id strin
 
 // TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings: a List body of an unprojected
 // read carries each store field as the marker text "<type> (<n> elements)", and a marker
-// string in the doc record would be restored as the field's value (review F-04, section
-// 3.2 item 4). The doc record holds the scalars only.
+// string in the doc record would be restored as the field's value. The doc record holds the
+// scalars only.
 //
-// The second subtest settles plan item 7.4 item 15 on the live host: PageRequest.Fields as
-// an empty non-nil slice means "all", not "none". ringclient drops an empty slice from the
-// wire request (its `fields` member is omitempty, cluster/wire/ringlist.go:ringListDoc), so
-// the node reads no projection and appends the store markers
-// (cluster/wire/slotscan.go:scanPlan.body calls appendStoreSummaries only when the
-// projection is nil). The dump therefore drops every declared store field's member by name,
-// from the declaration, whatever the projection returned.
+// The second subtest settles it on the live host: PageRequest.Fields as an empty non-nil
+// slice means "all", not "none". ringclient drops an empty slice from the wire request (its
+// `fields` member is omitempty, cluster/wire/ringlist.go:ringListDoc), so the node reads no
+// projection and appends the store markers (cluster/wire/slotscan.go:scanPlan.body calls
+// appendStoreSummaries only when the projection is nil). The dump therefore drops every
+// declared store field's member by name, from the declaration, whatever the projection
+// returned.
 func TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -74,7 +74,7 @@ func TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings(t *testing.T) {
 		}
 	}
 	// A bucket with no scalar field at all: its List passes an empty non-nil Fields, which
-	// is the case item 15 asks about.
+	// is the case in question.
 	if _, err := client.CreateBucket(ctx, "app", "Events", []ring.FieldDecl{
 		{Name: "Payload", Type: "fifoStore"},
 	}); err != nil {
@@ -131,7 +131,7 @@ func TestDumpOfADocumentWithStoreFieldsHoldsNoMarkerStrings(t *testing.T) {
 
 // TestDumpCarriesIdsAsTheRingHoldsThem: the doc record's id is the id string the ring
 // holds, never re-rendered: an ObjectId-shaped string, a prefixed-looking string and a
-// plain name all come back byte for byte (section 3.1, the doc row).
+// plain name all come back byte for byte.
 func TestDumpCarriesIdsAsTheRingHoldsThem(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -184,8 +184,8 @@ func TestDumpCarriesIdsAsTheRingHoldsThem(t *testing.T) {
 }
 
 // TestEmptyDumpIsAnError: a run that writes no bucket at all is a refusal, not a file that
-// looks like a backup of nothing (section 5, 3.2 item 1). It says how to list or create a
-// bucket, and it leaves no file and no .partial.
+// looks like a backup of nothing. It says how to list or create a bucket, and it leaves no
+// file and no .partial.
 func TestEmptyDumpIsAnError(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -213,7 +213,7 @@ func TestEmptyDumpIsAnError(t *testing.T) {
 // TestDumpOfABucketWithOnlyStoreFields: a bucket whose fields are all stores has no scalar
 // to project, so every doc record's f is an empty document and the id is the only thing it
 // carries. The stub half pages 250 documents through a 100-document List, so an off-by-one
-// page, a repeated page or a dropped entry shows here (plan 7.4 item 15).
+// page, a repeated page or a dropped entry shows here.
 func TestDumpOfABucketWithOnlyStoreFields(t *testing.T) {
 	t.Run("on the ring", func(t *testing.T) {
 		addr, client := newRingDriverHost(t)

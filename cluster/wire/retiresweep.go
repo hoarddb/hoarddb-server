@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -15,8 +16,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The retired-field sweep (placement 5, conv 12 kind 't'): when a bump retires field ids, each
-// node deletes those ids' keys from the pairs it holds, in the background, and nowhere else.
+// The retired-field sweep (the kind 't' records): when a bump retires field ids, each node
+// deletes those ids' keys from the pairs it holds, in the background, and nowhere else.
 //
 // The state of a sweep is derived, not stored beside the work. A 't' record says "this pair
 // still may hold keys of this retired field"; the declaration's retired list says which ids are
@@ -31,12 +32,12 @@ import (
 // Work is O(keys in the one bucket) per held pair, budgeted by
 // config:Config.Storage.ReclaimKeysPerSecond, and it touches no other bucket.
 
-// reclaimRetireKind is the kind byte of a retired-field record (conv 12).
+// reclaimRetireKind is the kind byte of a retired-field record.
 const reclaimRetireKind byte = 't'
 
-// reclaimBucketKind is the kind byte of a dropped-bucket record (conv 12): every node that
-// holds a key of the bucket's range writes one per held pair when it applies the bump that
-// marks the bucket dropping, and the same loop that sweeps retired fields works it off.
+// reclaimBucketKind is the kind byte of a dropped-bucket record: every node that holds a
+// key of the bucket's range writes one per held pair when it applies the bump that marks
+// the bucket dropping, and the same loop that sweeps retired fields works it off.
 const reclaimBucketKind byte = 'b'
 
 const (
@@ -55,7 +56,7 @@ const (
 	dedupeCycleFloor = time.Minute
 )
 
-// RetireRecord is a node-local 't' record (conv 12):
+// RetireRecord is a node-local 't' record:
 // [0xFFFF][0x00×8][0x08]['t'][slot:2][db:8][bucket:8][fieldID:2][epoch:8], empty value.
 type RetireRecord struct {
 	Slot     uint16
@@ -92,7 +93,7 @@ func DecodeRetireKey(key []byte) (RetireRecord, error) {
 	}, nil
 }
 
-// BucketRecord is a node-local 'b' record (conv 12):
+// BucketRecord is a node-local 'b' record:
 // [0xFFFF][0x00×8][0x08]['b'][slot:2][db:8][bucket:8], empty value.
 type BucketRecord struct {
 	Slot     uint16
@@ -157,6 +158,9 @@ type RetireDeps struct {
 	// Expiry is the node's expiry sweeper; nil sweeps no expired items. It runs after the dedupe
 	// round on every tick, each charged to the same reclaim budget.
 	Expiry *ExpirySweeper
+	// LogCut, when set, runs once per retention tick after the dedupe and expiry rounds. It must return at once: the
+	// node hands it the armed log cut's tick, which starts its work on a goroutine of its own.
+	LogCut func()
 	// OnError receives an error the sweep has no caller for, such as a budget wait that ended
 	// early; nil drops it.
 	OnError func(error)
@@ -307,8 +311,7 @@ func (s *RetireSweep) begin(dbID uint64, note cluster.BumpNote) error {
 // writeRecords sets empty-valued records in batches that stay inside the store's bound, each batch
 // synced. Every caller's records are the only memory of their work: a note's, because the Raft
 // group may compact the bump once this node applied it and nothing delivers the note again; a
-// ready pair's and a sweep's, because nothing derives them again after a cut of the store
-// (store-vouched-cut-spec.md §3.7).
+// ready pair's and a sweep's, because nothing derives them again after a cut of the store.
 func (s *RetireSweep) writeRecords(keys [][]byte) error {
 	limit := s.deps.KV.MaxBatchBytes() / 2
 	for len(keys) > 0 {
@@ -360,8 +363,8 @@ func (s *RetireSweep) Close() {
 }
 
 // run is the node's one sweep goroutine. A wake or a retry runs the records; the retention
-// tick runs the records and then a round of the dedupe sweep (storage-format spec §2.4), the
-// only thing that drives that sweep.
+// tick runs the records and then a round of the dedupe sweep, the only thing that drives
+// that sweep.
 func (s *RetireSweep) run() {
 	defer s.wg.Done()
 	ticked := false
@@ -376,6 +379,7 @@ func (s *RetireSweep) run() {
 			ticked = false
 			s.dedupeRound(s.ctx)
 			s.expiryRound(s.ctx)
+			s.logCutTick()
 		}
 		s.loopMu.RUnlock()
 		s.mu.Lock()
@@ -416,7 +420,15 @@ func (s *RetireSweep) tickBetweenRecords(ctx context.Context) {
 	case <-s.deps.Tick:
 		s.dedupeRound(ctx)
 		s.expiryRound(ctx)
+		s.logCutTick()
 	default:
+	}
+}
+
+// logCutTick hands the retention tick to the armed log cut, after the rounds the tick already ran.
+func (s *RetireSweep) logCutTick() {
+	if s.deps.LogCut != nil {
+		s.deps.LogCut()
 	}
 }
 
@@ -522,6 +534,9 @@ func (s *RetireSweep) lap(ctx context.Context) (int, error) {
 	}
 	var first error
 	worked := 0
+	// One verdict per dropped bucket for this lap only (BUG-1134): every record of a bucket asks
+	// the same remote question, and a silent declaration owner costs a link bound per ask.
+	judged := map[bucketScope]error{}
 	for _, kind := range []byte{reclaimRetireKind, reclaimBucketKind} {
 		var after []byte
 		for {
@@ -537,11 +552,14 @@ func (s *RetireSweep) lap(ctx context.Context) (int, error) {
 				after = key
 				worked++
 				s.tickBetweenRecords(ctx)
-				if err := s.workRecord(ctx, kind, key); err != nil {
+				if err := s.workRecord(ctx, kind, key, judged); err != nil {
 					if ctx.Err() != nil {
 						return worked, fmt.Errorf("sweeping stopped: %w", ctx.Err())
 					}
-					first = errors.Join(first, err)
+					// The first record of the bucket already reported this verdict.
+					if !errors.Is(err, errJudgedThisPass) {
+						first = errors.Join(first, err)
+					}
 				}
 			}
 			if len(page) < recordPage {
@@ -552,14 +570,15 @@ func (s *RetireSweep) lap(ctx context.Context) (int, error) {
 	return worked, first
 }
 
-// workRecord decodes one record of kind and works it to completion.
-func (s *RetireSweep) workRecord(ctx context.Context, kind byte, key []byte) error {
+// workRecord decodes one record of kind and works it to completion; judged holds the lap's
+// verdicts on dropped buckets.
+func (s *RetireSweep) workRecord(ctx context.Context, kind byte, key []byte, judged map[bucketScope]error) error {
 	if kind == reclaimBucketKind {
 		rec, err := DecodeBucketKey(key)
 		if err != nil {
 			return fmt.Errorf("record %x: %w", key, err)
 		}
-		return s.sweepBucketRecord(ctx, rec)
+		return s.sweepBucketRecord(ctx, rec, judged)
 	}
 	rec, err := DecodeRetireKey(key)
 	if err != nil {
@@ -804,10 +823,10 @@ func (s *RetireSweep) dropRecord(key []byte) error {
 	return nil
 }
 
-// RerunOnReady re-checks the buckets of one pair that has just become ready or completed a seed
-// (conv 12): a range pulled from a source, or a snapshot, can carry keys written before a bump,
-// and a pass that ran before the pair existed here would never see them. It reads the buckets
-// that have keys in the pair, a page of ids at a time, and for each active bucket writes a 't'
+// RerunOnReady re-checks the buckets of one pair that has just become ready or completed a
+// seed: a range pulled from a source, or a snapshot, can carry keys written before a bump, and
+// a pass that ran before the pair existed here would never see them. It reads the buckets that
+// have keys in the pair, a page of ids at a time, and for each active bucket writes a 't'
 // record for every field its declaration retires. The records are then worked like any other.
 // Cost: one name read and one declaration read per bucket that has keys in the pair, which is
 // the order of the seed that just copied them.
@@ -834,10 +853,10 @@ func (s *RetireSweep) RerunOnReady(slot uint16, dbID uint64) error {
 		}
 		after = page[len(page)-1]
 	}
-	// Synced (store-vouched-cut-spec.md §3.7): these records are written after the pair's synced
-	// ready record and nothing derives them again, so a cut that dropped them unsynced would leave
-	// the retired fields unswept for good. One store sync per pair that becomes ready with a
-	// retired field; none when there is nothing to write.
+	// Synced: these records are written after the pair's synced ready record and nothing derives
+	// them again, so a cut that dropped them unsynced would leave the retired fields unswept for
+	// good. One store sync per pair that becomes ready with a retired field; none when there is
+	// nothing to write.
 	if err := s.writeRecords(keys); err != nil {
 		return err
 	}
@@ -932,9 +951,10 @@ func (s *RetireSweep) sweptHook() func(ctx context.Context, dbID, bucketID uint6
 // leaves its deletion to this.
 func (s *RetireSweep) Enqueue(dbID, bucketID uint64) error {
 	defer s.wakeUp()
-	// The bump's note wrote these records durable already; only the missing ones are written.
-	_, err := s.recordSweeps(dbID, bucketID, s.deps.Pairs.HeldSlots(dbID))
-	return err
+	// The bump's note wrote these records already; only the missing ones are written, and when none
+	// is missing one sync covers a record a concurrent writer committed but did not sync: a drop's
+	// hand-off answers applied on these records (BUG-1164).
+	return s.durableSweeps(dbID, bucketID, s.deps.Pairs.HeldSlots(dbID))
 }
 
 // RecordSweeps makes the 'b' record of every slot in slots durable and does not wake the loop: the
@@ -944,6 +964,12 @@ func (s *RetireSweep) Enqueue(dbID, bucketID uint64) error {
 // of one per slot (BUG-0861). Waking the loop here would start a second, background sweep of the same
 // records.
 func (s *RetireSweep) RecordSweeps(dbID, bucketID uint64, slots []uint16) error {
+	return s.durableSweeps(dbID, bucketID, slots)
+}
+
+// durableSweeps writes the missing 'b' records of slots in synced batches, and syncs once when none
+// is missing.
+func (s *RetireSweep) durableSweeps(dbID, bucketID uint64, slots []uint16) error {
 	wrote, err := s.recordSweeps(dbID, bucketID, slots)
 	if err != nil {
 		return err
@@ -1028,19 +1054,60 @@ func (s *RetireSweep) HeldSlots(dbID uint64) []uint16 { return s.deps.Pairs.Held
 
 // SweepBucket deletes every key of bucketID from one held pair, step by step, and returns when
 // none is left. It writes no record: the drop calls RecordSweeps first, so by the time a slot is
-// logged as swept its record has been at or below the cut (§3.7). A record that is gone now was
-// swept and removed by the background loop (the common case on a node whose note queued every
-// record), and with it the keys it covered: the record's removal commits after its keys' deletes, so
-// a state without the record also lacks the keys, and a cut that dropped the removal restores the
-// record, which the loop then works. The key deletes stay unsynced.
+// logged as swept its record has been at or below the cut. A record that is gone now was swept and removed by
+// the background loop (the common case on a node whose note queued every record), and with it the keys it
+// covered: the record's removal commits after its keys' deletes, so a state without the record also lacks the
+// keys, and a cut that dropped the removal restores the record, which the loop then works. The key deletes stay
+// unsynced.
+//
+// Neither the loop's judgement nor a failed swept hook is the drop's failure (BUG-1152): the hook is the loop's way of freeing
+// the name, bounded at linkCallTimeout because the loop has no deadline of its own, and the drop
+// frees the name itself next under its caller's deadline. The record stays, so the loop runs the
+// hook again later and finds the name already freed.
 func (s *RetireSweep) SweepBucket(ctx context.Context, slot uint16, dbID, bucketID uint64) error {
-	return s.sweepBucketRecord(ctx, BucketRecord{Slot: slot, DBID: dbID, BucketID: bucketID})
+	// The drop has just committed the declaration as dropping under this id, so its verdict is
+	// known and the loop's judgement, a read bounded at linkCallTimeout, is not asked again.
+	judged := map[bucketScope]error{{dbID: dbID, bucketID: bucketID}: nil}
+	err := s.sweepBucketRecord(ctx, BucketRecord{Slot: slot, DBID: dbID, BucketID: bucketID}, judged)
+	if errors.Is(err, errSweptHookFailed) {
+		slog.Warn("a drop swept its last slot here but could not free the bucket's name yet; the drop frees it next, and the sweep loop retries from the kept record",
+			"bucket", fmt.Sprintf("%016x", bucketID), "slot", slot, "cause", err)
+		return nil
+	}
+	return err
 }
+
+// errSweptHookFailed marks a sweep whose keys are all deleted but whose swept hook failed, so
+// the bucket's last record was kept for the loop.
+var errSweptHookFailed = errors.New("the swept bucket's name could not be freed yet")
 
 // errLiveBucket is the refusal to sweep a bucket whose declaration is active under the very id
 // a 'b' record names. A record is written only for a dropping bucket, so this is a damaged
 // record, and nothing is deleted on its word.
 var errLiveBucket = errors.New("a dropped-bucket record names a bucket whose declaration is active")
+
+// errJudgedThisPass marks a record left for a later pass because its bucket's judgement already
+// failed in this one; the failure itself was reported with the bucket's first record.
+var errJudgedThisPass = errors.New("the bucket's declaration could not be confirmed earlier in this pass")
+
+// judgeOnce runs judgeDropped at most once per bucket of a pass: judged keeps each verdict,
+// failures included, so a later record of a bucket whose owner did not answer is left for the
+// next pass at once. A cancelled read is not kept. A drop's own
+// sweep passes its bucket's verdict in already (SweepBucket).
+func (s *RetireSweep) judgeOnce(ctx context.Context, rec BucketRecord, judged map[bucketScope]error) error {
+	scope := bucketScope{dbID: rec.DBID, bucketID: rec.BucketID}
+	if verdict, seen := judged[scope]; seen {
+		if verdict != nil {
+			return fmt.Errorf("bucket %016x: %w", rec.BucketID, errJudgedThisPass)
+		}
+		return nil
+	}
+	verdict := s.judgeDropped(ctx, rec)
+	if ctx.Err() == nil {
+		judged[scope] = verdict
+	}
+	return verdict
+}
 
 // judgeDropped reads the declaration, outside every pair lock, and refuses to go on when the
 // bucket is live. Dropping, gone, or re-created under a new id all mean the id is dead. An
@@ -1064,8 +1131,8 @@ func (s *RetireSweep) judgeDropped(ctx context.Context, rec BucketRecord) error 
 }
 
 // sweepBucketRecord runs one 'b' record to completion: every key under the bucket's scope in
-// the pair, a bounded batch per hold of the pair's lock.
-func (s *RetireSweep) sweepBucketRecord(ctx context.Context, rec BucketRecord) (err error) {
+// the pair, a bounded batch per hold of the pair's lock. judged is the pass's verdicts.
+func (s *RetireSweep) sweepBucketRecord(ctx context.Context, rec BucketRecord, judged map[bucketScope]error) (err error) {
 	// A record that fails stays, and the resume point of the read for its bucket may already be
 	// past it: the next read starts from the head so the last record cannot free the name
 	// while this one is unswept.
@@ -1074,7 +1141,7 @@ func (s *RetireSweep) sweepBucketRecord(ctx context.Context, rec BucketRecord) (
 			s.forgetOther(rec)
 		}
 	}()
-	if err := s.judgeDropped(ctx, rec); err != nil {
+	if err := s.judgeOnce(ctx, rec, judged); err != nil {
 		return err
 	}
 	var cursor []byte
@@ -1120,7 +1187,7 @@ func (s *RetireSweep) bucketSwept(ctx context.Context, rec BucketRecord, out ste
 	if !others {
 		if finish := s.sweptHook(); finish != nil {
 			if err := finish(ctx, rec.DBID, rec.BucketID); err != nil {
-				return fmt.Errorf("freeing the name of swept bucket %016x: %w", rec.BucketID, err)
+				return fmt.Errorf("freeing the name of swept bucket %016x: %w: %w", rec.BucketID, errSweptHookFailed, err)
 			}
 		}
 	}

@@ -15,9 +15,8 @@ import (
 // The mutation methods below are the single writer path for the user store.
 // Each takes am.mu for the whole read-modify-write, re-checks its invariants
 // against committed state inside that lock, and persists before returning.
-// Checking outside the lock is the bug the spec calls out (spec 5.3.1): two
-// concurrent drops would each see the other administrator present and both
-// succeed.
+// Checking outside the lock is the bug the spec calls out: two concurrent
+// drops would each see the other administrator present and both succeed.
 
 // saltInUseLocked reports whether any record already uses this salt. Caller
 // holds am.mu.
@@ -70,7 +69,7 @@ func scopedRuleGrants(grants []transport.ScopedGrant) []authrules.Grant {
 }
 
 // lastAdminRefusal is the refusal of a change that would leave no enabled account able to manage
-// users (ring user store spec 6.2, B8). change is the statement, such as `drop user "root"`.
+// users. change is the statement, such as `drop user "root"`.
 func lastAdminRefusal(change string) error {
 	return &sentencedError{cause: ErrLastAdmin, message: change + " was refused: it is the last enabled account that can manage users " +
 		"(root, or user-manager on every database). Give another enabled account that authority first, for example " +
@@ -121,8 +120,8 @@ type Grantor struct {
 // reach past the grantor's own roles: every grant it gives, and every grant
 // the account it changes already holds, must be one the grantor holds. Without
 // it an account administrator could give itself root, or take over a root
-// account by setting its password (spec 8.3). Caller holds am.mu, so the
-// target's grants cannot change between this check and the write.
+// account by setting its password. Caller holds am.mu, so the target's grants
+// cannot change between this check and the write.
 func (g *Grantor) checkCeiling(change, target string, targetGrants, given []Grant) error {
 	if g == nil {
 		return nil
@@ -141,8 +140,8 @@ func (g *Grantor) checkCeiling(change, target string, targetGrants, given []Gran
 
 // CreateUser adds a user under the writer lock, refusing a duplicate name, a
 // reused salt, an out-of-clamp credential, or a store at the supported
-// ceiling (spec 6.2, 9). It is the server acting for itself; a client's
-// create goes through CreateUserAs.
+// ceiling. It is the server acting for itself; a client's create goes through
+// CreateUserAs.
 func (am *AuthManager) CreateUser(username string, material CredentialMaterial, grants []Grant, enabled bool) error {
 	return am.CreateUserAs(nil, username, material, grants, enabled)
 }
@@ -251,13 +250,12 @@ func (am *AuthManager) CreateUserWith(spec CreateSpec) error {
 // AlterSpec is the set of changes an alter applies. A nil field means
 // unchanged; a non-nil Roles replaces the whole set (an empty slice clears
 // it). It exists because a sixth positional parameter is unreadable, and
-// because "absent" and "empty" have different meanings here (spec 12.4).
-// AlterSpec is one alter operation: who, what, and the fence it was read at.
-// A nil Grants or Enabled means unchanged; a non-nil Grants replaces the whole
-// set (an explicitly empty slice clears it). It carries the username and the
-// version rather than taking them as further arguments, because the operation
-// is the struct, and because "absent" and "empty" have
-// different meanings here (spec 12.4).
+// because "absent" and "empty" have different meanings here. AlterSpec is one
+// alter operation: who, what, and the fence it was read at. A nil Grants or
+// Enabled means unchanged; a non-nil Grants replaces the whole set (an
+// explicitly empty slice clears it). It carries the username and the version
+// rather than taking them as further arguments, because the operation is the
+// struct, and because "absent" and "empty" have different meanings here.
 type AlterSpec struct {
 	// Grantor is who asks; nil is the server acting for itself.
 	Grantor    *Grantor
@@ -270,18 +268,18 @@ type AlterSpec struct {
 
 // AlterUser applies an alter to a user. Version is the config version the
 // client last saw; a mismatch refuses so a concurrent grant is not silently
-// dropped by a replacement (spec 6.1). An already authenticated connection
-// keeps its old roles until its next refresh; a disable closes that user's
-// sessions from the handler, not from here.
+// dropped by a replacement. An already authenticated connection keeps its old
+// roles until its next refresh; a disable closes that user's sessions from the
+// handler, not from here.
 //
 // A non-nil Credential is the same client-derived material CreateUser
 // accepts, run through the same clamp and pepper, so there is exactly one
-// password path (spec 12.3).
+// password path.
 //
 // The login generation moves only when credentials are replaced or the account
 // is disabled. A role change reaches a live session at its next request;
 // moving the generation would end the session and force a password re-entry,
-// which is stricter than spec 8.8 promises (spec 3.2, 12.4).
+// which is stricter than what is promised.
 func (am *AuthManager) AlterUser(spec AlterSpec) (uint64, error) {
 	if err := am.refuseInCluster("alter user"); err != nil {
 		return 0, err
@@ -431,7 +429,7 @@ func clipBare(name string) string {
 }
 
 // GrantRole adds one grant, idempotently. A role change bumps the epoch so a
-// refresh picks up the new authority (spec 5.3.5, 8.8).
+// refresh picks up the new authority.
 func (am *AuthManager) GrantRole(username string, grant Grant) (uint64, error) {
 	return am.GrantRoleAs(nil, username, grant)
 }

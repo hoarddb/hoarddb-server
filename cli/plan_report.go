@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// planRuleNames are the five disqualifiers of the corpus note, in order.
+// planRuleNames are the five disqualifiers, in order.
 var planRuleNames = [5]string{"dynamic filters", "client sorting", "non-reducible joins", "permissions in the query", "atomic multi-entity writes"}
 
 // PlanRule is one of the five disqualifiers: a cell and the counts behind it.
@@ -36,9 +36,9 @@ const verdictNotDecided = "not decided: no query log, so no rule has anything to
 
 func planIsPrimary(line TraceLine) bool { return line.Surface != "admin" }
 
-// planVisibilityReducible says whether a visibility predicate is reduced by
-// spec section 16.2: owner, membership and object-scoped always; a container
-// predicate when the fan is not above the merge bar.
+// planVisibilityReducible says whether a visibility predicate is reduced:
+// owner, membership and object-scoped always; a container predicate when the
+// fan is not above the merge bar.
 func planVisibilityReducible(model *PlanModel, line TraceLine, th PlanThresholds) bool {
 	switch line.Visibility {
 	case "owner", "membership", "object_scoped":
@@ -54,7 +54,7 @@ func planVisibilityReducible(model *PlanModel, line TraceLine, th PlanThresholds
 	return false
 }
 
-// planNonReducibleJoin reports whether a join line counts for rule 3 (spec section 15).
+// planNonReducibleJoin reports whether a join line counts for rule 3.
 func planNonReducibleJoin(model *PlanModel, line TraceLine, th PlanThresholds) bool {
 	if line.Join == nil {
 		return false
@@ -93,7 +93,7 @@ func ruleCell(req ruleCellRequest) PlanRule {
 		rule.Cell = "p"
 		rule.Counts = fmt.Sprintf("%d admin-surface read or write only: %s", len(admin), what)
 	case delegated != "" && rule.Number == 1:
-		// Delegated search is a pass (spec section 6); the cell says why.
+		// Delegated search is a pass; the cell says why.
 		rule.Counts = delegated
 		rule.Evidence = append(rule.Evidence, delegatedLines...)
 	case delegated != "":
@@ -141,7 +141,7 @@ func buildScorecard(model *PlanModel, signals []PlanSignal, th PlanThresholds) P
 			add(&filtersP, &filtersA)
 		}
 		// A substring match fails on any operation that carries it, unless a
-		// search line delegates it (stated as intended in the build note).
+		// search line delegates it (this is intended).
 		if line.Substring && !searchCovered[line.Ordinal] {
 			add(&substrP, &substrA)
 		}
@@ -216,13 +216,13 @@ func buildScorecard(model *PlanModel, signals []PlanSignal, th PlanThresholds) P
 	return card
 }
 
-// planVerdict applies the build note's verdict rule (R1, labelled NEW):
-// "not a good candidate" needs, on one primary list, AdhocOptionalFilters or
-// more optional filters, a client-chosen sort, and either a wide visibility
-// predicate or a dynamic line. Otherwise any F asks for a redesign of the
-// failing rules, any p is a caveat, and no cell at all is a plain yes. The reason
-// is the note of the first failing rule. This is a deliberate reading of the
-// inputs, not a measurement: Confidence says what it cannot see.
+// planVerdict applies the verdict rule: "not a good candidate" needs, on one
+// primary list, AdhocOptionalFilters or more optional filters, a client-chosen
+// sort, and either a wide visibility predicate or a dynamic line. Otherwise any F
+// asks for a redesign of the failing rules, any p is a caveat, and no cell at all
+// is a plain yes. The reason is the note of the first failing rule. This is a
+// deliberate reading of the inputs, not a measurement: Confidence says what it
+// cannot see.
 func planVerdict(model *PlanModel, signals []PlanSignal, card PlanScorecard, th PlanThresholds) (string, string) {
 	for _, line := range model.Trace {
 		optional := 0
@@ -262,9 +262,9 @@ func planIf(condition bool, text string) string {
 }
 
 // planNonReducibleVisibility reports a join that applies a visibility
-// predicate no rule of spec section 16.2 reduces. It counts for rule 4 only:
-// one permission predicate is one fail, whether the extractor saw it as a join
-// or as an attribute of the read.
+// predicate no rule reduces. It counts for rule 4 only: one permission
+// predicate is one fail, whether the extractor saw it as a join or as an
+// attribute of the read.
 func planNonReducibleVisibility(model *PlanModel, line TraceLine, th PlanThresholds) bool {
 	return line.Join != nil && line.Join.Kind == "visibility" && !planVisibilityReducible(model, line, th)
 }

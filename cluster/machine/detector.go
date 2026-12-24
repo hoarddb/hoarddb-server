@@ -154,7 +154,12 @@ func (d *DetectorState) Apply(ev DetectorEvent, cfg DetectorConfig) DetectorActi
 	case DownApplied:
 		d.downSince[e.Subject] = e.At
 	case DownCleared:
+		// The committed row leaving down shows the member was alive at its activation (or is
+		// replaced or removed), as an answered probe would: its next failures are a new run.
+		// Without this a second kill at the same incarnation, before any answered probe,
+		// finds reported[subject] still set and is never proposed down (BUG-1196).
 		delete(d.downSince, e.Subject)
+		d.forgetRun(e.Subject)
 	case SubjectRenewed:
 		d.forgetRun(e.Subject)
 	}
@@ -189,8 +194,8 @@ func (d *DetectorState) onTick(e ProbeTick, cfg DetectorConfig) DetectorAction {
 	targets := cfg.probeTargets()
 	d.forgetUnprobed(targets)
 	for _, subject := range targets {
-		// start to start (membership section 5): the cadence counts from when
-		// the last probe began, so a slow probe never delays the next one.
+		// start to start: the cadence counts from when the last probe began, so a
+		// slow probe never delays the next one.
 		if began, probed := d.probeStart[subject]; probed && e.At-began < cfg.ProbeInterval {
 			continue
 		}
@@ -297,10 +302,10 @@ func (d *DetectorState) onReport(e ReportReceived, cfg DetectorConfig) DetectorA
 	return DetectorAction{}
 }
 
-// secondObserverInWindow is the whole of the leader's down rule (membership
-// section 5): its own probes failed Failures times in a row, a different
-// member's report names the subject, and now is still inside Failover of the
-// first report's arrival. It never holds for the leader itself.
+// secondObserverInWindow is the whole of the leader's down rule: its own
+// probes failed Failures times in a row, a different member's report names
+// the subject, and now is still inside Failover of the first report's
+// arrival. It never holds for the leader itself.
 func (d *DetectorState) secondObserverInWindow(subject string, now time.Duration, cfg DetectorConfig) bool {
 	if !cfg.isLeader() || subject == cfg.SelfID {
 		return false

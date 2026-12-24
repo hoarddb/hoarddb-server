@@ -29,7 +29,9 @@ const (
 type RaftLimits struct {
 	// MaxConns is the most inbound connections held at once, handshaking or admitted; one
 	// past it is closed at accept. Each connection carries one RPC at a time, so this
-	// also bounds the Raft frames in flight.
+	// also bounds the Raft frames in flight. One source address may hold at most a quarter
+	// of it (two at least) before its handshake passes, so a silent source cannot hold
+	// every slot for the handshake timeout and refill them.
 	MaxConns int
 	// Idle is how long an admitted connection may stay silent before it is closed. It is
 	// refreshed by every read, so a leader's heartbeats keep a healthy connection open; a
@@ -72,8 +74,8 @@ type streamHooks struct {
 }
 
 // streamLayer is the Raft channel: a listener whose connections each begin
-// with the 60-byte handshake (conventions section 6.2). The handshake is read
-// here, so the library's stream starts after it.
+// with the 60-byte handshake. The handshake is read here, so the library's
+// stream starts after it.
 type streamLayer struct {
 	listener net.Listener
 	hooks    streamHooks
@@ -95,19 +97,27 @@ type streamLayer struct {
 	handlers sync.WaitGroup
 	mu       sync.Mutex
 	live     map[*trackedConn]struct{}
+	// forgetSeq counts closeFrom calls and forgotten records the count at each member's latest
+	// one, so an admission that began before a removal can tell the removal landed while it ran.
+	forgetSeq uint64
+	forgotten map[string]uint64
 	// dialing is the dials in flight: closing a key gives that dial up (dropDialed).
-	dialing   map[chan struct{}]hraft.ServerAddress
-	inbound   int
-	closed    bool
-	closeOnce sync.Once
-	closeErr  error
+	dialing map[chan struct{}]hraft.ServerAddress
+	inbound int
+	// unidentified counts, per source address, the inbound connections whose handshake has not
+	// passed yet; an admitted member does not count against it.
+	unidentified *transport.AddressShare
+	closed       bool
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 func newStreamLayer(listener net.Listener, hooks streamHooks, limits RaftLimits, log hclog.Logger) *streamLayer {
 	layer := &streamLayer{
 		listener: listener, hooks: hooks, limits: limits.withDefaults(), log: log,
-		accepted: make(chan net.Conn), done: make(chan struct{}), leaving: make(chan struct{}), live: make(map[*trackedConn]struct{}),
-		dialing: make(map[chan struct{}]hraft.ServerAddress),
+		accepted: make(chan net.Conn), done: make(chan struct{}), leaving: make(chan struct{}), live: make(map[*trackedConn]struct{}), forgotten: make(map[string]uint64),
+		dialing:      make(map[chan struct{}]hraft.ServerAddress),
+		unidentified: transport.NewAddressShare(max(2, limits.withDefaults().MaxConns/4)),
 	}
 	return layer
 }
@@ -126,7 +136,15 @@ func (s *streamLayer) acceptLoop() {
 		if err != nil {
 			return
 		}
+		release, ok := s.unidentified.Admit(transport.ShareKey(raw.RemoteAddr()))
+		if !ok {
+			_ = raw.Close() // best-effort: this address holds its share; a member's handshake passes at once
+			continue
+		}
 		conn, err := s.track(raw, true)
+		if err != nil {
+			release()
+		}
 		if errors.Is(err, errTooManyRaftConns) {
 			continue // the peer redials after its backoff
 		}
@@ -134,14 +152,18 @@ func (s *streamLayer) acceptLoop() {
 			return
 		}
 		s.wg.Add(1)
-		go s.admit(conn)
+		go s.admit(conn, release)
 	}
 }
 
 // admit reads and checks one handshake, then hands the connection on or
-// closes it.
-func (s *streamLayer) admit(conn net.Conn) {
+// closes it. releaseShare frees the connection's place in its address's share once the
+// handshake has passed, or when admit returns.
+func (s *streamLayer) admit(conn net.Conn, releaseShare func()) {
 	defer s.wg.Done()
+	var once sync.Once
+	identified := func() { once.Do(releaseShare) }
+	defer identified()
 	admitted := false
 	defer func() {
 		if !admitted {
@@ -152,6 +174,9 @@ func (s *streamLayer) admit(conn net.Conn) {
 		return
 	}
 	hello, err := transport.ReadHandshake(conn)
+	s.mu.Lock()
+	checkedAt := s.forgetSeq
+	s.mu.Unlock()
 	if err == nil {
 		hello.PeerFingerprint = transport.ConnFingerprint(conn)
 		err = s.checkInbound(hello)
@@ -171,9 +196,22 @@ func (s *streamLayer) admit(conn net.Conn) {
 	}
 	// Every read from here on refreshes the idle deadline. The handlers count is taken while this
 	// goroutine is still counted in s.wg, so Close's handlers.Wait comes after every Add.
+	if tracked, ok := conn.(*trackedConn); ok {
+		s.mu.Lock()
+		tracked.admittedAs = hello.NodeID
+		removed := s.forgotten[hello.NodeID] > checkedAt
+		s.mu.Unlock()
+		if removed {
+			// The member was removed while this handshake was being checked, so closeFrom found
+			// no label to close; refuse here, the member redials and AdmitPeer refuses it.
+			s.log.Warn("refused raft connection", "remote", conn.RemoteAddr().String(), "reason", "member "+hello.NodeID+" was removed during its handshake")
+			return
+		}
+	}
+	identified()
 	s.handlers.Add(1)
 	select {
-	case s.accepted <- &idleConn{Conn: conn, idle: s.limits.Idle, release: s.handlers.Done}:
+	case s.accepted <- newIdleConn(conn, s.limits.Idle, s.handlers.Done, hello.NodeID):
 		admitted = true
 	case <-s.done:
 		s.handlers.Done()
@@ -223,17 +261,34 @@ type trackedConn struct {
 	// dialed is the address this node dialled; empty on a connection it accepted. It is set
 	// before the library sees the connection, under the layer's lock, which is also how it is read.
 	dialed hraft.ServerAddress
-	once   sync.Once
+	// admittedAs is the node id this inbound connection was admitted for, guarded by the layer's
+	// lock; empty until the handshake passes.
+	admittedAs string
+	once       sync.Once
 }
 
 // idleConn closes a connection that stays silent: every read arms the idle deadline first. It is
-// the connection the library holds; its Close is the library's handler finishing with it.
+// the connection the library holds; its Close is the library's handler finishing with it. Every
+// request the library reads from it has passed the sender gate.
 type idleConn struct {
 	net.Conn
-	idle    time.Duration
-	release func()
-	once    sync.Once
+	idle     time.Duration
+	release  func()
+	once     sync.Once
+	requests *senderGate
 }
+
+// newIdleConn wraps an admitted connection for the library: requests on it must name admittedAs.
+func newIdleConn(conn net.Conn, idle time.Duration, release func(), admittedAs string) *idleConn {
+	c := &idleConn{Conn: conn, idle: idle, release: release}
+	c.requests = newSenderGate(readerFunc(c.readArmed), admittedAs)
+	return c
+}
+
+// readerFunc is a function that reads like an io.Reader.
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // Close closes the connection and, the first time, tells the layer the library is done with it.
 func (c *idleConn) Close() error {
@@ -242,8 +297,11 @@ func (c *idleConn) Close() error {
 	return err
 }
 
-// Read arms the idle deadline, then reads.
-func (c *idleConn) Read(p []byte) (int, error) {
+// Read hands the library the next bytes of requests the sender gate let through.
+func (c *idleConn) Read(p []byte) (int, error) { return c.requests.Read(p) }
+
+// readArmed arms the idle deadline, then reads from the connection.
+func (c *idleConn) readArmed(p []byte) (int, error) {
 	if err := c.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
 		return 0, fmt.Errorf("arm raft idle deadline: %w", err)
 	}
@@ -478,3 +536,36 @@ func (s *streamLayer) Close() error {
 
 // Addr is the listener's address.
 func (s *streamLayer) Addr() net.Addr { return s.listener.Addr() }
+
+// closeFrom closes every inbound connection admitted as node id and reports how many. A
+// connection is admitted once, at its handshake, so a member removed afterwards would
+// otherwise keep serving Raft requests on the connections it already holds.
+func (s *streamLayer) closeFrom(id string) int {
+	s.mu.Lock()
+	s.forgetSeq++
+	s.forgotten[id] = s.forgetSeq
+	var gone []*trackedConn
+	for conn := range s.live {
+		if conn.inbound && conn.admittedAs == id {
+			gone = append(gone, conn)
+		}
+	}
+	s.mu.Unlock()
+	for _, conn := range gone {
+		_ = conn.Close() // best-effort: the connection may already be ending
+	}
+	return len(gone)
+}
+
+// inboundFrom counts the inbound connections admitted as node id.
+func (s *streamLayer) inboundFrom(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := 0
+	for conn := range s.live {
+		if conn.inbound && conn.admittedAs == id {
+			held++
+		}
+	}
+	return held
+}

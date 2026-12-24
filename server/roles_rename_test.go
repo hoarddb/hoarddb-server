@@ -30,7 +30,7 @@ var allActions = []Action{
 }
 
 // roleGrants is the privilege table. backup-operator keeps backup's
-// read-any-database behaviour (spec 3.1).
+// read-any-database behaviour.
 var roleGrants = map[string][]Action{
 	"root":             allActions,
 	"reader":           {ActionRead},

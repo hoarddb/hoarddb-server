@@ -13,14 +13,17 @@ import (
 )
 
 func TestPipedRunStopsAtTheFirstFailureWithItsExitStatus(t *testing.T) {
-	session, _ := u52Session()
+	addr := u52LiveServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	session := NewRingSession(ringAPIAt(t, addr, "root", "live-test-password"))
 	script := "# a comment\n\ncreate database app\nuse app\ncreate bucket User { Name string }\ndb.Nope.count()\ndb.User.count()\n"
 	var out, errOut bytes.Buffer
-	status := session.RunPiped(context.Background(), strings.NewReader(script), &out, &errOut)
+	status := session.RunPiped(ctx, strings.NewReader(script), &out, &errOut)
 	if status != ringwire.CodeNotFound.Exit() {
 		t.Fatalf("exit status %d, stderr %q", status, errOut.String())
 	}
-	if !strings.Contains(errOut.String(), "CLI error: NOT_FOUND: bucket \"Nope\" not found in database \"app\"") {
+	if !strings.Contains(errOut.String(), "CLI error: NOT_FOUND: no bucket named \"Nope\" in database \"app\"") {
 		t.Fatalf("stderr: %q", errOut.String())
 	}
 	if !strings.Contains(out.String(), "OK  created bucket app.User (1 fields)") || strings.Contains(out.String(), "\n0\n") {

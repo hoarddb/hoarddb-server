@@ -78,8 +78,8 @@ func TestScorecardRulesThreeToFive(t *testing.T) {
 	}
 }
 
-// TestVisibilityJoinCountsForRuleFourOnly (M4): a permission predicate is one
-// fail whether the extractor wrote it as a join or as an attribute of the read.
+// TestVisibilityJoinCountsForRuleFourOnly: a permission predicate is one fail
+// whether the extractor wrote it as a join or as an attribute of the read.
 func TestVisibilityJoinCountsForRuleFourOnly(t *testing.T) {
 	asJoin := scorecardFor(TraceLine{Op: "join", Coll: "docs", Join: &TraceJoin{To: "perms", On: "id", Kind: "visibility"}})
 	asAttribute := scorecardFor(TraceLine{Op: "list", Coll: "docs", Visibility: "object_global"})
@@ -134,7 +134,7 @@ func TestConfidenceNamesEveryPartial(t *testing.T) {
 }
 
 // TestSearchAloneAndBesideSubstringShowTheSameCell (m-II-1): delegated search
-// is a pass by the spec, whether or not a substring line sits beside it.
+// is a pass, whether or not a substring line sits beside it.
 func TestSearchAloneAndBesideSubstringShowTheSameCell(t *testing.T) {
 	alone := scorecardFor(TraceLine{Op: "search", Coll: "entry"})
 	beside := scorecardFor(TraceLine{Op: "search", Coll: "entry"}, TraceLine{Op: "list", Coll: "entry", Substring: true})

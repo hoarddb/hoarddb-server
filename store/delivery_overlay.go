@@ -7,13 +7,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The overlay (claim-ack-spec §4.3). Apply hands an operation a snapshot and a
-// write-only batch, so a 0x04 key the return step writes back is invisible to
-// every read the same operation makes after it: the walk would step over the
-// returned entries and strand them below the cursor with every count agreeing,
-// and a heap's collision check would let two returns to one key overwrite each
-// other. Every 0x04 key a delivery apply writes back goes through the overlay
-// as well as the batch, and every 0x04 read of the apply reads through it.
+// The overlay. Apply hands an operation a snapshot and a write-only batch, so a
+// 0x04 key the return step writes back is invisible to every read the same
+// operation makes after it: the walk would step over the returned entries and
+// strand them below the cursor with every count agreeing, and a heap's
+// collision check would let two returns to one key overwrite each other. Every
+// 0x04 key a delivery apply writes back goes through the overlay as well as the
+// batch, and every 0x04 read of the apply reads through it.
 //
 // The view rule: only 0x04 reads go through the overlay. 'h', 'd', 'e', 'c' and
 // 'x' are read from the snapshot, never the batch, and two verbs depend on it:
@@ -78,8 +78,8 @@ func (o *overlay) keysInOrder(reverse bool) [][]byte {
 }
 
 // takeSource is what a take walk reads: storage.KVIterator's walk, which the
-// plain snapshot iterator satisfies and mergedWalk implements (stop-and-ask 2:
-// no signature a pop's caller sees changes).
+// plain snapshot iterator satisfies and mergedWalk implements (no signature a
+// pop's caller sees changes).
 type takeSource interface {
 	Seek(key []byte)
 	Valid() bool
@@ -90,12 +90,12 @@ type takeSource interface {
 	Close()
 }
 
-// snapshotRun is the snapshot side's share of an armed cursor's run
-// (claim-ack-spec §4.3, A-3). While the cursor is armed the snapshot holds
-// exactly the loaded ResumeBelow live keys on the run's side of ResumeAt; once
-// the snapshot side has yielded that many it seeks to ResumeAt rather than
-// stepping, because every key between its last run key and ResumeAt is a
-// delete marker, the wall the remembered cursor exists to skip.
+// snapshotRun is the snapshot side's share of an armed cursor's run. While the
+// cursor is armed the snapshot holds exactly the loaded ResumeBelow live keys
+// on the run's side of ResumeAt; once the snapshot side has yielded that many
+// it seeks to ResumeAt rather than stepping, because every key between its
+// last run key and ResumeAt is a delete marker, the wall the remembered cursor
+// exists to skip.
 type snapshotRun struct {
 	left   int64
 	resume []byte

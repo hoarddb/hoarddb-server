@@ -24,9 +24,8 @@ import (
 
 // ClusterVersionError is the refusal of a cluster version this build cannot run: a data directory,
 // a snapshot, a BOOTSTRAP entry or a SET_CLUSTER_VERSION entry whose version is outside the build's
-// range (cluster-version spec 4.4, and refusal 3 of 4.3). The node stops with DivergedExitCode, the status that means "wrong build for this
-// directory, do not restart it". It unwraps to a CLUSTER_MISMATCH *Error, so a caller that
-// branches on the code sees one.
+// range. The node stops with DivergedExitCode, the status that means "wrong build for this directory, do not
+// restart it". It unwraps to a CLUSTER_MISMATCH *Error, so a caller that branches on the code sees one.
 type ClusterVersionError struct {
 	// Version is the cluster version the directory, snapshot or entry is at, or moves to.
 	Version uint8
@@ -253,18 +252,18 @@ func snapshotClusterVersion(raw []byte) (version uint8, ok bool) {
 	return uint8(number), true
 }
 
-// CheckDataDirClusterVersion is the open check of cluster-version spec 4.4: the version a node's
-// directory is at, the larger of the marker and the newest raft snapshot, against the build's Max.
-// It reads files only and writes nothing, so OpenNode runs it before anything touches the
-// directory; a directory with neither is not judged here (the Restore and Apply checks judge what
-// the log holds). The refusal is a *ClusterVersionError.
+// CheckDataDirClusterVersion is the open check: the version a node's directory is at, the larger
+// of the marker and the newest raft snapshot, against the build's Max. It reads files only and
+// writes nothing, so OpenNode runs it before anything touches the directory; a directory with
+// neither is not judged here (the Restore and Apply checks judge what the log holds). The refusal
+// is a *ClusterVersionError.
 //
 // Only the upper bound. Both files are lower bounds of the version the directory's log ends at:
 // the marker is the version at its last rewrite (one change behind after a crash between an apply
 // and the rewrite) and a snapshot is the version when it was taken. The version only rises, so a
 // value above Max proves the final one is above Max, and a value below Min proves nothing: every
 // value a node holds locally is at most the cluster's committed version, so the lower bound is
-// judged only by a holder of that version (cluster-version spec 4.4).
+// judged only by a holder of that version.
 func CheckDataDirClusterVersion(dir string, levels StateRange) error {
 	marker, err := readClusterVersionMarker(dir)
 	if err != nil {

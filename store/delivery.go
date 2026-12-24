@@ -11,12 +11,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The delivery verbs shared by the queue and the heap (claim-ack-spec §4): claim,
-// ack, release and extend, the return step every one of them and pop runs
-// first, and dead-lettering. Each is one Apply with Keyed false, as pop is, and
-// reads the clock only from its stamped Now, so every copy of a logged entry
-// returns the same leases, composes the same lease and moves the same entries
-// (CA-13, CA-17).
+// The delivery verbs shared by the queue and the heap: claim, ack, release and
+// extend, the return step every one of them and pop runs first, and
+// dead-lettering. Each is one Apply with Keyed false, as pop is, and reads the
+// clock only from its stamped Now, so every copy of a logged entry returns the
+// same leases, composes the same lease and moves the same entries.
 
 // ErrDeliveryInvariant is the bucket's delivery records disagreeing with each
 // other or with a write the apply is about to make: a composed lease id that
@@ -25,7 +24,7 @@ import (
 // refusal, never an overwrite.
 var ErrDeliveryInvariant = errors.New("the bucket's delivery records disagree")
 
-// ClaimArgs is one claim's input (claim-ack-spec §4.1).
+// ClaimArgs is one claim's input.
 type ClaimArgs struct {
 	// N is how many entries to claim, at most MaxClaimLimit.
 	N int
@@ -88,7 +87,7 @@ type DeliveryReport struct {
 	Wrote bool
 	// ClockStep is how far, in ms, the stamped time fell behind the bucket's
 	// lease clock when it was further than the tolerance, so the stamp won;
-	// 0 otherwise (claim-ack-spec §4.8).
+	// 0 otherwise.
 	ClockStep int64
 }
 
@@ -110,9 +109,9 @@ type ClaimedItem struct {
 	Deliveries int
 }
 
-// ClaimRefusal is a claim's first entry over the hard cap (claim-ack-spec §4.4
-// Edge 2), named so the server can say which entry and why. It is a result,
-// not an error, so the apply commits whatever the return step returned (Q-2).
+// ClaimRefusal is a claim's first entry over the hard cap, named so the server
+// can say which entry and why. It is a result, not an error, so the apply
+// commits whatever the return step returned.
 type ClaimRefusal struct {
 	// Footprint is the entry's delivery footprint in bytes, and FootprintLimit
 	// the most a claim moves.
@@ -146,7 +145,7 @@ type Claim struct {
 // LeaseState is the answer a lease verb gives about its lease.
 type LeaseState string
 
-// The lease states of claim-ack-spec §9.2.
+// The lease states.
 const (
 	LeaseAcked    LeaseState = "acked"
 	LeaseReleased LeaseState = "released"
@@ -184,10 +183,9 @@ type takeWalk struct {
 	visit     func(key, entry []byte) error
 	take      func(st *BucketState, batch storage.KVBatch, key, entry []byte) error
 	// over and loaded are a delivery apply's. While over holds written-back
-	// keys the walk merges them with the snapshot (claim-ack-spec §4.3), and
-	// loaded is the state as the apply loaded it, before the return step moved
-	// the cursor: the snapshot side starts at the loaded cursor, where the
-	// snapshot's live keys are.
+	// keys the walk merges them with the snapshot, and loaded is the state as the
+	// apply loaded it, before the return step moved the cursor: the snapshot side
+	// starts at the loaded cursor, where the snapshot's live keys are.
 	over   *overlay
 	loaded BucketState
 }
@@ -201,12 +199,12 @@ type deliveryEngine interface {
 	// removeEntry adds the delete of a taken 0x04 entry and its bookkeeping.
 	removeEntry(st *BucketState, batch storage.KVBatch, key, entry []byte) error
 	// wroteBack applies the cursor rule for a live 0x04 key put back at its
-	// origin (claim-ack-spec §4.6).
+	// origin.
 	wroteBack(st *BucketState, origin []byte)
 }
 
-// deliverySpend is an apply's delivery budget (claim-ack-spec §4.4): what it has
-// charged, against the limit, and whether its one exempt unit is written.
+// deliverySpend is an apply's delivery budget: what it has charged, against the
+// limit, and whether its one exempt unit is written.
 type deliverySpend struct {
 	limit, spent deliveryCharge
 	unitWritten  bool
@@ -261,7 +259,7 @@ func newDeliveryOp(engine deliveryEngine, scope opScope) *deliveryOp {
 	return op
 }
 
-// startClock sets the effective now of stamped (claim-ack-spec §4.2 step 1).
+// startClock sets the effective now of stamped.
 func (op *deliveryOp) startClock(stamped int64) {
 	now, stepped := effectiveNow(stamped, op.scope.st)
 	if stepped {
@@ -276,8 +274,8 @@ func (op *deliveryOp) walk(n int, allowStop bool, visit func(key, entry []byte) 
 	return takeWalk{n: n, allowStop: allowStop, visit: visit, take: take, over: &op.over, loaded: op.loaded}
 }
 
-// settleClock is §4.2 step 4: the lease clock is the effective now while a
-// lease is out, and 0 when none is.
+// settleClock: the lease clock is the effective now while a lease is out, and
+// 0 when none is.
 func (op *deliveryOp) settleClock() {
 	if op.scope.st.Leases > 0 {
 		op.scope.st.LeaseClock = op.now
@@ -301,8 +299,8 @@ func (op *deliveryOp) delete(key []byte, what string) error {
 }
 
 // claimCharge is what claiming one entry adds to the batch: the 0x04 delete,
-// the 'e' set, the reserve for its return (§4.4 C-1), and the delete of its
-// 'c' record when the bucket has returned entries.
+// the 'e' set, the reserve for its return, and the delete of its 'c' record
+// when the bucket has returned entries.
 func claimCharge(keyLen, originLen, entryLen int, dropsCount bool) deliveryCharge {
 	var cost deliveryCharge
 	cost.add(keyLen, 0)
@@ -316,9 +314,9 @@ func claimCharge(keyLen, originLen, entryLen int, dropsCount bool) deliveryCharg
 
 // returnReserve is the most a return writes for one claimed entry besides
 // deleting its 'e' key: the larger of its two records, an 'x' with its dead
-// sequence and, on a heap, its id again inside the record, over a 'c'
-// (claim-ack-spec §4.4, C-1). With it charged at the claim, the return of any
-// lease fits the budget its claim fitted.
+// sequence and, on a heap, its id again inside the record, over a 'c'. With
+// it charged at the claim, the return of any lease fits the budget its claim
+// fitted.
 func returnReserve(originLen, entryLen int) (keyLen, valueLen int) {
 	return returnReserveKeyBytes + originLen, entryLen + originLen + deadWrapperBytes
 }
@@ -346,7 +344,7 @@ type claimTaker struct {
 
 // check runs before the server's visitor: the hard cap, then the budget. An
 // entry that fails either ends the walk short; the first entry over the hard
-// cap is named in the claim, which takes nothing (Q-2).
+// cap is named in the claim, which takes nothing.
 func (c *claimTaker) check(key, entry []byte) error {
 	if c.expired != nil && c.expired(entry) {
 		// Not leased and not shown to the server's visitor: move removes it.
@@ -415,9 +413,9 @@ func (op *deliveryOp) refusalOf(refusal claimRefusal, origin []byte, entryLen in
 	return named
 }
 
-// claim is ClaimN's operation after the clock (claim-ack-spec §4.9). The empty
-// check follows the return step, never precedes it: a bucket whose every entry
-// sits under an expired lease must not answer empty.
+// claim is ClaimN's operation after the clock. The empty check follows the
+// return step, never precedes it: a bucket whose every entry sits under an
+// expired lease must not answer empty.
 func (op *deliveryOp) claim(args ClaimArgs, visit func(entry []byte) error, claim *Claim) error {
 	st := op.scope.st
 	if err := op.returnStep(); err != nil {
@@ -459,7 +457,7 @@ func (op *deliveryOp) claim(args ClaimArgs, visit func(entry []byte) error, clai
 }
 
 // requireNewLease refuses a composed lease id that already has a header: a
-// nonce collision, 2^-64 per pair of leases with one deadline (§4.9).
+// nonce collision, 2^-64 per pair of leases with one deadline.
 func (op *deliveryOp) requireNewLease(lease [leaseIDBytes]byte) error {
 	if op.scope.st.Leases == 0 {
 		return nil
@@ -475,13 +473,13 @@ func (op *deliveryOp) requireNewLease(lease [leaseIDBytes]byte) error {
 }
 
 // namedLease reads the header of the lease a verb names, from the snapshot:
-// claim-ack-spec §4.3's view rule, so a lease the return step returned in this
-// very apply is still found, with its passed deadline, and answers expired. It
-// answers unknown for no header or another bucket's tag, and "" for a live
-// lease. It answers expired for a deadline at or before the effective now, and
-// for one further ahead than MaxLeaseMs, which the return step's forward-jump
-// guard returns (§4.11): the guard may have returned it in this apply, and a
-// verb that acted on it as live would count its entries a second time.
+// the view rule, so a lease the return step returned in this very apply is
+// still found, with its passed deadline, and answers expired. It answers
+// unknown for no header or another bucket's tag, and "" for a live lease. It
+// answers expired for a deadline at or before the effective now, and for one
+// further ahead than MaxLeaseMs, which the return step's forward-jump guard
+// returns: the guard may have returned it in this apply, and a verb that acted
+// on it as live would count its entries a second time.
 func (op *deliveryOp) namedLease(args LeaseArgs) (leaseHeader, LeaseState, error) {
 	encoded, err := op.scope.snap.Get(op.leaseHeaderKey(args.LeaseID))
 	switch {
@@ -683,7 +681,7 @@ func claimN(engine deliveryEngine, info ApplyInfo, args ClaimArgs, visit func(en
 // leaseVerb runs ack or extend on a named lease: the clock, the return step,
 // the lease's header, and the verb's own work when the lease is live. An
 // unknown or expired lease is answered after the return step, so its work
-// commits (claim-ack-spec §4.11).
+// commits.
 func leaseVerb(engine deliveryEngine, info ApplyInfo, args LeaseArgs, work func(op *deliveryOp, header leaseHeader, result *LeaseResult) error) (LeaseResult, error) {
 	var result LeaseResult
 	err := engine.apply(info, func(snap storage.KVSnapshot, st *BucketState, batch storage.KVBatch) error {
@@ -713,7 +711,7 @@ func leaseVerb(engine deliveryEngine, info ApplyInfo, args LeaseArgs, work func(
 	return result, nil
 }
 
-// ack is Ack for either engine (claim-ack-spec §4.11).
+// ack is Ack for either engine.
 func ack(engine deliveryEngine, info ApplyInfo, args LeaseArgs, itemIDs [][]byte) (LeaseResult, error) {
 	return leaseVerb(engine, info, args, func(op *deliveryOp, header leaseHeader, result *LeaseResult) error {
 		result.State = LeaseAcked
@@ -724,14 +722,14 @@ func ack(engine deliveryEngine, info ApplyInfo, args LeaseArgs, itemIDs [][]byte
 	})
 }
 
-// extend is Extend for either engine (claim-ack-spec §4.11).
+// extend is Extend for either engine.
 func extend(engine deliveryEngine, info ApplyInfo, args LeaseArgs, leaseMs int64) (LeaseResult, error) {
 	return leaseVerb(engine, info, args, func(op *deliveryOp, header leaseHeader, result *LeaseResult) error {
 		return op.extend(args.LeaseID, header, leaseMs, result)
 	})
 }
 
-// release is Release for either engine (claim-ack-spec §4.11, CA-10).
+// release is Release for either engine.
 func release(engine deliveryEngine, info ApplyInfo, args LeaseArgs) (LeaseResult, error) {
 	var result LeaseResult
 	err := engine.apply(info, func(snap storage.KVSnapshot, st *BucketState, batch storage.KVBatch) error {
@@ -761,9 +759,9 @@ func release(engine deliveryEngine, info ApplyInfo, args LeaseArgs) (LeaseResult
 	return result, nil
 }
 
-// popN is PopN for either engine: step 0, the return step, then pop-n's walk
-// (claim-ack-spec §4.10). A pop logged before this build carries no now, and no
-// bucket had a lease then, so now 0 skips the return step and the clock.
+// popN is PopN for either engine: step 0, the return step, then pop-n's walk. A
+// pop logged before this build carries no now, and no bucket had a lease then,
+// so now 0 skips the return step and the clock.
 func popN(engine deliveryEngine, info ApplyInfo, n int, now int64, visit func(entry []byte) error) (PopResult, error) {
 	var result PopResult
 	err := engine.apply(info, func(snap storage.KVSnapshot, st *BucketState, batch storage.KVBatch) error {
@@ -854,15 +852,15 @@ func dropStoredReturnCount(scope opScope, countKey []byte) (uint64, error) {
 	return returns, nil
 }
 
-// returnStep is claim-ack-spec §4.5. It runs only while the bucket has a lease,
-// with no seek otherwise, and before the verb's empty check. Every lease whose
-// deadline is at or before the effective now goes back whole, soonest deadline
-// first, while the budget lasts, the apply's first unit always, so no bucket
-// can wedge. Then the forward-jump guard: one more seek, to the first deadline
-// further than MaxLeaseMs ahead, which no grant or extend sets unless the
-// owner's clock jumped forward, and those leases go back too, under the same
-// budget. Every input is the stamped now, the stored keys and constants, so
-// every copy returns the same leases.
+// returnStep: It runs only while the bucket has a lease, with no seek
+// otherwise, and before the verb's empty check. Every lease whose deadline is
+// at or before the effective now goes back whole, soonest deadline first, while
+// the budget lasts, the apply's first unit always, so no bucket can wedge. Then
+// the forward-jump guard: one more seek, to the first deadline further than
+// MaxLeaseMs ahead, which no grant or extend sets unless the owner's clock
+// jumped forward, and those leases go back too, under the same budget. Every
+// input is the stamped now, the stored keys and constants, so every copy
+// returns the same leases.
 func (op *deliveryOp) returnStep() error {
 	if op.scope.st.Leases == 0 {
 		return nil
@@ -1069,7 +1067,7 @@ func (op *deliveryOp) writeBack(plan returnPlan, byReturnStep bool) error {
 }
 
 // putBack writes an entry back to its origin key, through the batch and the
-// overlay, with its 'c' record (claim-ack-spec §4.5, §4.6).
+// overlay, with its 'c' record.
 func (op *deliveryOp) putBack(item returnItem) error {
 	st := op.scope.st
 	key := op.originKey(item.origin)
@@ -1087,10 +1085,10 @@ func (op *deliveryOp) putBack(item returnItem) error {
 	return nil
 }
 
-// deadLetter writes an entry's dead record (claim-ack-spec §4.7). A heap's dead
-// key carries the next dead sequence, because one origin suffix can die more
-// than once. A dead key that is already there is refused, never overwritten:
-// no write of this engine leaves one, so it is a tripwire.
+// deadLetter writes an entry's dead record. A heap's dead key carries the next
+// dead sequence, because one origin suffix can die more than once. A dead key
+// that is already there is refused, never overwritten: no write of this engine
+// leaves one, so it is a tripwire.
 func (op *deliveryOp) deadLetter(item returnItem) error {
 	st := op.scope.st
 	suffix := deadSuffix(op.layout, item.origin, st.DeadSeq)
@@ -1130,12 +1128,12 @@ func (op *deliveryOp) writeDead(suffix, record []byte) error {
 	return nil
 }
 
-// release writes a live lease's entries back by the return rule and drops it
-// (claim-ack-spec §4.4, §4.11). The return step runs first against what is
-// left once the release's own lease is set aside, and with no exempt unit of
-// its own: a lease it cannot admit by that limit stays out. If even the
-// release's own lease does not fit the whole budget, the release is the
-// apply's exempt unit and the return step returns nothing in this apply.
+// release writes a live lease's entries back by the return rule and drops it.
+// The return step runs first against what is left once the release's own
+// lease is set aside, and with no exempt unit of its own: a lease it cannot
+// admit by that limit stays out. If even the release's own lease does not fit
+// the whole budget, the release is the apply's exempt unit and the return
+// step returns nothing in this apply.
 func (op *deliveryOp) release(lease [leaseIDBytes]byte, header leaseHeader, result *LeaseResult) error {
 	own, err := op.planReturn(lease)
 	if err != nil {

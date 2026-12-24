@@ -19,8 +19,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// noDatabaseErr builds the "no such database" message: per AGENTS.md rule 3
-// every error must tell the developer how to recover.
+// noDatabaseErr builds the "no such database" message: every error must tell
+// the developer how to recover.
 func noDatabaseErr(name string) string {
 	return fmt.Sprintf(
 		"database %q not found on this node. Run 'show databases' to list what exists, or 'create database %s' to create it",
@@ -77,7 +77,7 @@ func requireNames(database, bucket string) error {
 // missingBucketErr is the error for a name this node does not resolve. A ring
 // client is routed by the ring's own door, so a name this node does not hold is
 // not found here; naming the node that does hold it was the old replicated
-// mode's answer and went with it (slice 6a).
+// mode's answer and went with it.
 func (s *Server) missingBucketErr(database, bucket string) error {
 	return bucketNotFoundErr(database, bucket)
 }
@@ -272,8 +272,8 @@ func (s *Server) BucketStats(req BucketStatsRequest) (*BucketStatsResponse, erro
 	indexes := describeIndexes(b.declaredIndexes())
 
 	// A bucket has no directory of its own to measure: its size is the logical
-	// figure its state document keeps (spec §11 Q22), read from the snapshot
-	// the entry count came from.
+	// figure its state document keeps, read from the snapshot the entry count
+	// came from.
 	state, err := store.LoadBucketState(snap, b.slot, b.databaseID, b.id.Load())
 	if err != nil {
 		return nil, fmt.Errorf("reading the size of bucket %q in database %q: %w", req.Bucket, req.Database, err)
@@ -300,7 +300,7 @@ func (s *Server) BucketStats(req BucketStatsRequest) (*BucketStatsResponse, erro
 		Bucket:   displayBucket(req.Bucket),
 		Type:     b.bucketType,
 		Entries:  entries,
-		// Bytes and Path stay empty for one release (spec §11 Q16).
+		// Bytes and Path stay empty for one release.
 		LogicalBytes:  state.LogicalBytes,
 		Indexes:       indexes,
 		Stores:        stores,
@@ -755,7 +755,7 @@ func (s *Server) UpdateCtx(ctx context.Context, req UpdateRequest) (*UpdateRespo
 // multiUpdateWalkHook, when set, runs once inside updateMultiple's walk, at
 // its first entry and before its batch, with the bucket's lock held. A test
 // holds an update there to prove a read of the same bucket does not wait for
-// it (query-pipelining spec §3.5, T-2). Nil in production.
+// it. Nil in production.
 var multiUpdateWalkHook atomic.Pointer[func(database, bucket string)]
 
 // updateMultiple updates all documents matching a filter. On the shared store
@@ -1179,15 +1179,14 @@ func (s *Server) DeleteDatabase(req DeleteDatabaseRequest) (*DeleteDatabaseRespo
 	return s.DeleteDatabaseCtx(context.Background(), req)
 }
 
-// DeleteDatabaseCtx drops a database's incarnations (spec §5.2.2 "drop
-// database"; the replication-database-ddl-design record G-3, G-4, G-12). A
-// drop names the generations it removes, and removes exactly the buckets
-// created in them, on any node and whenever it arrives: a later incarnation's
-// buckets are untouched. It does O(1) store work however many buckets the
-// database holds — one synced batch records the drop, its tombstones and the
-// marker's remaining generations — then removes those buckets from the
-// registry and closes them, and their catalog entries become reclaim records in
-// the background, one bucket fence at a time (the reclaimer's expander).
+// DeleteDatabaseCtx drops a database's incarnations. A drop names the
+// generations it removes, and removes exactly the buckets created in them, on
+// any node and whenever it arrives: a later incarnation's buckets are
+// untouched. It does O(1) store work however many buckets the database holds —
+// one synced batch records the drop, its tombstones and the marker's remaining
+// generations — then removes those buckets from the registry and closes them,
+// and their catalog entries become reclaim records in the background, one
+// bucket fence at a time (the reclaimer's expander).
 //
 // The drop's batch also cancels the pulls of the database's buckets in flight
 // on this node (Cluster.dropDatabaseClearsPulls): the database's
@@ -1198,13 +1197,13 @@ func (s *Server) DeleteDatabaseCtx(ctx context.Context, req DeleteDatabaseReques
 		return nil, fmt.Errorf("database name required — run 'drop database <name>'")
 	}
 	// Validate the name before any filesystem operations (path traversal prevention).
-	if err := validRestoreNameComponent("database", req.Name); err != nil {
+	if err := validPathComponentName("database", req.Name); err != nil {
 		return nil, fmt.Errorf("invalid database name: %v", err)
 	}
 	generations := req.Generations
 	if !generationsTrusted(ctx) {
 		// A client of a node that coordinates for itself: the drop names the
-		// incarnations live here, whatever the request said (G-3, G-9).
+		// incarnations live here, whatever the request said.
 		live, err := s.liveGenerations(req.Name)
 		if err != nil {
 			return &DeleteDatabaseResponse{Success: false, Message: failureMessage(fmt.Sprintf("database %q was not dropped: reading its incarnations failed", req.Name), err)}, nil
@@ -1215,8 +1214,8 @@ func (s *Server) DeleteDatabaseCtx(ctx context.Context, req DeleteDatabaseReques
 		return s.deleteLegacyDatabase(ctx, req.Name)
 	}
 	// A drop another node logged can name generations this node has not
-	// seen dropped: it logs them again as its own first (G-12). The entry is
-	// then applied as it is and finds them dropped.
+	// seen dropped: it logs them again as its own first. The entry is then
+	// applied as it is and finds them dropped.
 	if fromPeer(ctx) {
 		if err := s.learnTombstones(ctx, req.Name, generations); err != nil {
 			return &DeleteDatabaseResponse{Success: false, Message: failureMessage(fmt.Sprintf("database %q was not dropped: logging the drop it taught this node failed", req.Name), err)}, nil
@@ -1227,7 +1226,7 @@ func (s *Server) DeleteDatabaseCtx(ctx context.Context, req DeleteDatabaseReques
 
 // deleteLegacyDatabase is the drop of a database that names no generation:
 // one logged before generations existed, met again by a replay of this node's
-// own log (a receiver passes such an entry over, G-8). It removes what the
+// own log (a receiver passes such an entry over). It removes what the
 // database holds when it is applied, as every drop did then: the record's
 // max_id says which catalog entries are the database's, and no tombstone is
 // written, so a re-create logged after it in the same log is not refused.
@@ -1288,9 +1287,8 @@ var dropPhaseHook atomic.Pointer[func(phase dropPhase, database, bucket string)]
 // the id to the reclaimer (step 4). Nil in production.
 var afterDropHiddenHook atomic.Pointer[func(database, bucket string, id uint64, slot uint16)]
 
-// DeleteBucketCtx drops a bucket (spec §5.2.2). It runs inside the exclusive
-// apply fence its caller took, so every write to the bucket has finished and
-// none starts:
+// DeleteBucketCtx drops a bucket. It runs inside the exclusive apply fence
+// its caller took, so every write to the bucket has finished and none starts:
 //
 //  1. resolve the name to its id and slot under db.mu;
 //  2. commit one synced batch that deletes the catalog entry and puts the
@@ -1317,11 +1315,11 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 		return nil, errors.New(invalidBucketNameMessage(err))
 	}
 
-	// A drop entry is applied only to a copy of the incarnation it names
-	// (R8-C, trap 11). Applied by a replica or a replay to a node with no such
-	// copy — no database, no bucket, or another incarnation — it is an
-	// acknowledged no-op that still records the drop. The owner's own live
-	// apply keeps its answers: it stamped the incarnation from its own copy.
+	// A drop entry is applied only to a copy of the incarnation it names. Applied
+	// by a replica or a replay to a node with no such copy — no database, no
+	// bucket, or another incarnation — it is an acknowledged no-op that still
+	// records the drop. The owner's own live apply keeps its answers: it stamped
+	// the incarnation from its own copy.
 	dropped, isDropEntry := dropEntryFrom(ctx)
 	mayBeANoOp := isDropEntry && (isReplay(ctx) || !lineageFrom(ctx).originated)
 	db := s.serverDataAccessor().getDB(req.Database)
@@ -1394,10 +1392,10 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 		}
 	}
 
-	// The drop's three phases (spec §5.3): the name stops finding the record,
-	// the record is closed with no db.mu held, and only then is its slot
-	// given back. A record another drop unlinked first (a database drop
-	// takes no fence) is that drop's to close and free.
+	// The drop's three phases: the name stops finding the record, the record is
+	// closed with no db.mu held, and only then is its slot given back. A record
+	// another drop unlinked first (a database drop takes no fence) is that drop's
+	// to close and free.
 	db.mu.Lock()
 	unlinked, unlinkErr := db.table.unlink(req.Name, held)
 	db.mu.Unlock()
@@ -1435,8 +1433,8 @@ func (s *Server) DeleteBucketCtx(ctx context.Context, req DeleteBucketRequest) (
 // commitDropBatch is the drop's one synced batch: the catalog entry deleted
 // and the reclaim record put, together, with the bucket's awaiting records
 // deleted. A drop entry and a release alike delete them: a released copy logs
-// in no term any more (spec §7.3). The caller drops them from the map once the
-// batch has committed.
+// in no term any more. The caller drops them from the map once the batch has
+// committed.
 func (s *Server) commitDropBatch(record reclaimRecord, dropped *droppedIncarnation) error {
 	encoded, err := bson.Marshal(record)
 	if err != nil {
@@ -1449,9 +1447,8 @@ func (s *Server) commitDropBatch(record reclaimRecord, dropped *droppedIncarnati
 	if err := deleteNodeRecords(snapshot, batch, storage.AwaitingRecordKind, bucketRecordScope(placementOf(record.Database, record.Name)), nil); err != nil {
 		return fmt.Errorf("deleting the awaiting records of bucket %d: %w", record.ID, err)
 	}
-	// Only a drop entry records the drop and clears the name's marks (review
-	// M-3): a release deletes the live incarnation, which this node may be
-	// asked to hold again.
+	// Only a drop entry records the drop and clears the name's marks: a release
+	// deletes the live incarnation, which this node may be asked to hold again.
 	if dropped != nil {
 		if err := s.setDropRecord(batch, record.Database, record.Name, *dropped); err != nil {
 			return err

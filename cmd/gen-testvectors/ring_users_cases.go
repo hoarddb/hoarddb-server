@@ -12,12 +12,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The user-administration vectors are the seven user commands of RING_ADMIN
-// (entry-ring-admin-wire.md section 10). A credential is derived here the way a driver must
-// derive it: Argon2id, version 0x13, 64 MiB, three passes, four lanes, a 16-byte salt and a
-// 32-byte SaltedPassword, from which RFC 5802's StoredKey and ServerKey are made and sent as raw
-// binary; SaltedPassword and ClientKey never go on the wire. A salt is a fixed byte pattern so two
-// generations are identical. A vector never carries the password.
+// The user-administration vectors are the seven user commands of RING_ADMIN. A credential is
+// derived here the way a driver must derive it: Argon2id, version 0x13, 64 MiB, three passes, four
+// lanes, a 16-byte salt and a 32-byte SaltedPassword, from which RFC 5802's StoredKey and
+// ServerKey are made and sent as raw binary; SaltedPassword and ClientKey never go on the wire. A
+// salt is a fixed byte pattern so two generations are identical. A vector never carries the
+// password.
 
 // userPassword is the password every derived credential of the vectors hides.
 const userPassword = "vectors-user-password"
@@ -46,7 +46,7 @@ func ringCredential(seed byte) *wire.RingUserCredential {
 	return credential
 }
 
-// ringUserReplyFields are the members of the user replies (admin-wire section 10.2).
+// ringUserReplyFields are the members of the user replies.
 var ringUserReplyFields = []string{"cmd", "name", "revision", "result", "user_drop_seq", "users[].name", "users[].roles", "users[].enabled", "users[].login_generation",
 	"users[].created_ms", "users[].password_changed_ms", "users[].revision", "user"}
 

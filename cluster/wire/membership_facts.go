@@ -9,11 +9,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// MembershipFacts is the cluster's membership as an operator needs it (admission spec 4.10): the
-// voters and how many are alive, the highest replication factor a database declares, the copy set
-// that factor gets from the ranked members, how many of that copy set are in sync, how many more
-// failures the cluster takes before writes stop, and the statement that brings each down or dead
-// member back. It is empty on a node that holds no cluster state.
+// MembershipFacts is the cluster's membership as an operator needs it: the voters and how many are
+// alive, the highest replication factor a database declares, the copy set that factor gets from
+// the ranked members, how many of that copy set are in sync, how many more failures the cluster
+// takes before writes stop, and the statement that brings each down or dead member back. It is
+// empty on a node that holds no cluster state.
 //
 // Everything is read from the committed state the caller passes, so "alive" and "in sync" are the
 // committed member states (a member is not alive from the commit that marks it down), not the live
@@ -195,7 +195,7 @@ func (n *Node) MembershipFacts() string {
 }
 
 // joinerProgress is the pairs-ready count of a joining member, read from the committed seed bits
-// when asked (rule 11: nothing stored, no metric, never per bucket). The health answer asks on
+// when asked (nothing stored, no metric, never per bucket). The health answer asks on
 // every probe, so the one count that costs O(slots x databases) is kept for the state_seq it
 // was read at and recomputed only when a seed report or any other commit moves it.
 func (n *Node) joinerProgress(id string) joinerGap {

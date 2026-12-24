@@ -28,8 +28,8 @@ import (
 // entry (a CREATE_DATABASE carrying a field this build does not read, appended with no dry run
 // as another build's leader would), and closes it. The node first starts and stops once, so its
 // store and its log exist as on any node that ran: a Raft that holds a database beside no store
-// and no log is a node that lost both, which the ring open refuses before any replay (review R3-1),
-// and is not the divergence these tests are about.
+// and no log is a node that lost both, which the ring open refuses before any replay, and is not
+// the divergence these tests are about.
 func divergedRingDirectory(t *testing.T, dataDir, nodeID string) {
 	t.Helper()
 	retryOnRingPortTaken(t, "the node's first life", func() error {
@@ -46,7 +46,7 @@ func divergedRingDirectory(t *testing.T, dataDir, nodeID string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		firstLife.driverListener, firstLife.internodeListener = ports.driver, ports.internode
+		firstLife.driverListener = ports.driver
 		if err := firstLife.Start(); err != nil {
 			if stopErr := firstLife.Stop(); stopErr != nil {
 				t.Logf("stopping the failed start: %v", stopErr)
@@ -234,12 +234,12 @@ func retryOnRingPortTaken(t *testing.T, what string, start func() error) {
 	}
 }
 
-// TestADivergedNodeServesNothingDuringReplay (test 13, the M1 gate of 6.3): a data directory
-// whose log holds a refused entry never answers a client frame in ten starts in a loop; every
-// frame that reaches the driver port while the node replays is UNAVAILABLE "replaying its log",
-// and the node reports its divergence once the log is applied. The server is started with the
-// driver listener already bound, so a client can connect the moment it serves.
-// Break: hand the driver listener the ring handler directly, with no gate in front of it.
+// TestADivergedNodeServesNothingDuringReplay: a data directory whose log holds a refused entry
+// never answers a client frame in ten starts in a loop; every frame that reaches the driver
+// port while the node replays is UNAVAILABLE "replaying its log", and the node reports its
+// divergence once the log is applied. The server is started with the driver listener already
+// bound, so a client can connect the moment it serves. Break: hand the driver listener the ring
+// handler directly, with no gate in front of it.
 func TestADivergedNodeServesNothingDuringReplay(t *testing.T) {
 	sawGate := int64(0)
 	for round := range 10 {
@@ -267,7 +267,7 @@ func TestADivergedNodeServesNothingDuringReplay(t *testing.T) {
 			if err := service.BootstrapUsers("admin", "test123", true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 				t.Fatal(err)
 			}
-			service.driverListener, service.internodeListener = ports.driver, ports.internode
+			service.driverListener = ports.driver
 			probe = startReplayProbe(t, ports.driverAddr)
 			if err := service.Start(); err != nil {
 				probe.finish()
@@ -326,7 +326,7 @@ func divergedService(t *testing.T, logs io.Writer) *Service {
 		if err != nil {
 			t.Fatal(err)
 		}
-		service.driverListener, service.internodeListener = ports.driver, ports.internode
+		service.driverListener = ports.driver
 		if err := service.Start(); err != nil {
 			if stopErr := service.Stop(); stopErr != nil {
 				t.Logf("stopping the failed start: %v", stopErr)
@@ -339,11 +339,11 @@ func divergedService(t *testing.T, logs io.Writer) *Service {
 	return qs
 }
 
-// TestTheServerChecksDivergedAfterStartAndExitsWithinTheDeadline (test 15, review m6 and round-5
-// m5): a divergence recorded while the log replayed, before the caller started waiting, ends the
-// wait at once with exit status 70 (no signal is sent), the server is stopped, and the stop of a
-// node that will not stop is bounded by its deadline. Break one: wait on the signal channel only
-// (the first half hangs); break two: stop with no deadline (the second half hangs).
+// TestTheServerChecksDivergedAfterStartAndExitsWithinTheDeadline: a divergence recorded while
+// the log replayed, before the caller started waiting, ends the wait at once with exit status 70
+// (no signal is sent), the server is stopped, and the stop of a node that will not stop is
+// bounded by its deadline. Break one: wait on the signal channel only (the first half hangs);
+// break two: stop with no deadline (the second half hangs).
 func TestTheServerChecksDivergedAfterStartAndExitsWithinTheDeadline(t *testing.T) {
 	var logs syncBuffer
 	qs := divergedService(t, &logs)
@@ -374,9 +374,9 @@ func TestTheServerChecksDivergedAfterStartAndExitsWithinTheDeadline(t *testing.T
 	}
 }
 
-// TestAStartedDivergedNodeAnswersHealthCheckNotHealthy (review n2, wiring): the reason Service
-// installs on the server reaches HEALTH_CHECK on a real diverged ring node. Break: drop the
-// ringLoading.Store in openRingNode.
+// TestAStartedDivergedNodeAnswersHealthCheckNotHealthy: the reason Service installs on the
+// server reaches HEALTH_CHECK on a real diverged ring node. Break: drop the ringLoading.Store
+// in openRingNode.
 func TestAStartedDivergedNodeAnswersHealthCheckNotHealthy(t *testing.T) {
 	var logs syncBuffer
 	qs := divergedService(t, &logs)

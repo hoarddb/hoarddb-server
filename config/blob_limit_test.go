@@ -22,7 +22,7 @@ func TestBlobCapDefaultsTo16MiB(t *testing.T) {
 	}
 }
 
-// The ceiling is below the ruled 32 MiB because the frame is 32 MiB in total.
+// The ceiling is below 32 MiB because the frame is 32 MiB in total.
 func TestBlobCeilingLeavesRoomInTheFrame(t *testing.T) {
 	if MaxBlobBytesCeiling != transport.MaxFrameLength-BlobFrameReserve {
 		t.Fatalf("MaxBlobBytesCeiling = %d, want MaxFrameLength - BlobFrameReserve = %d",

@@ -100,9 +100,9 @@ func (e *KeyError) Unwrap() error { return e.Cause }
 
 // KV is the node's one ordered key-value store: every engine layout is
 // written against it, and nothing above it reaches the engine underneath. It
-// is the seam the shared-storage spec (§14.4 item 1) requires — an atomic
-// batch with a per-batch sync, a snapshot that opens without I/O, and a
-// bounded iterator whose visit count includes delete markers.
+// is the seam the shared-storage spec requires — an atomic batch with a
+// per-batch sync, a snapshot that opens without I/O, and a bounded iterator
+// whose visit count includes delete markers.
 type KV interface {
 	// NewBatch starts an atomic write batch.
 	NewBatch() KVBatch
@@ -115,6 +115,17 @@ type KV interface {
 	MaxBatchBytes() int64
 	// Close releases the store. Every snapshot and iterator must be closed first.
 	Close() error
+}
+
+// VersionReporter is implemented by a KV that can say how many batches it has committed. It is
+// optional, so the many test fakes of KV need no change: the dump snapshot's write budget reads
+// it to end a snapshot once the node has committed too many batches while it is held, because
+// each such batch keeps memory until the node restarts. A KV without it gives a snapshot no
+// budget.
+type VersionReporter interface {
+	// CommitVersion is a number that grows by one per committed batch that wrote a key. It must be
+	// safe to read beside any commit.
+	CommitVersion() uint64
 }
 
 // KVBatch is an atomic set of writes: after Commit returns nil every write is
@@ -186,12 +197,11 @@ type IterOptions struct {
 	IncludeDeleted bool
 	// bloomPrefix, when set, is the document or store prefix every key inside
 	// the bounds starts with: the store may then leave out each table whose
-	// bloom filter says it holds no key under that prefix (prefix bloom spec
-	// §3.3). Only DocumentIterOptions and StoreIterOptions set it, and the
-	// store checks it against the bounds again when the iterator is made,
-	// because a table left out may hold the newest version of a key outside
-	// the prefix: an iterator that asked the filter must never be read
-	// outside it.
+	// bloom filter says it holds no key under that prefix. Only
+	// DocumentIterOptions and StoreIterOptions set it, and the store checks it
+	// against the bounds again when the iterator is made, because a table left
+	// out may hold the newest version of a key outside the prefix: an iterator
+	// that asked the filter must never be read outside it.
 	bloomPrefix []byte
 }
 
@@ -269,8 +279,7 @@ func isPrefixEnd(end, prefix []byte) bool {
 }
 
 // PrefixBloomRuleStats is what the table bloom filter did for one prefix rule
-// since the store was opened (prefix bloom spec §3.4). Internal: tests and the
-// bench read it.
+// since the store was opened. Internal: tests and the bench read it.
 type PrefixBloomRuleStats struct {
 	// Iterators is the reads that asked the filter.
 	Iterators uint64
@@ -304,12 +313,12 @@ type CommitKey struct {
 }
 
 // CommitObserver is told about every change to the node store's document keys, so a cache of
-// documents can stay equal to the store (read-cache spec §3). BeginCommit runs before a batch
-// becomes visible to any snapshot and EndCommit after it is visible or has failed; BeginDrop
-// and EndDrop bracket a DropPrefixes the same way. The end of a bracket is always called once
-// its begin was, also when the commit fails or panics inside Badger: a begin left open would
-// keep the cache refusing fills for good. Every method may run concurrently with every other,
-// and none may call back into the store.
+// documents can stay equal to the store. BeginCommit runs before a batch becomes visible to
+// any snapshot and EndCommit after it is visible or has failed; BeginDrop and EndDrop bracket
+// a DropPrefixes the same way. The end of a bracket is always called once its begin was, also
+// when the commit fails or panics inside Badger: a begin left open would keep the cache
+// refusing fills for good. Every method may run concurrently with every other, and none may
+// call back into the store.
 type CommitObserver interface {
 	// BeginCommit is called with the identities of the batch's document keys before the batch
 	// becomes visible. keys is owned by the batch and must not be kept.

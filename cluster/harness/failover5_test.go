@@ -15,10 +15,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// The five-voter RF 3 failure table of the membership-and-failure spec (majority of voters
-// 3, majority of copies 2), one test per row B1-B8, each judged by the ledger at profile P0.
-// Gate: HOARDDB_HARNESS_FAULT=1. Every write of one id comes from one goroutine at a time and
-// every client name from one goroutine (the ledger's record-order preconditions).
+// The five-voter RF 3 failure table (majority of voters 3, majority of copies 2), one test
+// per row B1-B8, each judged by the ledger at profile P0. Gate: HOARDDB_HARNESS_FAULT=1.
+// Every write of one id comes from one goroutine at a time and every client name from one
+// goroutine (the ledger's record-order preconditions).
 
 const fiveBucket = "fiveledger"
 
@@ -40,7 +40,7 @@ func fiveSetup(t *testing.T, profile harness.Profile) *harness.Cluster {
 func fiveSetupWith(t *testing.T, opts harness.Options) *harness.Cluster {
 	t.Helper()
 	fiveGate(t)
-	c := harness.NewCluster(t, 5, opts)
+	c := harness.NewCluster(t, 5, withLogPass(opts))
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
 	if _, err := leader.CreateDatabaseRF(proofCtx(t), proofDB, 3); err != nil {
 		t.Fatalf("creating the RF=3 database: %v", err)
@@ -62,8 +62,41 @@ func fiveSetupWith(t *testing.T, opts harness.Options) *harness.Cluster {
 	}); err != nil {
 		t.Fatalf("creating the bucket: %v", err)
 	}
+	// The rows are about members that have served the bucket, so each reads its declaration while
+	// the declaration's holder can answer. The ledger's samples do not do it: they ask no other
+	// node (BUG-1263).
+	for _, id := range c.IDs() {
+		if err := ledgerRetrySetup(c, func() error {
+			_, _, ownerErr := c.Node(id).Owner(proofCtx(t), proofDB, fiveBucket, "b5-any")
+			return ownerErr
+		}); err != nil {
+			t.Fatalf("reading the declaration of %s through %s: %v", fiveBucket, id, err)
+		}
+	}
 	c.AwaitLeases(30 * time.Second)
 	return c
+}
+
+// TestFiveSetupLeavesTheDeclarationOnEveryNode: the rows judge what a cut or lapsed member answers for
+// a bucket it has served. One that never read the bucket's declaration refuses DECL_UNAVAILABLE instead
+// (BUG-1042), so the setup may not leave that to chance: here every node is cut from every other right
+// after the setup, and each must still place an id of the bucket.
+func TestFiveSetupLeavesTheDeclarationOnEveryNode(t *testing.T) {
+	c := fiveSetup(t, harness.P0)
+	var alone [][]string
+	for _, id := range c.IDs() {
+		alone = append(alone, []string{id})
+	}
+	c.Partition(alone...)
+	defer c.Heal()
+	for _, id := range c.IDs() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, err := c.Node(id).Owner(ctx, proofDB, fiveBucket, "b5-any")
+		cancel()
+		if err != nil {
+			t.Errorf("%s, cut off right after the setup, does not hold the declaration of %s: %v", id, fiveBucket, err)
+		}
+	}
 }
 
 // sameSet says copies holds exactly the nodes in want, in any order.
@@ -103,7 +136,7 @@ func fiveIDs(t *testing.T, c *harness.Cluster, count int, prefix string, accept 
 }
 
 // fiveHolds waits until every copy of id holds it, so losing any two of the three loses nothing
-// that was acknowledged (SPEC-GAP U57-15).
+// that was acknowledged.
 func fiveHolds(t *testing.T, c *harness.Cluster, id string) {
 	t.Helper()
 	_, copies, err := c.Node(c.Running()[0]).Owner(proofCtx(t), proofDB, fiveBucket, id)
@@ -250,7 +283,7 @@ func refusalCode(err error) cluster.Code {
 	return 0
 }
 
-// TestFiveVotersOneUnreachable (B1): n2 is killed; a majority commits it down within the
+// TestFiveVotersOneUnreachable: n2 is killed; a majority commits it down within the
 // detection time, its slots move to the next copy, and a write that lost one of three copies
 // still has the other two: confirmed 2 of configured 3 is a majority, so `applied`.
 func TestFiveVotersOneUnreachable(t *testing.T) {
@@ -331,8 +364,7 @@ func (r fiveTwoGone) cutTwo(t *testing.T) {
 
 // heal ends the partition and waits until every node applies the same state. The cut-off
 // members stay `down` in the committed state: nothing in this build commits `active` for a
-// member that was partitioned and never restarted (see the report of slice H5), so the row
-// does not wait for it.
+// member that was partitioned and never restarted, so the row does not wait for it.
 func (r fiveTwoGone) heal(t *testing.T) {
 	t.Helper()
 	r.l.Fault("heal")
@@ -345,8 +377,8 @@ func (r fiveTwoGone) heal(t *testing.T) {
 	r.l.Note(r.c, "after the heal")
 }
 
-// TestFiveVotersTwoUnreachableTwoAnswerClasses (B2): two of five are cut off and the other
-// three still hold a majority. Ids whose copies are {n2,n3,n4} have one survivor and answer
+// TestFiveVotersTwoUnreachableTwoAnswerClasses: two of five are cut off and the other three
+// still hold a majority. Ids whose copies are {n2,n3,n4} have one survivor and answer
 // `applied_degraded` with 1 copy; ids on {n1,n4,n5} answer `applied` with a majority (the
 // ack returns at the second copy) and all three copies hold the id soon after.
 func TestFiveVotersTwoUnreachableTwoAnswerClasses(t *testing.T) {
@@ -363,8 +395,8 @@ func TestFiveVotersTwoUnreachableTwoAnswerClasses(t *testing.T) {
 		if got.Outcome != machine.OutcomeApplied || got.CopiesConfirmed < 2 {
 			t.Errorf("%s, on {n1,n4,n5}, answered %v/%d, want applied with at least 2 copies", id, got.Outcome, got.CopiesConfirmed)
 		}
-		// The ack returns at the second copy; the spec says the write confirms 3 of 3, so the
-		// third copy must arrive after it (bounded by fiveHolds).
+		// The ack returns at the second copy; the write is to confirm 3 of 3, so the third
+		// copy must arrive after it (bounded by fiveHolds).
 		fiveHolds(t, row.c, id)
 	}
 	row.l.Note(row.c, "after the new writes")
@@ -372,10 +404,10 @@ func TestFiveVotersTwoUnreachableTwoAnswerClasses(t *testing.T) {
 	fiveJudge(t, row.l, row.c, nil)
 }
 
-// TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget (B3): the same two cut off; a
-// pair whose copies {n2,n3,n4} leave one survivor opens on the highest position that
-// survivor reports instead of holding for answers that cannot come (BUG-0742: the target is the
-// highest position the survivors report), so its acknowledged ids are served within the failover budget.
+// TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget: the same two cut off; a pair whose copies
+// {n2,n3,n4} leave one survivor opens on the highest position that survivor reports instead of holding
+// for answers that cannot come (BUG-0742: the target is the highest position the survivors report), so
+// its acknowledged ids are served within the failover budget.
 func TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget(t *testing.T) {
 	row := fiveTwoGoneSetup(t)
 	began := time.Now()
@@ -394,12 +426,12 @@ func TestFiveVotersTwoUnreachableReadsOpenOnTheDegradedTarget(t *testing.T) {
 	fiveJudge(t, row.l, row.c, nil)
 }
 
-// TestFiveVotersThreeUnreachableLapseEverything (B4): three of five stop answering. Two of
-// five is not a majority, so nothing is committed, stage 1 never runs and the survivors keep
-// their ranks; every request to them is LEASE_LAPSED once the stop bound has passed. The first
+// TestFiveVotersThreeUnreachableLapseEverything: three of five stop answering. Two of five is
+// not a majority, so nothing is committed, stage 1 never runs and the survivors keep their
+// ranks; every request to them is LEASE_LAPSED once the stop bound has passed. The first
 // request is sent at the stop bound: before it a request for an id owned by a stalled node is
-// forwarded and unanswered (the spec's client timeout), which the ledger would call an
-// unnamed refusal from a running node.
+// forwarded and unanswered (the client timeout), which the ledger would call an unnamed
+// refusal from a running node.
 func TestFiveVotersThreeUnreachableLapseEverything(t *testing.T) {
 	c := fiveSetup(t, harness.P0)
 	stalled := []string{"n3", "n4", "n5"}
@@ -468,14 +500,14 @@ func TestFiveVotersThreeUnreachableLapseEverything(t *testing.T) {
 	fiveJudge(t, l, c, nil)
 }
 
-// TestFiveVotersPartitionTwoThree (B5): {n1,n2} are cut off from {n3,n4,n5}. The three
-// commit the two down; a `one`-concern write the minority's owner answers inside its lease is
-// `applied` and discarded; its `majority`-concern write is answered `unknown` (the lease had
-// lapsed by the answer), `applied_degraded` with 1 copy (the lease was still valid when both
-// copies were given up), both in the loss set, or is refused NO_QUORUM and writes nothing;
-// then everything the minority is asked is LEASE_LAPSED. A client stream on the majority side
-// keeps being acknowledged. After the heal the minority's acknowledgements are exactly the
-// declared loss set and none of them is readable.
+// TestFiveVotersPartitionTwoThree: {n1,n2} are cut off from {n3,n4,n5}. The three commit the
+// two down; a `one`-concern write the minority's owner answers inside its lease is `applied`
+// and discarded; its `majority`-concern write is answered `unknown` (the lease had lapsed by
+// the answer), `applied_degraded` with 1 copy (the lease was still valid when both copies were
+// given up), both in the loss set, or is refused NO_QUORUM and writes nothing; then everything
+// the minority is asked is LEASE_LAPSED. A client stream on the majority side keeps being
+// acknowledged. After the heal the minority's acknowledgements are exactly the declared loss
+// set and none of them is readable.
 //
 // The lease the two writes at the cut run inside is not step_down_ms long. n1, the minority's
 // owner, is the Raft leader, and a cut leader loses its lease when its own quorum round fails,
@@ -543,12 +575,11 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 	cancelMaj()
 	// The owner answers when both copies are given up or at wc_timeout (500 ms), whichever is
 	// first, and by then its lease has lapsed (`unknown`) or is still valid (`applied_degraded`
-	// with its own copy, spec section 9 row B: "not a promise of survival"). Both are the
-	// spec; the second is durable on the owner only and the majority discards it. A third
-	// answer is the spec too: when the one-concern write outlasted the quorum bound (three
-	// heartbeats), the owner refuses this one NO_QUORUM at admission, the answer of an isolated
-	// owner whose lease is still valid. A refusal writes nothing, and the row holds it to that
-	// after the heal.
+	// with its own copy: not a promise of survival). Both are correct; the second is durable on
+	// the owner only and the majority discards it. A third answer is correct too: when the
+	// one-concern write outlasted the quorum bound (five heartbeats), the owner refuses this
+	// one NO_QUORUM at admission, the answer of an isolated owner whose lease is still valid. A
+	// refusal writes nothing, and the row holds it to that after the heal.
 	majDegraded := false
 	majRefusedNoQuorum := refusalCode(majErr) == cluster.CodeNoQuorum
 	t.Logf("the majority-concern write at the cut answered %v/%d (err %v) after %s", maj.Outcome, maj.CopiesConfirmed, majErr, time.Since(cutAt))
@@ -565,7 +596,7 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 		t.Errorf("a majority write at the cut answered %v/%d, want unknown or applied_degraded with 1 copy", maj.Outcome, maj.CopiesConfirmed)
 	}
 	// The late requests wait for the stop bound: before it an id owned by the majority is a
-	// forward that nobody answers, the spec's client timeout, not a refusal to judge.
+	// forward that nobody answers, a client timeout, not a refusal to judge.
 	time.Sleep(time.Until(cutAt.Add(harness.P0.StopBound() + 100*time.Millisecond)))
 	for _, via := range minority {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -603,15 +634,15 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 	c.Heal()
 	c.AwaitConverged(30 * time.Second)
 	l.Note(c, "after the heal")
-	lost := map[string]string{minIDs[0]: "minority one-concern write, discarded by spec"}
+	lost := map[string]string{minIDs[0]: "minority one-concern write, discarded by design"}
 	switch {
 	case majRefusedNoQuorum:
 		// Refused, so not in the loss set: the checks below hold the minority to having
 		// acknowledged nothing but the declared ids, and the read after them to NOT_FOUND.
 	case majDegraded:
-		lost[minIDs[1]] = "minority majority-concern write answered applied_degraded/1 (lease still valid at wc_timeout), may be lost by spec section 9 row B"
+		lost[minIDs[1]] = "minority majority-concern write answered applied_degraded/1 (lease still valid at wc_timeout), may be lost"
 	default:
-		lost[minIDs[1]] = "minority majority-concern write answered unknown, discarded by spec"
+		lost[minIDs[1]] = "minority majority-concern write answered unknown, discarded by design"
 	}
 	// The minority's acknowledgements, taken from the ledger, are exactly the declared set.
 	got := map[string]bool{}
@@ -647,12 +678,11 @@ func TestFiveVotersPartitionTwoThree(t *testing.T) {
 	fiveJudge(t, l, c, lost)
 }
 
-// TestFiveVotersLeaderDies (B6): the Raft leader dies with a write in flight at it. A dead
-// process sends no answer, so the write is an error and never an Inserted, not even `unknown`
-// (record section 3 as amended); a new leader is elected within 2 s; leases are re-granted by
-// the stop bound; the dead leader's slots move once it is committed down. The in-flight write
-// is held up in the owner's own append (a slow disk) so that it is still in flight when the
-// kill lands 50 ms later.
+// TestFiveVotersLeaderDies: the Raft leader dies with a write in flight at it. A dead process
+// sends no answer, so the write is an error and never an Inserted, not even `unknown`; a new
+// leader is elected within 2 s; leases are re-granted by the stop bound; the dead leader's
+// slots move once it is committed down. The in-flight write is held up in the owner's own
+// append (a slow disk) so that it is still in flight when the kill lands 50 ms later.
 func TestFiveVotersLeaderDies(t *testing.T) {
 	c := fiveSetup(t, harness.P0)
 	leader := c.AwaitLeader(10 * time.Second)
@@ -739,7 +769,7 @@ func fiveKillToDead(t *testing.T, c *harness.Cluster, l *harness.Ledger, between
 	c.AwaitLeases(20 * time.Second)
 }
 
-// TestFiveVotersOneDeadNoOwnershipChangeUntilReady (B7): n2 goes down and, past dead_ms, dead.
+// TestFiveVotersOneDeadNoOwnershipChangeUntilReady: n2 goes down and, past dead_ms, dead.
 // Removal from the ranking would hand its slots to nodes that hold nothing for them, so no
 // ownership changes until a gainer is `ready`; no seed completes in this build, so unchanged
 // is the whole assertion: the owner of every id is the same after `dead` as after `down`.
@@ -774,9 +804,9 @@ func TestFiveVotersOneDeadNoOwnershipChangeUntilReady(t *testing.T) {
 	fiveJudge(t, l, c, nil)
 }
 
-// TestFiveVotersADeadMemberKeepsItsVote (B8): `dead` removes a member from the ranking, never
-// from the voter set: five voters before and after, a new bucket still commits, and RF 3 is
-// never refused as unsupported.
+// TestFiveVotersADeadMemberKeepsItsVote: `dead` removes a member from the ranking, never from
+// the voter set: five voters before and after, a new bucket still commits, and RF 3 is never
+// refused as unsupported.
 func TestFiveVotersADeadMemberKeepsItsVote(t *testing.T) {
 	c, l, ids := fiveDeadSetup(t)
 	voters := func(when string) {

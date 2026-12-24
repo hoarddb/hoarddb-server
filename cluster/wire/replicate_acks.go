@@ -22,7 +22,8 @@ type ackLane struct {
 }
 
 // sendAck is how a worker acknowledges a record: through the ack lane when the link batches, otherwise one Link.Ack call as before.
-// The caller has already applied the record; an ack is never queued before that, so the owner never counts a copy early (I3).
+// The caller has already applied the record; an ack is never queued before that, so the owner never counts a
+// copy early.
 func (r *Replicator) sendAck(ctx context.Context, to string, ack WriteAck) {
 	if r.ackBatch == nil {
 		if err := r.cfg.Link.Ack(ctx, to, ack); err != nil && ctx.Err() == nil {
@@ -48,7 +49,7 @@ func (r *Replicator) AckAsync(to string, ack WriteAck) {
 
 // queueAck puts ack on the lane to the destination and starts the lane's goroutine if none is running. Applied acks of one pair
 // coalesce into the highest, which is safe because an ack is cumulative; nothing coalesces across another answer for the
-// pair, so a not-applied answer is never overtaken by an applied position that came before it (I6).
+// pair, so a not-applied answer is never overtaken by an applied position that came before it.
 func (r *Replicator) queueAck(ctx context.Context, to string, ack WriteAck) {
 	r.ackMu.Lock()
 	defer r.ackMu.Unlock()
@@ -82,7 +83,8 @@ func (r *Replicator) queueAck(ctx context.Context, to string, ack WriteAck) {
 
 // runAckLane sends the lane's queue, a whole pass per call, until it is empty or ctx ends. It is the only goroutine the ack path
 // adds: one per destination node while acks wait, none per pair, and none when idle. A failed chunk is reported and dropped,
-// not retried: the owner's ack deadline reships what was unacknowledged and the copy answers it with fresh acks (I10).
+// not retried: the owner's ack deadline reships what was unacknowledged and the copy answers it with fresh
+// acks.
 func (r *Replicator) runAckLane(ctx context.Context, to string, lane *ackLane) {
 	defer r.ackWG.Done()
 	for {
@@ -118,7 +120,8 @@ func (r *Replicator) closeAckLanes() {
 
 // OnWriteAckBatch hands every entry of a WRITE_ACK_BATCH that comes from a copy of its pair to OnWriteAck, in order, and returns an
 // error naming the first entry it refused. isCopy reports whether from is a copy of the pair now; an entry for a pair it is not a
-// copy of is skipped, never counted (I4), and the entries after it are still handled so one stale pair cannot hold back the others.
+// copy of is skipped, never counted, and the entries after it are still handled so one stale pair cannot hold
+// back the others.
 func (r *Replicator) OnWriteAckBatch(from string, acks []WriteAck, isCopy func(slot uint16, db uint64, node string) bool) error {
 	var firstRefusal error
 	for _, ack := range acks {

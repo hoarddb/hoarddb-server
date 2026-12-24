@@ -6,10 +6,10 @@ import (
 	"unicode"
 )
 
-// PlanGrade says how a suggestion is supported (spec section 2).
+// PlanGrade says how a suggestion is supported.
 type PlanGrade string
 
-// The four grades of spec section 6.3.
+// The four grades.
 const (
 	GradeShape    PlanGrade = "shape"
 	GradeTrace    PlanGrade = "trace"
@@ -113,9 +113,9 @@ func planHas(signals []PlanSignal, detectors ...string) bool {
 	return slices.ContainsFunc(signals, func(s PlanSignal) bool { return slices.Contains(detectors, s.Detector) })
 }
 
-// gradeOf applies spec section 6.3 steps 1 to 4 to one candidate's signals. A
-// read across owners (T6, or a key read of an owned thing) beside an
-// ownership signal is a conflict; an answer is final.
+// gradeOf grades one candidate's signals. A read across owners (T6, or a key
+// read of an owned thing) beside an ownership signal is a conflict; an answer
+// is final.
 func gradeOf(signals []PlanSignal, answer string) PlanGrade {
 	if answer != "" {
 		return GradeAnswered
@@ -182,8 +182,8 @@ func planStoreWord(signals []PlanSignal, heapAllowed bool) (string, []string) {
 	return "", found
 }
 
-// placeKinds applies spec section 6.4 (first match wins) and section 6.3
-// (grades). answers may be nil. The model's kinds are the ones placed.
+// placeKinds places each kind (first match wins) and grades it. answers may
+// be nil. The model's kinds are the ones placed.
 func placeKinds(model *PlanModel, signals []PlanSignal, answers planAnswers) []PlanKind {
 	var shape []PlanSignal
 	for _, signal := range signals {

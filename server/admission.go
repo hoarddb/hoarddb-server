@@ -14,25 +14,25 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Query admission (query-pipelining spec §3.1, QP-1, and §3.1.1). A query
-// executes only while it holds one of the node's execution slots, and a
-// coordinator holds a forwarded query's result only while it holds one of
-// its forwarded-result slots. Both pools are HOARDDB_QUERY_CONCURRENCY
-// tokens. A query past them waits — it is never refused (R-5) — and the slot
-// is held through the write of its answer: it is released by the answer's
-// frame once written, or at once on a path that writes no answer.
+// Query admission. A query executes only while it holds one of the node's
+// execution slots, and a coordinator holds a forwarded query's result only
+// while it holds one of its forwarded-result slots. Both pools are
+// HOARDDB_QUERY_CONCURRENCY tokens. A query past them waits — it is never
+// refused — and the slot is held through the write of its answer: it is
+// released by the answer's frame once written, or at once on a path that
+// writes no answer.
 
 // queryGate is a node's two slot pools. They are separate on purpose: a
 // coordinator waiting on an owner must never hold what the owner needs to
-// answer it, or two nodes forwarding to each other deadlock (RC-2,
-// TestCrossForwardingDoesNotDeadlock).
+// answer it, or two nodes forwarding to each other deadlock
+// (TestCrossForwardingDoesNotDeadlock).
 type queryGate struct {
 	execute chan struct{}
 	forward chan struct{}
 	// retainedBytes is what queries executing on this node hold in their
 	// result budgets right now. It is node-wide, O(1), updated by the query's
-	// goroutine, and measures §3.2's bound directly rather than inferring it
-	// from the process heap.
+	// goroutine, and measures the bound directly rather than inferring it from
+	// the process heap.
 	retainedBytes atomic.Int64
 }
 
@@ -91,7 +91,7 @@ func (g *queryGate) acquire(ctx context.Context, pool queryPool) (func(), error)
 }
 
 // isQueryOpcode reports whether op is a query: a multi-entry read whose cost
-// grows with the bucket. Point reads, writes and dumps are not (R-7).
+// grows with the bucket. Point reads, writes and dumps are not.
 func isQueryOpcode(op transport.Opcode) bool {
 	switch op {
 	case transport.OpScan, transport.OpSearch, transport.OpBTreeRange, transport.OpCount, transport.OpDistinct:
@@ -133,7 +133,7 @@ func (s *Server) forwardInFlight() int {
 }
 
 // queryRetainedBytes is the encoded bytes queries executing on this node hold
-// in their result budgets right now: the direct measure of §3.2's execution
+// in their result budgets right now: the direct measure of the execution
 // bound (S × C), independent of the process heap.
 func (s *Server) queryRetainedBytes() int64 {
 	return s.queryGate().retainedBytes.Load()

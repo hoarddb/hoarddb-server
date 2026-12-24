@@ -40,10 +40,10 @@ A document reads back as you wrote it:
 [h]oardDB [app]> db.Event.insert({_id_: "e1", Title: "Launch", Seats: 120, Price: {$numberDecimal: "19.99"}, Starts: {$date: "2026-12-01T18:30:00Z"}, Ref: {$uuid: "0192a3b4-c5d6-7890-abcd-ef1234567890"}, Tags: ["talk", "free"], Venue: {City: "Tirana", Room: 2}, Open: true})
 OK  id=e1
 [h]oardDB [app]> db.Event["e1"].get()
-{"Open": true, "Price": {"$numberDecimal":"19.99"}, "Ref": {"$uuid":"0192a3b4-c5d6-7890-abcd-ef1234567890"}, "Seats": 120, "Starts": {"$date":"2026-12-01T18:30:00Z"}, "Tags": ["talk","free"], "Title": "Launch", "Venue": {"City":"Tirana","Room":2}, "_id_": "e1"}
+{"Open": true, "Price": {"$numberDecimal":"19.99"}, "Ref": {"$uuid":"0192a3b4-c5d6-7890-abcd-ef1234567890"}, "Seats": 120, "Starts": "2026-12-01T18:30:00Z", "Tags": ["talk","free"], "Title": "Launch", "Venue": {"City":"Tirana","Room":2}, "_id_": "e1"}
 ```
 
-Keys print in sorted order. A whole number above 9223372036854775807 is stored as a `double`, so it loses precision; write it as a string, or as a `decimal`, if you need every digit.
+Keys print in sorted order. A `datetime` prints as its text; start the client with `-extjson` to print it as `{"$date": ...}`, so a script can tell it from a string. A whole number above 9223372036854775807 is stored as a `double`, so it loses precision; write it as a string, or as a `decimal`, if you need every digit.
 
 ## The type is checked on write
 
@@ -51,7 +51,7 @@ A write of a value that the declared type does not take is refused, and nothing 
 
 ```text
 [h]oardDB [app]> db.Event.insert({_id_: "e2", Seats: "many"})
-CLI error: Field "Seats" in bucket "Event" (database "app") is declared int, but this document's Seats is a string, so the document was not written. Send Seats as int, for example {Seats: 36}; or declare a field that takes any value: 'alter bucket Event in app { add <NewField> any }'
+CLI error: FIELD_TYPE: Field "Seats" in bucket "Event" (database "app") is declared int, but this document's Seats is a string, so the document was not written. Send Seats as int, for example {Seats: 36}; or declare a field that takes any value: 'alter bucket Event in app { add <NewField> any }'
 ```
 
 The message never repeats the value, only its type. The check covers `insert`, `upsert`, and the `set`, `min` and `max` of an update, from the CLI and from every driver. These rules decide what a type takes:
@@ -63,13 +63,13 @@ The message never repeats the value, only its type. The check covers `insert`, `
 - **`number` takes any of the four numeric types**, and `any` takes any value.
 - **`uuid` is a 16-byte binary of subtype 4.** A string such as `"0192a3b4-..."` is a string, not a uuid; write `{$uuid: "..."}`.
 - **`array` and `object` check the kind of value only.** What is inside them is not declared.
-- **`inc`, `mul`, `push` and `addToSet` are not checked against the field's type.** `inc` and `mul` need a number, and `push` and `addToSet` write an element, not the field's own value.
+- **`inc`, `mul`, `push` and `addToSet` are not checked against the field's type, and this is a known gap.** On a field that holds no value yet, `inc` and `mul` write a number and `push` and `addToSet` write an array, whatever the field declares, and the update is accepted: `inc` on an absent `string` field leaves the number. A field that already holds a value is protected: these operators refuse a value that is not a number (`inc`, `mul`) or not an array (`push`, `addToSet`), and nothing is written. A number is the exception: on an `int` field, `inc` or `mul` by a double leaves a double, and on an `int32` field `inc` by a larger integer leaves a 64-bit one. To write a field's own type, use `set`, which is checked.
 
 There is no `required` modifier and no mode that turns the check off. What the server also refuses is a field name the bucket does not declare, with the list of the names it does:
 
 ```text
 [h]oardDB [app]> db.Event.insert({_id_: "e3", Capacity: 10})
-CLI error: bucket app.Event declares no field "Capacity". Its scalar fields are: Title string, Seats int, Price decimal, Starts datetime, Ref uuid, Tags array, Venue object, Open bool. Check the spelling; the document id is the id argument, not a field
+CLI error: FIELD_TYPE: bucket app.Event declares no field "Capacity". Its scalar fields are: Title string, Seats int, Price decimal, Starts datetime, Ref uuid, Tags array, Venue object, Open bool. Check the spelling; the document id is the id argument, not a field
 ```
 
 ## Spelling
@@ -87,19 +87,42 @@ CLI error: PARSE_ERROR: "integer" is not a type word here: the catalog records o
 
 A hash store or a B+Tree store often holds ids of another bucket: a room's `Members` are the ids of users. Reading them one by one is the loop every application writes. `expand` makes the node do it, in one call and one round trip.
 
-Declare the reference once and `expand` needs no argument:
+Declare the reference once and `expand` needs no argument. The bucket it names must exist first:
 
 ```text
+[h]oardDB [app]> create bucket User { Name string }
+OK  created bucket app.User (1 fields)
+Fields: Name string
 [h]oardDB [app]> create bucket Room { Name string, Members hashStore of User }
+OK  created bucket app.Room (2 fields)
+Fields: Name string, Members hashStore of User
 [h]oardDB [app]> create bucket Message { Author string of User, Text string }
+OK  created bucket app.Message (2 fields)
+Fields: Author string of User, Text string
+[h]oardDB [app]> db.User.insert({_id_: "ada", Name: "Ada"})
+OK  id=ada
+[h]oardDB [app]> db.Room.insert({_id_: "general", Name: "General"})
+OK  id=general
+[h]oardDB [app]> db.Room["general"].Members.put("ada", {since: 2024})
+OK  put "ada": Members now holds 1 element
+[h]oardDB [app]> db.Message.insert({_id_: "m1", Author: "ada", Text: "hello"})
+OK  id=m1
 ```
 
 Then:
 
 ```text
 [h]oardDB [app]> db.Room["general"].Members.list({expand: true})
+ada  {"since": 2024}
+  Members -> {"Name": "Ada", "_id_": "ada"}
+served: owner
 [h]oardDB [app]> db.Message.list({expand: {Author: true}, limit: 20})
+{"Author": "ada", "Text": "hello", "_id_": "m1"}
+  Author -> {"Name": "Ada", "_id_": "ada"}
+served: owner
 [h]oardDB [app]> db.Message["m1"].get({expand: {Author: true}})
+{"Author": "ada", "Text": "hello", "_id_": "m1"}
+  Author -> {"Name": "Ada", "_id_": "ada"}
 ```
 
 Each row prints, and under it the far document, or `(not found)` when that document is gone. A reference you did not declare takes the bucket's name: `expand: {Author: "User"}` or `expand: "User"` on a store (and `"ref.User"` for another database). `{bucket: "User", fields: ["Name"]}` returns only the fields you name, which keeps wide profiles out of the page.
@@ -117,5 +140,5 @@ A field's type never changes. `alter bucket` adds a field or drops one (`alter b
 ## Not written the way you might expect
 
 - There is no `now()` and no `ISODate(...)`: a statement that uses either is refused as "not a value". Write the date as `{$date: ...}`.
-- `_id_` is not a declared field. It is the document's id and is always there; see [Getting started](getting-started.md).
+- `_id_` is not a declared field. It is the document's id and is always there; it must be valid UTF-8 text of at most 1,021 bytes (it encodes to at most 1,024 bytes), and one write's values stay under 16 MiB less 64 KiB (about 15.9 MiB) ([Limits](limits.md)); see [Getting started](getting-started.md).
 - A store is not a scalar. `Photos lifoStore` declares a stack that belongs to each document, and it holds elements, not a value: see [Store types](store-types.md).

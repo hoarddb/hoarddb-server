@@ -15,12 +15,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// TestFormat5DirectoryIsRefused is the server half of the prefix bloom spec's T13: the open of
-// a ring directory written in an earlier format fails the start, and the start exits with the
-// "wrong build, do not restart" status, like a cluster version this build cannot run. A
-// restart cannot change what the directory holds, and from format 6 on every directory of an
-// earlier build meets this refusal, so exit 1 would make a service manager loop on it.
-// Against: leaving a ring format refusal at exit 1.
+// TestFormat5DirectoryIsRefused: the open of a ring directory written in an earlier format
+// fails the start, and the start exits with the "wrong build, do not restart" status, like a
+// cluster version this build cannot run. A restart cannot change what the directory holds, and
+// from format 6 on every directory of an earlier build meets this refusal, so exit 1 would
+// make a service manager loop on it. Against: leaving a ring format refusal at exit 1.
 func TestFormat5DirectoryIsRefused(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ring")
 	if err := os.MkdirAll(filepath.Join(dir, "badger"), 0o700); err != nil {
@@ -46,8 +45,8 @@ func TestFormat5DirectoryIsRefused(t *testing.T) {
 
 // TestAMarkerOfAnotherFormatExitsAsAWrongBuild: a ring store whose sync marker another build wrote
 // (a whole marker of another format) is the same "wrong build, do not restart" case as a ring
-// directory of another format (store-vouched-cut review R-5), so the start exits 70 and a service
-// manager does not loop on it. Against: leaving the marker's format refusal at exit 1.
+// directory of another format, so the start exits 70 and a service manager does not loop on it.
+// Against: leaving the marker's format refusal at exit 1.
 func TestAMarkerOfAnotherFormatExitsAsAWrongBuild(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ring")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

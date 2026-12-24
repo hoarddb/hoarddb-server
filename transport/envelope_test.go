@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// envelopeKinds is every kind of conventions 6.1, with its channel. It is
-// written out here so a change to the registry table has to change a test.
+// envelopeKinds is every kind, with its channel. It is written out here so a
+// change to the registry table has to change a test.
 var envelopeKinds = map[byte]Channel{
 	0x01: ChannelData, 0x02: ChannelData, 0x03: ChannelData, 0x04: ChannelData,
 	0x05: ChannelData, 0x06: ChannelData, 0x07: ChannelData,
@@ -133,7 +133,7 @@ func TestKindOnTheWrongChannelIsRefused(t *testing.T) {
 }
 
 func TestUnknownKindNamesTheNumber(t *testing.T) {
-	for _, kind := range []byte{0x00, 0x1F, 0x35, 0xFF} {
+	for _, kind := range []byte{0x00, 0x1F, 0x39, 0xFF} {
 		if _, ok := KindChannel(kind); ok {
 			t.Fatalf("kind 0x%02x is registered", kind)
 		}
@@ -283,7 +283,7 @@ func TestAPeerOfTheOtherEnvelopeVersionIsRefused(t *testing.T) {
 			t.Errorf("version %d: refusal %q\n  lacks %q", sender, err, want)
 		}
 		if strings.Contains(err.Error(), "fresh data directory") {
-			t.Errorf("version %d: the refusal sends every node to a fresh data directory (store-vouched-cut review R-1): %v", sender, err)
+			t.Errorf("version %d: the refusal sends every node to a fresh data directory: %v", sender, err)
 		}
 		if !errors.Is(err, ErrInvalidKind) {
 			t.Errorf("version %d: the refusal is not ErrInvalidKind: %v", sender, err)

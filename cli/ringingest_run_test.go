@@ -145,8 +145,8 @@ func TestIngestRerunIsIdempotentOnTheRing(t *testing.T) {
 	}
 }
 
-// TestIngestTenThousandDocumentsTwice is the acceptance of slice I1a: a file of 10,000
-// documents loads in one run and a second run changes nothing.
+// TestIngestTenThousandDocumentsTwice: a file of 10,000 documents loads in one run
+// and a second run changes nothing.
 func TestIngestTenThousandDocumentsTwice(t *testing.T) {
 	addr, client := newRingDriverHost(t)
 	documents := make([]bson.D, 10000)

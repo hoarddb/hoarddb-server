@@ -85,7 +85,7 @@ func flagNode(t *testing.T, raft *cluster.Raft) {
 }
 
 // outsideTargetRecord writes the ready record of a pair of a database the frozen state does not
-// hold, the pair the section 4 hazard retires.
+// hold, the pair a reconciler on a frozen state would retire.
 func outsideTargetRecord(t *testing.T, g *rig) uint16 {
 	t.Helper()
 	const slot = 5
@@ -136,11 +136,11 @@ func driveTicks(t *testing.T, n *Node, ticks int) {
 	}
 }
 
-// TestARefusedEntryDoesNotLetTheReconcilerRetireAPair is spec test 3a: a node holds the pair of
-// a database whose CREATE follows a refused entry in the log; it restarts, replays, and is driven
-// for more ticks than any latch needs. The slot record stays ready and
-// unfenced and the reconciler acts on nothing. Break: remove all four guards (today's
-// behaviour); the pass runs against the frozen state and retires the pair.
+// TestARefusedEntryDoesNotLetTheReconcilerRetireAPair: a node holds the pair of a database whose
+// CREATE follows a refused entry in the log; it restarts, replays, and is driven for more ticks
+// than any latch needs. The slot record stays ready and unfenced and the reconciler acts on
+// nothing. Break: remove all four guards (today's behaviour); the pass runs against the frozen
+// state and retires the pair.
 func TestARefusedEntryDoesNotLetTheReconcilerRetireAPair(t *testing.T) {
 	dir := t.TempDir()
 	first := openDivergedRaft(t, dir)
@@ -276,11 +276,11 @@ func TestADivergedNodeProposesNothingOnAnyPath(t *testing.T) {
 	}
 }
 
-// TestTheDryRunCoversApplyAsLeaderProposeAtSeqAndTheRelay is spec tests 1 and 2 for the wire
-// paths: a body this build refuses, through applyAsLeader (with its restamp loop), proposeAtSeq
-// and a relayed command, returns the refusal and appends nothing: a committed refusal would
-// set the flag. A restamp of a stale CREATE_DATABASE id is refused CONFLICT. Break: move the dry
-// run out of ProposeContext (the relay's own check still catches the relay; the other two go red).
+// TestTheDryRunCoversApplyAsLeaderProposeAtSeqAndTheRelay, for the wire paths: a body this build
+// refuses, through applyAsLeader (with its restamp loop), proposeAtSeq and a relayed command,
+// returns the refusal and appends nothing: a committed refusal would set the flag. A restamp of a
+// stale CREATE_DATABASE id is refused CONFLICT. Break: move the dry run out of ProposeContext (the
+// relay's own check still catches the relay; the other two go red).
 func TestTheDryRunCoversApplyAsLeaderProposeAtSeqAndTheRelay(t *testing.T) {
 	raft := openDivergedRaft(t, t.TempDir())
 	n := bareNode(raft)

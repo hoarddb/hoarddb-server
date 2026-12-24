@@ -16,10 +16,10 @@ import (
 
 // RaftStateOnDisk reports whether the Raft directory under dir holds state from an earlier run, as
 // the library judges it at OpenRaft (hraft.HasExistingState: a current term, a log entry or a
-// snapshot), before the Raft is opened. The ring node asks it before its store's first start
-// (review R-1), when the Raft is not open yet. A directory with no raft.db and no snapshot
-// directory has none, and nothing is created; otherwise it opens the stores OpenRaft opens a moment
-// later, reads, and closes them.
+// snapshot), before the Raft is opened. The ring node asks it before its store's first start, when
+// the Raft is not open yet. A directory with no raft.db and no snapshot directory has none, and
+// nothing is created; otherwise it opens the stores OpenRaft opens a moment later, reads, and
+// closes them.
 func RaftStateOnDisk(dir string) (bool, error) {
 	dbPath := filepath.Join(dir, "raft", "raft.db")
 	dbExists, err := pathExists(dbPath)
@@ -65,7 +65,7 @@ func RaftStateOnDisk(dir string) (bool, error) {
 
 // raftStateOpenTimeout bounds the wait for the Raft log's file lock in RaftStateOnDisk: a lock held
 // means another process runs on this ring directory, and the probe fails naming the file instead
-// of waiting for ever (review R2 F-10).
+// of waiting for ever.
 const raftStateOpenTimeout = 5 * time.Second
 
 // pathExists reports whether path exists.

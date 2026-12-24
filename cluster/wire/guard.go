@@ -12,7 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// GuardVerdict is the owner's reading of a guard (guarded-update spec section 3).
+// GuardVerdict is the owner's reading of a guard.
 type GuardVerdict struct {
 	// Refused says a term differed: the write is answered not_applied, before a position.
 	Refused bool
@@ -132,7 +132,10 @@ func DecodeScalarSet(encoded []byte) (map[uint16][]byte, error) {
 	}
 	count := int(binary.BigEndian.Uint16(encoded))
 	rest := encoded[2:]
-	out := make(map[uint16][]byte, count)
+	// Size by the entries the bytes can hold, not by the count word: an entry is at least
+	// its 2-byte id and 4-byte length, so a short body with a large count allocates only for
+	// what could have arrived and still fails at the first missing entry.
+	out := make(map[uint16][]byte, min(count, len(rest)/6))
 	last := -1
 	for range count {
 		if len(rest) < 6 {
@@ -173,7 +176,7 @@ func (a *DocumentApplier) CheckGuard(slot uint16, db uint64, op cluster.Op) (Gua
 		// of one is not an error without a guard, but with one there is nothing to compare.
 		return GuardVerdict{NotFound: true}, nil
 	}
-	// An expired document is absent (expiry spec 3.2): the guard never compares against it.
+	// An expired document is absent: the guard never compares against it.
 	expired, err := a.documentExpired(snapshot, slot, db, op)
 	if err != nil {
 		return GuardVerdict{}, fmt.Errorf("judging the expiry of document %x for its guard: %w", op.EncID, err)

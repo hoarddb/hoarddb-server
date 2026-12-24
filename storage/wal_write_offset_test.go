@@ -171,10 +171,10 @@ func TestWALv2ReadersStopAtTheWriteOffset(t *testing.T) {
 }
 
 // TestGroupCommitFlushGoesThroughTheTable: an append's group commit is the
-// table's flush entry. It is the S1 verifier's finding (b): the BUG-0712 tests
-// block inside their injected flush, so a waitForSync that stopped calling the
-// table would hang them until the test timeout; this one fails at once and says
-// why. Break by: file.Sync() in place of w.sys.flush(file) in waitForSync.
+// table's flush entry. The BUG-0712 tests block inside their injected flush, so
+// a waitForSync that stopped calling the table would hang them until the test
+// timeout; this one fails at once and says why. Break by: file.Sync() in place
+// of w.sys.flush(file) in waitForSync.
 func TestGroupCommitFlushGoesThroughTheTable(t *testing.T) {
 	w, err := OpenWAL(t.TempDir(), nil)
 	if err != nil {

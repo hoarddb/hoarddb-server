@@ -12,10 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Key encoding v2 (index-parity-spec §3.4 and §3.4.1, adopted unchanged by
-// shared-storage-spec §3.8): typed, order-preserving and self-delimiting. It is
-// the store's wire format for btree primary keys and every index entry, so a
-// change to it is a data-format change.
+// Key encoding v2: typed, order-preserving and self-delimiting. It is the
+// store's wire format for btree primary keys and every index entry, so a change
+// to it is a data-format change.
 //
 // This is deliberately not store/btree.go:encodeKey or
 // store/index_manager.go:encodeIndexValue: encodeKey writes raw
@@ -33,9 +32,9 @@ const (
 	tagDateTime byte = storage.TagDateTime
 	tagString   byte = storage.TagString
 	tagBinary   byte = storage.TagBinary
-	// tagObjectID is the seventh `_id_` tag (conventions §5): the tag, then the
-	// twelve raw bytes. Its own tag keeps an ObjectID out of binary's range,
-	// so an ObjectID and a binary id with the same bytes are two keys.
+	// tagObjectID is the seventh `_id_` tag: the tag, then the twelve raw bytes.
+	// Its own tag keeps an ObjectID out of binary's range, so an ObjectID and a
+	// binary id with the same bytes are two keys.
 	tagObjectID byte = storage.TagObjectID
 )
 
@@ -112,8 +111,8 @@ func EncodeKey(values []interface{}) ([]byte, error) {
 
 // EncodeComponentDesc is EncodeComponent with every byte inverted: the same
 // prefix-free code in the reverse order, so a descending component sorts
-// bytewise in its declared order (ordered-index spec §3.1). The tag is inverted
-// with the payload, which is what keeps null sorting last.
+// bytewise in its declared order. The tag is inverted with the payload, which
+// is what keeps null sorting last.
 func EncodeComponentDesc(v interface{}) ([]byte, error) {
 	encoded, err := EncodeComponent(v)
 	if err != nil {
@@ -220,9 +219,9 @@ func floatClass(f float64) (byte, uint64) {
 
 // orderedImage maps a float64 to a uint64 whose unsigned order is the float's
 // numeric order: a negative float has every bit inverted, any other has its
-// sign bit set. -0.0 is folded into +0.0 first; the spec's formula applied to
-// -0.0 as-is gives a different image from 0.0, which would contradict its own
-// rule that -0.0, 0.0 and int64(0) are one key.
+// sign bit set. -0.0 is folded into +0.0 first; the formula applied to -0.0
+// as-is gives a different image from 0.0, which would contradict its own rule
+// that -0.0, 0.0 and int64(0) are one key.
 func orderedImage(f float64) uint64 {
 	if f == 0 {
 		f = 0

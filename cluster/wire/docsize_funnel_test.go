@@ -51,9 +51,9 @@ func TestOpPayloadBytesCountsEveryValueAnOpCarries(t *testing.T) {
 	}
 }
 
-// TestATooLargeForwardIsACodedRefusalNamingTheLimit (review finding 3): a forward the transport
-// refused for its size is INVALID_ARGUMENT with the limit and the fix, not UNAVAILABLE with the
-// transport's raw text.
+// TestATooLargeForwardIsACodedRefusalNamingTheLimit: a forward the transport refused for its
+// size is INVALID_ARGUMENT with the limit and the fix, not UNAVAILABLE with the transport's raw
+// text.
 func TestATooLargeForwardIsACodedRefusalNamingTheLimit(t *testing.T) {
 	cause := fmt.Errorf("sending 17825894 bytes to n2: %w (limit 16777216)", peer.ErrTooLarge)
 	err := unreachableOwner(context.Background(), cluster.CondForwardWriteUnreachable, "n2", cause)
@@ -71,9 +71,9 @@ func TestATooLargeForwardIsACodedRefusalNamingTheLimit(t *testing.T) {
 	}
 }
 
-// TestSizesNearTheLimitReadDifferently (review finding 5): a size one KiB under the limit and the
-// limit itself must not print the same, so the refusal of a document just over tells the
-// developer how far over it is.
+// TestSizesNearTheLimitReadDifferently: a size one KiB under the limit and the limit itself must
+// not print the same, so the refusal of a document just over tells the developer how far over it
+// is.
 func TestSizesNearTheLimitReadDifferently(t *testing.T) {
 	if sizeText(maxDocumentBytes) == sizeText(maxDocumentBytes-1024) {
 		t.Fatalf("%q reads the same for the limit and 1 KiB under it", sizeText(maxDocumentBytes))

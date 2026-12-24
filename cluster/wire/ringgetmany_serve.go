@@ -16,8 +16,8 @@ import (
 )
 
 // getManyFrameInFlight is the most reads one RING_GET_MANY frame has in flight across all its
-// owners (spec section 2.3). With ringBatchInFlight per owner it bounds what a frame holds to the
-// reply budget plus 16 documents, whatever the documents weigh.
+// owners. With ringBatchInFlight per owner it bounds what a frame holds to the reply budget plus
+// 16 documents, whatever the documents weigh.
 const getManyFrameInFlight = 16
 
 // GetManyStats are the node-wide counters of RING_GET_MANY: frames, keys, keys answered with an
@@ -59,18 +59,18 @@ func getManyProjectionKey(project []uint16) string {
 	return fmt.Sprintf("%t%v", project != nil, project)
 }
 
-// serveGetMany runs the keys of a decoded frame (spec section 2.4). Each key is admitted on its
-// own through the lone request's path, with a memo that also remembers refused bucket ids, so a
-// frame never widens a grant and 255 keys on one unknown id cost one lookup. The admitted keys
-// are read through the node's read path (gate, holds, the copy read and the one forward to the
-// owner all happen inside it), grouped by owner by readMany; a key's error is that key's answer
-// and never stops another key.
+// serveGetMany runs the keys of a decoded frame. Each key is admitted on its own through the
+// lone request's path, with a memo that also remembers refused bucket ids, so a frame never
+// widens a grant and 255 keys on one unknown id cost one lookup. The admitted keys are read
+// through the node's read path (gate, holds, the copy read and the one forward to the owner all
+// happen inside it), grouped by owner by readMany; a key's error is that key's answer and never
+// stops another key.
 func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) RingReply {
 	count := len(req.Reads)
 	deadlineMs := req.Prologue.DeadlineMs
-	// deadline_ms is the frame's budget from when the node began it (R3). A lone read ignores it,
-	// so the handler bounds every key itself with one context, shared by all the keys: a key
-	// parked in a hold or forwarded to its owner stops when the frame's time is spent.
+	// deadline_ms is the frame's budget from when the node began it. A lone read ignores it, so
+	// the handler bounds every key itself with one context, shared by all the keys: a key parked
+	// in a hold or forwarded to its owner stops when the frame's time is spent.
 	if deadlineMs > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Duration(deadlineMs)*time.Millisecond))
@@ -100,7 +100,12 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 		}
 		var project []uint16
 		if read.Class == RingClassGetFields {
-			if project, err = ref.projection(read.Fields); err != nil {
+			ref, err = s.currentByName(ctx, ref, memo, func(current bucketRef) error {
+				var refusal error
+				project, refusal = current.projection(read.Fields)
+				return refusal
+			})
+			if err != nil {
 				answers[index] = s.errorAnswer(err)
 				continue
 			}
@@ -125,10 +130,10 @@ func (s *ringServer) serveGetMany(ctx context.Context, req RingGetManyRequest) R
 		fetch = s.node.readDocumentFrom
 	}
 	// The budget is charged as each answer lands, never after the frame, so the frame holds at
-	// most the budget plus the reads in flight (R2). used is the bytes of answers kept; produced
-	// also counts the answers dropped for want of room, and once it reaches the budget no further
-	// read is launched: otherwise a frame of documents that each just miss would read every key
-	// to keep none. readMany calls proceed and settle one at a time, so they share these freely.
+	// most the budget plus the reads in flight. used is the bytes of answers kept; produced also
+	// counts the answers dropped for want of room, and once it reaches the budget no further read
+	// is launched: otherwise a frame of documents that each just miss would read every key to
+	// keep none. readMany calls proceed and settle one at a time, so they share these freely.
 	budget := s.resultBudget
 	var used, produced int64
 	full := false

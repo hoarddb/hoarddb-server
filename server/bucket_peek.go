@@ -5,18 +5,18 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Peeks (catalog-gc spec §5.4, classes P and PL). Most lookup sites need a
-// handful of a bucket's facts — its id, type, slot, declaration — and not the
-// bucket: no engine, no write, no lock held across their work. A peek copies
-// those facts inside one lock hold and hands back the copies, so no site
-// keeps a pointer to the bucket's record. A record's slot is recycled once its
-// bucket is dropped: a site that held the record could read a recycled one; a
-// site that holds a copy cannot.
+// Peeks (classes P and PL). Most lookup sites need a handful of a bucket's
+// facts — its id, type, slot, declaration — and not the bucket: no engine, no
+// write, no lock held across their work. A peek copies those facts inside one
+// lock hold and hands back the copies, so no site keeps a pointer to the
+// bucket's record. A record's slot is recycled once its bucket is dropped: a
+// site that held the record could read a recycled one; a site that holds a
+// copy cannot.
 
 // bucketFacts is what a peek copies out of a bucket. type, slot and the
 // declaration are copied only once id is non-zero, because a create writes
-// them while id is 0 and stores id after them (I-1); a bucket whose create
-// has not committed has an id of 0 and no type, slot or declaration here.
+// them while id is 0 and stores id after them; a bucket whose create has not
+// committed has an id of 0 and no type, slot or declaration here.
 type bucketFacts struct {
 	id         uint64
 	generation int64
@@ -94,8 +94,8 @@ func (s *Server) peekSettled(database, name string) (bucketFacts, bool) {
 // factsOf copies rec's facts. The caller holds db.mu's read lock, having
 // found rec by name, or rec.mu, having checked its epoch: a drop frees a
 // record only after it has unlinked the name under db.mu and closed the
-// bucket under rec.mu (spec §5.3), so under either the copy is of the bucket
-// the caller found.
+// bucket under rec.mu, so under either the copy is of the bucket the caller
+// found.
 func (s *Server) factsOf(database string, rec *bucketRec) bucketFacts {
 	facts := bucketFacts{
 		databaseID:        storage.LegacyDatabaseID(database),

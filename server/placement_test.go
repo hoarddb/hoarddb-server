@@ -6,10 +6,10 @@ import (
 )
 
 // TestPlacementKeyIsTheFrozenEncoding pins the bytes the ring hashes for a
-// bucket to the frozen (database, bucket) encoding (entity-placement §A.3,
-// Q4; storage/testdata/slot-vectors.json). The hex strings are copied from
-// that vector file, not produced by the code under test: a changed encoding
-// moves every bucket of every cluster, so it must fail here.
+// bucket to the frozen (database, bucket) encoding
+// (storage/testdata/slot-vectors.json). The hex strings are copied from that
+// vector file, not produced by the code under test: a changed encoding moves
+// every bucket of every cluster, so it must fail here.
 func TestPlacementKeyIsTheFrozenEncoding(t *testing.T) {
 	for _, vector := range []struct {
 		database, bucket, keyHex string

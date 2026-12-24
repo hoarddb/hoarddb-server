@@ -110,9 +110,9 @@ func requireNotApplied(t *testing.T, acks []WriteAck, slots ...uint16) {
 	}
 }
 
-// TestAFrameStopsOnePairAtItsFirstRefusedEntryAndOthersProceed (BUG-0745, I5, I8): pair A is not
-// ready, so the copy answers its first entry not applied and never offers its later entries,
-// and pair B in the same frame is queued. [GUARD: drop the stopped set]
+// TestAFrameStopsOnePairAtItsFirstRefusedEntryAndOthersProceed (BUG-0745): pair A is not ready,
+// so the copy answers its first entry not applied and never offers its later entries, and pair B
+// in the same frame is queued. [GUARD: drop the stopped set]
 func TestAFrameStopsOnePairAtItsFirstRefusedEntryAndOthersProceed(t *testing.T) {
 	var offeredA atomic.Int64
 	qc := newBatchCopy(t, func(cfg *ReplicatorConfig) {
@@ -142,9 +142,9 @@ func TestAFrameStopsOnePairAtItsFirstRefusedEntryAndOthersProceed(t *testing.T) 
 	}
 }
 
-// TestAnAdmissionErrorOfOnePairDoesNotPoisonTheFrame (BUG-0745, I8): the schema check fails for
-// the first entry, which is reported once and answered not applied, and the entry of pair B
-// behind it is still queued. [GUARD: return on the first admission error]
+// TestAnAdmissionErrorOfOnePairDoesNotPoisonTheFrame (BUG-0745): the schema check fails for the
+// first entry, which is reported once and answered not applied, and the entry of pair B behind
+// it is still queued. [GUARD: return on the first admission error]
 func TestAnAdmissionErrorOfOnePairDoesNotPoisonTheFrame(t *testing.T) {
 	var checks atomic.Int64
 	qc := newBatchCopy(t, func(cfg *ReplicatorConfig) {
@@ -212,7 +212,7 @@ func TestASlowAdmissionEndsTheFrameInsideTheCallTimeout(t *testing.T) {
 	}
 }
 
-// TestABatchAtAStaleEpochAppliesNothing (BUG-0745, I9): a frame fenced by an epoch below the
+// TestABatchAtAStaleEpochAppliesNothing (BUG-0745): a frame fenced by an epoch below the
 // copy's queues nothing, answers each pair once, reports the fence once per pair, and moves no
 // position. [GUARD: skip AdmitWrite]
 func TestABatchAtAStaleEpochAppliesNothing(t *testing.T) {
@@ -237,9 +237,9 @@ func TestABatchAtAStaleEpochAppliesNothing(t *testing.T) {
 	}
 }
 
-// TestAFrameFromANonOwnerQueuesNothing (BUG-0745, I4, I5): a frame from a node that does not
-// own the pair is refused for every pair in it, reported with the sender's name and the slot,
-// and nothing is queued. [GUARD: skip the owner check]
+// TestAFrameFromANonOwnerQueuesNothing (BUG-0745): a frame from a node that does not own the
+// pair is refused for every pair in it, reported with the sender's name and the slot, and
+// nothing is queued. [GUARD: skip the owner check]
 func TestAFrameFromANonOwnerQueuesNothing(t *testing.T) {
 	qc := newBatchCopy(t, nil)
 	holdAppends(qc)
@@ -263,9 +263,9 @@ func TestAFrameFromANonOwnerQueuesNothing(t *testing.T) {
 	}
 }
 
-// TestABatchedEntriesApplyInFrameOrderPerPair (BUG-0745, I2): entries A1 B1 A2 B2 A3 of one frame
-// are applied in each pair's own order and acknowledged in ascending positions.
-// [GUARD: enqueue in reverse]
+// TestABatchedEntriesApplyInFrameOrderPerPair (BUG-0745): entries A1 B1 A2 B2 A3 of one frame are
+// applied in each pair's own order and acknowledged in ascending positions. [GUARD: enqueue in
+// reverse]
 func TestABatchedEntriesApplyInFrameOrderPerPair(t *testing.T) {
 	qc := newBatchCopy(t, nil)
 

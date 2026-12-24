@@ -13,11 +13,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Dispatch 9, step 9.2: the term on a shipped entry.
+// The term on a shipped entry.
 
-// replEntryBeforeTerms is a ReplEntry as the tree before dispatch 9 encoded it
-// (46e5fc27): sequence 7, a put to bucket "q" with key "k", the owner's
-// outcome "applied", and the payload of termZeroEntry.
+// replEntryBeforeTerms is a ReplEntry as an earlier build encoded it: sequence
+// 7, a put to bucket "q" with key "k", the owner's outcome "applied", and the
+// payload of termZeroEntry.
 const replEntryBeforeTerms = "a900000012736571000700000000000000106f700010000000026275636b657400020000007100056b65790001000000006b057061796c6f616400550000000055000000026461746162617365000400000061707000026275636b657400020000007100026b657900020000006b000364617461000c000000106e000100000000027772697465636f6e6365726e00010000000000106f776e65725f6f7574636f6d65000100000000"
 
 // termZeroEntry is the entry replEntryBeforeTerms encodes, in term 0.
@@ -66,7 +66,7 @@ func bucketOutsideOf(t *testing.T, addrs []string, outside string) string {
 	// Placed off the node and with the same set, owner first, once it is
 	// removed: on a bounded-load ring the removal of a node outside a set can
 	// still reorder it, and a bucket whose owner changes is refused while its
-	// new owner takes it over (replication step 10b.3).
+	// new owner takes it over.
 	for i := 0; i < 1000; i++ {
 		name := fmt.Sprintf("termed%03d", i)
 		set, err := full.Replicas(placementOf(testDatabase, name).encoded, 3)
@@ -88,12 +88,12 @@ func bucketOutsideOf(t *testing.T, addrs []string, outside string) string {
 // TestBucketOutsideOfRejectsAReorderedSet (BUG-0378): on these addresses the
 // removal of the last node reorders termed006's set without removing it from
 // the set, which moves the owner; an entry of the bucket is then stranded on
-// the previous owner and a replay to a replica ships nothing (I-10).
-// bucketOutsideOf must not return such a bucket: with the predicate that only
-// checks the removed node is outside the set, termed006 is the first name it
-// qualifies, and the term-stamp test finds its replay empty. It returns a
-// bucket whose ordered set the removal leaves as it was instead. Guard: accept
-// any bucket off the removed node.
+// the previous owner and a replay to a replica ships nothing. bucketOutsideOf
+// must not return such a bucket: with the predicate that only checks the
+// removed node is outside the set, termed006 is the first name it qualifies,
+// and the term-stamp test finds its replay empty. It returns a bucket whose
+// ordered set the removal leaves as it was instead. Guard: accept any bucket
+// off the removed node.
 func TestBucketOutsideOfRejectsAReorderedSet(t *testing.T) {
 	addrs := []string{"127.0.0.1:48590", "127.0.0.1:33632", "127.0.0.1:43098", "127.0.0.1:38553"}
 	outside := addrs[len(addrs)-1]

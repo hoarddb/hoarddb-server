@@ -13,11 +13,10 @@ import (
 )
 
 // A server of an older release answers a request it does not know with one of three
-// refusals (the ring dump-complete spec section 2.1): an admin command it does not
-// have (cluster/wire/ringadmin.go), a keyed request class it does not have
-// (cluster/wire/ringkeyed.go:ringClassRefusal), or an opcode it does not have
-// (server/dispatch.go:dispatch). The client sends protocol_version 0, so no version exchange
-// fails first: the mismatch shows on the request.
+// refusals: an admin command it does not have (cluster/wire/ringadmin.go), a keyed request
+// class it does not have (cluster/wire/ringkeyed.go:ringClassRefusal), or an opcode it does
+// not have (server/dispatch.go:dispatch). The client sends protocol_version 0, so no version
+// exchange fails first: the mismatch shows on the request.
 var unknownRequestRefusals = []string{
 	"is not an admin command",
 	"is neither a write",
@@ -116,10 +115,10 @@ func (g ringDumpOldServerGuard) AckLease(ctx context.Context, database, bucket, 
 
 // DescribeServers guards describe_node and records the releases the members run, which every
 // later refusal names.
-func (g ringDumpOldServerGuard) DescribeServers(ctx context.Context) ([]dumpServer, error) {
-	servers, err := g.inner.DescribeServers(ctx)
+func (g ringDumpOldServerGuard) DescribeServers(ctx context.Context) ([]dumpServer, int32, error) {
+	servers, clusterVersion, err := g.inner.DescribeServers(ctx)
 	if err != nil {
-		return nil, g.refuse(err, "describe_node", "the list of members the file was read from")
+		return nil, 0, g.refuse(err, "describe_node", "the list of members the file was read from")
 	}
 	var releases []string
 	for _, server := range servers {
@@ -128,5 +127,27 @@ func (g ringDumpOldServerGuard) DescribeServers(ctx context.Context) ([]dumpServ
 		}
 	}
 	*g.versions = strings.Join(releases, " and ")
-	return servers, nil
+	return servers, clusterVersion, nil
+}
+
+// OpenSnapshot guards dump_open.
+func (g ringDumpOldServerGuard) OpenSnapshot(ctx context.Context, databases []string) (dumpSnapshot, error) {
+	snapshot, err := g.inner.OpenSnapshot(ctx, databases)
+	return snapshot, g.refuse(err, "dump_open", "each node's data from one moment")
+}
+
+// KeepSnapshot needs no guard: the server that answered dump_open knows it.
+func (g ringDumpOldServerGuard) KeepSnapshot(ctx context.Context, id [16]byte) error {
+	return g.inner.KeepSnapshot(ctx, id)
+}
+
+// CloseSnapshot needs no guard: the server that answered dump_open knows it.
+func (g ringDumpOldServerGuard) CloseSnapshot(ctx context.Context, id [16]byte) error {
+	return g.inner.CloseSnapshot(ctx, id)
+}
+
+// Through guards the reads of the session.
+func (g ringDumpOldServerGuard) Through(id [16]byte) ringDumpSource {
+	g.inner = g.inner.Through(id)
+	return g
 }

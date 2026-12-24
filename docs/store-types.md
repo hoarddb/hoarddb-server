@@ -146,9 +146,9 @@ db.Post["p1"].Comments.claim(1)
 db.Post["p1"].Comments.ack("<lease>")
 ```
 
-`claim` prints the lease id on its first line. There is no list of elements that
-keep failing: an element that is never acked is handed out again each time its
-lease ends, so count attempts inside the element.
+`claim` prints the lease id on its first line. An element that is delivered 5 times without an `ack` is dead-lettered and leaves the queue: it is never handed
+out again, and there is no statement to list or requeue it
+([Limitations](limitations.md)).
 
 ---
 
@@ -326,7 +326,7 @@ fields the bucket has, and which stores each of its documents carries.
 | User's friends | `Friends hashStore` on `User` | Belongs to one user, looked up by friend id |
 | User's posts | **a `Post` bucket** | A post has an identity of its own: you list and look up posts across users |
 | Post's comments | `Comments fifoStore` on `Post` | Belongs to one post, read in order |
-| Post's photos | `Photos blobStore` on `Post` | Belongs to one post |
+| Post's photos | `Photos blobStore` on `Post` (declared only) | A `blobStore` takes no write; keep the path in a scalar field ([Large file stores](large-files.md)) |
 | Post's caption | a field of the `Post` document | Fixed size, read with the document |
 
 ### The critical rule

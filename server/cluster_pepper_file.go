@@ -7,9 +7,9 @@ import (
 )
 
 // clusterPepperFile is auth.cluster.pepper in a node's data directory, read and written through
-// the credential-file table (ring user store spec 5.4): sealed under the node master when the node
-// seals its credentials, else the 0600 plaintext form. The ring node holds it through
-// wire.PepperFile; it is one 32-byte file per node, nothing per bucket.
+// the credential-file table: sealed under the node master when the node seals its credentials,
+// else the 0600 plaintext form. The ring node holds it through wire.PepperFile; it is one 32-byte
+// file per node, nothing per bucket.
 type clusterPepperFile struct {
 	keys    CredentialKeys
 	dataDir string

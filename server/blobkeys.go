@@ -17,7 +17,7 @@ import (
 )
 
 // The blob epoch registry, keys/blobs.wrapped, and the node record that says
-// whether this node has ever had one (at-rest encryption spec §4.2.1 g).
+// whether this node has ever had one.
 //
 // The WAL's registry (walkeys.go) treats a missing file as a first start and
 // mints. That is wrong here: a blob registry that went missing beside existing
@@ -199,8 +199,7 @@ func writeBlobRegistryRecord(kv storage.KV, createdAt time.Time) error {
 }
 
 // blobRegistryMissingError is the refusal for a node whose store records a
-// blob key registry that is no longer in the data directory, worded as spec
-// §4.2.1 g gives it.
+// blob key registry that is no longer in the data directory.
 type blobRegistryMissingError struct {
 	dataDir   string
 	createdAt time.Time

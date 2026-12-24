@@ -12,9 +12,8 @@ import (
 )
 
 // The origin block is the one part of the log format an earlier build cannot
-// read (the bucket-replication-spec record 20.3), so these tests pin bytes,
-// not just a round trip: a round trip passes for any encoding that agrees with
-// itself.
+// read, so these tests pin bytes, not just a round trip: a round trip passes
+// for any encoding that agrees with itself.
 
 type originVector struct {
 	Name string `json:"name"`
@@ -33,8 +32,8 @@ type originVector struct {
 	DecodeOnly bool   `json:"decode_only"`
 	Hex        string `json:"hex"`
 	// Bucket, KeyHex and DataHex replace the q, k, d every older row carries:
-	// the retained-log rows of the entry ring (conv §9) log a position key and
-	// a 23-byte-header record, so their bytes cannot be the placeholders.
+	// the retained-log rows of the entry ring log a position key and a
+	// 23-byte-header record, so their bytes cannot be the placeholders.
 	Bucket  string `json:"bucket"`
 	KeyHex  string `json:"key_hex"`
 	DataHex string `json:"data_hex"`
@@ -80,7 +79,7 @@ func loadOriginVectors(t *testing.T) []originVector {
 		t.Fatalf("decoding the frozen origin vectors: %v", err)
 	}
 	if len(file.Vectors) != 11 {
-		t.Fatalf("the frozen origin vectors hold %d entries, want the 4 of the build doc, BUG-0581's kind 2, the 4 segment format 2 twins and the 2 retained-log rows of the entry ring", len(file.Vectors))
+		t.Fatalf("the frozen origin vectors hold %d entries, want the 4 base entries, BUG-0581's kind 2, the 4 segment format 2 twins and the 2 retained-log rows of the entry ring", len(file.Vectors))
 	}
 	return file.Vectors
 }
@@ -245,7 +244,8 @@ func requireEncodesTo(t *testing.T, vector originVector, wantBytes []byte) {
 	t.Helper()
 	fixWALGeneration(t, frozenWALGeneration)
 	encodeDir := t.TempDir()
-	w, err := OpenWAL(encodeDir, nil)
+	// The vectors are frozen format 2 segments; the entries are the same in 3.
+	w, err := OpenWALWithOptions(encodeDir, nil, WALOptions{HoldFormat2: true})
 	if err != nil {
 		t.Fatalf("OpenWAL: %v", err)
 	}
@@ -335,7 +335,7 @@ func rawEntryForSegment(t *testing.T, path string, seq uint64, bucketWord uint32
 	if err != nil {
 		t.Fatalf("reading the segment to frame an entry for it: %v", err)
 	}
-	format, err := readSegmentFormat(bytes.NewReader(raw), int64(len(raw)), filepath.Base(path))
+	format, err := segmentHeaderFormat(raw)
 	if err != nil {
 		t.Fatalf("reading the segment's format: %v", err)
 	}
@@ -360,7 +360,7 @@ func rawPlainBody(seq uint64, bucketWord uint32, bucket string, key string, tail
 // passes was written whole. If it does not parse, the writer was a build this
 // one cannot read, and truncating it would make the next append reuse its
 // sequence number -- exactly what the starting tree's reader does to a flagged
-// entry (review F-7).
+// entry.
 func TestAChecksummedEntryThatDoesNotParseStopsTheOpen(t *testing.T) {
 	dir := t.TempDir()
 	w, err := OpenWAL(dir, nil)
@@ -452,10 +452,10 @@ func TestAFlaggedEntryWithOriginKindZeroIsCorruptionNotANewerBuild(t *testing.T)
 // TestAReplicaEntryOfAnEarlierBuildIsReadWithItsOutcomeUnknown: before
 // BUG-0581 a replica entry's block was kind 2, with no owner outcome or term,
 // and an upgraded node's log holds such entries (a retention pass keeps the
-// segment that holds its bound). The owner decided on 2026-10-16 that they are
-// read as before: the open accepts them, their fields and data read back
-// whole, the outcome reads unknown and the term absent, and an entry this
-// build appends after them is kind 3 and reads back with both.
+// segment that holds its bound). They are read as before: the open accepts
+// them, their fields and data read back whole, the outcome reads unknown and
+// the term absent, and an entry this build appends after them is kind 3 and
+// reads back with both.
 func TestAReplicaEntryOfAnEarlierBuildIsReadWithItsOutcomeUnknown(t *testing.T) {
 	dir := t.TempDir()
 	w, err := OpenWAL(dir, nil)

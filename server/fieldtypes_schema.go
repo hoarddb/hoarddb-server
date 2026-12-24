@@ -13,11 +13,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// A bucket's typed-field declaration from the request to the holder
-// (typed-fields spec §8.3, §8.4): the create reads it from its options,
-// validates it and canonicalises its words; the attach adopts what the
-// catalog recorded; both intern the schema, so identical declarations share
-// one.
+// A bucket's typed-field declaration from the request to the holder: the
+// create reads it from its options, validates it and canonicalises its words;
+// the attach adopts what the catalog recorded; both intern the schema, so
+// identical declarations share one.
 
 // prepareFieldTypes reads a create request's Options["fields"] and
 // Options["field_types"], validates them against the bucket's store fields
@@ -55,13 +54,13 @@ func (s *Server) adoptRecordedFieldTypes(bucket *inMemoryBucket, entry catalogEn
 
 // adoptFieldTypes sets the declaration recorded in entry on bucket; specs are
 // the bucket's indexes. A field (or a mode) this binary cannot read is held
-// in the holder's recorded, so the bucket opens (spec §8.4). What it can read
-// passes the validator a create uses, but a recorded declaration it refuses
-// is logged, not refused: refusing the attach would leave the bucket out of
-// the registry, and its documents unreachable, for a declaration a create or
+// in the holder's recorded, so the bucket opens. What it can read passes the
+// validator a create uses, but a recorded declaration it refuses is logged,
+// not refused: refusing the attach would leave the bucket out of the
+// registry, and its documents unreachable, for a declaration a create or
 // alter before this check let through. Such a bucket's writes are refused
-// instead, with the validator's reason: a declaration the checks
-// refuse is not one to enforce as recorded.
+// instead, with the validator's reason: a declaration the checks refuse is
+// not one to enforce as recorded.
 func (s *Server) adoptFieldTypes(bucket *inMemoryBucket, entry catalogEntry, specs []store.IndexSpec) *CreateBucketResponse {
 	mode := entry.FieldTypes
 	if fieldTypesModeKnown(mode) {
@@ -236,7 +235,7 @@ func readableFields(fields []catalogField) []catalogField {
 
 // uniqueIndexedFields are the fields a usable unique index names: rule 6's
 // input. An index on a path is unusable and was never declared on a typed
-// field (spec §4.9.7).
+// field.
 func uniqueIndexedFields(specs []store.IndexSpec) []string {
 	var names []string
 	for _, spec := range usableIndexSpecs(specs) {
@@ -264,7 +263,7 @@ func canonicalMode(mode string) string {
 
 // canonicalCatalogFields is a validated declaration as the catalog records
 // it: canonical words, and a bare object or array for empty braces and for
-// array<any> (spec §4.5.1).
+// array<any>.
 func canonicalCatalogFields(declared []FieldDeclaration) []catalogField {
 	if len(declared) == 0 {
 		return nil
@@ -377,12 +376,11 @@ func internKey(fields []catalogField, mode string) (string, error) {
 }
 
 // schemaInterner shares one immutable schema among the buckets that declare
-// the same fields in the same mode (spec §8.4, D-9): the social model's
-// 10^6 buckets of one post schema hold one schema, not 10^6. Its
-// entries are weak, so a schema no bucket holds any more is collected; a
-// lookup that meets its entry replaces it, and a sweep removes the rest. The
-// lock is a leaf, taken under bucket.mu by a create, an attach or an alter
-// only — never by a write.
+// the same fields in the same mode: the social model's 10^6 buckets of one
+// post schema hold one schema, not 10^6. Its entries are weak, so a schema no
+// bucket holds any more is collected; a lookup that meets its entry replaces
+// it, and a sweep removes the rest. The lock is a leaf, taken under bucket.mu
+// by a create, an attach or an alter only — never by a write.
 type schemaInterner struct {
 	mu    sync.Mutex
 	byKey map[string]weak.Pointer[declaredSchema]
@@ -432,9 +430,9 @@ func (in *schemaInterner) size() int {
 	return len(in.byKey)
 }
 
-// parseFieldTypeOptions reads Options["fields"], the wire tree of spec §8.3,
-// and Options["field_types"]. A malformed entry is an error naming it, never
-// a silent skip: a dropped field is a type the user believes is checked.
+// parseFieldTypeOptions reads Options["fields"], the wire tree, and
+// Options["field_types"]. A malformed entry is an error naming it, never a
+// silent skip: a dropped field is a type the user believes is checked.
 func parseFieldTypeOptions(options map[string]interface{}, bucket string) ([]FieldDeclaration, string, error) {
 	var mode string
 	if raw, present := options["field_types"]; present {

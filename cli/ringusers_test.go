@@ -177,7 +177,7 @@ func TestRingUserStatementsNeverOpenALegacyConnection(t *testing.T) {
 }
 
 // TestRingCreateUserReadsTheDropFenceAndSendsIt: the create carries the drop fence of the user
-// list read just before it, never a value of its own (ring-user-store.md 4.3, R3).
+// list read just before it, never a value of its own.
 func TestRingCreateUserReadsTheDropFenceAndSendsIt(t *testing.T) {
 	session, fake := u80Session()
 	fake.userStore().dropSeq = 41

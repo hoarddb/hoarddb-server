@@ -57,9 +57,9 @@ func TestAnAheadStampSetsTheFlagFromTheRawHeaderBeforeDecode(t *testing.T) {
 	}
 }
 
-// TestEveryRefusalButStateMovedSetsTheFlag is the classification of section 3, trigger (a):
-// a committed entry the node refuses for any reason but STATE_MOVED sets the flag, and the
-// flag is set once (the first refusal is the one recorded).
+// TestEveryRefusalButStateMovedSetsTheFlag: a committed entry the node refuses for any
+// reason but STATE_MOVED sets the flag, and the flag is set once (the first refusal is the
+// one recorded).
 func TestEveryRefusalButStateMovedSetsTheFlag(t *testing.T) {
 	seq := func(f *clusterFSM) uint64 { return uint64(f.state.StateSeq) }
 	good := fsmCreateDatabaseBody("orders", 2, 1)
@@ -142,13 +142,13 @@ func TestAFlaggedNodeRefusesToSnapshotTheFrozenState(t *testing.T) {
 	}
 }
 
-// TestARefusedEntryFollowedBy200EntriesStampedAboveItSurvivesASnapshotAndARestart is round-5 B1,
-// from the probe: a refused entry, 200 entries stamped above it (each STATE_MOVED before this
-// change), a snapshot request and a restart. The snapshot is refused, so the refused entry stays in the
-// log; the restart replays it and sets the flag before LogApplied can turn true. Break two: let
-// Snapshot encode the frozen state (the snapshot exists, the refused entry is compacted, the
-// restart finds LogApplied true with a frozen state and no flag). The split of an ahead stamp
-// (break one) is TestAnAheadStampSetsTheFlagWhenOnlyTheAheadEntriesRemain.
+// TestARefusedEntryFollowedBy200EntriesStampedAboveItSurvivesASnapshotAndARestart: a refused entry, 200
+// entries stamped above it (each STATE_MOVED before this change), a snapshot request and a restart. The
+// snapshot is refused, so the refused entry stays in the log; the restart replays it and sets the flag
+// before LogApplied can turn true. Break two: let Snapshot encode the frozen state (the snapshot
+// exists, the refused entry is compacted, the restart finds LogApplied true with a frozen state and no
+// flag). The split of an ahead stamp (break one) is
+// TestAnAheadStampSetsTheFlagWhenOnlyTheAheadEntriesRemain.
 func TestARefusedEntryFollowedBy200EntriesStampedAboveItSurvivesASnapshotAndARestart(t *testing.T) {
 	dir := t.TempDir()
 	r := openOrFail(t, quickRaft(t, dir, "n1"))
@@ -199,10 +199,10 @@ func TestARefusedEntryFollowedBy200EntriesStampedAboveItSurvivesASnapshotAndARes
 	}
 }
 
-// TestAnAheadStampSetsTheFlagWhenOnlyTheAheadEntriesRemain is break one of round-5 B1: the
-// refused entry is gone (a pre-spec build snapshotted the frozen state and compacted it), so the
-// log holds only entries stamped above the restored state. The ahead split is then the only
-// thing that sets the flag. Break: return STATE_MOVED for an ahead stamp.
+// TestAnAheadStampSetsTheFlagWhenOnlyTheAheadEntriesRemain: the refused entry is gone (an
+// earlier build snapshotted the frozen state and compacted it), so the log holds only entries
+// stamped above the restored state. The ahead split is then the only thing that sets the flag.
+// Break: return STATE_MOVED for an ahead stamp.
 func TestAnAheadStampSetsTheFlagWhenOnlyTheAheadEntriesRemain(t *testing.T) {
 	f := divergedFSM(t)
 	frozen := f.state.StateSeq

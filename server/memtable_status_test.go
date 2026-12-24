@@ -7,7 +7,7 @@ import (
 )
 
 // TestHealthReportsTheMemtable: status carries the applied size and why, so
-// "hoardDB status" can print it (memtable-host-scaled-design.md §5.3).
+// "hoardDB status" can print it.
 func TestHealthReportsTheMemtable(t *testing.T) {
 	qs := newCapacityService(t, nil, nil)
 	defer func() {
@@ -48,7 +48,7 @@ func TestHealthNamesAnExplicitMemtable(t *testing.T) {
 }
 
 // TestMemtableGaugeIsTheAppliedSize: one node-wide series, no labels, nothing
-// per bucket (§5.6).
+// per bucket.
 func TestMemtableGaugeIsTheAppliedSize(t *testing.T) {
 	qs := newCapacityService(t, nil, nil)
 	defer func() {

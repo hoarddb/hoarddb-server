@@ -11,22 +11,21 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The router of a spread collection (document placement spread MVP note,
-// section 2.1). A spread collection is a template bucket, which holds its
-// declaration and one internal document, the born set, and up to K part
-// buckets, which hold its documents. The template's owner is the collection's
-// router: every client operation on the collection is acted on there, where
-// the born set is authoritative, and a keyed one is sent on to the one part
-// that holds its document. A part is an ordinary bucket: its writes are logged,
-// replicated, replayed and migrated by today's code, which the router reaches
-// only through Cluster.write, Cluster.serveRead and, on a node that does not
-// route, Server.fencedDispatch.
+// The router of a spread collection. A spread collection is a template bucket,
+// which holds its declaration and one internal document, the born set, and up
+// to K part buckets, which hold its documents. The template's owner is the
+// collection's router: every client operation on the collection is acted on
+// there, where the born set is authoritative, and a keyed one is sent on to
+// the one part that holds its document. A part is an ordinary bucket: its
+// writes are logged, replicated, replayed and migrated by today's code, which
+// the router reaches only through Cluster.write, Cluster.serveRead and, on a
+// node that does not route, Server.fencedDispatch.
 //
-// Step 2 routes keyed operations, and step 3 the reads that fan out over
-// every part (find, count, distinct, search, describe, info, dump). The drop
-// of a spread collection is step 4; until then it is refused here. Nothing is
-// ever answered from the template's store as the collection's: it holds the
-// born set and no client document.
+// It routes keyed operations, and the reads that fan out over every part
+// (find, count, distinct, search, describe, info). The drop of a spread
+// collection is step 4; until then it is refused here. Nothing is ever
+// answered from the template's store as the collection's: it holds the born
+// set and no client document.
 
 // bornDocumentID is the _id_ of the template's one internal document, the born
 // set: one int32 per part, b<hex4>, at 1 once the part is marked (its create
@@ -54,16 +53,16 @@ func bornField(p int) string {
 var ErrNotSupportedOnSpread = errors.New("not supported on a spread bucket")
 
 // ErrSpreadMarkShort is under the refusal of a first write to a part whose
-// mark in the born set too few copies of the template confirmed (R2):
-// nothing was stored, and a retry is safe.
+// mark in the born set too few copies of the template confirmed: nothing was
+// stored, and a retry is safe.
 var ErrSpreadMarkShort = errors.New("the born set of a spread bucket was not confirmed on enough copies")
 
 // ErrSpreadPartLost is under the refusal of an operation on a part the born
-// set records created that no node holds (B9).
+// set records created that no node holds.
 var ErrSpreadPartLost = errors.New("a part of a spread bucket is on no reachable node")
 
 // ErrSpreadDropping is under the refusal of an operation on a spread bucket
-// whose drop has begun (section 2.3).
+// whose drop has begun.
 var ErrSpreadDropping = errors.New("the spread bucket is being dropped")
 
 // spreadTemplateHeld reports whether this node holds database/bucket as a
@@ -177,8 +176,8 @@ func (s *Server) readBornSet(database, template string) (bornSet, error) {
 	return bornSet{raw: found.Data}, nil
 }
 
-// spreadOpClass is what the router does with an opcode on a spread template
-// (section 2.4). Anything not named is refused.
+// spreadOpClass is what the router does with an opcode on a spread template.
+// Anything not named is refused.
 type spreadOpClass int
 
 const (
@@ -189,12 +188,12 @@ const (
 	// spreadBulkWrite is split by part.
 	spreadBulkWrite
 	// spreadPassThrough is answered as for any bucket: a create of the name
-	// ("already exists") and a restore session, whose writes route here.
+	// ("already exists").
 	spreadPassThrough
 	// spreadFanOutRead is a read over every created part, merged at the
-	// router (spread_fanout.go, spread_dump.go).
+	// router (spread_fanout.go).
 	spreadFanOutRead
-	// spreadCollectionDrop is the router drop: step 4.
+	// spreadCollectionDrop is the router drop.
 	spreadCollectionDrop
 	// spreadDDL is a declaration change after create.
 	spreadDDL
@@ -214,11 +213,10 @@ func spreadClassOf(op transport.Opcode) spreadOpClass {
 		return spreadKeyedRead
 	case transport.OpBatchPut, transport.OpBatchUpsert:
 		return spreadBulkWrite
-	case transport.OpCreateBucket, transport.OpRestoreStart, transport.OpRestoreChunk, transport.OpRestoreDone:
+	case transport.OpCreateBucket:
 		return spreadPassThrough
 	case transport.OpScan, transport.OpCount, transport.OpDistinct, transport.OpSearch,
-		transport.OpBucketStats, transport.OpBucketInfo,
-		transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone:
+		transport.OpBucketStats, transport.OpBucketInfo:
 		return spreadFanOutRead
 	case transport.OpDeleteBucket:
 		return spreadCollectionDrop
@@ -236,9 +234,9 @@ func spreadClassOf(op transport.Opcode) spreadOpClass {
 }
 
 // createsParts reports whether op may create the part of its key: only an
-// insert and an upsert, and their bulk forms (R3, note d). Every other keyed
-// operation of a key in an unborn part is answered not found without asking
-// any node and without marking.
+// insert and an upsert, and their bulk forms. Every other keyed operation of
+// a key in an unborn part is answered not found without asking any node and
+// without marking.
 func createsParts(op transport.Opcode) bool {
 	switch op {
 	case transport.OpPut, transport.OpUpsert, transport.OpBatchPut, transport.OpBatchUpsert:
@@ -260,8 +258,6 @@ func spreadOpVerb(op transport.Opcode) string {
 		return "search"
 	case transport.OpBucketStats, transport.OpBucketInfo:
 		return "describe"
-	case transport.OpDumpStart, transport.OpDumpChunk, transport.OpDumpDone:
-		return "dump"
 	case transport.OpDeleteBucket:
 		return "drop bucket"
 	case transport.OpAlterBucket:
@@ -345,7 +341,7 @@ func spreadDocumentKey(op transport.Opcode, payload []byte) (string, error) {
 }
 
 // withPartBucket is payload naming part instead of the template: the router's
-// one rewrite (N2). The WAL key of the entry is the document's and stays.
+// one rewrite. The WAL key of the entry is the document's and stays.
 func withPartBucket(op transport.Opcode, payload []byte, part string) ([]byte, error) {
 	if op == transport.OpGetFast {
 		request, err := transport.UnmarshalGetFast(payload)
@@ -360,7 +356,7 @@ func withPartBucket(op transport.Opcode, payload []byte, part string) ([]byte, e
 
 // displayedAnswer is a part's BSON answer with the part's name shown as its
 // collection's, for the few answers whose message names the bucket: no part
-// name reaches a client (B7). Each top-level string that names the part is
+// name reaches a client. Each top-level string that names the part is
 // rewritten; the common answer holds no separator byte and is returned as it
 // is, undecoded.
 func displayedAnswer(payload []byte, part, collection string) []byte {
@@ -410,8 +406,9 @@ func droppingError(database, bucket string) error {
 		bucket, database, bucket, database)})
 }
 
-// markShortError is R2's refusal: the mark of a part was confirmed by fewer
-// copies of the template than a majority of its declared factor.
+// markShortError is the refusal of a short mark: the mark of a part was
+// confirmed by fewer copies of the template than a majority of its declared
+// factor.
 func markShortError(database, bucket string, confirmed, factor int, cause error) error {
 	message := fmt.Sprintf("Bucket %q (database %q) could not record where this document goes on enough copies (%d of %d confirmed); nothing was stored. "+
 		"Retry once every node that holds the bucket is back; 'nodes' shows their state.", bucket, database, confirmed, factor)

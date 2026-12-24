@@ -28,7 +28,7 @@ const (
 	sqlTokIdent
 	// sqlTokQuoted is a quoted identifier, its text without the quotes.
 	sqlTokQuoted
-	// The literal classes carry a length and never their bytes (spec section 8).
+	// The literal classes carry a length and never their bytes.
 	sqlTokString
 	sqlTokNumber
 	sqlTokHex

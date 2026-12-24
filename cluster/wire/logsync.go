@@ -16,15 +16,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// LOG_SYNC (buffered-durability spec 4): sync_database and an alter to durable ask every member to make
-// its log durable through everything it has appended, and return when all have. The log is shared by every
-// database of a node, so a member fsyncs once however many databases are buffered.
+// LOG_SYNC: sync_database and an alter to durable ask every member to make its log durable through
+// everything it has appended, and return when all have. The log is shared by every database of a node, so
+// a member fsyncs once however many databases are buffered.
 //
-// Rule 11: no state per bucket or per database. A call is O(members), a member's work is one fsync.
+// Cost: no state per bucket or per database. A call is O(members), a member's work is one fsync.
 
 // logSyncTimeout bounds the wait for one member, so a member that holds its sockets open and never answers
-// is named in R10 instead of the call running into the caller's deadline. A variable so a test of a silent
-// member does not wait the real bound, as countOwnerTimeout is.
+// is named in the refusal instead of the call running into the caller's deadline. A variable so a test of
+// a silent member does not wait the real bound, as countOwnerTimeout is.
 var logSyncTimeout = 30 * time.Second
 
 // logSyncMaxMessage bounds a refusal message of LOG_SYNC_REPLY.
@@ -112,7 +112,7 @@ type logSyncPlan struct {
 }
 
 // runLogSync asks every member in parallel, each bounded by logSyncTimeout, and returns how many confirmed. Any
-// member that did not is a refusal: R11 for a failed fsync, R10 for everything else. The first failure in
+// member that did not is a refusal: one text for a failed fsync, one for everything else. The first failure in
 // member order is the one reported, so a repeat names the same node.
 func runLogSync(ctx context.Context, plan logSyncPlan) (int, error) {
 	members := slices.Clone(plan.Members)
@@ -227,7 +227,8 @@ func (n *Node) syncOwnLog() error {
 	}
 	if err := n.logFor().SyncThrough(last); err != nil {
 		if errors.Is(err, storage.ErrLogClosed) {
-			// The node is stopping: not a failed fsync, so the window is not poisoned and no R14 is logged.
+			// The node is stopping: not a failed fsync, so the window is not poisoned and no lost-writes
+			// line is logged.
 			return fmt.Errorf("%s is stopping and its log is closed", n.cfg.NodeID)
 		}
 		n.buffered.failed(err)

@@ -55,14 +55,13 @@ func followerOf(t *testing.T, c *harness.Cluster) string {
 	return ""
 }
 
-// TestAMemberWhoseRingWasMovedAsideStaysOutOfRaftUntilAdmitted: [GUARD BUG-0870 guard (design
-// section 3): three voters hold an RF 2 database with documents; one member's ring directory is
-// removed while its key and pins stay, and it is started again on the empty directory. It takes no
-// Raft traffic: its state_seq stays 0 for the whole window, the leader's configuration still lists
-// it as a voter, and a 'join' of its known id answers from the row without admitting it]. Red when
-// the node admits the leader's Raft dial at once, is caught up as the voter it was with an empty log
-// (Raft amnesia: the leader still counts it at its old match index) and its pairs with a stale own bit
-// become ready empty.
+// TestAMemberWhoseRingWasMovedAsideStaysOutOfRaftUntilAdmitted: [GUARD BUG-0870: three voters hold an
+// RF 2 database with documents; one member's ring directory is removed while its key and pins stay,
+// and it is started again on the empty directory. It takes no Raft traffic: its state_seq stays 0 for
+// the whole window, the leader's configuration still lists it as a voter, and a 'join' of its known id
+// answers from the row without admitting it]. Red when the node admits the leader's Raft dial at once,
+// is caught up as the voter it was with an empty log (Raft amnesia: the leader still counts it at its
+// old match index) and its pairs with a stale own bit become ready empty.
 func TestAMemberWhoseRingWasMovedAsideStaysOutOfRaftUntilAdmitted(t *testing.T) {
 	const (
 		database = "gd"
@@ -111,9 +110,9 @@ func TestAMemberWhoseRingWasMovedAsideStaysOutOfRaftUntilAdmitted(t *testing.T) 
 	requireNoClusterState(t, c, victim, "after a join of its known id")
 }
 
-// TestAnIdentityAskWithoutAdmitLeavesTheRaftChannelClosed: [GUARD BUG-0870 guard: only an identity
-// request with the admit bit opens a held node's Raft channel; the plain ask (AskIdentity, which
-// changes nothing on either node) answers and leaves it held]. Red when any ask, or none, admits it.
+// TestAnIdentityAskWithoutAdmitLeavesTheRaftChannelClosed: [GUARD BUG-0870: only an identity request
+// with the admit bit opens a held node's Raft channel; the plain ask (AskIdentity, which changes
+// nothing on either node) answers and leaves it held]. Red when any ask, or none, admits it.
 func TestAnIdentityAskWithoutAdmitLeavesTheRaftChannelClosed(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true})
 	victim := followerOf(t, c)
@@ -130,9 +129,9 @@ func TestAnIdentityAskWithoutAdmitLeavesTheRaftChannelClosed(t *testing.T) {
 	requireNoClusterState(t, c, victim, "after an identity ask without the admit bit")
 }
 
-// TestAFreshJoinerIsAdmittedByItsJoinsIdentityAsk: [GUARD BUG-0870 guard: the guard costs a normal
-// join nothing; the join's own identity ask admits the new node, and the one statement ends with the
-// node active and holding the cluster's state]. Red when runJoin asks without the admit bit: the new
+// TestAFreshJoinerIsAdmittedByItsJoinsIdentityAsk: [GUARD BUG-0870: the guard costs a normal join
+// nothing; the join's own identity ask admits the new node, and the one statement ends with the node
+// active and holding the cluster's state]. Red when runJoin asks without the admit bit: the new
 // voter never takes the leader's Raft traffic and its promotion cannot commit.
 func TestAFreshJoinerIsAdmittedByItsJoinsIdentityAsk(t *testing.T) {
 	c := joinCluster(t, 1, 1, nil)
@@ -145,8 +144,8 @@ func TestAFreshJoinerIsAdmittedByItsJoinsIdentityAsk(t *testing.T) {
 	awaitOwnRow(t, c, joiner)
 }
 
-// TestAJoinerRestartedBeforeItsFirstRaftWriteIsAdmittedByTheRetriedJoin: [GUARD BUG-0870 guard: a
-// node whose joining row is committed but which holds no Raft state (here: registered, then its ring
+// TestAJoinerRestartedBeforeItsFirstRaftWriteIsAdmittedByTheRetriedJoin: [GUARD BUG-0870: a node
+// whose joining row is committed but which holds no Raft state (here: registered, then its ring
 // directory removed, which is the directory a joiner restarted before its first Raft write starts
 // on) is held after its restart, and the retried 'join' (checkJoinerRange's identity ask) admits it
 // and finishes the join]. Red on the first half when the restarted node is caught up without being
@@ -169,12 +168,12 @@ func TestAJoinerRestartedBeforeItsFirstRaftWriteIsAdmittedByTheRetriedJoin(t *te
 	awaitOwnRow(t, c, joiner)
 }
 
-// TestARetriedJoinDoesNotAdmitAVoterThatLostItsRaftState: [GUARD BUG-0870 guard, review F2: a member
-// registered and promoted but not yet activated (row joining, a voter) whose ring directory is lost is
-// held after its restart, and the retried 'join' refuses it, naming that a voter that lost its data
-// cannot be brought back, instead of admitting it: a voter caught up with an empty log has forgotten
-// its term and vote]. Reachable only on a cluster with no database, between promote and activate. Red
-// while checkJoinerRange sends the admit bit to a voter.
+// TestARetriedJoinDoesNotAdmitAVoterThatLostItsRaftState: [GUARD BUG-0870: a member registered and
+// promoted but not yet activated (row joining, a voter) whose ring directory is lost is held after its
+// restart, and the retried 'join' refuses it, naming that a voter that lost its data cannot be brought
+// back, instead of admitting it: a voter caught up with an empty log has forgotten its term and vote].
+// Reachable only on a cluster with no database, between promote and activate. Red while
+// checkJoinerRange sends the admit bit to a voter.
 func TestARetriedJoinDoesNotAdmitAVoterThatLostItsRaftState(t *testing.T) {
 	c, leader, victim := promotedJoiners(t)
 	state := c.Node(leader).State()
@@ -189,7 +188,7 @@ func TestARetriedJoinDoesNotAdmitAVoterThatLostItsRaftState(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the retried join of the voter %s that lost its Raft state was accepted", victim)
 	}
-	for _, want := range []string{"is a voter", "holds no cluster state", "'replace-node " + victim + " --with " + victim + "@" + c.Addr(victim) + "'", "Nothing was changed"} {
+	for _, want := range []string{"is a voter", "holds no cluster state", "'replace-node " + victim + " --with " + victim + "@" + c.Addr(victim) + " --key-id <key id>'", "Nothing was changed"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, err)
 		}
@@ -238,12 +237,12 @@ func promotedJoiners(t *testing.T) (*harness.Cluster, string, string) {
 	return c, leader, last
 }
 
-// TestARetriedJoinDoesNotAdmitANodeTheLibraryCountsAsAVoterBeforeSetVoters: [GUARD BUG-0870 guard,
-// review round 2 A-1: PromoteWithin commits the library's AddVoter first and SET_VOTERS second, so in
-// between the library counts the node as a voter and the committed voters list does not. A wiped node
-// in that window is refused by the retried join, not admitted at its old match index]. The window is
-// held by a seam between the two steps (it also holds voterMu, so ReconcileVoters cannot close it).
-// Red while checkJoinerRange reads only the committed voters list.
+// TestARetriedJoinDoesNotAdmitANodeTheLibraryCountsAsAVoterBeforeSetVoters: [GUARD BUG-0870:
+// PromoteWithin commits the library's AddVoter first and SET_VOTERS second, so in between the library
+// counts the node as a voter and the committed voters list does not. A wiped node in that window is
+// refused by the retried join, not admitted at its old match index]. The window is held by a seam
+// between the two steps (it also holds voterMu, so ReconcileVoters cannot close it). Red while
+// checkJoinerRange reads only the committed voters list.
 func TestARetriedJoinDoesNotAdmitANodeTheLibraryCountsAsAVoterBeforeSetVoters(t *testing.T) {
 	c := joinCluster(t, 1, 2, nil)
 	leader := c.AwaitLeader(10 * time.Second)
@@ -306,10 +305,10 @@ func TestARetriedJoinDoesNotAdmitANodeTheLibraryCountsAsAVoterBeforeSetVoters(t 
 	}
 }
 
-// TestAPromotedVoterRestartedWithItsStateIsNotBlockedByTheRetriedJoin: [GUARD BUG-0870 guard, review
-// round 2: the F2 refusal is for a voter that holds no Raft state only; a promoted joining voter
-// restarted on its own directory says it holds state, is not held at start, and the retried join
-// finishes it as before]. Red if the voter rule refused every voter.
+// TestAPromotedVoterRestartedWithItsStateIsNotBlockedByTheRetriedJoin: [GUARD BUG-0870: the
+// refusal is for a voter that holds no Raft state only; a promoted joining voter restarted on its
+// own directory says it holds state, is not held at start, and the retried join finishes it as
+// before]. Red if the voter rule refused every voter.
 func TestAPromotedVoterRestartedWithItsStateIsNotBlockedByTheRetriedJoin(t *testing.T) {
 	c, leader, victim := promotedJoiners(t)
 	c.Kill(victim)

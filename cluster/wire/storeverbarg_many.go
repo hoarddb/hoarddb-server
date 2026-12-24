@@ -83,13 +83,13 @@ func manyVerbName(shape verbShape) string {
 type manyRefusalKind int
 
 const (
-	// manyTooLarge is R1: more than MaxManyElements elements or an arg over maxVerbArgBytes.
+	// manyTooLarge: more than MaxManyElements elements or an arg over maxVerbArgBytes.
 	manyTooLarge manyRefusalKind = iota + 1
-	// manyEmpty is R1a: a list with no element.
+	// manyEmpty: a list with no element.
 	manyEmpty
 	// manyLayout is an arg whose own layout (the one member and its array) is not the encoder's.
 	manyLayout
-	// manyElementBad is R2: one element's layout or value.
+	// manyElementBad: one element's layout or value.
 	manyElementBad
 )
 
@@ -102,7 +102,7 @@ type manyArgError struct {
 	index int
 	// reason is the element's or the layout's own reason, as the single verb gives it.
 	reason string
-	// elements and bytes are what an R1 arg holds.
+	// elements and bytes are what one list may hold.
 	elements, bytes int
 }
 
@@ -171,7 +171,8 @@ func keyedElementsArgSize(elements []store.KeyedElement) int {
 	return size
 }
 
-// manyEncodeRefusal is R1 or R1a for a list of count elements whose arg would be size bytes.
+// manyEncodeRefusal is the refusal of a list of count elements whose arg would be size
+// bytes.
 func manyEncodeRefusal(shape verbShape, count, size int) error {
 	switch {
 	case count == 0:
@@ -187,7 +188,7 @@ func manyRefusal(shape verbShape, refused *manyArgError) error {
 	return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: refused.text(manyVerbName(shape), manyListName(shape), "")}
 }
 
-// manyElementRefusal is R2 for element index of a list being encoded.
+// manyElementRefusal is the refusal of element index of a list being encoded.
 func manyElementRefusal(shape verbShape, index int, reason string) error {
 	return manyRefusal(shape, &manyArgError{kind: manyElementBad, index: index, reason: reason})
 }
@@ -279,7 +280,7 @@ func (c *manyCheck) visit(index int, item manyItem) {
 }
 
 // manyBoundsRefusal orders the size checks over a walk of an arg of size bytes
-// that read count items: the size (R1), the layout, then the count (R1 and R1a). nil when all pass.
+// that read count items: the size, the layout, then the count. nil when all pass.
 func manyBoundsRefusal(shape verbShape, size, count int, walkErr *manyArgError) *manyArgError {
 	verb, list := manyVerbName(shape), manyListName(shape)
 	switch {
@@ -298,7 +299,7 @@ func manyBoundsRefusal(shape verbShape, size, count int, walkErr *manyArgError) 
 
 // decodeManyArg reads a many-element arg of shape and checks it in the order the checks run:
 // size, layout, count, then each element's own checks in index order. A refusal is a
-// *manyArgError. Repeated keys are the owner's check (R3) and the field store's, not the decoder's.
+// *manyArgError. Repeated keys are the owner's check and the field store's, not the decoder's.
 func decodeManyArg(shape verbShape, arg []byte) (manyArg, error) {
 	decoded, elementBad, refused := readManyArg(shape, arg)
 	switch {
@@ -311,13 +312,13 @@ func decodeManyArg(shape verbShape, arg []byte) (manyArg, error) {
 }
 
 // readManyArg reads a many-element arg of shape: refused is the size, layout or count refusal of
-// step 2, and otherwise elementBad is the lowest element its own checks refuse (R2), nil when none
-// is. The owner orders R2 among the other per-element checks itself.
+// step 2, and otherwise elementBad is the lowest element its own checks refuse, nil when none is.
+// The owner orders it among the other per-element checks itself.
 func readManyArg(shape verbShape, arg []byte) (decoded manyArg, elementBad, refused *manyArgError) {
 	check := manyCheck{shape: shape}
 	count, walkErr := walkManyArg(shape, arg, func(index int, item manyItem) {
 		if index >= MaxManyElements {
-			return // counted for R1, never kept
+			return // counted for the limit, never kept
 		}
 		switch shape {
 		case shapeElements:
@@ -377,9 +378,9 @@ func (t manyEdgeTarget) String() string {
 }
 
 // ringCheckManyArg is the edge check of a push many or put many arg: the walker in
-// place, so the refusals R1, R1a and R2 are given before any routing in the owner's words, without
-// the generic unmarshal and marshal of the arg. Verb 6's member name tells {vs} from {es}; the
-// owner later holds the shape to the field's store type.
+// place, so the list's and the element's refusals are given before any routing in the owner's
+// words, without the generic unmarshal and marshal of the arg. Verb 6's member name tells {vs}
+// from {es}; the owner later holds the shape to the field's store type.
 func ringCheckManyArg(verb byte, arg []byte, target manyEdgeTarget) error {
 	shape := manyShapeOfArg(verb, arg)
 	check := manyCheck{shape: shape}
@@ -511,13 +512,12 @@ var (
 )
 
 // walkManyArg reads a many-element arg of shape in place and calls visit with each item in index
-// order. It accepts exactly the bytes the encoder writes for some list, the U32c rule: the document
-// is one member of the shape's name holding an array (or a null, which an empty Go list marshals
-// to), array keys "0", "1", … in order, each item of the exact type and inner layout, binary
-// subtype 0, no trailing byte (FuzzManyArgWalkerMatchesMarshalRoundTrip holds it to an unmarshal
-// and marshal of the Go document). It returns the number of items read, which on a refusal is the
-// number read before it. It neither checks the count nor the elements' own limits;
-// decodeManyArg and ringCheckManyArg do.
+// order. It accepts exactly the bytes the encoder writes for some list: the document is one member
+// of the shape's name holding an array (or a null, which an empty Go list marshals to), array keys
+// "0", "1", … in order, each item of the exact type and inner layout, binary subtype 0, no trailing
+// byte (FuzzManyArgWalkerMatchesMarshalRoundTrip holds it to an unmarshal and marshal of the Go
+// document). It returns the number of items read, which on a refusal is the number read before it.
+// It neither checks the count nor the elements' own limits; decodeManyArg and ringCheckManyArg do.
 func walkManyArg(shape verbShape, arg []byte, visit func(index int, item manyItem)) (int, *manyArgError) {
 	list := manyListName(shape)
 	layout := func(format string, args ...any) *manyArgError {

@@ -26,10 +26,10 @@ func TestTheMemberMarkKeepsTheHighestEpochAndEndsWhenTheNodeCatchesUp(t *testing
 	}
 }
 
-// TestADelayedGrantCannotClearAMarkSetAfterItWasAsked (pi, mark-clearing race): the leader
-// issued a grant at E, committed E+1, and a member's frame at E+1 marked this node; the grant
-// then arrives. The grant was asked before the mark, so it proves nothing about E+1.
-// [GUARD: clear on any grant]
+// TestADelayedGrantCannotClearAMarkSetAfterItWasAsked (mark-clearing race): the leader issued
+// a grant at E, committed E+1, and a member's frame at E+1 marked this node; the grant then
+// arrives. The grant was asked before the mark, so it proves nothing about E+1. [GUARD: clear
+// on any grant]
 func TestADelayedGrantCannotClearAMarkSetAfterItWasAsked(t *testing.T) {
 	var mark behindMark
 	mark.MarkMember(6, 10*time.Second) // a frame stamped with epoch 6; this node is at 5
@@ -43,8 +43,8 @@ func TestADelayedGrantCannotClearAMarkSetAfterItWasAsked(t *testing.T) {
 	}
 }
 
-// TestAClientMarkExpiresAndCannotBeRearmedAtOnce (pi): a client that repeats a forged epoch
-// ten times a second silences the node for one short window, not for as long as it asks.
+// TestAClientMarkExpiresAndCannotBeRearmedAtOnce: a client that repeats a forged epoch ten
+// times a second silences the node for one short window, not for as long as it asks.
 // [GUARD: no expiry; no quiet period]
 func TestAClientMarkExpiresAndCannotBeRearmedAtOnce(t *testing.T) {
 	var mark behindMark
@@ -191,9 +191,9 @@ func TestAClientEpochAheadOfTheNodeAtTheRingFrontMarksTheNodeBehind(t *testing.T
 	}
 }
 
-// TestABehindNodeRefusesWithTheEpochTextNotTheLeaseText (pi F12): a node that learned the
-// cluster moved is not one whose lease lapsed, and the words must not send the caller
-// chasing a renewal. [GUARD: drop behindRefusal]
+// TestABehindNodeRefusesWithTheEpochTextNotTheLeaseText: a node that learned the cluster
+// moved is not one whose lease lapsed, and the words must not send the caller chasing a
+// renewal. [GUARD: drop behindRefusal]
 func TestABehindNodeRefusesWithTheEpochTextNotTheLeaseText(t *testing.T) {
 	t.Run("write", func(t *testing.T) {
 		fx := newFixture(t)

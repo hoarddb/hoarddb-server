@@ -24,12 +24,11 @@ type cursorSubject interface {
 	popN(n int) ([]uint64, error)
 	deleteAt(index int) error
 	// writeBack puts a live entry back at a dead position, the way a return, a
-	// release or a requeue will (claim-ack-spec §4.6).
+	// release or a requeue will.
 	writeBack(position uint64) error
-	// requeueDead, discardDead and restoreDead are the dead verbs (claim-ack-spec
-	// §4.12): a requeue is a write-back the dead list's entry names, a discard
-	// writes nothing live, and a restore adds a dead entry at a fresh position,
-	// Next, which it spends.
+	// requeueDead, discardDead and restoreDead are the dead verbs: a requeue is a
+	// write-back the dead list's entry names, a discard writes nothing live, and
+	// a restore adds a dead entry at a fresh position, Next, which it spends.
 	requeueDead(position uint64) error
 	discardDead(position uint64) error
 	restoreDead() error
@@ -667,14 +666,14 @@ func deadPositions(subject cursorSubject) []uint64 {
 	return dead
 }
 
-// TestRememberedCursorKeepsPopOrder is the model test (claim-ack-spec §4.6,
-// CA-6): push, pop, PopN, DeleteAtPosition and write-back in seeded order, and
-// every entry taken is checked against the semantic order, with the invariants
-// after every step. The rules run over a model 20,000 times for each mode, and
-// through a real store on the in-memory KV and on Badger, so a rule that holds
-// in the model but is not wired into the walk fails too. Dropping the lifo
-// push count-up fails nearly every lifo run: push 0, push 1, pop 1, push 2,
-// push 3, pop 3, and the next pop takes 0 while 2 is live.
+// TestRememberedCursorKeepsPopOrder is the model test: push, pop, PopN,
+// DeleteAtPosition and write-back in seeded order, and every entry taken is
+// checked against the semantic order, with the invariants after every step.
+// The rules run over a model 20,000 times for each mode, and through a real
+// store on the in-memory KV and on Badger, so a rule that holds in the model
+// but is not wired into the walk fails too. Dropping the lifo push count-up
+// fails nearly every lifo run: push 0, push 1, pop 1, push 2, push 3, pop 3,
+// and the next pop takes 0 while 2 is live.
 func TestRememberedCursorKeepsPopOrder(t *testing.T) {
 	const steps = 400
 	for _, mode := range []QueueMode{QueueFIFO, QueueLIFO} {

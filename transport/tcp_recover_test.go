@@ -34,19 +34,16 @@ func (b *lockedBuffer) String() string {
 }
 
 // TestAHandlerFaultFailsOnlyItsRequest injects a panic into the request
-// handler, through the handler the listener is given, on the driver port and on
-// the internode port. The request that hit it is answered INTERNAL
+// handler, through the handler the listener is given. The request that hit it is answered INTERNAL
 // and its connection is closed; the fault is logged at error level with a
 // stack; a request on another connection is unaffected; nothing is left
 // running afterwards.
 func TestAHandlerFaultFailsOnlyItsRequest(t *testing.T) {
 	cases := []struct {
 		name     string
-		peerMode bool
 		faulting Opcode
 	}{
-		{"driver port", false, OpGet},
-		{"internode port", true, OpReplPush},
+		{"driver port", OpGet},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,7 +56,7 @@ func TestAHandlerFaultFailsOnlyItsRequest(t *testing.T) {
 				}
 				return authEchoHandler(ctx, frame)
 			}
-			ln := startTestTCPListener(t, testTCPConfig(TCPConfig{PeerMode: tc.peerMode}), handler, deps)
+			ln := startTestTCPListener(t, testTCPConfig(TCPConfig{}), handler, deps)
 
 			faulted, faultedReader := authenticatedTestConn(t, ln)
 			request := NewFrame(tc.faulting, []byte("fault"))

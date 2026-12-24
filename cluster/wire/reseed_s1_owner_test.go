@@ -7,8 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// Seeding slice S1, step 4: what the owner's replicator believes about a copy that reset
-// itself (the entry ring seeding completion spec §1.4).
+// What the owner's replicator believes about a copy that reset itself.
 
 // s1Owner is an owner with one copy, "copy", that was shipped nine records of epoch 7.
 func s1Owner(t *testing.T) *u32Node {
@@ -77,9 +76,9 @@ func TestARefusedAckNeverLowersTheOwnersView(t *testing.T) {
 	}
 }
 
-// TestAGapRefusalTrailingACatchUpAckKeepsTheOwnersView is the crossing of pi BL-2: the copy
-// asks for a catch-up and then answers the gap, so its cumulative applied ack for b arrives
-// before the refusal at a < b. [BREAK: lower on any non-zero lower position]
+// TestAGapRefusalTrailingACatchUpAckKeepsTheOwnersView is a crossing: the copy asks for a
+// catch-up and then answers the gap, so its cumulative applied ack for b arrives before the
+// refusal at a < b. [BREAK: lower on any non-zero lower position]
 func TestAGapRefusalTrailingACatchUpAckKeepsTheOwnersView(t *testing.T) {
 	owner := s1Owner(t)
 	s1Ack(owner, AckApplied, u32Pos(u32Epoch, 3))
@@ -145,9 +144,9 @@ func TestAResetCopyIsNotCountedAfterItsFirstNotAppliedAck(t *testing.T) {
 	}
 }
 
-// TestAQueueFullRefusalDropsTheCopyUntilItsNextAppliedAck pins the owner's ruling and its
-// accepted price: a healthy copy that refuses one frame is not counted for a retried
-// request until its next applied ack. [BREAK: keep holds on a positionless refusal]
+// TestAQueueFullRefusalDropsTheCopyUntilItsNextAppliedAck, and its accepted price: a
+// healthy copy that refuses one frame is not counted for a retried request until its next
+// applied ack. [BREAK: keep holds on a positionless refusal]
 func TestAQueueFullRefusalDropsTheCopyUntilItsNextAppliedAck(t *testing.T) {
 	owner := s1Owner(t)
 	s1Ack(owner, AckApplied, u32Pos(u32Epoch, 9))
@@ -203,7 +202,7 @@ func TestTheOwnerPushesAgainAfterTheCopyIsReady(t *testing.T) {
 // is truncated past that cursor, a read from the first retained record that started from the
 // stale cursor failed with the horizon again, and the owner re-armed the same read forever,
 // so a copy below the horizon was never shipped the record that would make it ask for a reseed.
-// The F7 harness test found it. [BREAK: keep the stale tails when the horizon is found]
+// [BREAK: keep the stale tails when the horizon is found]
 func TestAStaleTailCursorBelowTheHorizonDoesNotWedgeTheShipment(t *testing.T) {
 	owner := newU32Node(t, "owner", nil)
 	owner.wal.SetMaxSegmentBytes(512)

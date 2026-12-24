@@ -221,9 +221,9 @@ func TestDeleteOfAnAbsentOrDeletedDocumentWritesNothing(t *testing.T) {
 	}
 }
 
-// TestDeleteThenReinsertDuringSeedKeepsTheStoreState is conventions §11's
-// sequence on a document with three fifo elements, replayed on a second copy in
-// seed order: both end with zero elements, one batch, no schedule difference.
+// TestDeleteThenReinsertDuringSeedKeepsTheStoreState is the sequence on a
+// document with three fifo elements, replayed on a second copy in seed order:
+// both end with zero elements, one batch, no schedule difference.
 func TestDeleteThenReinsertDuringSeedKeepsTheStoreState(t *testing.T) {
 	doc := u35Doc(t, "a")
 	owner := kvfault.New()
@@ -377,10 +377,10 @@ func TestReinsertOverABigTombstoneIsRefusedNamingTheBytes(t *testing.T) {
 	if tooLarge.Bytes <= tooLarge.Limit || tooLarge.Limit != 100 {
 		t.Fatalf("bytes %d, limit %d: want bytes over a limit of 100", tooLarge.Bytes, tooLarge.Limit)
 	}
-	text := tooLarge.Message("People", "a")
-	for _, want := range []string{fmt.Sprint(tooLarge.Bytes), "100", `"People"`, `"a"`, "Nothing was written", "db.People.delete"} {
+	text := tooLarge.Error()
+	for _, want := range []string{fmt.Sprint(tooLarge.Bytes), "100"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("message %q lacks %q", text, want)
+			t.Fatalf("error %q lacks %q", text, want)
 		}
 	}
 	if err := batch.Commit(true); err != nil {
@@ -389,11 +389,8 @@ func TestReinsertOverABigTombstoneIsRefusedNamingTheBytes(t *testing.T) {
 	if fmt.Sprint(u35Dump(t, kv)) != fmt.Sprint(before) {
 		t.Fatal("the refused insert wrote something")
 	}
-	if err := CheckTombstoneCleanup(snap, req); !errors.As(err, &tooLarge) {
-		t.Fatalf("the precondition check = %v, want the same refusal", err)
-	}
 	req.Limit = 1 << 20
-	if err := CheckTombstoneCleanup(snap, req); err != nil {
+	if _, err := checkedCleanup(snap, req); err != nil {
 		t.Fatalf("a roomy limit refused: %v", err)
 	}
 }
@@ -665,10 +662,10 @@ func u35WholeDocument(t *testing.T, kv storage.KV, doc DocumentKey) string {
 	return ""
 }
 
-// TestConcurrentSweepAndReinsertNeverRemoveALiveKey is conv §11 rule 3: the
-// sweep's pair lock and header re-read mean a re-inserted document keeps all its
-// keys however deletes, re-inserts and sweeps of its record interleave, and a
-// neighbouring id is never touched.
+// TestConcurrentSweepAndReinsertNeverRemoveALiveKey: the sweep's pair lock and
+// header re-read mean a re-inserted document keeps all its keys however deletes,
+// re-inserts and sweeps of its record interleave, and a neighbouring id is never
+// touched.
 func TestConcurrentSweepAndReinsertNeverRemoveALiveKey(t *testing.T) {
 	kv := kvfault.New()
 	pairs := &cluster.PairSet{}

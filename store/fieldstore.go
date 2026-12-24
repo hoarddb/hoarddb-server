@@ -14,13 +14,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Document-scoped field stores (nested buckets; spec §4.2–§4.4). A
-// field store is not an engine object with a lifetime: it is a set of
-// operations that add their effect to the parent bucket's Apply batch, so an
-// element, its instance state and the parent's BucketState — applied_seq
-// included — commit together, and replay's gate covers field writes with no
-// mechanism of its own. An instance is a key range (store/fieldkey.go) and
-// opens nothing.
+// Document-scoped field stores (nested buckets). A field store is not an
+// engine object with a lifetime: it is a set of operations that add their
+// effect to the parent bucket's Apply batch, so an element, its instance
+// state and the parent's BucketState — applied_seq included — commit
+// together, and replay's gate covers field writes with no mechanism of its
+// own. An instance is a key range (store/fieldkey.go) and opens nothing.
 //
 // Every operation charges len(key)+len(value) of each key it writes or
 // deletes, the instance state included when it is created, to the parent's
@@ -74,7 +73,7 @@ type FieldRef struct {
 	// Nested is the layout of the L3 stores declared on this field's
 	// elements, nil when there are none. Removing an element then removes
 	// its L3 stores in the same batch: an L2 element's L3 stores live and
-	// die with it (spec §7 item 3).
+	// die with it.
 	Nested FieldLayout
 }
 
@@ -170,7 +169,7 @@ func loadFieldState(snap storage.KVSnapshot, stateKey []byte) (FieldInstanceStat
 
 // saveFieldState writes the state, charging its bytes the first time. A
 // state whose count reached zero is kept: a position is never reused while
-// the document lives (spec T-04).
+// the document lives.
 func (w FieldWrite) saveFieldState(stateKey []byte, state FieldInstanceState, existed bool) error {
 	if !existed {
 		w.State.LogicalBytes += int64(len(stateKey) + fieldInstanceStateSize)
@@ -295,7 +294,7 @@ func FieldPopN(w FieldWrite, ref FieldRef, n int, visit func(FieldEntry) error) 
 // MaxExpiredPerVerb bounds how many expired elements one pop or peek steps over, and a pop
 // removes, before it stops short. The skipped set is removed in the verb's own batch, which one
 // commit must hold: a backlog larger than that would fail the commit after the record was
-// appended and fence the pair. What is left is the sweep's (expiry spec 3.3) and the next verb's.
+// appended and fence the pair. What is left is the sweep's and the next verb's.
 const MaxExpiredPerVerb = 64
 
 // FieldPopLive is FieldPopN for a store whose elements can expire. An element that expired
@@ -729,7 +728,7 @@ func bucketOfOwner(owner []byte) (uint16, uint64, uint64) {
 // [s][id][0x06][blob id], where a blob bucket's is. Migration, the reclaimer
 // and the orphan pass find payload files only through bucket-level 0x06 keys;
 // metadata anywhere else would be unlinked as an orphan, leaked on a drop and
-// stranded by a migration (nested buckets S-1(c)).
+// stranded by a migration.
 func blobMetaKeyOf(owner []byte, blobID []byte) []byte {
 	slot, databaseID, bucketID := bucketOfOwner(owner)
 	return storage.Key(slot, databaseID, bucketID, storage.NSBlobMeta, blobID)
@@ -913,7 +912,7 @@ type FieldElementRecord struct {
 // instance states. layout names each field's engine, which reading a key's
 // remainder, and an L3 key's path, needs. It is one walk of the bucket's
 // [s][id][0x07] range: a dump emits its elements from it, and describe counts
-// them, per call, with no counter kept anywhere (Q10).
+// them, per call, with no counter kept anywhere.
 func WalkFieldElements(snap storage.KVSnapshot, ref storage.BucketRef, layout FieldLayout, fn func(FieldElementRecord) error) error {
 	slot, databaseID, id := ref.Slot, ref.DatabaseID, ref.BucketID
 	lower := storage.Key(slot, databaseID, id, storage.NSFieldStore)

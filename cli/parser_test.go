@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -89,5 +90,17 @@ func TestStoreFieldAddressWithAParenthesisInTheKey(t *testing.T) {
 	}
 	if want := []string{`{at: now()}`}; !reflect.DeepEqual(cmd.Args, want) {
 		t.Errorf("args %q, want %q", cmd.Args, want)
+	}
+}
+
+// TestDumpAndRestoreStatementsPointAtTheShellVerbs: the session's dump and
+// restore statements sent the legacy opcodes a ring node refuses; they are
+// gone, and typing one names the shell verb that works.
+func TestDumpAndRestoreStatementsPointAtTheShellVerbs(t *testing.T) {
+	for _, verb := range []string{"dump", "restore"} {
+		_, err := ParseCommand(verb + " --out ./d app")
+		if err == nil || !strings.Contains(err.Error(), "hoarddb "+verb+" --help") {
+			t.Errorf("%s: want an error naming 'hoarddb %s --help', got %v", verb, verb, err)
+		}
 	}
 }

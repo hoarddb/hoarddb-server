@@ -48,10 +48,10 @@ func clusterAdvertiseAddr(cfg *config.Config) string {
 }
 
 // ClusterRootPromptAllowed reports whether a start of this cluster member may ask for a root
-// password on a terminal (ring user store spec 6.5): only a data node that starts a new cluster
-// (its seed list names no other node, the rule planRingPeers applies) and has no Raft state yet.
-// A joiner's and a witness's administrator comes from the cluster, and a restarted member's is in
-// its Raft state, so neither prompts, nor refuses to start for want of a password.
+// password on a terminal: only a data node that starts a new cluster (its seed list names no
+// other node, the rule planRingPeers applies) and has no Raft state yet. A joiner's and a
+// witness's administrator comes from the cluster, and a restarted member's is in its Raft state,
+// so neither prompts, nor refuses to start for want of a password.
 func ClusterRootPromptAllowed(cfg *config.Config) (bool, error) {
 	if cfg.Cluster.Witness {
 		return false, nil
@@ -75,8 +75,8 @@ func ClusterRootPromptAllowed(cfg *config.Config) (bool, error) {
 
 // planRingPeers reads hash_ring.seed_nodes into the plan. A node is started with its own key only:
 // what it believes of its peers comes from the cluster, through the ledger a leader pushes it and
-// then the committed member rows (replication admission spec 4.5). selfFingerprint is this node's
-// own key, which it admits without being told: a node must be able to admit itself.
+// then the committed member rows. selfFingerprint is this node's own key, which it admits without
+// being told: a node must be able to admit itself.
 //
 // One rule decides bootstrap or join: a node bootstraps a new cluster when its seed list is
 // empty or names only itself, and joins when it names any other node. So the first node lists
@@ -161,8 +161,8 @@ func (plan *ringPeerPlan) clusterOptions(cfg *config.Config, held net.Listener, 
 		MembershipLocked: !cfg.Cluster.MembershipAllowed(),
 		WCTimeout:        time.Duration(cfg.Replication.WCTimeoutMS) * time.Millisecond,
 		StopDrain:        time.Duration(cfg.Replication.StopDrainMS) * time.Millisecond,
-		// cluster.raft_*_ms are the cluster's own three timers: a node that sets none keeps the
-		// 200/200/100 ms the cluster has always run.
+		// cluster.raft_*_ms are the cluster's own three timers: a node that sets none runs
+		// config.DefaultClusterConfig's 400/400/300 ms.
 		RaftHeartbeat: time.Duration(cfg.Cluster.RaftHeartbeatMS) * time.Millisecond,
 		RaftElection:  time.Duration(cfg.Cluster.RaftElectionMS) * time.Millisecond,
 		RaftLease:     time.Duration(cfg.Cluster.RaftLeaderLeaseMS) * time.Millisecond,

@@ -341,7 +341,7 @@ func TestACopyPersistsItsPairRecordWithEachAppliedRecord(t *testing.T) {
 		live := copyNode.pairs.Snapshot(u32Slot, u32DB)
 
 		restarted := &cluster.PairSet{}
-		if _, err := LoadLocalPairRecords(copyNode.kv, restarted, false); err != nil {
+		if _, _, err := LoadLocalPairRecords(copyNode.kv, restarted, false); err != nil {
 			t.Fatalf("loading the pair records after frame %s: %v", pos, err)
 		}
 		got := restarted.Snapshot(u32Slot, u32DB)
@@ -685,8 +685,8 @@ func TestCatchUpReportsTheSourceAppendedPosition(t *testing.T) {
 	}
 }
 
-// u32TruncateHonoringPins is retention as conv §9 states it: it never cuts at or above
-// a floor an in-flight catch-up pinned.
+// u32TruncateHonoringPins is retention: it never cuts at or above a floor an in-flight
+// catch-up pinned.
 func u32TruncateHonoringPins(t *testing.T, node *u32Node) {
 	t.Helper()
 	upTo := node.wal.LastSequence()
@@ -772,8 +772,8 @@ func TestTruncationDuringACatchupIsNotSilent(t *testing.T) {
 
 // TestACatchUpAnsweredBelowTheHorizonResetsThePair: a source that no longer holds what the copy
 // needs answers LOG_BELOW_HORIZON, and the copy's catch-up asks the Seeder to reset and seed
-// the pair with the horizon as the cause, instead of returning the answer and stopping
-// (seeding-completion plan §1.1). [BREAK: return the error as before]
+// the pair with the horizon as the cause, instead of returning the answer and stopping. [BREAK:
+// return the error as before]
 func TestACatchUpAnsweredBelowTheHorizonResetsThePair(t *testing.T) {
 	source := newU32Node(t, "source", nil)
 	source.ownRun(u32Epoch, 5, 9) // 7:1 to 7:4 are gone
@@ -1130,8 +1130,8 @@ func TestACopyBehindOnTheSchemaRefusesBeforeItAppends(t *testing.T) {
 	}
 }
 
-// TestACatchUpShipsV2RecordsAndTheCopyReadsThemBack (storage-format F4, data-safety b): the
-// source's format-2 records cross a catch-up and the copy applies and reads every one back.
+// TestACatchUpShipsV2RecordsAndTheCopyReadsThemBack: the source's format-2 records cross a
+// catch-up and the copy applies and reads every one back.
 func TestACatchUpShipsV2RecordsAndTheCopyReadsThemBack(t *testing.T) {
 	source := newU32Node(t, "source", nil)
 	source.committed.Store(8)

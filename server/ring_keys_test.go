@@ -40,7 +40,7 @@ func recordRingKeyCreation(t *testing.T) *[]string {
 
 // TestTheRingStoreKeyIsLinkedThenItsDirectorySynced: [GUARD creating ring/keys/store.wrapped
 // syncs ring/ after making keys/, links the key into place and then syncs ring/keys/; red when
-// either sync is deleted]. Ring encryption at rest spec §5.3, §9.1 step 2.
+// either sync is deleted].
 func TestTheRingStoreKeyIsLinkedThenItsDirectorySynced(t *testing.T) {
 	ringDir := filepath.Join(t.TempDir(), ringDirName)
 	if err := os.MkdirAll(ringDir, 0o700); err != nil {
@@ -72,8 +72,7 @@ func TestTheRingStoreKeyIsLinkedThenItsDirectorySynced(t *testing.T) {
 
 // TestASecondCreatorOfTheRingStoreKeyUsesTheFirstKey: [GUARD a key file another process created
 // between the load and the create is used, never replaced; red when the link is replaced by a
-// rename, which replaces the first process's key while that process writes under it]. Spec §5.3
-// (second review R2-6), §9.1 step 2.
+// rename, which replaces the first process's key while that process writes under it].
 func TestASecondCreatorOfTheRingStoreKeyUsesTheFirstKey(t *testing.T) {
 	ringDir := filepath.Join(t.TempDir(), ringDirName)
 	if err := os.MkdirAll(ringDir, 0o700); err != nil {
@@ -110,7 +109,6 @@ func TestASecondCreatorOfTheRingStoreKeyUsesTheFirstKey(t *testing.T) {
 
 // TestARefusedRingFormatCreatesNoKeyFile: [GUARD a ring directory the format check refuses gets
 // no key file; red when key creation moves into the load, which runs before the format check].
-// Spec §5.3, §9.1 step 2.
 func TestARefusedRingFormatCreatesNoKeyFile(t *testing.T) {
 	dataDir := t.TempDir()
 	ringDir := filepath.Join(dataDir, ringDirName)
@@ -149,7 +147,7 @@ func startSealedRingService(t *testing.T, dataDir string, seal func(*config.Conf
 
 // TestTheRingStoreKeyIsSealedUnderARingIdentity: [GUARD ring/keys/store.wrapped is sealed under
 // the identity ring-store, so it never opens as the legacy keys/store.wrapped; red when the
-// identity is store]. Spec §5.1, §9.1 step 2.
+// identity is store].
 func TestTheRingStoreKeyIsSealedUnderARingIdentity(t *testing.T) {
 	dataDir := t.TempDir()
 	qs := startSealedRingService(t, dataDir, sealEdit(t, "on"))
@@ -180,8 +178,7 @@ func TestTheRingStoreKeyIsSealedUnderARingIdentity(t *testing.T) {
 }
 
 // TestAClusterNodeWithEncryptionOnStarts: [GUARD a cluster node with encryption on opens a sealed
-// ring node; red while validateClusterMode refuses encryption with cluster mode]. Spec §9.1
-// step 2.
+// ring node; red while validateClusterMode refuses encryption with cluster mode].
 func TestAClusterNodeWithEncryptionOnStarts(t *testing.T) {
 	peer := ringClusterPeerPort(t)
 	seal := sealEdit(t, "on")
@@ -197,7 +194,7 @@ func TestAClusterNodeWithEncryptionOnStarts(t *testing.T) {
 
 // TestASingleRingNodeWithEncryptionOnServesTheRingOpcodes: [GUARD a single node with encryption
 // on serves the ring opcodes from a sealed ring node; red while ringSealedRefusal keeps the ring
-// node closed and the legacy handler answers]. Spec §9.1 step 2.
+// node closed and the legacy handler answers].
 func TestASingleRingNodeWithEncryptionOnServesTheRingOpcodes(t *testing.T) {
 	qs, addr := newTCPEnabledServer(t, sealEdit(t, "on"))
 	if qs.ringNode == nil {
@@ -229,10 +226,10 @@ func plantLeftoverRingKeyTemp(t *testing.T, dataDir string) string {
 	return leftover
 }
 
-// TestALeftoverTemporaryKeyFileIsIgnored: review F-4 [GUARD a temporary key file a crash left in
-// ring/keys is ignored, not swept: it is never read as a key, never counts as evidence that the
-// ring is sealed, and is left as it was; red when the evidence counts any file named after a key
-// (a leftover beside a plaintext ring then gets R-3)]. Ignored rather than swept because a sweep
+// TestALeftoverTemporaryKeyFileIsIgnored: [GUARD a temporary key file a crash left in ring/keys
+// is ignored, not swept: it is never read as a key, never counts as evidence that the ring is
+// sealed, and is left as it was; red when the evidence counts any file named after a key (a
+// leftover beside a plaintext ring is then refused)]. Ignored rather than swept because a sweep
 // could delete the temporary file of a second process about to link it.
 func TestALeftoverTemporaryKeyFileIsIgnored(t *testing.T) {
 	plainDir := t.TempDir()
@@ -260,9 +257,9 @@ func TestALeftoverTemporaryKeyFileIsIgnored(t *testing.T) {
 	}
 }
 
-// TestAFilesystemWithoutHardLinksNamesTheFix: review F-5 [GUARD when the filesystem refuses the
-// link that creates a ring key, the refusal says hard links are needed and to put data_dir on a
-// local filesystem; red when the link error is returned with no fix]. The link seam returns the
+// TestAFilesystemWithoutHardLinksNamesTheFix: [GUARD when the filesystem refuses the link that
+// creates a ring key, the refusal says hard links are needed and to put data_dir on a local
+// filesystem; red when the link error is returned with no fix]. The link seam returns the
 // errors such filesystems give.
 func TestAFilesystemWithoutHardLinksNamesTheFix(t *testing.T) {
 	for _, refusal := range []syscall.Errno{syscall.EPERM, syscall.EXDEV, syscall.ENOTSUP, syscall.ENOSYS} {

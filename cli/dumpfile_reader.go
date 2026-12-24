@@ -18,9 +18,9 @@ import (
 const dumpRecordMinBytes = 5
 
 // errBadDumpMagic is under the refusal of a file that is not a dump of this layout
-// generation. The text is the one section 3.1 fixes, because an operator who picked the
-// wrong file needs the fix, not the comparison.
-var errBadDumpMagic = errors.New("This is not a hoarddb dump: it does not start with HDBDUMP1. Check the file name, or take a new dump with 'hoarddb dump'.") //nolint:staticcheck // ST1005: the refusal text is fixed by section 3.1 of the build spec
+// generation. The text is fixed, because an operator who picked the wrong file needs
+// the fix, not the comparison.
+var errBadDumpMagic = errors.New("This is not a hoarddb dump: it does not start with HDBDUMP1. Check the file name, or take a new dump with 'hoarddb dump'.") //nolint:staticcheck // ST1005: the refusal text is fixed
 
 // errBadRecordLength is under the refusal of a record whose length prefix is outside the
 // range the format allows. It is decided before any buffer for the record is allocated,
@@ -32,10 +32,9 @@ var errBadRecordLength = errors.New("a dump record declares a length outside the
 // so the caller stops rather than guessing a kind for it.
 var errRecordHasNoKind = errors.New("a dump record's first member is not the string \"t\"")
 
-// dumpReader streams a dump file's records from an io.Reader
-// (the ring cli parity build spec section 3.1). It holds one record at a time and
-// one buffer that grows to the largest record it has read, plus the sha256 state of about
-// 100 bytes, so its memory does not grow with the file.
+// dumpReader streams a dump file's records from an io.Reader. It holds one record at a
+// time and one buffer that grows to the largest record it has read, plus the sha256 state
+// of about 100 bytes, so its memory does not grow with the file.
 //
 // The record a call to Next returns is a slice of that buffer and is valid only until the
 // next call to Next: the next record overwrites it. A caller that must keep a record
@@ -67,8 +66,8 @@ func newDumpReader(source io.Reader) *dumpReader {
 // cut-off file from a clean end.
 //
 // Next does not decode the record: the caller runs decodeRecord on the bytes, so that it
-// can remember a kind it does not know and read on to the end of the file, the way
-// section 3.1 requires. The returned bytes are valid only until the next call to Next.
+// can remember a kind it does not know and read on to the end of the file. The returned
+// bytes are valid only until the next call to Next.
 func (r *dumpReader) Next() (string, bson.Raw, error) {
 	if !r.magicRead {
 		if err := r.readMagic(); err != nil {
@@ -124,8 +123,8 @@ func (r *dumpReader) Offset() int64 {
 }
 
 // Sum returns the sha256 of the bytes this reader has consumed so far. The verifier takes
-// it right after the summary record, where it must equal the footer's sha256 (section
-// 3.1: the checksum covers the magic through the end of the summary).
+// it right after the summary record, where it must equal the footer's sha256 (the
+// checksum covers the magic through the end of the summary).
 func (r *dumpReader) Sum() [32]byte {
 	var sum [32]byte
 	copy(sum[:], r.digest.Sum(nil))

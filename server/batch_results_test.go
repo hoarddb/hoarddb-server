@@ -8,7 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// wireResult is one entry of a bulk answer's results (build doc BD-5).
+// wireResult is one entry of a bulk answer's results.
 type wireResult struct {
 	ID           string `bson:"id"`
 	WriteOutcome string `bson:"write_outcome"`

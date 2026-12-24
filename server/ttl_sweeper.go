@@ -15,16 +15,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The TTL sweeper (spec §6.1–§6.2). One goroutine
-// per node, on Server rather than Cluster, because a standalone node — most
-// users — has no Cluster (§4 F-8). A pass visits the buckets that declare a
-// TTL index, never every bucket (S-9): at 10^6 buckets it costs what the
-// TTL buckets cost. On a cluster a pass skips every bucket this node does not
-// own; the owner's expiry is an ordinary delete, appended, applied in the
-// owner's order and shipped, so replicas never sweep. Each delete carries its
-// expiry condition (Step 16) and the lowest write concern, and holds no lock
-// of the sweeper's: enumerate under a snapshot, release it, then delete, each
-// delete taking the bucket's locks itself (spec §8).
+// The TTL sweeper. One goroutine per node, on Server rather than Cluster,
+// because a standalone node — most users — has no Cluster. A pass visits the
+// buckets that declare a TTL index, never every bucket: at 10^6 buckets it
+// costs what the TTL buckets cost. On a cluster a pass skips every bucket
+// this node does not own; the owner's expiry is an ordinary delete, appended,
+// applied in the owner's order and shipped, so replicas never sweep. Each
+// delete carries its expiry condition and the lowest write concern, and holds
+// no lock of the sweeper's: enumerate under a snapshot, release it, then
+// delete, each delete taking the bucket's locks itself.
 
 // ttlSweepBatch bounds the expired keys one round of a bucket's walk
 // collects before deleting them. A variable so a test can make a backlog
@@ -298,7 +297,7 @@ func (s *Server) expiredKeys(named ttlBucket, spec store.IndexSpec, now time.Tim
 
 // expireOne issues one conditional delete through the ordinary write path,
 // at the lowest write concern: a sweep must not wait out the write concern
-// timeout per document for a replica that is down (spec §6.2.2).
+// timeout per document for a replica that is down.
 func (s *Server) expireOne(ctx context.Context, named ttlBucket, field, key string, cutoff time.Time, pass *ttlPass, failureLogged *bool) {
 	payload, err := bson.Marshal(bson.M{
 		"database": named.database, "bucket": named.bucket, "key": key, "write_concern": "1",

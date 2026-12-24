@@ -55,7 +55,7 @@ func (f fixedLogKeys) FileKey(epoch uint64, _ int) ([]byte, error) {
 // TestNodeOpenAsksForTheStoreKeyBeforeBadgerCreatesAFile: [GUARD the node asks AtRest for the
 // store key before Badger creates a file and opens the store with it; red when the call is
 // removed (the store's key registry then opens with an empty key) or moved after the store
-// open (the recorder then sees Badger's files)]. Ring encryption at rest spec §9.1 step 1.
+// open (the recorder then sees Badger's files)].
 func TestNodeOpenAsksForTheStoreKeyBeforeBadgerCreatesAFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ring")
 	keys := &recordingAtRest{t: t, storeKey: bytes.Repeat([]byte{0x5A}, 32), logKeys: fixedLogKeys{key: bytes.Repeat([]byte{0x6B}, 32)}}
@@ -81,16 +81,11 @@ func TestNodeOpenAsksForTheStoreKeyBeforeBadgerCreatesAFile(t *testing.T) {
 	if err != nil || len(segments) == 0 {
 		t.Fatalf("no log segment under %s (%v)", filepath.Join(dir, "wal"), err)
 	}
-	header := make([]byte, 24)
-	segment, err := os.Open(segments[0])
+	contents, err := os.ReadFile(segments[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = segment.Close() }()
-	if _, err := segment.ReadAt(header, 0); err != nil {
-		t.Fatal(err)
-	}
-	if !storage.IsSealedWALSegmentHeader(header) {
+	if !storage.IsSealedWALSegmentHeader(contents) {
 		t.Fatalf("%s is not sealed: the log did not open with the key source AtRest returned", segments[0])
 	}
 }
@@ -116,7 +111,6 @@ func (c *countingAtRest) LogKeys(string) (storage.WALKeySource, error) {
 // was moved aside rebuilds it from its sealed log: the first-start check opens the log with the
 // node's log keys and the boot replay reads the document back, asking AtRest once for each key;
 // red when Node.openLog opens the log without its keys (the sealed log does not open as plaintext)].
-// Integration review F-5 (ii).
 func TestASingleNodeRebuildsItsSealedStoreFromItsSealedLog(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ring")
 	storeKey, logKeys := bytes.Repeat([]byte{0x5A}, 32), fixedLogKeys{key: bytes.Repeat([]byte{0x6B}, 32)}
@@ -137,16 +131,11 @@ func TestASingleNodeRebuildsItsSealedStoreFromItsSealedLog(t *testing.T) {
 	if err != nil || len(segments) == 0 {
 		t.Fatalf("no log segment under %s (%v)", filepath.Join(dir, "wal"), err)
 	}
-	header := make([]byte, 24)
-	segment, err := os.Open(segments[0])
+	contents, err := os.ReadFile(segments[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, readErr := segment.ReadAt(header, 0)
-	if closeErr := segment.Close(); readErr != nil || closeErr != nil {
-		t.Fatalf("reading %s: %v %v", segments[0], readErr, closeErr)
-	}
-	if !storage.IsSealedWALSegmentHeader(header) {
+	if !storage.IsSealedWALSegmentHeader(contents) {
 		t.Fatalf("SCENARIO NOT REACHED: %s is not sealed", segments[0])
 	}
 	moveAside(t, dir, "badger")

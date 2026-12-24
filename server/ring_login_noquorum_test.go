@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// TestALoginCutOffFromTheMajorityIsRefusedWithoutASalt (§17 item 1): with the two other members
-// down, a login at the one left is refused with the no-quorum text and no challenge: the node
-// computes no salt for the name. Break: answer with a salt when no majority answers; red (the
-// login succeeds from the table the node applied).
+// TestALoginCutOffFromTheMajorityIsRefusedWithoutASalt: with the two other members down, a
+// login at the one left is refused with the no-quorum text and no challenge: the node computes
+// no salt for the name. Break: answer with a salt when no majority answers; red (the login
+// succeeds from the table the node applied).
 func TestALoginCutOffFromTheMajorityIsRefusedWithoutASalt(t *testing.T) {
 	tr, root := threeMembers(t, 0)
 	tr.installedEverywhere(createUser(t, root, "ada", "ada-password-12", nil), threeNodeIDs...)

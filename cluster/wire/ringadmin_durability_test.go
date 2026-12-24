@@ -24,12 +24,12 @@ func memberNames(t *testing.T, raw []byte) []string {
 	return names
 }
 
-// TestCreateDatabaseDurabilityOnTheAdminWire is T7c: checkRingAdmin accepts durability on
-// create_database and alter_database (T7b) and no other command; the describe and create
-// replies carry it after storage only when buffered; a request that names none is the document
-// every earlier build sent; and a server creates and describes a buffered database.
-// Against: durability accepted as a stray member, a reply that writes it for a durable database,
-// a decoder that drops it.
+// TestCreateDatabaseDurabilityOnTheAdminWire: checkRingAdmin accepts durability on
+// create_database and alter_database and no other command; the describe and create replies carry
+// it after storage only when buffered; a request that names none is the document every earlier
+// build sent; and a server creates and describes a buffered database. Against: durability
+// accepted as a stray member, a reply that writes it for a durable database, a decoder that
+// drops it.
 func TestCreateDatabaseDurabilityOnTheAdminWire(t *testing.T) {
 	asked, err := EncodeRingAdmin(RingAdminRequest{Cmd: AdminCreateDatabase, Name: "log", Durability: "buffered"})
 	if err != nil {

@@ -22,10 +22,10 @@ func listedRow(t *testing.T, s *Server, bucket string) BucketInfo {
 	return BucketInfo{}
 }
 
-// TestLenAndPeekReportPendingAndDead (claim-ack-spec 8.1): peek, an unfiltered
-// count, BUCKET_INFO and the bucket's row in the listing all say how many
-// entries are claimed and how many are dead, and the number len() answers stays
-// the entries available to take.
+// TestLenAndPeekReportPendingAndDead: peek, an unfiltered count, BUCKET_INFO
+// and the bucket's row in the listing all say how many entries are claimed and
+// how many are dead, and the number len() answers stays the entries available
+// to take.
 func TestLenAndPeekReportPendingAndDead(t *testing.T) {
 	s, _ := leaseServer(t)
 	for _, bucketType := range leaseBucketTypes {
@@ -79,9 +79,9 @@ func TestPopResponseCarriesPendingAndDead(t *testing.T) {
 	}
 }
 
-// TestPeekAfterExpiryShowsWhatPopTakes (claim-ack-spec 8.2): once the soonest
-// lease has ended by the serving node's clock, peek and count say expired, and
-// the next pop returns the expired entries first.
+// TestPeekAfterExpiryShowsWhatPopTakes: once the soonest lease has ended by
+// the serving node's clock, peek and count say expired, and the next pop
+// returns the expired entries first.
 func TestPeekAfterExpiryShowsWhatPopTakes(t *testing.T) {
 	s, clock := leaseServer(t)
 	for _, engine := range peekEngines {

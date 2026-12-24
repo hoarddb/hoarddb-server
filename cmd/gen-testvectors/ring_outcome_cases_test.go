@@ -19,7 +19,7 @@ import (
 // request header is written by the generator, and it named BATCH_PUT (0x20), an opcode of the
 // retired single-engine protocol. The length is refused before the opcode is read, so the answer
 // is the same whatever the header names; the header must name a ring opcode, or a client reading
-// the corpus sees a legacy opcode as sendable (AGENTS.md rule 12, vectors-ring-only-plan slice 2).
+// the corpus sees a legacy opcode as sendable.
 func TestTheOversizeHeaderRowNamesARingOpcode(t *testing.T) {
 	file, err := decodeVectorFile(generatedOnce(t))
 	if err != nil {
@@ -48,11 +48,11 @@ func TestTheOversizeHeaderRowNamesARingOpcode(t *testing.T) {
 
 // TestRingCorpusCarriesEveryWriteOutcome: the ring's RING_REPLY is the only place a driver reads
 // write_outcome, and four outcomes are legal on it. The rows dropped from the corpus as
-// legacy-only (vectors-ring-only-plan section 5) were the only samples of applied_degraded, the
-// answer a concern wait that ran out gets on the ring, and unknown, the answer of a node that can
-// no longer vouch for its copies: without ring rows a driver that must read back before resending
-// has no corpus sample at all. Each row is decoded and re-encoded with the server's own codec, so
-// the bytes published are the ones a ring node writes, not a hand-built document.
+// legacy-only were the only samples of applied_degraded, the answer a concern wait that ran out
+// gets on the ring, and unknown, the answer of a node that can no longer vouch for its copies:
+// without ring rows a driver that must read back before resending has no corpus sample at all.
+// Each row is decoded and re-encoded with the server's own codec, so the bytes published are the
+// ones a ring node writes, not a hand-built document.
 func TestRingCorpusCarriesEveryWriteOutcome(t *testing.T) {
 	file, err := decodeVectorFile(generatedOnce(t))
 	if err != nil {

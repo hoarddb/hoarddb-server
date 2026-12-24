@@ -15,9 +15,9 @@ import (
 // leaves one element; the cells below count elements on fifo and lifo only and
 // pin no more of a heap than that the push is answered.
 
-// phase1Cell is one cell of spec §6.3's verb matrix with string ids: a verb
-// sent to a bucket of one type seeded with the element "k1", and what the
-// answer and the bucket must show afterwards.
+// phase1Cell is one cell of the verb matrix with string ids: a verb sent to a
+// bucket of one type seeded with the element "k1", and what the answer and
+// the bucket must show afterwards.
 type phase1Cell struct {
 	verb  string
 	op    transport.Opcode
@@ -123,8 +123,8 @@ var phase1Cells = []phase1Cell{
 	insertCell("insert of the held k1", transport.OpPut, "k1", 2),
 	insertCell("insert of the absent k9", transport.OpPut, "k9", 9),
 	// BTREE_INSERT is answered on every type as PUT is (handleBTreeInsert
-	// reaches InsertCtx, which writes by the bucket's type); spec §6.3's "n/a
-	// (refused, as today)" for the other types does not hold at the base.
+	// reaches InsertCtx, which writes by the bucket's type); the "n/a (refused,
+	// as today)" for the other types does not hold at the base.
 	insertCell("BTREE_INSERT of the held k1", transport.OpBTreeInsert, "k1", 2),
 	{verb: "upsert of the held k1", op: transport.OpUpsert,
 		req: func(b string) interface{} {
@@ -234,12 +234,12 @@ var phase1Cells = []phase1Cell{
 		}},
 }
 
-// TestVerbMatrixPhase1 is T-49a: every string-id cell of spec §6.3's verb
-// matrix, sent through the dispatcher to a bucket of every store type seeded
-// with the element "k1". insert (PUT, and BTREE_INSERT on a btree) refuses a
-// held key on hash and btree and pushes on a queue or a heap; a blob bucket is
-// written with put (BLOB_WRITE), which replaces, and refuses insert and
-// upsert; insert many is atomic; push on hash and btree is insert.
+// TestVerbMatrixPhase1: every string-id cell of the verb matrix, sent through
+// the dispatcher to a bucket of every store type seeded with the element "k1".
+// insert (PUT, and BTREE_INSERT on a btree) refuses a held key on hash and
+// btree and pushes on a queue or a heap; a blob bucket is written with put
+// (BLOB_WRITE), which replaces, and refuses insert and upsert; insert many is
+// atomic; push on hash and btree is insert.
 func TestVerbMatrixPhase1(t *testing.T) {
 	s := newTestServer(t)
 	for cellIndex, cell := range phase1Cells {

@@ -147,8 +147,8 @@ func tablesTheManifestNames(dir string, opts badger.Options, tablesOnDisk []uint
 			// The marker vouches no commit, so no table holds one the node needs from this
 			// store: the cut discards every commit above the marker from the logs, and the node
 			// replays them from its own log from the marker's floor. Setting the tables aside
-			// loses nothing, whatever they hold and whatever the logs kept (review R-3: a power
-			// cut during a first flush with nothing synced can leave the logs empty or gone).
+			// loses nothing, whatever they hold and whatever the logs kept (a power cut during
+			// a first flush with nothing synced can leave the logs empty or gone).
 			for _, tableID := range tablesOnDisk {
 				leftovers = append(leftovers, table.IDToFilename(tableID))
 			}

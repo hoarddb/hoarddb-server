@@ -7,15 +7,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// SlotState is the persisted state of one (slot, database) record (conv §12).
-// The values are U12's SeedSeeding..SeedRetiring, with 0 for "no record".
+// SlotState is the persisted state of one (slot, database) record. The values
+// are the seed record's SeedSeeding..SeedRetiring, with 0 for "no record".
 type SlotState uint8
 
 // The record states. SlotRetired means "out of the copy set, nothing deleted
 // yet" until the range delete has finished, and then "deleted, awaiting the
 // RETIRE commit" (SlotRecord.RetiredIntact tells the two apart, in the process
 // that retired the record only); SlotRetiring means the range delete has started
-// and can never be cancelled (seeding §8).
+// and can never be cancelled.
 const (
 	SlotAbsent SlotState = iota
 	SlotSeeding
@@ -24,8 +24,8 @@ const (
 	SlotRetiring
 )
 
-// The Do codes of a SlotAction. 1 to 10 are the build doc's (§4.10); 11 is
-// added because the doc has no word for "the gate has passed, start deleting".
+// The Do codes of a SlotAction. 11 says "the gate has passed, start
+// deleting".
 const (
 	SlotDoNothing   uint8 = 0
 	SlotQueueSeed   uint8 = 1 // queue a seed attempt for an absent record
@@ -43,15 +43,17 @@ const (
 	SlotWriteReadyEmpty      uint8 = 13 // an active node's absent in-target pair that no other member holds, over an empty range: write it ready and empty (the interim's signature)
 )
 
-// SlotRecord is the per-(slot, database) record of conv §12 as the lifecycle
-// sees it. Persist the first seven fields after every Apply (the record and the
-// data it describes move in one batch, seeding §2). The rest is memory the
-// machine rebuilds after a restart: nothing in it may outlive the process,
-// because evidence gathered before a crash is exactly the kind a gate must
-// not trust.
+// SlotRecord is the per-(slot, database) record as the lifecycle sees it.
+// Persist the first seven fields after every Apply (the record and the data it
+// describes move in one batch), and with them the eighth fact, RetiredIntact,
+// from cluster version 8 (the record's retired-intact bit; RestoreRetiredIntact
+// loads it). The rest is memory the machine rebuilds after a restart: nothing
+// in it may outlive the process, because evidence gathered before a crash is
+// exactly the kind a gate must not trust. intact is not evidence for the gate:
+// it only lets a retired node lend out its copy.
 type SlotRecord struct {
 	State   SlotState
-	Phase   Phase // U12's phase, persisted in the same record
+	Phase   Phase // the seed machine's phase, persisted in the same record
 	Applied cluster.Position
 	Cut     cluster.Position
 	Cursor  []byte
@@ -63,7 +65,7 @@ type SlotRecord struct {
 	attestKey slotKey
 	deleted   bool // the range delete finished in this process
 	rebuild   bool // LOG_BELOW_HORIZON: serves nothing while the re-seed is asked for
-	intact    bool // retired from ready in this process, and its range delete has not started (RetiredIntact)
+	intact    bool // retired from ready, and its range delete has not started (RetiredIntact); persisted from cluster version 8
 }
 
 // SlotView is what committed state and the caller's disk say about one pair.
@@ -91,10 +93,10 @@ type SlotView struct {
 	RangeHoldsKeys bool
 
 	// Copies is copies(s, d, e_current) minus this node: the members whose
-	// own records the deletion gate asks about (seeding §8). A `down` member
-	// stays in it, so a gate never passes without it.
+	// own records the deletion gate asks about. A `down` member stays in it, so a
+	// gate never passes without it.
 	Copies []string
-	// Fence and HasFence are the 's' reclaim record (conv §12).
+	// Fence and HasFence are the 's' reclaim record.
 	Fence    cluster.Position
 	HasFence bool
 	// FenceHint is the appliedPos of the HANDOFF_READY this node received as the
@@ -106,15 +108,15 @@ type SlotView struct {
 // SlotEvent is one input to SlotRecord.Apply.
 type SlotEvent interface{ isSlotEvent() }
 
-// Reconciled says committed state moved, or the node booted: run seeding §3's
-// table. Epoch is the committed epoch.
+// Reconciled says committed state moved, or the node booted: run the table.
+// Epoch is the committed epoch.
 type Reconciled struct {
 	View  SlotView
 	Epoch uint64
 }
 
-// SeedFinished says U12 reported MarkReady: the sync returned and Pos is the
-// final applied position.
+// SeedFinished says the seed machine reported MarkReady: the sync returned
+// and Pos is the final applied position.
 type SeedFinished struct{ Pos cluster.Position }
 
 // RetireStarted says the caller is about to write the first range-delete
@@ -138,7 +140,7 @@ type RetireCommitted struct{}
 
 // PositionReplied says a POSITION_REPLY arrived from Node, answered from its
 // own record: its state and applied position, in the envelope's Epoch. It is
-// the only evidence the deletion gate accepts (seeding §8, conv §10.1).
+// the only evidence the deletion gate accepts.
 type PositionReplied struct {
 	Node    string
 	Epoch   uint64
@@ -157,7 +159,7 @@ type PositionClaimed struct {
 func (Reconciled) isSlotEvent()      {}
 func (SeedFinished) isSlotEvent()    {}
 func (RetireStarted) isSlotEvent()   {}
-func (RetireDeleted) isSlotEvent()   {} // U12's type: the same fact, "the range delete finished"
+func (RetireDeleted) isSlotEvent()   {} // the seed machine's type: the same fact, "the range delete finished"
 func (SeedSourceAsked) isSlotEvent() {}
 func (SeedRetryAsked) isSlotEvent()  {}
 func (LogBelowHorizon) isSlotEvent() {}
@@ -188,9 +190,9 @@ type SlotAction struct {
 	// until RetireCommitted arrives.
 	ProposeRetire bool
 	// RemoveRecord says the record is now absent: delete its key. The machine
-	// decides this and only after the range is empty (seeding §8).
+	// decides this and only after the range is empty.
 	RemoveRecord bool
-	// Waiting names the members the gate still waits for (seeding §8, §11).
+	// Waiting names the members the gate still waits for.
 	Waiting []string
 	// Ignored says a Reconciled event was dropped because it is older than the
 	// view the machine already holds; nothing changed and nothing is asked.
@@ -240,15 +242,15 @@ func (r *SlotRecord) adopt(ev Reconciled) slotWorld {
 	return w
 }
 
-// slotCovers is conv §10 rule 6: p covers fence f in the same epoch at or past
-// it, or in a later epoch (reachable only through the boundary check). Two
-// positions in other epochs are not ordered evidence.
+// slotCovers: p covers fence f in the same epoch at or past it, or in a later
+// epoch (reachable only through the boundary check). Two positions in other
+// epochs are not ordered evidence.
 func slotCovers(p, f cluster.Position) bool {
 	return (p.Epoch == f.Epoch && p.Seq >= f.Seq) || p.Epoch > f.Epoch
 }
 
 // fenceFor is the fence a retire writes: the larger of the record's own applied
-// position and the HANDOFF_READY position it received (seeding §8).
+// position and the HANDOFF_READY position it received.
 func (r *SlotRecord) fenceFor(w slotWorld) cluster.Position {
 	if r.Applied.Less(w.hint) {
 		return w.hint
@@ -327,14 +329,19 @@ func (r *SlotRecord) remove() {
 }
 
 // RetiredIntact reports a retired record whose range is whole: the record left the copy set
-// from ready in this process and its range delete has not started, so the range still holds
-// the copy it held when it was ready (BUG-0835). It is memory only, like deleted: a record
-// reloaded after a restart reads false, because a persisted SlotRetired cannot tell an intact
-// range from a finished delete that awaits its RETIRE. False is the safe reading. Nothing
-// that keeps or deletes the range reads it (the gate alone decides that), so reading false
-// for an intact range only refuses it as a seed source; reading true for a deleted one would
-// lend out a copy that is gone.
+// from ready and its range delete has not started, so the range still holds the copy it held
+// when it was ready (BUG-0835). The fact is persisted with the record from cluster version 8
+// (BUG-1198): a SlotRetired alone cannot tell an intact range from a finished delete that
+// awaits its RETIRE, so a record retired below that version, or reloaded without the bit,
+// reads false. False is the safe reading. Nothing that keeps or deletes the range reads it (the
+// gate alone decides that), so reading false for an intact range only refuses it as a seed
+// source; reading true for a deleted one would lend out a copy that is gone.
 func (r *SlotRecord) RetiredIntact() bool { return r.State == SlotRetired && r.intact }
+
+// RestoreRetiredIntact sets the intact fact a persisted record carried, or one the caller kept
+// over a reload of the record. It counts only with SlotRetired, so it can never mark a range
+// whose delete has started.
+func (r *SlotRecord) RestoreRetiredIntact(whole bool) { r.intact = whole && r.State == SlotRetired }
 
 // SourceStanding is the part of a record that SeedSourceAsked reads, for a caller that answers
 // from its node's reading of the record (the persisted state and RetiredIntact) rather than
@@ -436,7 +443,7 @@ func slotNothing(*SlotRecord, SlotEvent) SlotAction { return SlotAction{} }
 // slotResumable is a seeding record whose attempt registered a cut that is not
 // later than the committed epoch and that the committed epoch has not left
 // behind: it can resume on the pinned snapshot. It is the slot machine's side of
-// SeedRecord's epoch rule (conv §12 contract 3) and the two must agree:
+// SeedRecord's epoch rule and the two must agree:
 //
 //   - a cut from an equal or EARLIER epoch proceeds, because a quiet pair's cut
 //     is the last position that exists and may belong to an
@@ -444,11 +451,10 @@ func slotNothing(*SlotRecord, SlotEvent) SlotAction { return SlotAction{} }
 //   - a cut from a LATER epoch is a source ahead of this node's view, SEED_RESTART
 //     reason 3;
 //   - a zero cut was never registered;
-//   - a committed epoch that moved after the attempt registered is stale
-//     (seeding §6, "epoch changes mid-seed"). SeedRecord.RegEpoch records when it
-//     registered; this machine's equivalent is the epoch of the last view it
-//     held in this process. A reload holds no view, and the caller's
-//     RegisterAccepted on the same cut registers it again (conv §12 contract 4).
+//   - a committed epoch that moved after the attempt registered is stale.
+//     SeedRecord.RegEpoch records when it registered; this machine's equivalent is
+//     the epoch of the last view it held in this process. A reload holds no view,
+//     and the caller's RegisterAccepted on the same cut registers it again.
 func slotResumable(r *SlotRecord, epoch uint64) bool {
 	registered := (r.Phase == PhaseSnapshot || r.Phase == PhaseBuffer || r.Phase == PhaseNone) && !r.Cut.Zero()
 	return registered && r.Cut.Epoch <= epoch && (!r.world.known || r.world.epoch >= epoch)
@@ -489,10 +495,9 @@ func slotReplyAdmissible(r *SlotRecord, ev PositionReplied) bool {
 	return member
 }
 
-// slotRows is the whole decision table (build doc §4.10, seeding §3 and §8).
-// A row marked "gap" fills a case the brief is silent on, with the reading
-// that never lets a node delete data it is the last full holder of and never
-// lets a half-run retire be cancelled.
+// slotRows is the whole decision table. A row marked "gap" fills a case the
+// brief is silent on, with the reading that never lets a node delete data it
+// is the last full holder of and never lets a half-run retire be cancelled.
 var slotRows = []slotRow{
 	{"any/unreadable-record", // gap: a state the machine cannot read is never touched
 		func(r *SlotRecord, ev SlotEvent) bool {
@@ -505,7 +510,7 @@ var slotRows = []slotRow{
 			return !slotReadable(r)
 		}, slotNothing},
 
-	// Reconciled: seeding §3, one row per table line.
+	// Reconciled: one row per table line.
 	slotOn("reconciled/older-than-the-held-view", // gap: a stale event changes nothing and asks for nothing
 		func(r *SlotRecord, ev Reconciled) bool { return slotStaleView(r, ev) },
 		func(*SlotRecord, Reconciled) SlotAction { return SlotAction{Ignored: true} }),
@@ -638,7 +643,7 @@ var slotRows = []slotRow{
 		func(*SlotRecord, RetireDeleted) SlotAction { return SlotAction{} }),
 
 	// RetireCommitted.
-	slotOn("committed/remove-the-record", // seeding §8: RETIRE first, then the record goes
+	slotOn("committed/remove-the-record", // RETIRE first, then the record goes
 		func(r *SlotRecord, _ RetireCommitted) bool { return r.State == SlotRetired && r.deleted },
 		func(r *SlotRecord, _ RetireCommitted) SlotAction {
 			r.remove()
@@ -673,7 +678,7 @@ var slotRows = []slotRow{
 		func(r *SlotRecord, _ SeedRetryAsked) bool { return r.State != SlotSeeding },
 		func(*SlotRecord, SeedRetryAsked) SlotAction { return SlotAction{Refusal: cluster.CodeSeedNotHeld} }),
 
-	// LogBelowHorizon: conv §10 rule 3.
+	// LogBelowHorizon:
 	slotOn("horizon/ready-in-target",
 		func(r *SlotRecord, _ LogBelowHorizon) bool {
 			return r.State == SlotReady && r.world.known && r.world.inTarget
@@ -747,7 +752,7 @@ func matchingSlotRows(r *SlotRecord, ev SlotEvent) []string {
 // every Apply, in the batch of the data work the action asks for. A refusal
 // leaves the record exactly as it was.
 //
-// CONTRACT (the table relies on all of this; U44 and U46 must keep it):
+// CONTRACT (the table relies on all of this; its callers must keep it):
 //
 //  1. The first event after a start is Reconciled. Everything the machine knows
 //     about the world, the attested positions and "the range is deleted" is
@@ -764,17 +769,18 @@ func matchingSlotRows(r *SlotRecord, ev SlotEvent) []string {
 //  3. The deletion gate is PositionReplied events: each target's own POSITION_REPLY
 //     in the envelope's epoch. Anything else a node hears about a position is
 //     PositionClaimed, which is never evidence.
-//  4. RemoveRecord means the key is gone and the record is absent. U12 refuses an
-//     attempt on a retired record, so a pair seeds again only after that.
+//  4. RemoveRecord means the key is gone and the record is absent. The seed machine
+//     refuses an attempt on a retired record, so a pair seeds again only after
+//     that.
 //  5. After a crash, reload the persisted fields only and start again at 1.
 //  6. SlotView.Copies excludes this node, and a record the caller cannot decode
 //     is State>SlotRetiring: it is left alone and never offered as a source.
-//  7. The epoch rule is SeedRecord's (conv §12 contract 3): a registered cut from
-//     an equal or earlier epoch than Reconciled.Epoch resumes, a later one
-//     restarts with reason 3, and so does a Reconciled at a later epoch than the
-//     view this process already holds (the epoch moved after the attempt
-//     registered). After SlotResumeSeed the caller registers again on the same
-//     cut (RegisterAccepted), which is what sets SeedRecord.RegEpoch.
+//  7. The epoch rule is SeedRecord's: a registered cut from an equal or earlier
+//     epoch than Reconciled.Epoch resumes, a later one restarts with reason 3, and
+//     so does a Reconciled at a later epoch than the view this process already
+//     holds (the epoch moved after the attempt registered). After SlotResumeSeed
+//     the caller registers again on the same cut (RegisterAccepted), which is what
+//     sets SeedRecord.RegEpoch.
 func (r *SlotRecord) Apply(ev SlotEvent) SlotAction {
 	for _, row := range slotRows {
 		if row.match(r, ev) {

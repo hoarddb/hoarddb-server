@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The RF 1 owner write splits its critical section around the WAL fsync (pair-lock-across-fsync spec 3.2):
+// The RF 1 owner write splits its critical section around the WAL fsync:
 //
 //	first section (pair lock): checks, assignment, unsynced append, push a pending entry
 //	wait (no lock):            SyncThrough, which shares the group commit with every other waiter
@@ -60,6 +60,9 @@ type pendingApply struct {
 	// notSynced is the answer of an entry whose batch committed and whose sync failed: applied once,
 	// not known to survive a restart (BUG-0809).
 	notSynced error
+	// partialCommit is the answer of a mixed batch whose durable half committed without its sync and
+	// whose memory half failed: the pair is fenced and the memory write was not stored.
+	partialCommit error
 
 	// rewrote marks a catalog write (WriteRequest.Rewrite): no write is decided on a pending state that
 	// holds one.
@@ -70,6 +73,9 @@ type pendingApply struct {
 	staged      []stagedWrite
 	stagedBytes int
 	isStaged    bool
+	// unlogged marks a write that appended nothing to the log (a memory database's user write): it is
+	// proved from the start, takes no cursor and is not enqueued for copies.
+	unlogged bool
 }
 
 // pendingKeys are the hashes a pending entry is compared by: the document the operation changes (zero when
@@ -104,6 +110,9 @@ type firstSection struct {
 	// recordless is set when the entry creates the pair's record: such a write waits for its fsync
 	// even in a buffered database (BUG-0809).
 	recordless bool
+	// behind is the highest log cursor of the pending entries ahead of this one at the time it was pushed;
+	// an unlogged write waits for that flush before it applies, because entries apply in position order.
+	behind uint64
 }
 
 // orderPipelined is order for an RF 1 database.
@@ -149,8 +158,8 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 	var recordless bool
 	// heldHere is set once a PrepareLocked of this section added the pair's log-floor hold. Every exit
 	// that appends nothing gives it back: the advancer's Stage, which reads Appended, never runs on those
-	// exits, and a hold left there pins the floor for the life of the process (store-vouched-cut-build.md
-	// §2, review edit F3). The epoch recheck's continue calls PrepareLocked again, which then adds nothing.
+	// exits, and a hold left there pins the floor for the life of the process. The epoch recheck's continue
+	// calls PrepareLocked again, which then adds nothing.
 	heldHere := false
 	defer func() {
 		if heldHere && first.work == nil {
@@ -181,6 +190,12 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 		var err error
 		var held bool
 		recordless, held, err = advancer.PrepareLocked(p, req.Slot, req.DBID)
+		if held && !logged(dbRow, req.Op) {
+			// An unlogged write appends nothing, so it needs no floor hold; one left for a pair that never
+			// gets a log cursor would pin WAL retention and the log cut for ever.
+			advancer.AbandonLocked(req.Slot, req.DBID)
+			held = false
+		}
 		heldHere = heldHere || held
 		if err != nil {
 			if errors.Is(err, ErrPairBusy) {
@@ -229,23 +244,32 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 			// The epoch moved between the decision and the append: decide again on the new one. This is a
 			// backstop of the one-read rule above (planStage assigns with the epoch this section read), not
 			// the guard: it cannot close the window it names, because the epoch can still move after it, as
-			// after any single read (F8). TestTheEpochRecheckDecidesAgainOnAMovedEpoch is the test that
-			// needs it.
+			// after any single read. TestTheEpochRecheckDecidesAgainOnAMovedEpoch is the test that needs
+			// it.
 			continue
 		}
 		break
 	}
 
-	cursor, err := w.cfg.Log.AppendUnsyncedFrom("", plan.op.Class, plan.key, plan.record, storage.WALOrigin{Kind: storage.WALOriginOwn, Epoch: committed})
-	if err != nil {
-		// Row 8: fence the pair. No further position is taken until a replay, and appendedSeq is unchanged, so
-		// this position is reused. The pipeline is not marked: the pending entries are written and still apply.
-		p.Flags |= flagReplayNeeded
-		first.out = ordered{appendErr: err, pos: plan.pos, committed: committed}
-		return true
+	unlogged := !logged(dbRow, plan.op)
+	var cursor, behind uint64
+	if unlogged {
+		for i := pending.Len() - 1; i >= 0 && behind == 0; i-- {
+			behind = pending.At(i).Cursor
+		}
+	} else {
+		var err error
+		cursor, err = w.cfg.Log.AppendUnsyncedFrom("", plan.op.Class, plan.key, plan.record, storage.WALOrigin{Kind: storage.WALOriginOwn, Epoch: committed})
+		if err != nil {
+			// Row 8: fence the pair. No further position is taken until a replay, and appendedSeq is unchanged, so
+			// this position is reused. The pipeline is not marked: the pending entries are written and still apply.
+			p.Flags |= flagReplayNeeded
+			first.out = ordered{appendErr: err, pos: plan.pos, committed: committed}
+			return true
+		}
 	}
 	p.AppendedSeq, p.AppendedEpoch = plan.pos.Seq, committed
-	work := &pendingApply{rewrote: req.Rewrite != nil, rec: AppliedRecord{
+	work := &pendingApply{rewrote: req.Rewrite != nil, unlogged: unlogged, rec: AppliedRecord{
 		Slot: req.Slot, DB: req.DBID, Op: plan.op, Pos: plan.pos, Cursor: cursor,
 		RequestID: req.RequestID, OpIndex: req.OpIndex, ClaimSink: req.ClaimSink,
 	}}
@@ -258,7 +282,7 @@ func (w *Writer) firstSection(p *cluster.Pair, pending *cluster.Pipeline, advanc
 		pushDoc = 0
 	}
 	pending.Push(cluster.PendingWrite{Pos: plan.pos, Cursor: cursor, DocKey: pushDoc, DedupeKey: dedupe, Work: work})
-	first.work, first.cursor, first.pos, first.committed, first.recordless = work, cursor, plan.pos, committed, recordless
+	first.work, first.cursor, first.pos, first.committed, first.recordless, first.behind = work, cursor, plan.pos, committed, recordless, behind
 	return true
 }
 
@@ -294,6 +318,9 @@ func (w *Writer) secondSection(ref *cluster.PipelineRef, advancer PipelineAdvanc
 		// creator), so this one cannot apply yet. Fall back to waiting for its own fsync, which covers
 		// the one ahead.
 	}
+	if first.work.unlogged {
+		return w.secondSectionUnlogged(ref, advancer, req, first)
+	}
 	syncErr := w.cfg.Log.SyncThrough(first.cursor)
 	if syncErr == nil {
 		first.work.proved.Store(true)
@@ -313,18 +340,38 @@ func (w *Writer) secondSection(ref *cluster.PipelineRef, advancer PipelineAdvanc
 	return w.answerOf(req, first, mine)
 }
 
-// appliedOutcome is what a finished entry recorded, copied out under the pair lock.
-type appliedOutcome struct {
-	result       []byte
-	applyFailure error
-	syncErr      error
-	notSynced    error
+// secondSectionUnlogged is secondSection for a write that appended nothing: there is no flush of its own to
+// wait for, so it is proved at once. Entries apply in position order, so when logged entries stand ahead of
+// it it waits for the flush that covers them (behind), and then applies the whole durable prefix, itself included.
+func (w *Writer) secondSectionUnlogged(ref *cluster.PipelineRef, advancer PipelineAdvancer, req WriteRequest, first *firstSection) (ordered, error) {
+	first.work.proved.Store(true)
+	var syncErr error
+	if first.behind != 0 {
+		if syncErr = w.cfg.Log.SyncThrough(first.behind); syncErr != nil && w.cfg.Buffered != nil {
+			w.cfg.Buffered.failed(syncErr)
+		}
+	}
+	mine, finished := w.applyAndRead(ref, advancer, req, first, w.cfg.Log.SyncedSequence(), syncErr)
+	if !finished {
+		return ordered{}, fmt.Errorf("position %s of request %x is still pending: a write ahead of it in the pair's pending list did not flush, so whether this one applied is not known; retry with the same request id", first.pos, req.RequestID)
+	}
+	answer, err := w.answerOf(req, first, mine)
+	answer.unlogged = true
+	return answer, err
 }
 
-// takesBufferedBranch is the buffered choice (buffered-durability spec 3.1): the database was buffered when
-// the request started and still is; the entry is not a catalog write (the buckets bucket), not a
-// read-modify-write (Rewrite) and does not create the pair's record. Only the pipelined RF 1 path reaches
-// secondSection, and buffered implies RF 1.
+// appliedOutcome is what a finished entry recorded, copied out under the pair lock.
+type appliedOutcome struct {
+	result        []byte
+	applyFailure  error
+	syncErr       error
+	notSynced     error
+	partialCommit error
+}
+
+// takesBufferedBranch is the buffered choice: the database was buffered when the request started and still
+// is; the entry is not a catalog write (the buckets bucket), not a read-modify-write (Rewrite) and does not
+// create the pair's record. Only the pipelined RF 1 path reaches secondSection, and buffered implies RF 1.
 func (w *Writer) takesBufferedBranch(req WriteRequest, start DatabaseInfo, recordless bool) bool {
 	if w.cfg.Buffered == nil || !start.Buffered || recordless || req.Rewrite != nil || req.Op.BucketID == store.BucketsBucketID {
 		return false
@@ -343,7 +390,7 @@ func (w *Writer) applyAndRead(ref *cluster.PipelineRef, advancer PipelineAdvance
 		}
 		if first.work.done {
 			finished = true
-			mine = appliedOutcome{result: first.work.result, applyFailure: first.work.applyFailure, syncErr: first.work.syncErr, notSynced: first.work.notSynced}
+			mine = appliedOutcome{result: first.work.result, applyFailure: first.work.applyFailure, syncErr: first.work.syncErr, notSynced: first.work.notSynced, partialCommit: first.work.partialCommit}
 		}
 	})
 	return mine, finished
@@ -358,6 +405,8 @@ func (w *Writer) answerOf(req WriteRequest, first *firstSection, mine appliedOut
 		// either way: answer as a crash after the fsync does, with no refusal code, so a retry with the same
 		// request id is deduped after the restart's replay.
 		return ordered{}, fmt.Errorf("the log closed while position %s of request %x waited for its fsync, so whether it was written is not known; retry with the same request id: %w", first.pos, req.RequestID, mine.syncErr)
+	case mine.partialCommit != nil:
+		return ordered{}, mine.partialCommit
 	case mine.notSynced != nil:
 		return ordered{}, mine.notSynced
 	case mine.syncErr != nil:
@@ -377,12 +426,14 @@ func (w *Writer) applyDurablePrefix(advancer PipelineAdvancer, p *cluster.Pair, 
 	for head := pending.Head(); head != nil; head = pending.Head() {
 		// Invariant: only firstSection pushes entries, and it pushes this type. A foreign entry has no place
 		// to record an apply failure, so a branch that popped it would acknowledge a write nothing applied;
-		// the panic is the only honest answer to a second pusher that does not carry the state (flash F2).
+		// the panic is the only honest answer to a second pusher that does not carry the state.
 		work := head.Work.(*pendingApply)
 		if head.Cursor > durable && !work.proved.Load() {
 			return
 		}
-		w.cfg.Replication.Enqueue(slot, db, head.Pos, work.rec.Op.PrevEnd, head.Cursor)
+		if !work.unlogged {
+			w.cfg.Replication.Enqueue(slot, db, head.Pos, work.rec.Op.PrevEnd, head.Cursor)
+		}
 		if pending.Failed() {
 			work.applyFailure = fmt.Errorf("position %s is saved in the log and is not lost, but it is not applied yet: an earlier write to the same pair could not be applied, so the pair applies its saved writes again, in order, which makes this one visible", head.Pos)
 		} else {
@@ -403,7 +454,7 @@ func (w *Writer) applyPending(advancer PipelineAdvancer, p *cluster.Pair, pendin
 		// The first section admitted this write under the pair's lock and appended it; the second applies it
 		// whatever the committed cluster state says now.
 		Admitted: true,
-		Appended: func() bool { return true },
+		Appended: func() bool { return !work.unlogged },
 		Stage: func(batch storage.KVBatch, pair *cluster.Pair) (AdvanceTo, error) {
 			rec := work.rec
 			rec.Ordinal = pair.Ordinal + 1
@@ -413,13 +464,22 @@ func (w *Writer) applyPending(advancer PipelineAdvancer, p *cluster.Pair, pendin
 				return AdvanceTo{}, err
 			}
 			work.result = filled
-			return AdvanceTo{Applied: pos, WALCursor: rec.Cursor, Ordinal: rec.Ordinal}, nil
+			return AdvanceTo{Applied: pos, WALCursor: recordCursor(work.unlogged, rec.Cursor, pair), Ordinal: rec.Ordinal}, nil
 		},
 		Commit: func(batch storage.KVBatch, sync bool) error {
 			if err := batch.Commit(sync); err != nil {
 				if errors.Is(err, storage.ErrCommittedNotSynced) {
 					// Not row 9: the batch is in the store and the advancer installs it (BUG-0809).
 					work.notSynced, work.result = notSyncedAnswer(pos, work.rec.RequestID, err), nil
+					return err
+				}
+				if errors.Is(err, errMixedBatchPartial) {
+					// The memory half was not stored: fence the pair, do not install it, and answer
+					// with the partial commit instead of calling the write applied.
+					if !work.unlogged {
+						w.partialReplays.Store(partialReplayKey{slot, db, pos}, struct{}{})
+					}
+					work.partialCommit, work.result = partialMixedBatchAnswer(pos, work.rec.RequestID, err), nil
 					return err
 				}
 				work.applyFailure, work.result = fmt.Errorf("committing the batch of position %s: %w", pos, err), nil
@@ -429,7 +489,7 @@ func (w *Writer) applyPending(advancer PipelineAdvancer, p *cluster.Pair, pendin
 		},
 	}
 	if err := advancer.AdvanceLocked(p, slot, db, step); err != nil && work.notSynced == nil {
-		if work.applyFailure == nil {
+		if work.applyFailure == nil && work.partialCommit == nil {
 			// The advancer refused before the stage, which nothing should produce: the busy mark and every
 			// change of a record are made under the pair's lock after the list drained, so neither can appear
 			// between the first section and now (ErrPairBusy is unreachable here), and the step is Admitted,
@@ -439,7 +499,7 @@ func (w *Writer) applyPending(advancer PipelineAdvancer, p *cluster.Pair, pendin
 		}
 		p.Flags |= flagReplayNeeded
 		p.Flags &^= flagReplayed
-		w.markFirstApplyFailed(p, slot, db)
+		w.markFirstApplyFailed(p, slot, db, work.unlogged)
 		pending.Fail()
 	}
 }
@@ -450,7 +510,7 @@ func (w *Writer) applyPending(advancer PipelineAdvancer, p *cluster.Pair, pendin
 func (w *Writer) failUnsynced(p *cluster.Pair, pending *cluster.Pipeline, cursor uint64, syncErr error) {
 	// Marked before the pops, and only for a list that has entries: the mark ends when the list empties, so
 	// one set after the last pop, or on a list another writer's section already emptied, would outlive it and
-	// fail the first write after the pair's replay (flash F1).
+	// fail the first write after the pair's replay.
 	if pending.Len() > 0 {
 		pending.Fail()
 	}

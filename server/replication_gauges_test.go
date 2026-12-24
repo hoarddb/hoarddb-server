@@ -6,8 +6,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Step 8.1: what an operator sees of the replication stream (spec §19.3.13).
-// Five unlabelled collectors; nothing is labelled by bucket or by database.
+// What an operator sees of the replication stream. Five unlabelled
+// collectors; nothing is labelled by bucket or by database.
 
 // servedMetrics gathers what a node's /metrics serves, by family name.
 func servedMetrics(t testing.TB, s *Server) map[string][]*dto.Metric {

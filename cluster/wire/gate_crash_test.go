@@ -38,7 +38,7 @@ func newGateCrash(t *testing.T, pairs int) *gateCrash {
 			continue
 		}
 		rec := retiredRecord()
-		rec.Applied = gc.fence
+		rec.Applied, rec.RetiredIntact = gc.fence, true // retired from ready, range whole (BUG-1198)
 		sets := map[string][]byte{
 			string(SeedRecordKey(slot, reconDB)):                             mustEncode(t, rec),
 			string(reconcileFenceKey(reconcileKey{slot, reconDB}, gc.fence)): {},
@@ -155,8 +155,11 @@ func (gc *gateCrash) gate(g *rig, sync func() error, errs *[]error) *gateDriver 
 // noted before the pair's deletes are durable. So after the cut every pair is retired with
 // its range whole, retiring (whole or empty), or retired with its range empty after its
 // RETIRE was noted; never retired with keys missing and no retiring record. A restarted
-// node then finishes every pair: every range empty, every RETIRE noted.
+// node then finishes every pair: every range empty, every RETIRE noted. The restarted node reads a
+// pair's range as whole (RetiredIntact) exactly when it is retired with every key: never over a
+// range a delete touched, and still for one no delete reached (BUG-1198).
 // [BREAK: run the group's range deletes before the sync of its retiring records]
+// [BREAK: persistTo keeps next.RetiredIntact as copied from p.disk]
 func TestAPowerCutInsideARetireGroupLeavesEveryPairWhereItCouldBeAlone(t *testing.T) {
 	const pairs = 10
 	cases := []struct {
@@ -212,6 +215,14 @@ func TestAPowerCutInsideARetireGroupLeavesEveryPairWhereItCouldBeAlone(t *testin
 			}
 
 			restarted := gc.open(t)
+			for _, slot := range gc.slots {
+				state, _, keys := gc.onDisk(t, slot)
+				want := state == machine.SeedRetired && keys == gateCrashKeys
+				if got := restarted.rec.RetiredIntact(slot, reconDB); got != want {
+					t.Fatalf("slot %d after the restart: state %d with %d of %d keys reads RetiredIntact %v, want %v (%s)",
+						slot, state, keys, gateCrashKeys, got, want, tc.comment)
+				}
+			}
 			var after []error
 			again := gc.gate(restarted, gc.store.Sync, &after)
 			for pass := 0; pass < 2 && len(again.awaiting) < pairs; pass++ {

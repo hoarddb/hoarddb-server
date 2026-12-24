@@ -14,12 +14,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// BUG-0809 review follow-up (sync-only failure): the batch that creates a pair's record commits
-// synced (part A), and Badger's Commit(true) commits the transaction before it syncs. A failed sync
-// therefore returns an error for a batch that is in the store. The owner's Commit callback took any
-// commit error as row 9: it fenced the pair and marked the owed first record (part B), the advancer
-// returned before it installed the record, and recoverPair's owed replay saw an applied position of 0
-// and applied the record a second time.
+// BUG-0809, sync-only failure: the batch that creates a pair's record commits synced, and Badger's
+// Commit(true) commits the transaction before it syncs. A failed sync therefore returns an error for
+// a batch that is in the store. The owner's Commit callback took any commit error as row 9: it fenced
+// the pair and marked the owed first record (part B), the advancer returned before it installed the
+// record, and recoverPair's owed replay saw an applied position of 0 and applied the record a second
+// time.
 
 // bug0809SyncSchema creates database app (RF 1) with bucket User { Name string, Age int } on a
 // cluster node and returns the database and bucket ids.
@@ -148,13 +148,13 @@ func bug0809LoggedAt(t *testing.T, node *Node, slot uint16, dbID uint64, pos clu
 }
 
 // bug0809RequireUnknownOutcome: a write whose batch is in the store but not known to be on disk
-// is answered as the pair-lock spec's F3 and F12 answer a failed flush: an error with no refusal
-// code, so the driver treats the outcome as unknown and retries with the same request id.
+// is answered as a failed flush is: an error with no refusal code, so the driver treats the
+// outcome as unknown and retries with the same request id.
 func bug0809RequireUnknownOutcome(t *testing.T, what string, err error) {
 	t.Helper()
 	var coded *cluster.Error
 	if err == nil || errors.As(err, &coded) {
-		t.Errorf("%s answered %v; want an unknown outcome with no refusal code (pair-lock spec F3, F12): the batch is in the store, but whether it survives a restart is not known", what, err)
+		t.Errorf("%s answered %v; want an unknown outcome with no refusal code: the batch is in the store, but whether it survives a restart is not known", what, err)
 	}
 }
 

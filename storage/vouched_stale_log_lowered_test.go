@@ -54,15 +54,15 @@ func waitForASteadyMemtableLog(t *testing.T, dir string, within time.Duration) (
 	}
 }
 
-// TestADeleteStaysDeletedWhenACompactionLowersTheTablesHighestVersion is the stale-log design
-// note's hazard (2026-11-18), kept as a regression test of BUG-0858's fix. Leaving out every log
-// entry at or below T, the tables' highest version, is not enough: a compaction can lower T.
-// Here the newest flushed memtables hold only a delete and deletes of keys that never existed;
-// a reader that reads above them all holds the memtable of the set's log; a compaction to one
-// level drops every one of those deletes, so T falls back to an older table, below the set. A log
-// of that memtable left on disk then holds entries above T, Open's removal of the logs of named
-// tables keeps it, and the set is back. What prevents it is the flush's own order: the log is
-// removed, durably, before its table is in a level, whatever reader holds the memtable.
+// TestADeleteStaysDeletedWhenACompactionLowersTheTablesHighestVersion is a hazard of a stale log,
+// kept as a regression test of BUG-0858's fix. Leaving out every log entry at or below T, the
+// tables' highest version, is not enough: a compaction can lower T. Here the newest flushed
+// memtables hold only a delete and deletes of keys that never existed; a reader that reads above
+// them all holds the memtable of the set's log; a compaction to one level drops every one of
+// those deletes, so T falls back to an older table, below the set. A log of that memtable left on
+// disk then holds entries above T, Open's removal of the logs of named tables keeps it, and the
+// set is back. What prevents it is the flush's own order: the log is removed, durably, before its
+// table is in a level, whatever reader holds the memtable.
 func TestADeleteStaysDeletedWhenACompactionLowersTheTablesHighestVersion(t *testing.T) {
 	for attempt := 1; attempt <= 5; attempt++ {
 		reached, failure := deleteStaysDeletedUnderALoweredT(t)

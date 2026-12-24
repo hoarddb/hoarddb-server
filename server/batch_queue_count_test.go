@@ -7,7 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// TestBatchPutOnQueueReportsWhatItStored is BUG-0516 row 4: a BATCH_PUT of N
+// TestBatchPutOnQueueReportsWhatItStored is BUG-0516: a BATCH_PUT of N
 // documents to a fifo or lifo pushed them and answered count 0 and no ids, so a
 // client that retried on "nothing stored" pushed every document twice.
 func TestBatchPutOnQueueReportsWhatItStored(t *testing.T) {

@@ -31,7 +31,7 @@ type credentialFile struct {
 	// relPath is the file under the data directory, slash-separated.
 	relPath string
 	// purpose and identity derive the file's sealing key from the node
-	// master (spec §2.5); each file has its own purpose byte.
+	// master; each file has its own purpose byte.
 	purpose  byte
 	identity string
 	// restore is the way out a refusal about this file names.
@@ -61,8 +61,8 @@ var (
 		},
 	}
 
-	// clusterPepperCredential is the ring cluster's password key (ring user store spec 5.4): a
-	// copy every data member of a cluster holds, fetched from another member when it is missing.
+	// clusterPepperCredential is the ring cluster's password key: a copy every data member of a
+	// cluster holds, fetched from another member when it is missing.
 	clusterPepperCredential = credentialFile{
 		relPath: clusterpepper.FileName, purpose: sealed.PurposeClusterPepper, identity: "cluster-pepper",
 		movedAside: ".wrong-*",
@@ -76,9 +76,9 @@ var (
 		},
 	}
 
-	// clusterAnchorCredential is the private half of the cluster's anchor key (replication
-	// admission spec 4.14), on the one node that founded the cluster. Nothing reads it after the
-	// founding but a forced recovery, and nothing can make it again.
+	// clusterAnchorCredential is the private half of the cluster's anchor key, on the one node
+	// that founded the cluster. Nothing reads it after the founding but a forced recovery, and
+	// nothing can make it again.
 	clusterAnchorCredential = credentialFile{
 		relPath: cluster.AnchorFileName, purpose: sealed.PurposeClusterAnchor, identity: "cluster-anchor",
 		restore: "Restore cluster.anchor.key from a backup of this node's own data directory: a sealed copy opens only on the node that sealed it. " +
@@ -263,8 +263,8 @@ func credentialOpenError(path string, file credentialFile, contents []byte, nm *
 
 // writeCredential replaces file with plaintext, sealed under the node master
 // when the node seals its credentials. A sealed file is written at the
-// generation after the one it replaces, the rule spec §2.3 sets for a re-sealed
-// file, so no two seals of one file share a derived key.
+// generation after the one it replaces, so no two seals of one file share a
+// derived key.
 func (k CredentialKeys) writeCredential(dataDir string, file credentialFile, plaintext []byte) error {
 	path := file.path(dataDir)
 	contents := plaintext

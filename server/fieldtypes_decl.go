@@ -8,16 +8,16 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Typed-field declarations (typed-fields spec §4.7, §8.3): the wire tree a
-// create carries, and the one validator every entry point calls.
+// Typed-field declarations: the wire tree a create carries, and the one
+// validator every entry point calls.
 
 // FieldDeclaration is one declared typed field, object member or array
-// element type, as a create's Options["fields"] carries it (spec §8.3):
-// {name, type, required?, members?, elem?}. Members is set only for an object
-// with braces and Elem only for an array with an element type; an element has
-// no name. The type word may be any synonym of spec §3.1, in any case. It is
-// exported because the CLI builds its declarations in it and validates them
-// with the server's own validator.
+// element type, as a create's Options["fields"] carries it: {name, type,
+// required?, members?, elem?}. Members is set only for an object with braces
+// and Elem only for an array with an element type; an element has no name.
+// The type word may be any synonym, in any case. It is exported because the
+// CLI builds its declarations in it and validates them with the server's own
+// validator.
 type FieldDeclaration struct {
 	Name     string             `bson:"name"`
 	Type     string             `bson:"type"`
@@ -26,11 +26,11 @@ type FieldDeclaration struct {
 	Elem     *FieldDeclaration  `bson:"elem,omitempty"`
 }
 
-// FieldTypeText is the canonical text form of a declared type (D-3), as
-// describe prints it and as a declaration is typed: int, array<string>,
-// object { City string required }. Words are printed canonical, and empty
-// braces and array<any> as the bare word they mean (spec §4.5.1). A word
-// this binary does not know is printed as given.
+// FieldTypeText is the canonical text form of a declared type, as describe
+// prints it and as a declaration is typed: int, array<string>, object { City
+// string required }. Words are printed canonical, and empty braces and
+// array<any> as the bare word they mean. A word this binary does not know is
+// printed as given.
 func FieldTypeText(declared FieldDeclaration) string {
 	var text strings.Builder
 	writeFieldType(&text, declared)
@@ -82,9 +82,8 @@ type FieldValidation struct {
 	Unique     []string
 }
 
-// The limits of spec §4.5.3 and §4.7 rule 4. They bound the catalog entry and
-// the in-memory schema (§9.3), and the declared depth is the recursion bound
-// of every walk over a document.
+// The limits. They bound the catalog entry and the in-memory schema, and the
+// declared depth is the recursion bound of every walk over a document.
 const (
 	maxFieldsPerLevel  = 256
 	maxFieldTypeDepth  = 8
@@ -93,9 +92,9 @@ const (
 		"datetime (or date, timestamp), bsontimestamp, binary, uuid, objectid, object, array, regex, null, any"
 )
 
-// reservedTopLevelFieldNames are the declaration body's option words (rule
-// 2): a top-level field of one of these names would be read as the option.
-// Inside an object's braces they are ordinary names. _id_ has its own text.
+// reservedTopLevelFieldNames are the declaration body's option words: a
+// top-level field of one of these names would be read as the option. Inside
+// an object's braces they are ordinary names. _id_ has its own text.
 var reservedTopLevelFieldNames = []string{"type", "indices", "acknowledge", "replication_factor", "field_types"}
 
 // uniqueEncodableKinds are the kinds a unique index can hold every value of:
@@ -107,7 +106,7 @@ var uniqueEncodableKinds = map[fieldKind]bool{
 	kindBool: true, kindDatetime: true, kindBinary: true, kindUUID: true,
 }
 
-// fieldTypesModes are the words field_types takes (spec §4.8).
+// fieldTypesModes are the words field_types takes.
 var fieldTypesModes = []string{"strict", "warn", "off"}
 
 // declarationRefusal is an E-9 refusal: its text is the whole message.
@@ -115,9 +114,9 @@ func declarationRefusal(format string, args ...interface{}) error {
 	return &sentencedError{message: fmt.Sprintf(format, args...), cause: ErrFieldDeclarationInvalid}
 }
 
-// ValidateFieldDeclarations is the one owner of the typed-field rules (spec
-// §4.7): the create, the attach, the alter and the CLI's parser all call it,
-// so no entry point can accept what another refuses. Every refusal wraps
+// ValidateFieldDeclarations is the one owner of the typed-field rules: the
+// create, the attach, the alter and the CLI's parser all call it, so no entry
+// point can accept what another refuses. Every refusal wraps
 // ErrFieldDeclarationInvalid and is one of E-9's texts.
 func ValidateFieldDeclarations(v FieldValidation) error {
 	if v.Mode != "" && !slices.Contains(fieldTypesModes, strings.ToLower(v.Mode)) {
@@ -291,7 +290,7 @@ func checkTopLevelName(field FieldDeclaration) error {
 
 // checkFieldName is rule 1, at every level: a name no path can be confused
 // with. It is not StoreValidation.checkName, which also reserves the
-// directory words a store field may not take (build doc §9 E-8).
+// directory words a store field may not take.
 func checkFieldName(name string) error {
 	if name != "" && !strings.ContainsAny(name, ".[]\x00") && !strings.HasPrefix(name, "$") {
 		return nil

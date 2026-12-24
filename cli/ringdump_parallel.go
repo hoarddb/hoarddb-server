@@ -9,7 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// The two bounds of --parallel (section 3.3).
+// The two bounds of --parallel.
 const (
 	// ringDumpDefaultParallel is how many entities of one List page a dump reads at once
 	// when --parallel is not given. Eight keeps a page of the ring busy without eight
@@ -22,8 +22,8 @@ const (
 )
 
 // dumpSpillerCreated, when a test sets it, receives the spiller of the run, so the
-// measurement tests of section 3.3 can read its peak and live counts after the run. It is
-// nil in every shipped run, like dumpSpillBytes.
+// measurement tests can read its peak and live counts after the run. It is nil in every
+// shipped run, like dumpSpillBytes.
 var dumpSpillerCreated func(*dumpSpiller)
 
 // dumpBeforeEntityCopy, when a test sets it, runs in the copier just before the entity at
@@ -34,7 +34,7 @@ var dumpBeforeEntityCopy func(index int)
 
 // dumpEntryPage writes the entities of one List page to the file in page order: one at a
 // time straight through when --parallel is 1, and one buffer per entity otherwise. The
-// page order is the order the file gets whatever the number is (section 3.3).
+// page order is the order the file gets whatever the number is.
 func (r *ringDumpRun) dumpEntryPage(database, bucket string, declaration ring.BucketInfo, storeFields []string, entries []ring.Entry) error {
 	if r.parallel <= 1 {
 		return r.dumpEntriesSerial(database, bucket, declaration, storeFields, entries)
@@ -77,7 +77,7 @@ func (r *ringDumpRun) dumpEntriesSerial(database, bucket string, declaration rin
 // dumpEntriesParallel reads the page's entities with r.parallel workers, each into its own
 // dumpEntityBuffer, and copies the buffers into the dump writer in page order. The file
 // and its running checksum are appended to and never rewound, so the file is the one a
-// --parallel 1 dump of a quiet ring writes (section 3.3).
+// --parallel 1 dump of a quiet ring writes.
 //
 // A worker starts an entity only when fewer than r.parallel buffers exist, which is what
 // bounds the memory: the dispatch loop takes one of the r.parallel slots before it hands an
@@ -156,7 +156,7 @@ func (r *ringDumpRun) dumpEntriesParallel(database, bucket string, declaration r
 			}
 			if errs[index] != nil {
 				// The first failure stops the page: a dump does not read on past a failed
-				// entity (section 3.5), and every worker must return.
+				// entity, and every worker must return.
 				cancel()
 				return
 			}

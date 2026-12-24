@@ -161,15 +161,16 @@ func bug0842PickID(t *testing.T, keep func(slot uint16) bool) (string, uint16) {
 }
 
 // TestAnOwnerKilledAtTheActivationCommitKeepsEveryAcknowledgedWrite (BUG-0842 path 1, the
-// BUG-0834 remainder; review F8's construction): the copy the activation drops, n2, holds its
-// seed reports, so its bits stay clear while it serves and is counted for the pushes. On the
-// tree before the fix the activation drops it, the owner is killed at the commit, nobody asks
-// n2, and the joiner opens the pair below the pushes. With the fix the activation is refused,
-// naming n2, until n2 reports; then the same kill loses nothing, because n2 is asked.
-// [BREAK: in droppedCopyGap, skip every member (return no gap)]
+// BUG-0834 remainder): the copy the activation drops, n2, holds its seed reports, so its bits
+// stay clear while it serves and is counted for the pushes. On the tree before the fix the
+// activation drops it, the owner is killed at the commit, nobody asks n2, and the joiner
+// opens the pair below the pushes. With the fix the activation is refused, naming n2, until
+// n2 reports; then the same kill loses nothing, because n2 is asked. [BREAK: in
+// droppedCopyGap, skip every member (return no gap)]
 func TestAnOwnerKilledAtTheActivationCommitKeepsEveryAcknowledgedWrite(t *testing.T) {
 	const held = "n2"
 	c := harness.NewCluster(t, 3, harness.Options{Late: 1, FastDetection: true, WCTimeout: 5 * time.Second})
+	bug0834CommitHoldDeadMs(t, c)
 	c.Node(held).HoldSeedReports(true)
 	w := &bug0834World{c: c, oldCopy: held}
 	bug0834Retry(t, "creating the database", func(ctx context.Context) error {
@@ -212,22 +213,25 @@ func TestAnOwnerKilledAtTheActivationCommitKeepsEveryAcknowledgedWrite(t *testin
 	activated := c.Node(c.AwaitLeader(30 * time.Second)).State()
 	heldBit := bug0842HasBit(activated, held, w.dbID, w.slot)
 	t.Logf("activated: %s's bit for slot %d committed at the activation: %v", held, w.slot, heldBit)
-	bug0842KillOwnerAtCommit(t, w)
+	// BUG-1194: the killed owner is owed (it may hold writes nobody else read), so the joiner holds the pair
+	// until dead_ms has run; the audit checks that hold, then the served pushes.
+	w.requireJoinerBehind(t, "at the activation commit")
+	w.killOwnerAndAuditTheHold(t, activated.Epoch)
 	if !heldBit {
 		t.Fatalf("BUG-0842: the activation dropped %s from slot %d while its bit was clear", held, w.slot)
 	}
 }
 
-// TestAJoinWaitsForAGainerSeedingAfterADeathAndNamesIt (BUG-0842 path 1 by the route the
-// review found, and the gate's liveness): a member is declared dead, so the active members that
-// gain its pairs seed them inside their copy sets, serve them, and are counted for writes before
-// their bits commit; a joiner that activates in that interval drops such a gainer unseen. The
-// gainer's reports are held, which stretches that interval. The activation is refused, naming the
-// gainer, the database and a slot, instead of hanging silently; once the gainer reports, the join
-// completes, and the owner killed at the activation commit loses nothing. (The first construction
-// also paused the gainer's seed with dropped replies; that stalled the joiner's own seeding on one
-// of two VM runs, so the pause is gone and the hold alone keeps the gainer's bit clear.)
-// [BREAK: in droppedCopyGap, skip every member (return no gap)]
+// TestAJoinWaitsForAGainerSeedingAfterADeathAndNamesIt (BUG-0842 path 1 by another route, and the
+// gate's liveness): a member is declared dead, so the active members that gain its pairs seed them
+// inside their copy sets, serve them, and are counted for writes before their bits commit; a
+// joiner that activates in that interval drops such a gainer unseen. The gainer's reports are
+// held, which stretches that interval. The activation is refused, naming the gainer, the database
+// and a slot, instead of hanging silently; once the gainer reports, the join completes, and the
+// owner killed at the activation commit loses nothing. (The first construction also paused the
+// gainer's seed with dropped replies; that stalled the joiner's own seeding on one of two VM runs,
+// so the pause is gone and the hold alone keeps the gainer's bit clear.) [BREAK: in
+// droppedCopyGap, skip every member (return no gap)]
 func TestAJoinWaitsForAGainerSeedingAfterADeathAndNamesIt(t *testing.T) {
 	c := harness.NewCluster(t, 4, harness.Options{Late: 1, FastDetection: true, WCTimeout: 5 * time.Second})
 	w := &bug0834World{c: c}

@@ -15,7 +15,7 @@ import (
 )
 
 // clusterPepperPurposeByte is spelled out, not taken from the sealed package, so the test pins the
-// on-disk value (ring user store spec 5.4).
+// on-disk value.
 const clusterPepperPurposeByte = 0x0C
 
 func TestTheClusterPepperPurposeIsItsOwnByte(t *testing.T) {
@@ -34,10 +34,10 @@ func TestTheClusterPepperPurposeIsItsOwnByte(t *testing.T) {
 	}
 }
 
-// TestThePepperFileIsSealedAtModeOnAndSealedInPlaceWhenTheModeTurnsOn (spec 5.4): at mode off the
-// pepper file is the 0600 plaintext form with its magic prefix; a sealing start seals it in place
-// under purpose 0x0C, keeping the same pepper; a sealing node writes it sealed from the start, and
-// no form of the pepper's bytes is on disk. Break: leave the pepper out of credentialFiles; red.
+// TestThePepperFileIsSealedAtModeOnAndSealedInPlaceWhenTheModeTurnsOn: at mode off the pepper file
+// is the 0600 plaintext form with its magic prefix; a sealing start seals it in place under
+// purpose 0x0C, keeping the same pepper; a sealing node writes it sealed from the start, and no
+// form of the pepper's bytes is on disk. Break: leave the pepper out of credentialFiles; red.
 func TestThePepperFileIsSealedAtModeOnAndSealedInPlaceWhenTheModeTurnsOn(t *testing.T) {
 	dataDir := t.TempDir()
 	pepper, err := clusterpepper.Generate()
@@ -88,7 +88,7 @@ func TestThePepperFileIsSealedAtModeOnAndSealedInPlaceWhenTheModeTurnsOn(t *test
 	}
 }
 
-// TestAPepperFileIsMovedAsideNotDeleted (spec 5.4): the wrong-pepper heal keeps the file under
+// TestAPepperFileIsMovedAsideNotDeleted: the wrong-pepper heal keeps the file under
 // auth.cluster.pepper.wrong-<kid>, and a missing file is fs.ErrNotExist (the node asks again).
 func TestAPepperFileIsMovedAsideNotDeleted(t *testing.T) {
 	dataDir := t.TempDir()
@@ -145,8 +145,7 @@ func TestThePepperRestoreTextNamesTheBackupFix(t *testing.T) {
 // TestASealingStartNamesThePlaintextWrongPepperCopiesItLeaves: [GUARD a sealing start logs one line
 // naming every auth.cluster.pepper.wrong-<kid> copy still in the clear, and not one a sealing node
 // moved aside (that is the sealed file renamed); red when sealCredentialFiles does not look at the
-// moved-aside copies]. A wrong copy is not a credential file and is not sealed in place (integration
-// review F-4).
+// moved-aside copies]. A wrong copy is not a credential file and is not sealed in place.
 func TestASealingStartNamesThePlaintextWrongPepperCopiesItLeaves(t *testing.T) {
 	dataDir := t.TempDir()
 	master := bytes.Repeat([]byte{0x6C}, 32)

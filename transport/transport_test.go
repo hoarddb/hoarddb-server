@@ -9,8 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// TestPingWorkedExample verifies the exact wire bytes from the spec's
-// worked example (updated for little-endian length):
+// TestPingWorkedExample verifies the exact wire bytes from the worked example
+// (updated for little-endian length):
 //
 //	Ver:    01
 //	Length: 11 00 00 00  (17 = 1 opcode + 16 request ID + 0 payload, little-endian)

@@ -12,13 +12,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The drop record (replication dispatch 10, R8-C).
+// The drop record.
 //
 // A drop names the incarnation it removes and is delivered to every member.
 // Every node that applies a drop entry — the owner, a replica, a replay — and
 // the "dropped here; drop your copy" path leave a record of it:
 //
-//	'd' ‖ storage.PlacementKey(database, bucket) ‖ uvarint(incarnation)  →  {origin_seq, epoch}
+//	'd' ‖ storage.PlacementKey(database, bucket) ‖ uvarint(incarnation) → {origin_seq, epoch}
 //
 // under storage.NSReplication. While it stands, nothing lands a copy of that
 // incarnation on this node (a pull's materialise refuses it), a holder of it
@@ -27,8 +27,8 @@ import (
 // tombstone ('g', generation.go): that one records a dropped database
 // incarnation, this one a dropped bucket incarnation.
 //
-// A release, handleMigrateDone and G-6 (d) delete a copy without being a drop
-// entry, and write no record (review M-3): the copy they delete is the live
+// A release, handleMigrateDone and the replacement of a dropped generation's copy delete a
+// copy without being a drop entry, and write no record: the copy they delete is the live
 // incarnation, which this node may be asked to hold again.
 //
 // The tombstone sweep deletes a record once every current member, and every

@@ -89,12 +89,12 @@ func fillEncryptionTestNode(t *testing.T, s *Server) {
 	}
 }
 
-// TestEncryptedNodeSealsEveryBucketInOneStore is Step 13's rewrite of the
-// per-bucket form. With every engine on the node's store there is one Badger
-// directory to prove sealed, not one per bucket and one per index, and one
-// structural assertion covers a hash bucket's documents, its index entries and
-// a btree bucket together. No bucket writes a key file of its own. The
-// plaintext arm shows the assertion can fail.
+// TestEncryptedNodeSealsEveryBucketInOneStore: no bucket has a store of its
+// own. With every engine on the node's store there is one Badger directory to
+// prove sealed, not one per bucket and one per index, and one structural
+// assertion covers a hash bucket's documents, its index entries and a btree
+// bucket together. No bucket writes a key file of its own. The plaintext arm
+// shows the assertion can fail.
 func TestEncryptedNodeSealsEveryBucketInOneStore(t *testing.T) {
 	sealedDir := t.TempDir()
 	nm := encryptionTestNodeMaster()
@@ -153,9 +153,9 @@ func TestEncryptedNodeSealsEveryBucketInOneStore(t *testing.T) {
 // TestRequireSealsABucketCreatedWithoutTheFlag: under mode=require the node's
 // store is sealed, so a bucket on it is sealed whether or not the create asked.
 // Per-bucket encryption policy has no subject once every bucket shares the
-// node's key (spec §5.5, option 1: "the node is encrypted or it is not"), and
-// the refusal that used to require the flag read a per-bucket key file that no
-// longer exists.
+// node's key (option 1: "the node is encrypted or it is not"), and the refusal
+// that used to require the flag read a per-bucket key file that no longer
+// exists.
 func TestRequireSealsABucketCreatedWithoutTheFlag(t *testing.T) {
 	cfg := encryptionTestConfig(t.TempDir(), "require", "keyfile")
 	s := encryptionTestServer(cfg, encryptionTestNodeMaster(), kvfault.New())

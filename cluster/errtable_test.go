@@ -19,7 +19,7 @@ var errtableUpdate = flag.Bool("errtable-update", false, "rewrite cluster/testda
 
 const errtableGoldenPath = "testdata/errors-golden.txt"
 
-// errtableRow is one row of the conventions Errors table, as written there.
+// errtableRow is one row of the protocol's Errors table, as written there.
 type errtableRow struct {
 	key     string // the name cell without backticks, e.g. "NOT_FOUND (bucket)"
 	name    string // the code name, e.g. "NOT_FOUND"
@@ -52,6 +52,7 @@ var errtableCondition = map[string]struct {
 	"RF_UNSUPPORTED (create, voters)":             {CodeRFUnsupported, CondRFUnsupportedCreateVoters},
 	"RF_UNSUPPORTED (create, data members)":       {CodeRFUnsupported, CondRFUnsupportedCreateData},
 	"LEASE_LAPSED":                                {CodeLeaseLapsed, CondLeaseLapsed},
+	"LEASE_LAPSED (never held)":                   {CodeLeaseLapsed, CondLeaseNeverHeld},
 	"EPOCH_FENCED":                                {CodeEpochFenced, CondEpochFenced},
 	"SEQ_GAP":                                     {CodeSeqGap, CondSeqGap},
 	"LOG_BELOW_HORIZON":                           {CodeLogBelowHorizon, CondLogBelowHorizon},
@@ -76,6 +77,7 @@ var errtableCondition = map[string]struct {
 	"SEED_HELD":                                   {CodeSeedHeld, CondSeedHeld},
 	"USER_EXISTS":                                 {CodeUserExists, CondUserExists},
 	"STOPPING":                                    {CodeStopping, CondNodeStopping},
+	"SNAPSHOT_ENDED":                              {CodeSnapshotEnded, CondSnapshotEnded},
 	"UNAVAILABLE (forwarded write, owner unreachable)":         {CodeUnavailable, CondForwardWriteUnreachable},
 	"UNAVAILABLE (forwarded read, owner unreachable)":          {CodeUnavailable, CondForwardReadUnreachable},
 	"UNAVAILABLE (forwarded write, timed out)":                 {CodeUnavailable, CondForwardWriteTimedOut},
@@ -104,20 +106,21 @@ var errtableRenames = map[string][]errtableRename{
 	"CORRUPT_KEY":       {{"<n>", "<bucket_id>"}, {"<n>", "<tag>"}, {"<n>", "<offset>"}},
 }
 
-// errtableConventionsPath is the conventions file, by its path in the private
-// repository. The published tree does not carry it.
+// errtableConventionsPath is the file that holds the Errors table, by its
+// path in the development repository. The published tree does not carry it.
 const errtableConventionsPath = "docs/specs/entry-ring-conventions.md"
 
-// errtablePrivateTreeMarker is a file the private repository has beside the
-// module and the published tree does not (only the scripts the public Makefile
-// calls are published, and this is not one of them). It tells "the conventions
-// were never shipped here" from "the conventions went missing".
+// errtablePrivateTreeMarker is a file the development repository has beside
+// the module and the published tree does not (only the scripts the public
+// Makefile calls are published, and this is not one of them). It tells "the
+// table was never shipped here" from "the table went missing".
 const errtablePrivateTreeMarker = "../../scripts/ci.sh"
 
-// errtableConventions reads the conventions file. In the published tree there
-// is none, so a test that compares the registry with its Errors table skips
-// and says why; in the private repository a missing file fails the test, so a
-// moved or renamed table cannot turn these tests into silent skips.
+// errtableConventions reads the file that holds the Errors table. In the
+// published tree there is none, so a test that compares the registry with its
+// Errors table skips and says why; in the development repository a missing
+// file fails the test, so a moved or renamed table cannot turn these tests
+// into silent skips.
 func errtableConventions(t *testing.T) (string, []byte) {
 	t.Helper()
 	path, err := repofile.Find(errtableConventionsPath)
@@ -138,7 +141,7 @@ func errtableConventions(t *testing.T) (string, []byte) {
 
 var errtableBacktick = regexp.MustCompile("`([^`]*)`")
 
-// errtableParse reads the Errors table out of the conventions file.
+// errtableParse reads the Errors table out of that file.
 func errtableParse(t *testing.T) []errtableRow {
 	t.Helper()
 	path, raw := errtableConventions(t)
@@ -169,8 +172,8 @@ func errtableParse(t *testing.T) []errtableRow {
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) != 50 {
-		t.Fatalf("parsed %d Errors rows from %s, want 50; the table moved or changed shape", len(rows), path)
+	if len(rows) != 52 {
+		t.Fatalf("parsed %d Errors rows from %s, want 52; the table moved or changed shape", len(rows), path)
 	}
 	return rows
 }
@@ -184,9 +187,10 @@ func errtableRenamed(row errtableRow) string {
 	return text
 }
 
-// TestEveryRefusalTextMatchesTheTable compares the registry with the spec's
-// Errors table: code value, exit status and the exact template, after the
-// renames listed in errtableRenames. Every drifting row is reported.
+// TestEveryRefusalTextMatchesTheTable compares the registry with the
+// documented Errors table: code value, exit status and the exact template,
+// after the renames listed in errtableRenames. Every drifting row is
+// reported.
 func TestEveryRefusalTextMatchesTheTable(t *testing.T) {
 	for _, row := range errtableParse(t) {
 		target, mapped := errtableCondition[row.key]
@@ -344,7 +348,7 @@ func errtableGoldenFromCode(rows []errtableRow) string {
 
 // TestErrtableGoldenIsFromTheTable writes (with -errtable-update) or checks
 // the golden file against the parsed table, so the file cannot go stale
-// against the spec.
+// against the document.
 func TestErrtableGoldenIsFromTheTable(t *testing.T) {
 	want := errtableGoldenFromTable(errtableParse(t))
 	if *errtableUpdate {
@@ -385,9 +389,9 @@ func TestErrtableGoldenMatchesTheCode(t *testing.T) {
 }
 
 // TestAlterDatabaseRaiseTextsSayNothingChangedAndLeaveNoPlaceholder pins the five texts of a
-// refused raise (alter-database-rf build doc, step 1): each says nothing was changed, and each
-// is complete when the raise fills the arguments it names.
-// [BREAK: drop "Nothing was changed" from one text, or add an argument the raise does not fill]
+// refused raise: each says nothing was changed, and each is complete when the raise fills the
+// arguments it names. [BREAK: drop "Nothing was changed" from one text, or add an argument the
+// raise does not fill]
 func TestAlterDatabaseRaiseTextsSayNothingChangedAndLeaveNoPlaceholder(t *testing.T) {
 	args := map[string]string{"db": "app", "rf": "2", "n": "2", "v": "2", "d": "1", "node": "n3", "state": "down", "missing": "512", "total": "16384"}
 	for _, row := range []struct {

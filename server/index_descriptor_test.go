@@ -281,14 +281,14 @@ func TestBucketStatsRendersTheDescriptor(t *testing.T) {
 	}
 }
 
-// TestUnknownIndexVersionOpensTheBucketAndRefusesTheIndex (spec §10, §3.7): a
-// rollback after an upgrade reads a record a newer binary wrote. An index this
-// binary cannot read is held, never dropped: the bucket opens and serves
-// find; search on that index is refused naming both versions; writes are
-// refused while it is unique, because a write without the declared
-// constraint is a downgrade nothing can repair afterwards; and a rewrite of
-// the record — here the rebuild of the bucket's pre-build Name index — writes
-// the element back byte for byte (§4 F-11).
+// TestUnknownIndexVersionOpensTheBucketAndRefusesTheIndex: a rollback after an
+// upgrade reads a record a newer binary wrote. An index this binary cannot
+// read is held, never dropped: the bucket opens and serves find; search on
+// that index is refused naming both versions; writes are refused while it is
+// unique, because a write without the declared constraint is a downgrade
+// nothing can repair afterwards; and a rewrite of the record — here the
+// rebuild of the bucket's pre-build Name index — writes the element back byte
+// for byte.
 func TestUnknownIndexVersionOpensTheBucketAndRefusesTheIndex(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)

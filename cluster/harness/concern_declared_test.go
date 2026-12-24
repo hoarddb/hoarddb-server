@@ -14,12 +14,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// What a write concern is measured against on the ring (admission spec 3.4 and 4.12, read against
-// the ring's write path: cluster/wire:Writer.conclude and cluster/machine:Answer). The level is
-// counted against the database's declared replication factor, never against the copies in sync. A
-// write that cannot reach it is stored on its owner and answered as a success with write_outcome
-// applied_degraded and the copies that hold it, after replication.wc_timeout_ms; it is not refused.
-// These tests pin that contract. They change no code: every one is green before and after.
+// What a write concern is measured against on the ring (read against the ring's write path:
+// cluster/wire:Writer.conclude and cluster/machine:Answer). The level is counted against the
+// database's declared replication factor, never against the copies in sync. A write that cannot
+// reach it is stored on its owner and answered as a success with write_outcome applied_degraded and
+// the copies that hold it, after replication.wc_timeout_ms; it is not refused. These tests pin that
+// contract. They change no code: every one is green before and after.
 
 const (
 	declaredDB     = "declared"
@@ -123,13 +123,12 @@ func requireStoredOn(t *testing.T, c *harness.Cluster, node, id string) {
 	}
 }
 
-// TestAMajorityWriteShortfallIsStoredAndSaysHowManyCopiesHoldIt: [admission spec 3.4, the row
-// "declared 3, one live copy", as the ring answers it (the spec names this test
-// TestAMajorityWriteShortfallIsATimeoutThatSaysTheWriteIsStored; the ring's answer is a success
-// with applied_degraded, not TIMEOUT). At replication factor 3 with both other copies of a document
-// gone, a write at the default concern is stored on its owner, answered applied_degraded with
-// copies_confirmed 1, and reads back; a majority is two of the declared three, not one of the one
-// in sync]. BREAK: compute the target from the copies that answer (levelTarget of 1).
+// TestAMajorityWriteShortfallIsStoredAndSaysHowManyCopiesHoldIt: [the row "declared 3, one live
+// copy", as the ring answers it: a success with applied_degraded, not TIMEOUT. At replication
+// factor 3 with both other copies of a document gone, a write at the default concern is stored on
+// its owner, answered applied_degraded with copies_confirmed 1, and reads back; a majority is two
+// of the declared three, not one of the one in sync]. BREAK: compute the target from the copies
+// that answer (levelTarget of 1).
 func TestAMajorityWriteShortfallIsStoredAndSaysHowManyCopiesHoldIt(t *testing.T) {
 	c := declaredSetup(t, 5, 3)
 	id, owner, copies := declaredID(t, c, "short")
@@ -146,10 +145,10 @@ func TestAMajorityWriteShortfallIsStoredAndSaysHowManyCopiesHoldIt(t *testing.T)
 	requireStoredOn(t, c, owner, id)
 }
 
-// TestAnAllWriteNeedsTheWholeCopySet: [admission spec 3.4, the `all` row: at replication factor 3
-// with one copy gone, `all` means the three declared copies, so it is answered applied_degraded
-// with two; a majority write on the same cluster is met by the two and answered applied]. BREAK:
-// let `all` mean the copies that answer.
+// TestAnAllWriteNeedsTheWholeCopySet: [the `all` row: at replication factor 3 with one copy gone,
+// `all` means the three declared copies, so it is answered applied_degraded with two; a majority
+// write on the same cluster is met by the two and answered applied]. BREAK: let `all` mean the
+// copies that answer.
 func TestAnAllWriteNeedsTheWholeCopySet(t *testing.T) {
 	c := declaredSetup(t, 3, 3)
 	id, owner, copies := declaredID(t, c, "all")
@@ -169,11 +168,11 @@ func TestAnAllWriteNeedsTheWholeCopySet(t *testing.T) {
 	}
 }
 
-// TestTheConcernBudgetIsBounded: [admission spec section 9, S1b: the answer to a write that cannot
-// reach its level arrives when replication.wc_timeout_ms ends, not at once and not much later. The
-// upper bound leaves room for a loaded machine; the lower bound shows the owner did wait. The copy
-// is stalled, not killed: a copy whose connection is refused is suspect at once and ends the wait
-// early, which is the other half of the bound and is why the other tests of this file are quick].
+// TestTheConcernBudgetIsBounded: [the answer to a write that cannot reach its level arrives when
+// replication.wc_timeout_ms ends, not at once and not much later. The upper bound leaves room for
+// a loaded machine; the lower bound shows the owner did wait. The copy is stalled, not killed: a
+// copy whose connection is refused is suspect at once and ends the wait early, which is the other
+// half of the bound and is why the other tests of this file are quick].
 func TestTheConcernBudgetIsBounded(t *testing.T) {
 	c := declaredSetup(t, 3, 3)
 	id, owner, copies := declaredID(t, c, "budget")
@@ -188,13 +187,11 @@ func TestTheConcernBudgetIsBounded(t *testing.T) {
 	}
 }
 
-// TestARF2ClusterTakesDegradedWritesOnOneFailure: [admission spec 4.12, the replication factor 2
-// consequence, as the ring behaves (the spec names this test TestARF2ClusterLosesWritesOnOneFailure
-// and expects TIMEOUT; the owner's ruling on the default is open again because its premise was the
-// earlier replicated mode). With one of the two copies gone a write is still taken: at the default
-// concern, at an explicit majority and at `all` it is stored on the owner and answered
-// applied_degraded with one copy, and at concern one it is answered applied. The default at
-// replication factor 2 is majority]. BREAK: make the default concern one at replication factor 2
+// TestARF2ClusterTakesDegradedWritesOnOneFailure: [the replication factor 2 consequence, as the
+// ring behaves: a degraded success, not TIMEOUT. With one of the two copies gone a write is still
+// taken: at the default concern, at an explicit majority and at `all` it is stored on the owner and
+// answered applied_degraded with one copy, and at concern one it is answered applied. The default
+// at replication factor 2 is majority]. BREAK: make the default concern one at replication factor 2
 // (the default answer becomes applied).
 func TestARF2ClusterTakesDegradedWritesOnOneFailure(t *testing.T) {
 	c := declaredSetup(t, 3, 2)

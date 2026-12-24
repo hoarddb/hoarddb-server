@@ -1,7 +1,7 @@
-// Package clusterpepper is the cluster pepper of a ring cluster (ring user store spec 5): 32 random
-// bytes generated once per cluster by the node that proposes USER_BOOTSTRAP, handed to every data
-// member over the pinned control channel and kept in the sealed credential file
-// auth.cluster.pepper. It never enters the Raft log, a snapshot or any replicated state.
+// Package clusterpepper is the cluster pepper of a ring cluster: 32 random bytes generated once per
+// cluster by the node that proposes USER_BOOTSTRAP, handed to every data member over the pinned
+// control channel and kept in the sealed credential file auth.cluster.pepper. It never enters the
+// Raft log, a snapshot or any replicated state.
 //
 // A stored credential's StoredKey and ServerKey are each XORed with authscram.Mask under key, where
 // key is HKDF-SHA256 of the pepper bound to the cluster id, so a pepper copied into another cluster
@@ -41,10 +41,10 @@ const KIDLen = 8
 const FileName = "auth.cluster.pepper"
 
 // FileMagic starts the plaintext form of the file, so a reader tells it from a damaged sealed
-// envelope (whose magic is 0x00 'H' 'D' 'B') and says which (spec 17, B23).
+// envelope (whose magic is 0x00 'H' 'D' 'B') and says which.
 const FileMagic = "HDBPEP1\n"
 
-// The HKDF labels of spec 5.1. Changing any of them changes every stored mask.
+// The HKDF labels. Changing any of them changes every stored mask.
 const (
 	hkdfSalt = "hoarddb-cluster-pepper-v1"
 	keyInfo  = "cluster-pepper-v1:"
@@ -134,7 +134,7 @@ func (p Pepper) KID() string {
 	return hex.EncodeToString(sum[:])[:KIDLen]
 }
 
-// Key binds the pepper to clusterID (spec 5.1).
+// Key binds the pepper to clusterID.
 func (p Pepper) Key(clusterID [16]byte) Key {
 	return Key{b: hold(derive(p.raw(), keyInfo+hex.EncodeToString(clusterID[:])))}
 }

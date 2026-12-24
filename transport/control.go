@@ -16,7 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// The control kinds of conventions section 6.1.
+// The control kinds.
 const (
 	KindLeaseReq      byte = 0x08
 	KindProbe         byte = 0x09
@@ -44,9 +44,8 @@ type LeaseReq struct{ Nonce uint64 }
 // Probe is PROBE.
 type Probe struct{ Nonce uint64 }
 
-// ProbeReply is PROBE_REPLY. State is the member-state byte of conventions
-// section 14; the cluster package validates it, because this package cannot
-// name the states.
+// ProbeReply is PROBE_REPLY. State is the member-state byte; the cluster
+// package validates it, because this package cannot name the states.
 type ProbeReply struct {
 	Nonce           uint64
 	State           byte
@@ -251,15 +250,14 @@ type ChannelHandler func(ctx context.Context, from Handshake, req Message) (*Mes
 // learn nothing, not even a refusal.
 var ErrDropConnection = errors.New("the connection is closed without an answer")
 
-// channelOpcodes returns the request and reply opcodes of a channel (conventions
-// section 6): data and seed share one pair, the kind separates them.
+// channelOpcodes returns the request and reply opcodes of a channel: data and
+// seed share one pair, the kind separates them.
 func channelOpcodes(ch Channel) (request, reply Opcode, ok bool) {
 	switch ch {
 	case ChannelData, ChannelSeed:
 		return OpReplPush, OpReplAck, true
 	case ChannelControl, ChannelIdentity:
-		// The identity channel shares the control opcodes; the kind separates them
-		// (decisions section 15, item 7).
+		// The identity channel shares the control opcodes; the kind separates them.
 		return OpClusterProbe, OpClusterProbeReply, true
 	}
 	return 0, 0, false
@@ -276,13 +274,16 @@ const (
 // response frame, in order, on each connection that opened with a handshake
 // for that channel.
 type ChannelServer struct {
-	limits  ChannelLimits
-	ln      net.Listener
-	channel Channel
-	request Opcode
-	reply   Opcode
-	admit   func(Handshake) error
-	handle  ChannelHandler
+	// unidentified counts the connections of each source address that have not completed their
+	// handshake; bounded by MaxConns, nothing per bucket.
+	unidentified *AddressShare
+	limits       ChannelLimits
+	ln           net.Listener
+	channel      Channel
+	request      Opcode
+	reply        Opcode
+	admit        func(Handshake) error
+	handle       ChannelHandler
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -358,7 +359,7 @@ func ServeChannelWithLimits(ln net.Listener, ch Channel, admit func(Handshake) e
 	request, reply, _ := channelOpcodes(ch)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &ChannelServer{limits: limits, ln: ln, channel: ch, request: request, reply: reply, admit: admit, handle: handle,
-		ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, from: map[net.Conn]string{}, inFlight: make(chan struct{}, limits.MaxInFlight), priority: make(chan struct{}, limits.PriorityInFlight), perPeer: map[string]int{}}
+		ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, from: map[net.Conn]string{}, inFlight: make(chan struct{}, limits.MaxInFlight), priority: make(chan struct{}, limits.PriorityInFlight), perPeer: map[string]int{}, unidentified: NewAddressShare(max(2, limits.MaxConns/4))}
 	s.wg.Add(1)
 	go s.acceptLoop()
 	return s
@@ -435,15 +436,27 @@ func (s *ChannelServer) acceptLoop() {
 			_ = raw.Close() // best-effort: over the cap, the peer redials after its backoff
 			continue
 		}
+		// One address's connections that have not yet identified themselves are capped, so a
+		// source that stays silent cannot hold every slot for the handshake timeout and refill
+		// them. Members that have identified themselves are not counted.
+		release, ok := s.unidentified.Admit(ShareKey(raw.RemoteAddr()))
+		if !ok {
+			s.mu.Unlock()
+			_ = raw.Close() // best-effort: this address holds its share; a member identifies itself at once
+			continue
+		}
 		s.conns[raw] = struct{}{}
 		s.wg.Add(1)
 		s.mu.Unlock()
-		go s.serveConn(raw)
+		go s.serveConn(raw, release)
 	}
 }
 
-func (s *ChannelServer) serveConn(conn net.Conn) {
+func (s *ChannelServer) serveConn(conn net.Conn, releaseShare func()) {
 	defer s.wg.Done()
+	var once sync.Once
+	identified := func() { once.Do(releaseShare) }
+	defer identified()
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, conn)
@@ -469,6 +482,7 @@ func (s *ChannelServer) serveConn(conn net.Conn) {
 	if s.admit != nil && s.admit(hello) != nil {
 		return
 	}
+	identified()
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return
 	}

@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// The tests of spec lease-renewer-cadence section 7, S2a: the leader's own lease counts from its
-// round's start (R1) and a tick may come up to three heartbeats after the previous one (R2).
+// The tests of the lease renewer's cadence: the leader's own lease counts from its round's start
+// and a tick may come up to three heartbeats after the previous one.
 
 // ownOK is a successful own quorum round that ended at at and took rtt.
 func ownOK(at, rtt time.Duration) OwnQuorum {
@@ -60,8 +60,8 @@ func TestATickBeyondThreeHeartbeatsVoidsTheLease(t *testing.T) {
 	}
 }
 
-// TestTheLeadersOwnLeaseCountsFromItsRoundsStart is L4 (R1): the own round's RTT shortens the
-// lease as a grant's does, an RTT of step_down or more voids it as (d) does, and a negative RTT
+// TestTheLeadersOwnLeaseCountsFromItsRoundsStart is L4: the own round's RTT shortens the lease
+// as a grant's does, an RTT of step_down or more voids it as (d) does, and a negative RTT
 // changes nothing.
 func TestTheLeadersOwnLeaseCountsFromItsRoundsStart(t *testing.T) {
 	s := LeaseState{Term: 3}
@@ -87,10 +87,10 @@ func TestTheLeadersOwnLeaseCountsFromItsRoundsStart(t *testing.T) {
 	}
 }
 
-// TestALateOwnStampCannotOutliveTheFence is L5, the window R1 closes: a leader whose round
-// confirmed the majority 10 ms after its tick, then stalled 180 ms before it stamped, has a lease
-// that ends step_down after the round's start, not after the stamp. With the three-heartbeat
-// bound the next tick, 290 ms on, no longer catches the stall, so only R1 keeps the fence.
+// TestALateOwnStampCannotOutliveTheFence: a leader whose round confirmed the majority 10 ms after
+// its tick, then stalled 180 ms before it stamped, has a lease that ends step_down after the
+// round's start, not after the stamp. With the three-heartbeat bound the next tick, 290 ms on, no
+// longer catches the stall, so only counting from the round's start keeps the fence.
 func TestALateOwnStampCannotOutliveTheFence(t *testing.T) {
 	s := LeaseState{Term: 3, Epoch: 5}
 	mustApply(t, &s, tickAt(base), cfg3)

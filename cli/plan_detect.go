@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// PlanSignal is one observation that supports a pattern (spec section 2,
-// "signal"). Detector names are S1..S8 for shape and T1..T7 for the trace.
+// PlanSignal is one observation that supports a pattern. Detector names are
+// S1..S8 for shape and T1..T7 for the trace.
 type PlanSignal struct {
 	Detector string `json:"detector"`
 	Kind     string `json:"kind"`

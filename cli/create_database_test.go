@@ -9,8 +9,8 @@ import (
 // was parsed and dropped before any handler saw it, so the command reported
 // success and the database got the node-wide factor — a durability promise the
 // server never made. The refusal is permanent: the factor belongs to the
-// bucket, not the database (the bucket-replication-spec record §2.2), so the
-// message names the ring form, a database option in a ring session, and says nothing about a per-node factor.
+// bucket, not the database, so the message names the ring form, a database option in a ring session, and says
+// nothing about a per-node factor.
 func TestCreateDatabaseWithReplicationFactorIsRefused(t *testing.T) {
 	cases := []string{
 		"create database MyApp with replication_factor 3",
@@ -42,7 +42,7 @@ func TestCreateDatabaseWithReplicationFactorIsRefused(t *testing.T) {
 // TestCreateDatabaseRefusalDoesNotPromiseADatabaseFactor is the other half of
 // the refusal: a per-database factor is out of scope for the design, so the
 // message may not read as "not yet". A message that promises it would be the
-// same rule-10 failure in a different tense.
+// same failure in a different tense.
 func TestCreateDatabaseRefusalDoesNotPromiseADatabaseFactor(t *testing.T) {
 	_, err := ParseCommand("create database MyApp with replication_factor 3")
 	if err == nil {

@@ -34,7 +34,7 @@ func DecodeVector(packed []byte) ([]float32, error) {
 	return values, nil
 }
 
-// agentSchema is section 2.4.
+// agentSchema is the agent-memory layout.
 func agentSchema() []BucketDecl {
 	return []BucketDecl{
 		{Name: "Session", Fields: decl("Owner", "string", "Messages", "fifoStore")},

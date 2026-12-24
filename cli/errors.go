@@ -8,9 +8,9 @@ import (
 
 // The CLI's failures are typed so a caller can tell them apart with errors.As
 // instead of reading the message: `classify` turns each into a class, a code
-// and an exit number (the gap24-one-shot-spec record §6). The rendered text
-// of each type is what the REPL printed before the types existed; the REPL's
-// output is an API and does not change with them.
+// and an exit number. The rendered text of each type is what the REPL printed
+// before the types existed; the REPL's output is an API and does not change
+// with them.
 
 // ServerError is an OpError frame: the server answered and refused, and named
 // a wire code while doing it.

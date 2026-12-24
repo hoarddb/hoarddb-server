@@ -7,11 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// TestStatusCarriesTheMembershipFactsOfAClusterNode: [admission spec S1, section 4.10, the field
-// half of TestStatusNamesActualAndDeclaredRFAndTheCommand (cluster/wire holds the text half): a
-// cluster-mode node's health answer carries membership_facts, read from the cluster state it has
-// applied, under that name on the wire; the membership field (join state) keeps its own meaning].
-// Red while HealthResponse has no such field.
+// TestStatusCarriesTheMembershipFactsOfAClusterNode: [the field half of
+// TestStatusNamesActualAndDeclaredRFAndTheCommand (cluster/wire holds the text half): a cluster-mode node's
+// health answer carries membership_facts, read from the cluster state it has applied, under that name on the
+// wire; the membership field (join state) keeps its own meaning]. Red while HealthResponse has no such field.
 //
 // The old second half asserted that a zero-config node sends no membership_facts. It has no
 // subject left: a zero-config node is a one-node cluster, so it reports the founder's facts and would repeat the first half.

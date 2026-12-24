@@ -24,8 +24,8 @@ var errReplayingLog = errors.New("the node is replaying its log")
 // Raft applies a restarted node's log asynchronously (the library does not restore committed
 // logs at open), so without this a node whose log holds an entry it refuses would serve reads
 // and writes from a half-built or frozen state for the length of the replay, on every start of
-// a restart loop. The mixed-build spec (6.3, round-5 M1) makes serving wait for
-// LogApplied() || Diverged(); a diverged node never serves, because it is about to exit.
+// a restart loop. Serving waits for LogApplied() || Diverged(); a diverged node never serves,
+// because it is about to exit.
 type replayGate struct {
 	// ready reports that the log is applied and the node is not diverged.
 	ready func() bool

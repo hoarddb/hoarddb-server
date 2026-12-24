@@ -8,14 +8,13 @@ import (
 	"sync/atomic"
 )
 
-// The result budget (query-pipelining spec §3.2, R-3, R-4): what one query
-// may hold while it builds its answer. A query charges the encoded bytes of
-// each element it keeps, at the moment it keeps it — a page document, a sort
-// key, a distinct value, a range entry — and is refused with
-// RESULT_TOO_LARGE once what it holds would pass the node's ceiling. Charging
-// the encoded element, header included, is what makes the ceiling bound the
-// response frame by derivation rather than by argument
-// (TestBudgetChargesEqualEncodedSize).
+// The result budget: what one query may hold while it builds its answer. A
+// query charges the encoded bytes of each element it keeps, at the moment it
+// keeps it — a page document, a sort key, a distinct value, a range entry —
+// and is refused with RESULT_TOO_LARGE once what it holds would pass the
+// node's ceiling. Charging the encoded element, header included, is what
+// makes the ceiling bound the response frame by derivation rather than by
+// argument (TestBudgetChargesEqualEncodedSize).
 
 // The query methods, as the metric label and the test hooks name them. They
 // are constants rather than Opcode.String(), which names one of them UNKNOWN.
@@ -37,8 +36,8 @@ const (
 const defaultMaxResultBytes = 16 << 20
 
 // queryCheckInterval is how many entries a query walks between looks at its
-// context. Until the listener cancels a connection's context early (spec
-// §3.4), only shutdown cancels it, and then the answer is undeliverable anyway.
+// context. Until the listener cancels a connection's context early, only
+// shutdown cancels it, and then the answer is undeliverable anyway.
 const queryCheckInterval = 256
 
 // queryBudgetHook, when set, runs as each query returns, with what its budget
@@ -52,8 +51,8 @@ var queryVisitHook atomic.Pointer[func(method string)]
 // resultBudget is one query's accountant. The query's own goroutine owns it,
 // so its element arithmetic takes no lock; only the node-wide gauge of
 // retained bytes is shared. The gauge is a lower bound on the query's memory:
-// it counts the retained elements, not the encoded copies the role table of
-// §3.2 charges, which is what makes it independent of the process heap.
+// it counts the retained elements, not the encoded copies the role table
+// charges, which is what makes it independent of the process heap.
 type resultBudget struct {
 	method  string
 	ceiling int64
@@ -68,7 +67,7 @@ type resultBudget struct {
 	// nodeUsed, when set, is the node-wide gauge of retained bytes: charge,
 	// release and report keep it in step with retained.
 	nodeUsed *atomic.Int64
-	// refusal describes the query for W-2's message; charge fills in what
+	// refusal describes the query for the refusal's message; charge fills in what
 	// the query held when it stopped.
 	refusal resultTooLargeError
 }
@@ -115,8 +114,8 @@ func (b *resultBudget) charge(n int64) error {
 	return nil
 }
 
-// chargeDocument is charge for an element of the answer itself, which W-2's
-// message counts.
+// chargeDocument is charge for an element of the answer itself, which the
+// refusal counts.
 func (b *resultBudget) chargeDocument(n int64) error {
 	if err := b.charge(n); err != nil {
 		return err

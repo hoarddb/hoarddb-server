@@ -14,7 +14,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/cluster/bootclock"
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
+	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/namepolicy"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
@@ -71,10 +74,10 @@ type NodeConfig struct {
 	// no bucket and must not block.
 	RefusalObserved func(code cluster.Code)
 	// BufferedFlushObserved, BufferedFlushFailed, BufferedCapped and BufferedBarrierFsync, when set, count the
-	// node's buffered-durability events (buffered-durability spec 3.6): a flusher fsync, a failed flush, a
-	// write that waited because the window was full, and a barrier that had to fsync. BufferedUnsynced is
-	// told, on every flusher tick, the age in seconds of the oldest acknowledged-unsynced write (0 when none).
-	// None names a database or bucket and none may block.
+	// node's buffered-durability events: a flusher fsync, a failed flush, a write that waited because the
+	// window was full, and a barrier that had to fsync. BufferedUnsynced is told, on every flusher tick, the
+	// age in seconds of the oldest acknowledged-unsynced write (0 when none). None names a database or bucket
+	// and none may block.
 	BufferedFlushObserved, BufferedFlushFailed, BufferedCapped, BufferedBarrierFsync func()
 	BufferedUnsynced                                                                 func(seconds float64)
 	// ReplWindow is replication.repl_window: the frames a copy may hold unacknowledged
@@ -82,6 +85,9 @@ type NodeConfig struct {
 	ReplWindow int
 	// MemTableMB sizes Badger's memtable; 0 takes 64.
 	MemTableMB int
+	// MemoryCapMB is storage.memory_cap_mb: the most the volatile store of the memory databases holds,
+	// in MiB. 0 takes defaultMemoryCapMB; the server resolves its own default before it gets here.
+	MemoryCapMB int
 	// BlockCacheMB and IndexCacheMB size Badger's block and index caches
 	// (storage.badger_block_cache_mb, storage.badger_index_cache_mb); 0 takes the store's
 	// defaults of 128 and 64.
@@ -99,7 +105,7 @@ type NodeConfig struct {
 	// leaves segments to grow, as every earlier build did.
 	WALPreallocate bool
 	// AtRest, when set, hands the node the keys its store and its log are sealed under; nil runs
-	// both in plaintext (ring encryption at rest spec §8).
+	// both in plaintext.
 	AtRest AtRestKeys
 	// StorageNames are the database names the host's storage directories take; the node
 	// refuses to create a database with one (namepolicy.CheckDatabase). Empty reserves none.
@@ -123,8 +129,8 @@ type NodeConfig struct {
 	// builds a larger group relies on; the server always sets it.
 	Voters int
 	// Witness registers this node as a witness when it joins: it votes and stores no data.
-	// A bootstrapping node writes its own member row without the flag (SPEC-GAP C2-1); the
-	// server refuses a witness that would bootstrap, the node itself does not check.
+	// A bootstrapping node writes its own member row without the flag; the server refuses
+	// a witness that would bootstrap, the node itself does not check.
 	Witness bool
 	// ReclaimKeysPerSecond is storage.reclaim_keys_per_second: the node-wide budget of the
 	// background sweeps of retired fields and dropped buckets. 0 takes 10000.
@@ -132,9 +138,15 @@ type NodeConfig struct {
 	// RetentionCheck is replication.retention_check_seconds: the period of the node's one
 	// retention ticker, which drives the dedupe sweep on the reclaim loop. 0 takes a minute.
 	RetentionCheck time.Duration
+	// LogPolicy is replication.retained_log_seconds and replication.log_max_bytes. nil means the node runs no
+	// automatic retention pass, which is what the wire and harness tests rely on; the server always sets it.
+	LogPolicy *LogPolicy
 	// NearestMaxElements is query.nearest_max_elements: the most elements one nearest call scans
 	// in one store field; 0 takes 100000.
 	NearestMaxElements int
+	// DumpSnapshots are the node's dump snapshot bounds (query.dump_snapshot*); a zero field takes
+	// the default of DumpPinOptions.
+	DumpSnapshots DumpPinOptions
 }
 
 // DocumentCacheStats is a reading of a node's document read cache: node-wide counters since the
@@ -184,29 +196,45 @@ type Node struct {
 	expandStats ExpandStats
 	cfg         NodeConfig
 	raft        *cluster.Raft
-	// format is the ring FORMAT the directory holds, raised by the Raft's RaiseFormat (RU-1 M4).
-	format   *formatState
-	kv       *storage.BadgerKV
+	// format is the ring FORMAT the directory holds, raised by the Raft's RaiseFormat.
+	format *formatState
+	kv     *storage.BadgerKV
+	// mem is the volatile store of the memory databases, opened at every boot beside kv; stores routes between them.
+	mem    *storage.MemoryKV
+	stores *StoreSet
+	// memGauge is the volatile store's fill for the cap; a test swaps it. A nil interface, not a typed nil, when there is no store.
+	memGauge MemoryGauge
 	docCache *docCache // nil when DocumentCacheMB is 0; the observer of kv when set
 	wal      *storage.WAL
-	pairs    *cluster.PairSet
+	// walLockRelease releases the log directory lock this node holds; nil off
+	// Linux or before the log is opened.
+	walLockRelease func()
+	pairs          *cluster.PairSet
+	// readGate is the gate the reader and the scanner share; the dump snapshot's open check reads
+	// whether a slot is served through it.
+	readGate *ReadGate
 	bumps    *cluster.BumpApplier
 	topology *ClusterTopology
 	handoff  *Handoff
-	fetcher  *Fetcher
-	schema   *CacheSchema
-	writer   *Writer
-	reader   *Reader
-	scanner  *SlotScanner
-	creator  *CreateBucket
-	alterer  *AlterBucket
-	dropper  *DropBucket
-	coord    *Coordinator
-	own      *PairOwnership
-	progress joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
+	// beforeHoldWrite is a test seam: it runs between a write's Held answer and its HoldWrite, where
+	// a barrier can end (BUG-1170). Nil outside tests.
+	beforeHoldWrite func()
+	fetcher         *Fetcher
+	schema          *CacheSchema
+	writer          *Writer
+	reader          *Reader
+	scanner         *SlotScanner
+	creator         *CreateBucket
+	alterer         *AlterBucket
+	dropper         *DropBucket
+	coord           *Coordinator
+	own             *PairOwnership
+	progress        joinerProgressCache // pairs-ready counts per state_seq (membership_facts.go)
 	// restarted is true when a previous process of this node had joined a cluster (BUG-0743).
 	restarted bool
-	tail      *TailScanner
+	// undecidedProbe replaces undecidedCause in tests that have no raft; nil in production.
+	undecidedProbe func() string
+	tail           *TailScanner
 	// recovering shares one recoverPair among the writers of a pair that all got the same failure.
 	recovering pairFlights
 	// live is how describe_node learns the leader and the lease; the real one reads the
@@ -233,7 +261,7 @@ type Node struct {
 	// of dead dedupe entries on each retention tick.
 	retire *RetireSweep
 	dedupe *DedupeSweeper
-	// expiry is the node's expiry pass, run on the retention tick (expiry spec 3.3).
+	// expiry is the node's expiry pass, run on the retention tick.
 	expiry *ExpirySweeper
 	// floors are the log floors that catch-ups and seeds hold, which TruncateLogBelow honours.
 	floors floorRegistry
@@ -248,10 +276,16 @@ type Node struct {
 	// it wakes the reclaim loop for the dedupe sweep; slice B hangs the log retention pass
 	// on the same tick.
 	retention *time.Ticker
+	// cut is the armed log cut (logcut.go): the one attempt that may run at a time. Nil until the open
+	// has replayed the log.
+	cut *logCutter
 	// bootReplay finishes the boot replay of the pairs that waited for a declaration (BUG-0760):
 	// bootReplayStop ends it and bootReplayDone closes when it has. Both are nil when no pair waited.
 	bootReplayStop context.CancelFunc
 	bootReplayDone chan struct{}
+	// sectionTouches makes, outside every pair lock, the first touch of a pair that a declaration read
+	// under a pair's lock found unproven (missRefusalInSection).
+	sectionTouches sectionTouches
 	// stopCtx ends when Close starts, so a declaration read of the replay does not outlast it.
 	stopCtx   context.Context
 	stopReads context.CancelFunc
@@ -270,10 +304,10 @@ type Node struct {
 	readinessAsk atomic.Pointer[ReadinessAsk]
 
 	// floor is the log-floor tracker the advancers register first writes in and the store's
-	// syncs sample (store-vouched-cut-spec.md §3.6). Built in open before wire.
+	// syncs sample. Built in open before wire.
 	floor *logFloor
-	// buffered is the node's buffered window (buffered-durability spec 3.2): built in open before the writer,
-	// stopped by Close before the log closes.
+	// buffered is the node's buffered window: built in open before the writer, stopped by Close before the
+	// log closes.
 	buffered *bufferedWindow
 	// syncLogs replaces the log sync fan-out of sync_database and an alter to durable; tests set it, nil keeps the fan-out.
 	syncLogs func(ctx context.Context, database string, db uint64) (int, error)
@@ -305,6 +339,9 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 	if cfg.MemTableMB == 0 {
 		cfg.MemTableMB = defaultMemTableMB
 	}
+	if cfg.MemoryCapMB == 0 {
+		cfg.MemoryCapMB = defaultMemoryCapMB
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -312,14 +349,14 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 		cfg.RetentionCheck = defaultRetentionCheck
 	}
 	// A declared level with no ring format is a build or test error, named before the directory is
-	// touched (RU-1 2.2), so no apply can meet it later.
+	// touched, so no apply can meet it later.
 	formats, err := newRingFormatRule(declaredRange(cfg.Cluster), ringFormatsOf(cfg.Cluster))
 	if err != nil {
 		return nil, fmt.Errorf("refusing to open the ring directory %s: %w", cfg.Dir, err)
 	}
 	// The marker is read before anything touches the directory: a format this node does not read
 	// is refused with nothing read, changed or deleted, and a fresh directory gets the marker as its
-	// first durable write (storage-format spec §5.1).
+	// first durable write.
 	formatAt, err := ensureRingFormat(cfg.Dir, formats)
 	if err != nil {
 		var refusal *RingFormatRefusal
@@ -328,8 +365,8 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 			// A format above this build's was written by a later release. When the directory's
 			// cluster version is above this build's too, a later release finalized it (its finalize
 			// raises CLUSTER_VERSION, then FORMAT): the cluster version's text names the build to
-			// start, where the format text would advise an empty directory (rolling-upgrades
-			// contract G4). An older format keeps the format text, which decides everything else.
+			// start, where the format text would advise an empty directory. An older format keeps
+			// the format text, which decides everything else.
 			if refusal.newerThanThisBuild() {
 				if versionErr := cluster.CheckDataDirClusterVersion(cfg.Dir, declaredRange(cfg.Cluster)); versionErr != nil {
 					return nil, fmt.Errorf("refusing the data directory: %w", versionErr)
@@ -340,19 +377,21 @@ func OpenNode(ctx context.Context, cfg NodeConfig) (*Node, error) {
 	}
 	// Before nextIncarnation, which rewrites <Dir>/incarnation, and before Badger and the log
 	// open: a directory at a cluster version this build cannot run is refused with nothing in
-	// it written (cluster-version spec 4.4, check 1).
+	// it written.
 	if err := cluster.CheckDataDirClusterVersion(cfg.Dir, declaredRange(cfg.Cluster)); err != nil {
 		return nil, fmt.Errorf("refusing the data directory: %w", err)
 	}
 	stopCtx, stopReads := context.WithCancel(context.Background())
 	node := &Node{stopCtx: stopCtx, stopReads: stopReads, cfg: cfg, format: &formatState{at: formatAt, rows: formats.rows}, pairs: &cluster.PairSet{}, bumps: &cluster.BumpApplier{}, bucketIDs: newBucketIDCache(bucketIDCacheSize), retire: NewRetireSweep(), reclaim: newReclaimBudget(reclaimBudgetConfig{KeysPerSecond: cfg.ReclaimKeysPerSecond})}
+	node.format.live.Store(int64(formatAt))
+	node.pairs.SetReleaseMasks(pairHoldMask, pairCleanMask)
 	incarnation, err := nextIncarnation(cfg)
 	if err != nil {
 		return nil, err
 	}
 	node.incarnation = incarnation
 	// The storage refusals about the store's and the log's directories end in this node's advice,
-	// never in an emptied directory (review R3-2); Close clears them.
+	// never in an emptied directory; Close clears them.
 	dirAdvice := ringDirAdvice(cfg.Dir, cfg.Cluster != nil)
 	storage.SetDirectoryAdvice(filepath.Join(cfg.Dir, "badger"), dirAdvice)
 	storage.SetDirectoryAdvice(filepath.Join(cfg.Dir, "wal"), dirAdvice)
@@ -373,6 +412,26 @@ var raftApplyGate func(kind byte)
 // heldApplies is HoldAppliesForTest's gate; nil in production.
 var heldApplies func(node string, kind byte)
 
+// composeApplyGate is the gate a networked node hands its Raft: the node's own
+// ClusterOptions.ApplyGate, then the process-wide seam (raftApplyGate, else HoldAppliesForTest's
+// gate for node id). Nil, as in production, when none is set.
+func composeApplyGate(own func(kind byte), id string) func(kind byte) {
+	process := raftApplyGate
+	if held := heldApplies; held != nil && process == nil {
+		process = func(kind byte) { held(id, kind) }
+	}
+	switch {
+	case own == nil:
+		return process
+	case process == nil:
+		return own
+	}
+	return func(kind byte) {
+		own(kind)
+		process(kind)
+	}
+}
+
 // HoldAppliesForTest makes every node opened from now on in this process call gate with its id and
 // the command kind before its Raft FSM applies each command (nil removes it for later opens; a node
 // keeps the gate it opened with). A gate that blocks holds that node's committed state where it is,
@@ -380,6 +439,35 @@ var heldApplies func(node string, kind byte)
 // replaying the cluster's log). Public because the harness lives in another package.
 func HoldAppliesForTest(gate func(node string, kind byte)) {
 	heldApplies = gate
+}
+
+// heldPublishes is HoldPublishesForTest's gate; nil in production.
+var heldPublishes func(node string, dbID uint64, to int64)
+
+// HoldPublishesForTest makes every node opened from now on in this process call gate with its id, the
+// database and the schema version before its schema publisher publishes that version (nil removes it
+// for later opens; a node keeps the gate it opened with). A gate that blocks leaves the node with the
+// bump applied and not published, the second window of BUG-1186, on a real server node that has no
+// ClusterOptions to set. Public because the servers that use it are opened in other packages.
+func HoldPublishesForTest(gate func(node string, dbID uint64, to int64)) {
+	heldPublishes = gate
+}
+
+// composePublishHold is the hook a node hands its schema publisher: the node's own
+// ClusterOptions.BeforePublish, then HoldPublishesForTest's gate for node id. Nil, as in production,
+// when neither is set.
+func composePublishHold(own func(dbID uint64, to int64), id string) func(dbID uint64, to int64) {
+	held := heldPublishes
+	switch {
+	case held == nil:
+		return own
+	case own == nil:
+		return func(dbID uint64, to int64) { held(id, dbID, to) }
+	}
+	return func(dbID uint64, to int64) {
+		own(dbID, to)
+		held(id, dbID, to)
+	}
 }
 
 func (n *Node) open(ctx context.Context) error {
@@ -406,25 +494,37 @@ func (n *Node) open(ctx context.Context) error {
 	// one, and the boot scan below re-applies what the cut discarded (BUG-0827).
 	// A store first start is refused when the node has run before (refuseEmptyStoreAfterEarlierLife).
 	// The store key is asked for inside the open, after its refusals and before the marker or
-	// Badger writes a file, so no key is created beside a store the open refused (ring encryption
-	// at rest spec §5.3; review R of the cut, R-4 item 5).
+	// Badger writes a file, so no key is created beside a store the open refused.
 	storeDir := filepath.Join(n.cfg.Dir, "badger")
+	member, lone := n.ringMemberKind()
 	if n.kv, err = storage.OpenVouchedBadgerKVChecked(storeDir, storage.BadgerTuning{MemTableMB: n.cfg.MemTableMB, BlockCacheMB: n.cfg.BlockCacheMB, IndexCacheMB: n.cfg.IndexCacheMB, TableSync: n.cfg.TableSync}, func() ([]byte, error) { return n.ringStoreKey(storeDir) }, n.refuseEmptyStoreAfterEarlierLife); err != nil {
 		// The store names the damage; what to do depends on whether this node is a cluster member.
-		return fmt.Errorf("opening Badger in %s: %w", n.cfg.Dir, ringRefusalWithAdvice(err, n.cfg.Dir, n.cfg.Cluster != nil))
+		return fmt.Errorf("opening Badger in %s: %w", n.cfg.Dir, ringRefusalWithAdvice(err, n.cfg.Dir, member, lone, 0))
 	}
 	// The store's runtime refusals (a damaged read, a write stalled behind a damaged table) end in
-	// this node's advice, not the legacy store's (review R2 F-4).
+	// this node's advice, not the legacy store's.
 	n.kv.SetRepairAdvice(n.ringAdvice())
 	// The cache and its observer are built in one place and before any other use of the store:
-	// a cache the store does not tell of its commits serves stale documents (read-cache spec §3).
+	// a cache the store does not tell of its commits serves stale documents.
 	if n.cfg.DocumentCacheMB > 0 {
 		n.docCache = newDocCache(int64(n.cfg.DocumentCacheMB) << 20)
 		n.kv.SetCommitObserver(n.docCache)
 	}
+	// Opened at every boot, whether or not a memory database exists: a lazy open needs an error path
+	// the router cannot return (cost statement).
+	if n.mem, err = storage.OpenMemoryKV(storage.BadgerTuning{MemTableMB: n.cfg.MemTableMB}, int64(n.cfg.MemoryCapMB)<<20); err != nil {
+		return fmt.Errorf("opening the memory store in %s: %w", n.cfg.Dir, err)
+	}
+	if n.docCache != nil {
+		// A commit to the volatile store must reach the cache too, or a memory database's replaced
+		// document is read stale.
+		n.mem.SetCommitObserver(n.docCache)
+	}
+	n.stores = NewStoreSet(n.kv, n.mem)
+	n.memGauge = n.mem
 	if n.wal == nil { // the first-start check may have opened it already
 		if err := n.openLog(); err != nil {
-			return err
+			return ringRefusalWithAdvice(err, n.cfg.Dir, member, lone, n.storeWitness())
 		}
 	}
 	// Before wire: wire builds the advancers, and one built with no tracker would register nothing.
@@ -447,29 +547,48 @@ func (n *Node) open(ctx context.Context) error {
 	}
 	n.topology = NewClusterTopology(n.cfg.NodeID, n.raft)
 	n.topology.bumps = n.bumps
+	n.stores.Bind(n.topology.MemoryDatabase, n.topology.AnyMemory)
 	if n.restarted, err = n.bootedBefore(); err != nil {
 		return err
 	}
 	if err := n.wire(); err != nil {
 		return err
 	}
-	from, err := LoadLocalPairRecords(n.kv, n.pairs, n.cl != nil)
+	from, highest, err := LoadLocalPairRecords(n.stores, n.pairs, n.cl != nil)
 	if err != nil {
 		return fmt.Errorf("loading the pair records: %w", err)
+	}
+	if err := n.forwardLogPastWitness(highest); err != nil {
+		return err
 	}
 	if err := n.loadSeedRecords(); err != nil {
 		return err
 	}
 	// The scan starts at or below every log record whose commit is above the cut: the marker's
-	// floor covers the first writes of pairs no record's cursor covers (I-8, §3.6).
-	start := min(n.kv.VouchedFloor(), from)
+	// floor covers the first writes of pairs no record's cursor covers. A pair record's cursor below
+	// the log's first retained sequence is a quiet pair: nothing it owes is gone, so the scan starts
+	// at that sequence. A marker floor below it is not: the log lacks records whose commits the
+	// vouched cut may have discarded, and the open stays refused.
+	first, err := n.wal.FirstSequenceChecked()
+	if err != nil {
+		return fmt.Errorf("reading the first sequence of the log before the boot replay: %w", err)
+	}
+	floor := n.kv.VouchedFloor()
+	if n.lacksOwedRecords(floor, first, highest) {
+		return &RingStoreRefusal{
+			Err: fmt.Errorf("the store's sync marker says the log is needed from sequence %d, but the log's earliest retained entry is %d, so the "+
+				"records between were removed and the commits they would replay may have been lost: %w", floor, first, storage.ErrBelowHorizon),
+			Advice: ringDirAdvice(n.cfg.Dir, n.cfg.Cluster != nil),
+		}
+	}
+	start := max(min(floor, from), first)
 	// The boot hold is registered before the floor source is set, so no sync during the scan can
-	// carry a floor above a record the boot still owes (trap 5). LoadLocalPairRecords' synced
-	// rewrite above ran with no source and kept the marker's floor.
+	// carry a floor above a record the boot still owes. LoadLocalPairRecords' synced rewrite
+	// above ran with no source and kept the marker's floor.
 	n.floor.holdBoot(start)
 	n.kv.SetLogFloorSource(n.floor.sample)
 	// Before anything can be acknowledged early: from here every store sync and every memtable flush makes
-	// the log durable through the window's highest acknowledged entry first (spec 3.3).
+	// the log durable through the window's highest acknowledged entry first.
 	n.kv.SetLogBarrier(n.buffered.barrier)
 	if report := n.kv.VouchedOpenReport(); report.DiscardedCommits > 0 {
 		slog.Info(fmt.Sprintf("store: discarded %d commits above the sync marker (version %d) and kept everything through %d; "+
@@ -479,12 +598,19 @@ func (n *Node) open(ctx context.Context) error {
 	if beforeTailScan != nil {
 		beforeTailScan(n)
 	}
+	if start > first && n.topology.AnyMemory() {
+		// One pass over the retained log below the scan, only on a node that has a memory database: its
+		// pairs' records did not survive the restart.
+		if err := n.tail.RaiseMemoryPositions(first, start, n.topology.MemoryDatabase); err != nil {
+			return ringRefusalWithAdvice(err, n.cfg.Dir, member, lone, n.storeWitness())
+		}
+	}
 	waiting := newReplayDeferrals(nil, n.own.Defer)
 	scanStarted := time.Now()
-	err = n.tail.ScanBoot(ctx, start, waiting)
+	err = n.tail.ScanBoot(ctx, start, horizonOf(start, first), waiting)
 	if err != nil {
 		// A refused record names the damage or the build; the advice is this node's to add.
-		return ringRefusalWithAdvice(err, n.cfg.Dir, n.cfg.Cluster != nil)
+		return ringRefusalWithAdvice(err, n.cfg.Dir, member, lone, n.storeWitness())
 	}
 	waitingPairs, lowestWaiting, _ := waiting.stopped()
 	logBootReplay(waiting.reappliedCount(), time.Since(scanStarted), len(waitingPairs))
@@ -499,6 +625,9 @@ func (n *Node) open(ctx context.Context) error {
 		return fmt.Errorf("syncing the node store after the boot replay: %w", err)
 	}
 	n.logRetentionAtBoot()
+	// Built before the sweep starts; it reads no file here, so a refused open has touched neither the
+	// sentinel nor the status file.
+	n.cut = newLogCutter(n)
 	// The sweep starts last: the pairs are loaded and replayed, so a note replayed from the
 	// Raft log finds them and the dedupe sweep judges entries against a loaded ordinal, and
 	// it runs on its own context so a short-lived ctx cannot stop it. The retention ticker
@@ -506,9 +635,10 @@ func (n *Node) open(ctx context.Context) error {
 	n.retire.setOnSwept(n.dropper.finishSwept)
 	n.retention = time.NewTicker(n.cfg.RetentionCheck)
 	n.retire.Start(context.Background(), RetireDeps{
-		KV: n.kv, Pairs: n.pairs, Declarations: n.fetcher, BucketName: n.fetcher.readName,
+		KV: n.stores, Pairs: n.pairs, Declarations: n.fetcher, BucketName: n.fetcher.readName,
 		Published: n.topology.Published, KeysPerSecond: n.cfg.ReclaimKeysPerSecond,
 		Tick: n.retention.C, TickInterval: n.cfg.RetentionCheck, Dedupe: n.dedupe, Expiry: n.expiry, Budget: n.reclaim,
+		LogCut: n.cut.tick,
 		OnError: func(err error) {
 			if n.cl != nil {
 				n.cl.report(err)
@@ -524,29 +654,122 @@ func (n *Node) open(ctx context.Context) error {
 	return nil
 }
 
-// openLog opens the node's log, sealed under the keys AtRest hands it when the node seals.
-func (n *Node) openLog() error {
-	logDir := filepath.Join(n.cfg.Dir, "wal")
-	logKeys, err := n.ringLogKeys(logDir)
-	if err != nil {
-		return err
+// maxWitnessFastForward is the most sequences the boot witness may move the log past: more
+// than any lost log tail can explain, so the store and the log disagree and a fast-forward
+// toward sequence exhaustion would be a guess.
+const maxWitnessFastForward uint64 = 1 << 32
+
+// forwardLogPastWitness moves the log past the last sequence the node's store recorded at its
+// last sync: W is the marker's floor minus one or the highest pair-record cursor
+// LoadLocalPairRecords folded, whichever is higher, and a log ending below W passes over the
+// gap with WAL.FastForward before anything can append. A witness more than
+// maxWitnessFastForward above the log's end refuses the start instead: the two disagree by
+// more than any lost tail explains, so one of them is damaged. It runs after
+// LoadLocalPairRecords and before the boot scan, with no appender started yet.
+func (n *Node) forwardLogPastWitness(highestCursor uint64) error {
+	witness := highestCursor
+	if floor := n.kv.VouchedFloor(); floor > 0 {
+		witness = max(witness, floor-1)
 	}
-	if n.wal, err = storage.OpenWALWithOptions(logDir, logKeys, storage.WALOptions{Preallocate: n.cfg.WALPreallocate}); err != nil {
-		return fmt.Errorf("opening the log in %s: %w", n.cfg.Dir, err)
+	last := n.wal.LastSequence()
+	if witness <= last {
+		return nil
+	}
+	if witness-last > maxWitnessFastForward {
+		return &RingStoreRefusal{
+			Err: fmt.Errorf("the log in %s ends at sequence %d, but this node's store recorded log sequence %d, %d sequences above the log's end: "+
+				"more than any lost log tail can explain, so one of the log and the store is damaged, and moving the log past that gap would push it "+
+				"toward sequence exhaustion", n.cfg.Dir, last, witness, witness-last),
+			Advice: storeAdvice(n.cfg.Dir, n.cfg.Cluster != nil),
+		}
+	}
+	moved, err := n.wal.FastForward(witness)
+	if err != nil {
+		return fmt.Errorf("moving the log past the sequence this node's store recorded (%d): %w", witness, err)
+	}
+	if moved {
+		slog.Warn(fmt.Sprintf("the log ends at sequence %d but this node's store recorded log sequence %d; sequences %d to %d are passed over so none is given to a different write",
+			last, witness, last+1, witness))
 	}
 	return nil
 }
 
-// refuseEmptyStoreAfterEarlierLife is the store's first-start check (review R-1, R2 F-3): it runs
-// when the store holds no data file. Every start of this build opens the store, writing its marker,
-// before the log and the Raft are created, so a Raft that holds state or a log that holds records
-// beside an empty store means the store was moved aside or deleted. The incarnation record is not a
-// signal: nextIncarnation writes it before the store opens, so a crash inside a real first start
-// leaves it. The Raft is read before it is opened (cluster.RaftStateOnDisk); the log is opened here
-// when it exists and kept for the open.
+// lacksOwedRecords reports whether the log, whose first retained sequence is first, no longer holds
+// records the store's marker says it needs from floor on. When the log lost every entry and passed
+// over an overestimate of where it ended (WAL.GivenBelowGuessedEnd), the numbers between floor and
+// first are mostly ones it never gave, and only a sequence it is known to have given, by its chain file
+// or by a pair record's cursor (highestCursor), shows a record that is owed (BUG-1281). A tail
+// written after the store's last sync and lost with the log is not seen here, as it is not when the
+// open cuts a torn tail behind entries it keeps.
+func (n *Node) lacksOwedRecords(floor, first, highestCursor uint64) bool {
+	if floor >= first {
+		return false
+	}
+	given, lost := n.wal.GivenBelowGuessedEnd(first)
+	return !lost || floor <= max(given, highestCursor)
+}
+
+// storeWitness is the last sequence the node's store recorded at its last sync:
+// the sync marker's floor minus one, or 0 before the store is open or when the
+// marker's floor is 0.
+func (n *Node) storeWitness() uint64 {
+	if n.kv == nil {
+		return 0
+	}
+	if floor := n.kv.VouchedFloor(); floor > 0 {
+		return floor - 1
+	}
+	return 0
+}
+
+// openLog opens the node's log, sealed under the keys AtRest hands it when the node seals.
+// On Linux it creates <ring>/wal (0700), takes the exclusive log directory lock, and
+// releases it on every failed open; the lock is kept on the Node and released after the
+// log closes.
+func (n *Node) openLog() error {
+	logDir := filepath.Join(n.cfg.Dir, "wal")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return fmt.Errorf("creating the log directory %s: %w", logDir, err)
+	}
+	logKeys, err := n.ringLogKeys(logDir)
+	if err != nil {
+		return err
+	}
+	var release func()
+	if runtime.GOOS == "linux" {
+		var held bool
+		release, held, err = storage.LockLogDirectory(logDir)
+		if err != nil {
+			return fmt.Errorf("locking the log directory %s: %w", logDir, err)
+		}
+		if held {
+			return fmt.Errorf("the log directory %s is locked by another hoardDB process: a running node, or a hoarddb-server -repair-log run on this data directory. Stop that node, or wait for the repair to exit, then start this node again", logDir)
+		}
+	}
+	wal, err := storage.OpenWALWithOptions(logDir, logKeys, storage.WALOptions{
+		Preallocate: n.cfg.WALPreallocate,
+		HoldFormat2: n.format.holdsLogFormat2(),
+	})
+	if err != nil {
+		if release != nil {
+			release()
+		}
+		return fmt.Errorf("opening the log in %s: %w", n.cfg.Dir, err)
+	}
+	n.wal = wal
+	n.walLockRelease = release
+	return nil
+}
+
+// refuseEmptyStoreAfterEarlierLife is the store's first-start check: it runs when the store holds no data file.
+// Every start of this build opens the store, writing its marker, before the log and the Raft are created, so a
+// Raft that holds state or a log that holds records beside an empty store means the store was moved aside or
+// deleted. The incarnation record is not a signal: nextIncarnation writes it before the store opens, so a crash
+// inside a real first start leaves it. The Raft is read before it is opened (cluster.RaftStateOnDisk); the log
+// is opened here when it exists and kept for the open.
 //
 // A cluster member is refused: it cannot tell its seeded pairs, which never passed through the
-// log, from the log-borne ones. A single node is never seeded and nothing truncates its log, so it
+// log, from the log-borne ones. A single node is never seeded and no automatic cut shortens its log unless a log policy is set (a log cut by hand, a pass of the log policy or a later cut leaves a first sequence above 1, which this refuses), so it
 // rebuilds the store by the boot replay when its Raft state is there and its log begins at sequence
 // 1, and is refused when it does not, or when its log is missing or empty while its Raft holds a
 // database. It runs only when the store is
@@ -559,7 +782,7 @@ func (n *Node) refuseEmptyStoreAfterEarlierLife() error {
 	var lastLog uint64
 	if _, err := os.Stat(filepath.Join(n.cfg.Dir, "wal")); err == nil {
 		if err := n.openLog(); err != nil {
-			return err
+			return &logBesideEmptyStoreError{err: err}
 		}
 		lastLog = n.wal.LastSequence()
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -687,7 +910,7 @@ func (n *Node) startBootReplay(waiting map[pairKey]struct{}, lowest uint64) {
 			seq := n.stateSeq()
 			pass := newReplayDeferrals(waiting, n.own.Defer)
 			passStarted := time.Now()
-			err := n.tail.ScanBoot(ctx, lowest, pass)
+			err := n.tail.ScanBoot(ctx, lowest, 0, pass)
 			if ctx.Err() != nil {
 				return
 			}
@@ -703,7 +926,7 @@ func (n *Node) startBootReplay(waiting map[pairKey]struct{}, lowest uint64) {
 				}
 				if len(stillWaiting) == 0 {
 					// No pair waits: the boot hold ends, and one store sync vouches the replayed
-					// tail so a second kill does not defer these pairs again (§3.6). The node keeps
+					// tail so a second kill does not defer these pairs again. The node keeps
 					// serving if it fails.
 					n.floor.releaseBoot()
 					if err := n.kv.Sync(); err != nil && n.cl != nil {
@@ -764,10 +987,10 @@ func (n *Node) waitBootReplay(ctx context.Context, pace time.Duration, seq int64
 const bootReplayPoll = 25 * time.Millisecond
 
 // raftTimings are the Raft library's heartbeat, election and leader-lease timers as these
-// options set them: the node's own 200/200/100 ms, each replaced by the value the caller set, so
-// a node whose operator sets nothing behaves as it always has.
+// options set them: config.DefaultClusterConfig's, each replaced by the value the caller set, so
+// the documented default is the one a node whose operator sets nothing runs.
 func (o *ClusterOptions) raftTimings() (heartbeat, election, lease time.Duration) {
-	heartbeat, election, lease = 200*time.Millisecond, 200*time.Millisecond, 100*time.Millisecond
+	heartbeat, election, lease = defaultRaftTimings()
 	if o.RaftHeartbeat > 0 {
 		heartbeat = o.RaftHeartbeat
 	}
@@ -778,6 +1001,27 @@ func (o *ClusterOptions) raftTimings() (heartbeat, election, lease time.Duration
 		lease = o.RaftLease
 	}
 	return heartbeat, election, lease
+}
+
+// defaultRaftTimings are config.DefaultClusterConfig's three Raft timers, the one source of the
+// defaults.
+func defaultRaftTimings() (heartbeat, election, lease time.Duration) {
+	def := config.DefaultClusterConfig()
+	return time.Duration(def.RaftHeartbeatMS) * time.Millisecond, time.Duration(def.RaftElectionMS) * time.Millisecond,
+		time.Duration(def.RaftLeaderLeaseMS) * time.Millisecond
+}
+
+// raiseFormat is the Raft's RaiseFormat: it raises the FORMAT marker and, once the marker is durable at
+// a format release 1.3 refuses, lets the log write checksummed segment headers. The log was opened
+// before the Raft, and releasing the hold does no I/O, so the apply does not wait on the log.
+func (n *Node) raiseFormat(version uint8) error {
+	if err := raiseRingFormat(n.cfg.Dir, n.format, version); err != nil {
+		return err
+	}
+	if !n.format.holdsLogFormat2() {
+		n.wal.ReleaseFormat2Hold()
+	}
+	return nil
 }
 
 func (n *Node) openRaft() error {
@@ -791,11 +1035,12 @@ func (n *Node) openRaft() error {
 			return fmt.Errorf("minting a key for a node opened without one: %w", err)
 		}
 	}
+	heartbeat, election, lease := defaultRaftTimings()
 	raftConfig := cluster.RaftConfig{
+		HeartbeatTimeout: heartbeat, ElectionTimeout: election, LeaderLease: lease,
 		NodeID: n.cfg.NodeID, Dir: n.cfg.Dir, Incarnation: n.incarnation, Bootstrap: true, Member: n.cfg.Cluster != nil, NodeKey: nodeKey, Anchor: n.cfg.Anchor,
-		HeartbeatTimeout: 200 * time.Millisecond, ElectionTimeout: 200 * time.Millisecond, LeaderLease: 100 * time.Millisecond,
-		Schema:      schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire},
-		RaiseFormat: func(version uint8) error { return raiseRingFormat(n.cfg.Dir, n.format, version) },
+		Schema:      schemaPublisher{bumps: n.bumps, pairs: n.pairs, retire: n.retire, before: composePublishHold(n.cl.beforePublish(), n.cfg.NodeID)},
+		RaiseFormat: n.raiseFormat,
 	}
 	var listener net.Listener
 	if n.cl != nil {
@@ -813,11 +1058,7 @@ func (n *Node) openRaft() error {
 		}
 		raftConfig.Bootstrap = !n.cl.opts.Join
 		raftConfig.OnApply = n.cl.onApply
-		raftConfig.ApplyGate = raftApplyGate
-		if held := heldApplies; held != nil && raftApplyGate == nil {
-			id := n.cfg.NodeID
-			raftConfig.ApplyGate = func(kind byte) { held(id, kind) }
-		}
+		raftConfig.ApplyGate = composeApplyGate(n.cl.opts.ApplyGate, n.cfg.NodeID)
 		raftConfig.VerifyKeys = !n.cl.opts.InsecureTestOnly
 		raftConfig.ClusterIdentity, raftConfig.OnBound = n.cl.opts.ClusterIdentity, n.cl.opts.OnBound
 		raftConfig.AskVoteSignature = n.askVoteSignature
@@ -853,14 +1094,14 @@ func (n *Node) openRaft() error {
 // anything per bucket.
 func (n *Node) wire() error {
 	window := machine.WindowConfig{Window: n.cfg.DedupeWindow, MaxResult: maxResultBytes}
-	n.dedupe = NewDedupeSweeper(n.kv, n.pairs, window)
+	n.dedupe = NewDedupeSweeper(n.stores, n.pairs, window)
 	n.dedupe.advice = n.ringAdvice()
 	n.pairs.OnDrop(func(slot uint16, db uint64) {
 		n.dedupe.Forget(slot, db)
 		n.own.Forget(slot, db) // n.own is set below; a pair is dropped only by a reconcile pass, after wire (BUG-0974)
 	})
-	n.expiry = NewExpirySweeper(n.kv, n, nil).WithPairLock(heldPairLock(n.pairs)).WithExpiryTable(n.expiryTable)
-	applier := NewDocumentApplier(n.kv, nil).WithFieldEngines(declaredEngines{node: n}).WithResultCap(maxResultBytes)
+	n.expiry = NewExpirySweeper(n.stores, n, nil).WithPairLock(heldPairLock(n.pairs)).WithExpiryTable(n.expiryTable)
+	applier := NewDocumentApplier(n.stores, nil).WithFieldEngines(declaredEngines{node: n}).WithResultCap(maxResultBytes)
 	if n.cl != nil {
 		// The one live-write budget of the node, from replication.seed_buffer_bytes. Every pull
 		// in flight divides it (seedBuffers.Begin), so a seeding pair's frames wait here for
@@ -874,40 +1115,49 @@ func (n *Node) wire() error {
 	n.writes = peers.writes
 	handoffCfg := HandoffConfig{
 		Self: n.cfg.NodeID, Pairs: n.pairs, Link: peers.link, CatchUp: peers.catchUp, Drain: peers.drain, Clock: bootclock.New(), Restarted: n.restarted, Opened: n.tailOpened,
-		Deferred: n.pairDeferred, Ready: n.handoffReady(), Barrier: n.buffered.barrier,
+		Deferred: n.pairDeferred, Ready: n.handoffReady(), Barrier: n.buffered.barrier, ClusterVersion: n.raft.ClusterVersion,
 	}
 	if n.cl != nil {
 		handoffCfg.Wake = n.cl.signal
 	}
 	n.handoff = NewHandoff(handoffCfg)
+	if n.cl != nil {
+		n.cl.super.attachHoldFacts()
+	}
 	topology := WithHandoffTarget(n.topology, n.handoff)
 	n.fetcher = NewFetcher(FetcherConfig{
 		Topology: topology, Reader: peers.decls,
 		DatabaseName: n.topology.DatabaseName, Published: n.topology.Published,
+		Vouching: func() bool {
+			return cluster.RequireFeature(n.raft.ClusterVersion(), cluster.FeatureVouchedDeclarationRead) == nil
+		},
 		Cache: machine.CacheConfig{MaxEntries: 4096, MaxBytes: 64 << 20, MaxDeclBytes: 4 << 20},
 	})
 	n.schema = NewCacheSchema(n.fetcher)
 	schema := n.schema
 	lease := peers.lease
 	n.lease = lease
-	n.live = nodeLive{node: n, clock: bootclock.New()}
+	n.live = nodeLive{node: n, clock: bootclock.New(), wall: wallClock}
 	n.writer = NewWriter(WriterConfig{
-		Topology: topology, Pairs: n.pairs, Log: n.logFor(), KV: n.kv, Applier: applier, Clock: bootclock.New(),
-		Lease: lease, Dedupe: NewKVDedupeReader(n.kv), Schema: schema, Replication: peers.replication,
-		WCTimeout: n.wcTimeout(), StopDrain: n.stopDrain(), DedupeWindow: window, NotReady: peers.notReady, Advancer: peers.advancer, Settled: n.handoffApplied,
+		Topology: topology, Pairs: n.pairs, Log: n.logFor(), KV: n.stores, Applier: applier, Clock: bootclock.New(), Wall: wallClock,
+		Lease: lease, Dedupe: NewKVDedupeReader(n.stores), Schema: schema, Replication: peers.replication, MemoryGauge: func() MemoryGauge { return n.memGauge },
+		ClusterVersion: n.raft.ClusterVersion,
+		WCTimeout:      n.wcTimeout(), StopDrain: n.stopDrain(), DedupeWindow: window, NotReady: peers.notReady, Advancer: peers.advancer, Settled: n.handoffApplied,
 		GuardObserved: n.cfg.GuardObserved, DrainObserved: n.cfg.DrainObserved, StoreManyObserved: n.cfg.StoreManyObserved, Floor: n.floor,
 		Buffered: n.buffered,
 	})
 	gate := NewReadGate(ReadGateConfig{
-		Topology: topology, Pairs: n.pairs, Clock: bootclock.New(), Lease: lease, Schema: schema, Slots: peers.slots, Settled: n.handoffApplied,
+		Topology: topology, Pairs: n.pairs, Clock: bootclock.New(), Wall: wallClock, Lease: lease, Schema: schema, Slots: peers.slots, Settled: n.handoffApplied,
 		Undecided: n.undecidedCause, Demand: n.handoff.Demand,
 	})
+	n.readGate = gate
 	n.reader = NewReader(ReaderConfig{
-		Gate: gate, KV: n.kv, Holder: n.handoff, PeerReachable: peers.reachable,
+		Gate: gate, KV: n.stores, Holder: n.handoff, PeerReachable: peers.reachable,
 		Forward: peers.reads, Self: n.cfg.NodeID, NearestMaxElements: n.cfg.NearestMaxElements,
 		StaleReads: n.topology.StaleReads, CorruptKeyAdvice: n.ringAdvice(), DocCache: n.docCache,
+		Pins: n.dumpPins,
 	})
-	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.kv, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice()})
+	n.scanner = NewSlotScanner(SlotScannerConfig{KV: n.stores, Topology: topology, Schema: schema, Gate: gate, CorruptKeyAdvice: n.ringAdvice(), CatchUp: n.scanCatchUp, Pins: n.dumpPins})
 	n.own = NewRestartedPairOwnership(n.pairs, PairOwnershipConfig{Restarted: n.restarted, Hold: n.holdRestarted, Settled: n.handoffSettled})
 	n.tail = NewTailScanner(n.wal, n.writer, func(slot uint16, db uint64) cluster.Position {
 		return n.pairs.Snapshot(slot, db).AppliedPos
@@ -921,7 +1171,7 @@ func (n *Node) wire() error {
 	n.dropper = n.newDropper()
 	n.alterer = NewAlterBucket(AlterBucketConfig{
 		Sender: sender, Declarations: n.fetcher, Topology: topology, DatabaseName: n.topology.DatabaseName,
-		Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Queue: &AlterQueue{},
+		Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Queue: &AlterQueue{}, AwaitState: n.awaitClusterState,
 	})
 	return nil
 }
@@ -930,13 +1180,13 @@ func (n *Node) wire() error {
 func (n *Node) newDropper() *DropBucket {
 	return NewDropBucket(DropBucketConfig{
 		Sender: nodeSender{node: n}, Declarations: n.fetcher, Topology: n.topology, DatabaseName: n.topology.DatabaseName,
-		BucketName: n.fetcher.readName, Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Sweeper: n.retire, ReverseState: n.fetcher.readReverse,
+		BucketName: n.fetcher.readName, Committed: n.committedSchema, Published: n.topology.Published, Bumper: n, Sweeper: n.retire, ReverseState: n.fetcher.readReverse, AwaitState: n.awaitClusterState,
 	})
 }
 
-// DropBucket drops bucket name of database db and its documents (conv 21): a dropping marker,
-// one bump, a sweep of every held pair, then the declaration and the reverse-index document.
-// It is safe to repeat; a repeat of an interrupted drop finishes it.
+// DropBucket drops bucket name of database db and its documents: a dropping marker, one bump,
+// a sweep of every held pair, then the declaration and the reverse-index document. It is safe
+// to repeat; a repeat of an interrupted drop finishes it.
 func (n *Node) DropBucket(ctx context.Context, db, name string) error {
 	dbID, err := n.database(ctx, db)
 	if err != nil {
@@ -982,13 +1232,20 @@ type schemaPublisher struct {
 	bumps  *cluster.BumpApplier
 	pairs  *cluster.PairSet
 	retire *RetireSweep
+	// before is ClusterOptions.BeforePublish: nil in production.
+	before func(dbID uint64, to int64)
 }
 
 // Stage implements cluster.SchemaPublisher.
 func (p schemaPublisher) Stage(dbID uint64, version int64) { p.bumps.Stage(dbID, version) }
 
 // Publish implements cluster.SchemaPublisher.
-func (p schemaPublisher) Publish(dbID uint64, to int64) { p.bumps.Apply(dbID, to, p.pairs) }
+func (p schemaPublisher) Publish(dbID uint64, to int64) {
+	if p.before != nil {
+		p.before(dbID, to)
+	}
+	p.bumps.Apply(dbID, to, p.pairs)
+}
 
 // Forget implements cluster.SchemaPublisher.
 func (p schemaPublisher) Forget(dbID uint64) { p.bumps.Forget(dbID) }
@@ -1046,12 +1303,33 @@ func (s nodeSender) writeAndWaitForHolds(ctx context.Context, req WriteRequest) 
 	if ctxDeadline, bounded := ctx.Deadline(); bounded && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}
+	endedRetried := false
 	for answer.Held {
-		release, parked, err := n.handoff.HoldWrite(ctx, HeldRequest{
+		if n.beforeHoldWrite != nil {
+			n.beforeHoldWrite()
+		}
+		release, parked, noHold, err := n.handoff.holdWrite(ctx, HeldRequest{
 			Slot: req.Slot, DB: req.DBID, RequestID: req.RequestID, Deadline: max(time.Until(deadline), time.Nanosecond),
 		})
 		if err != nil {
 			return WriteAnswer{}, fmt.Errorf("holding the write to slot %d of database %d: %w", req.Slot, req.DBID, err)
+		}
+		if !parked && strings.HasPrefix(answer.HoldCause, restartUndecidedPrefix) && n.waitOutUndecided(ctx, time.Until(deadline)) {
+			// The undecided window of a restart opens no barrier to park on and ends by itself (BUG-1063).
+			if answer, err = s.writeHere(ctx, req); err != nil {
+				return answer, err
+			}
+			continue
+		}
+		if !parked && noHold && !endedRetried && n.barrierMayHaveEnded(req.Slot, req.DBID) {
+			// The barrier the Held answer named ended between that answer and HoldWrite (BUG-1170).
+			// One more pass, whatever cause the answer carried: it may be stale. A second Held with
+			// no hold open falls through to the refusal below, so this never loops.
+			endedRetried = true
+			if answer, err = s.writeHere(ctx, req); err != nil {
+				return answer, err
+			}
+			continue
 		}
 		if !parked {
 			// No hold the Handoff could end is open (a replay, a lagging epoch, or the parked-write
@@ -1077,6 +1355,14 @@ func (s nodeSender) writeAndWaitForHolds(ctx context.Context, req WriteRequest) 
 	return answer, nil
 }
 
+// barrierMayHaveEnded says a Held answer on a pair with no open Handoff hold can be one whose
+// barrier just ended. It cannot when a replay owns the pair (flagReplayNeeded: fenced until a
+// replay, flagBootReplay: the boot replay waits for a declaration): nothing in the call ends
+// those, so they are refused at once (BUG-1170).
+func (n *Node) barrierMayHaveEnded(slot uint16, dbID uint64) bool {
+	return n.pairs.Snapshot(slot, dbID).Flags&(flagReplayNeeded|flagBootReplay) == 0
+}
+
 // writeHere is one pass of a write through this node's write path: Held when the pair is held,
 // with its cause.
 func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
@@ -1084,11 +1370,11 @@ func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswe
 	n.own.Acquire(req.Slot, req.DBID)
 	answer, err := n.writer.Write(ctx, req)
 	if err != nil {
-		// A refused append fences the pair until its log is replayed (write path section 2
-		// row 8); replaying now lets the next write reuse the position instead of wedging.
-		// A pair that waits for its boot replay is not recovered here: that goroutine owns it. Nor is one
-		// whose log was closed under the write: the node is closing, the pair stays fenced and the next
-		// boot replays it, and a scan of the closed log would only join its own failure into the client's error.
+		// A refused append fences the pair until its log is replayed; replaying now lets the next write reuse
+		// the position instead of wedging. A pair that waits for its boot replay is not recovered here: that
+		// goroutine owns it. Nor is one whose log was closed under the write: the node is closing, the pair
+		// stays fenced and the next boot replays it, and a scan of the closed log would only join its own
+		// failure into the client's error.
 		if flags := n.pairs.Snapshot(req.Slot, req.DBID).Flags; flags&flagReplayNeeded != 0 && flags&flagBootReplay == 0 && !errors.Is(err, storage.ErrLogClosed) {
 			if recoverErr := n.recoverPair(ctx, req.Slot, req.DBID); recoverErr != nil {
 				return answer, errors.Join(err, fmt.Errorf("replaying the pair after the refused append failed too: %w", recoverErr))
@@ -1114,7 +1400,7 @@ func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswe
 		}
 		if answer.HoldCause == "" {
 			if pair := n.pairs.Snapshot(req.Slot, req.DBID); pair.Flags&flagReplayed == 0 {
-				answer.HoldCause = n.undecidedCause()
+				answer.HoldCause = n.undecided()
 				if answer.HoldCause == "" {
 					noteNotReplayed(req.Slot, req.DBID, pair)
 				}
@@ -1130,7 +1416,7 @@ func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswe
 }
 
 // recoverPair replays the log from the pair's record after a failed apply, then lets the
-// pair order again (write path §2 row 9).
+// pair order again.
 //
 // A row 9 answers every pending write of the pair with an apply failure, up to pipelineCap of them, and
 // each asks for this recovery: callers that arrive while a recovery of the pair is running wait for it
@@ -1144,11 +1430,11 @@ func (s nodeSender) writeHere(ctx context.Context, req WriteRequest) (WriteAnswe
 func (n *Node) recoverPair(ctx context.Context, slot uint16, db uint64) error {
 	return n.recovering.do(ctx, pairKey{slot, db}, func() error {
 		n.pairs.Snapshot(slot, db) // drains the pair's pending list before the scan's end is read
-		from, err := n.recoverFrom(slot, db)
+		from, horizon, err := n.recoverFrom(slot, db)
 		if err != nil {
 			return err
 		}
-		if err := n.tail.ScanRecovering(ctx, from, pairKey{slot, db}); err != nil {
+		if err := n.tail.ScanRecovering(ctx, from, horizon, pairKey{slot, db}); err != nil {
 			return err
 		}
 		// A scan that returned cleanly can leave the owed record unapplied. The practical case is a pair
@@ -1221,11 +1507,37 @@ func (f *pairFlights) do(ctx context.Context, key pairKey, run func() error) err
 }
 
 // recoverFrom is the cursor recoverPair replays from: the pair record's WAL cursor, or 1
-// when the pair has no record. On a cluster node the record is the seed record, read
-// through the Reconciler (seeding-completion plan §0.2); a single node keeps the 32-byte
-// record. The horizon clamp ("start at the horizon" on ErrBelowHorizon) is the
-// storage-format plan's F8, not this function's.
-func (n *Node) recoverFrom(slot uint16, db uint64) (uint64, error) {
+// when the pair has no record, and never below the log's first retained sequence. On a
+// cluster node the record is the seed record, read through the Reconciler; a single node keeps
+// the 32-byte record. A cursor below the first retained sequence is a quiet pair whose log was
+// cut past it. The log's first sequence is read through the checked call: a directory that
+// cannot be listed is an error here, never an empty log that would start the scan past every
+// record. The second result is the horizon of the scan: the first sequence when the scan
+// starts there, else 0 (see horizonOf).
+func (n *Node) recoverFrom(slot uint16, db uint64) (from, horizon uint64, err error) {
+	cursor, err := n.recordCursor(slot, db)
+	if err != nil {
+		return 0, 0, err
+	}
+	first, err := n.wal.FirstSequenceChecked()
+	if err != nil {
+		return 0, 0, fmt.Errorf("reading the first sequence of the log to recover slot %d: %w", slot, err)
+	}
+	from = max(cursor, first)
+	return from, horizonOf(from, first), nil
+}
+
+// horizonOf is first when a scan starting at from starts at the log's first retained sequence,
+// the scans that judge the pairs below it, and 0 for a scan that starts anywhere else.
+func horizonOf(from, first uint64) uint64 {
+	if from == first {
+		return first
+	}
+	return 0
+}
+
+// recordCursor is the WAL cursor of the pair's record, or 1 when the pair has none.
+func (n *Node) recordCursor(slot uint16, db uint64) (uint64, error) {
 	if n.cl != nil {
 		record, found := n.cl.seeding.Load().recon.Record(slot, db)
 		if !found {
@@ -1233,7 +1545,7 @@ func (n *Node) recoverFrom(slot uint16, db uint64) (uint64, error) {
 		}
 		return max(1, record.WALCursor), nil
 	}
-	snapshot := n.kv.NewSnapshot()
+	snapshot := n.stores.NewSnapshot()
 	raw, err := snapshot.Get(LocalPairRecordKey(slot, db))
 	snapshot.Discard()
 	if err == nil && len(raw) == localPairRecordLen {
@@ -1262,19 +1574,35 @@ func (e declaredEngines) ExpireNames(db, bucketID uint64, fieldID uint16) (datab
 	return database, view.Name, entry.Name, true
 }
 
-// view returns the cached declaration of bucketID, refetching it when the cache is cold.
+// view returns the cached declaration of bucketID, reading it once when the cache is cold.
 func (e declaredEngines) view(db, bucketID uint64) (SchemaView, error) {
+	return e.viewMemoised(db, bucketID, nil)
+}
+
+// viewMemoised is view for the apply of one record of a boot replay, whose memo (nil for any other
+// apply) spares a cold cache a read per record.
+//
+// The cold read is CacheSchema.ReadOnce, never Refetch and then View: this runs inside the pair's
+// section, where a lookup would wait for a bump's pass, which takes pair locks one at a time, or for the
+// declaration's own pair, which PairSet.With does not re-enter. Nothing it reads is cached (BUG-1050).
+func (e declaredEngines) viewMemoised(db, bucketID uint64, memo *replayMemo) (SchemaView, error) {
 	schemaView := e.node.schema.View(db, bucketID)
 	if !schemaView.Present {
+		if memo != nil {
+			if remembered, ok := memo.get(db, bucketID); ok {
+				return remembered, nil
+			}
+		}
 		// A cold cache is reached by a replay (boot or recoverPair), by a copy applying a shipped
 		// record (a copy admits no client write, so nothing filled its cache) and by an owner whose
 		// bounded cache evicted the entry between admission and apply.
-		// The refetch is a ring read: the slot of the declaration may belong to another node and
+		// The read goes to the ring: the slot of the declaration may belong to another node and
 		// the route needs the committed state, which a boot replay does not have yet. Such a
 		// replay defers the pair (Writer.replay), so a failure here is never fatal to the open.
 		ctx, cancel := context.WithTimeout(e.node.stopCtx, bootTimeout)
 		defer cancel()
-		if err := e.node.schema.Refetch(ctx, db, bucketID); err != nil {
+		read, err := e.node.schema.ReadOnce(ctx, db, bucketID)
+		if err != nil {
 			if errors.Is(err, ErrBucketNotFound) && !errors.Is(err, ErrBucketDropping) {
 				// A bare not-found may not be read as "dropped", on any path: the owner of the
 				// declaration slot answers from its raw Badger, which lacks the document while it
@@ -1296,14 +1624,15 @@ func (e declaredEngines) view(db, bucketID uint64) (SchemaView, error) {
 			if errors.Is(err, ErrBucketDropping) || errors.Is(err, ErrBucketNotFound) {
 				// A record naming a bucket that is dropping, or whose drop is proven, is an empty
 				// write, as one naming a retired field is: its keys are swept with the rest of the
-				// bucket (SPEC-GAP U42-3).
+				// bucket.
 				return SchemaView{}, fmt.Errorf("bucket %d in database %d is being dropped or was dropped: %w: %w", bucketID, db, errRetiredField, errUndeclaredField)
 			}
 			return SchemaView{}, fmt.Errorf("the declaration of bucket %d in database %d is not cached and reading it failed: %w", bucketID, db, err)
 		}
-		if schemaView = e.node.schema.View(db, bucketID); !schemaView.Present {
-			return SchemaView{}, fmt.Errorf("the declaration of bucket %d in database %d is not cached", bucketID, db)
+		if memo != nil {
+			memo.put(e.node.fetcher, db, bucketID, read)
 		}
+		return read, nil
 	}
 	return schemaView, nil
 }
@@ -1441,8 +1770,15 @@ func (n *Node) awaitDatabaseApplied(ctx context.Context, dbID uint64) error {
 // again after a restart (BUG-1112). It waits, within the same catch-up cap, for the member's own
 // state machine to apply that log, and reports true when it has not by then. A member of a larger
 // ring that is not the leader is catchUpToLeader's: it asks the others.
+//
+// A member that has applied nothing yet cannot tell which of the two it is: its member list is
+// empty until its log is applied, on a ring of three as on a ring of one. So it waits for whichever
+// comes first, its own election (it is alone) or a member list that names others (it is not, and
+// will not be elected while it follows). In the second case it asks the others, which it could not
+// do before it knew of them. Waiting for the election alone held every request through a
+// just-restarted member of a larger ring for the whole cap (BUG-1131).
 func (n *Node) ownLogUnapplied(ctx context.Context) bool {
-	if !n.raft.IsLeader() && len(n.raft.MemberIDs()) > 1 {
+	if n.followsOthers() {
 		return false
 	}
 	catchUpCap := forwardCatchUpWait
@@ -1451,7 +1787,23 @@ func (n *Node) ownLogUnapplied(ctx context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, catchUpCap)
 	defer cancel()
+	for !n.raft.IsLeader() {
+		if n.followsOthers() {
+			return n.catchUpToLeader(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	return n.raft.AwaitLogApplied(ctx) != nil
+}
+
+// followsOthers is true for a member that is not the leader of a ring its applied state says has
+// other members: the others can tell it how far the cluster got.
+func (n *Node) followsOthers() bool {
+	return !n.raft.IsLeader() && len(n.raft.MemberIDs()) > 1
 }
 
 // probeAskWait is the longest this member waits for one other member's answer to "how far have
@@ -1516,7 +1868,7 @@ func (n *Node) appliedElsewhere(ctx context.Context) uint64 {
 }
 
 // CreateBucket declares bucket name in database db with the given fields and returns its
-// id. It is the reverse-first create of conv §21: safe to repeat.
+// id. It is the reverse-first create: safe to repeat.
 func (n *Node) CreateBucket(ctx context.Context, db, name string, fields ...Field) (uint64, error) {
 	return n.CreateBucketWithAggregates(ctx, db, name, fields, nil)
 }
@@ -1528,42 +1880,44 @@ func (n *Node) CreateBucketExpiring(ctx context.Context, db, name string, spec E
 }
 
 // CreateBucketWithAggregates is CreateBucket for a bucket whose store fields declare
-// maintained aggregates (aggregate spec 2.1). Every aggregate names its store field.
+// maintained aggregates. Every aggregate names its store field.
 func (n *Node) CreateBucketWithAggregates(ctx context.Context, db, name string, fields []Field, aggregates []AggregateDecl) (uint64, error) {
 	return n.CreateBucketDeclared(ctx, db, name, ExpireSpec{}, fields, aggregates)
 }
 
-// CreateBucketDeclared is CreateBucket for a bucket that may declare expiry (spec), 'of'
+// CreateBucketDeclared is CreateBucket for a bucket that may declare expiry, 'of'
 // references (on its fields) and maintained aggregates together.
 func (n *Node) CreateBucketDeclared(ctx context.Context, db, name string, spec ExpireSpec, fields []Field, aggregates []AggregateDecl) (uint64, error) {
 	// Before the database is read and before anything is written: a statement whose clauses need a
 	// version this cluster has published but not reached is refused with
 	// the feature sentence, not with NOT_FOUND. The version is the published one, which is at or behind
-	// the applied one, so the gate refuses a moment longer and never admits early (RU-2's marker lag).
+	// the applied one, so the gate refuses a moment longer and never admits early.
 	if err := requireCreateBucketFeatures(n.raft.ClusterVersion()); err != nil {
 		return 0, err
 	}
-	dbID, err := n.database(ctx, db)
-	if err != nil {
-		return 0, err
-	}
-	entries := make([]FieldEntry, len(fields))
-	for i, field := range fields {
-		entries[i] = FieldEntry{Name: field.Name, Type: field.Type}
-	}
-	references, err := n.resolveReferences(ctx, db, name, fields)
-	if err != nil {
-		return 0, err
-	}
-	bucketID, err := n.creator.RunWithReferences(ctx, dbID, name, entries, references, spec, aggregates...)
-	if err != nil {
-		return 0, fmt.Errorf("creating bucket %q in database %q: %w", name, db, err)
-	}
-	return bucketID, nil
+	return retryTransientDDL(ctx, fmt.Sprintf("create bucket %s in %s { … }", name, db), func() (uint64, error) {
+		dbID, err := n.database(ctx, db)
+		if err != nil {
+			return 0, err
+		}
+		entries := make([]FieldEntry, len(fields))
+		for i, field := range fields {
+			entries[i] = FieldEntry{Name: field.Name, Type: field.Type}
+		}
+		references, err := n.resolveReferences(ctx, db, name, fields)
+		if err != nil {
+			return 0, err
+		}
+		bucketID, err := n.creator.RunWithReferences(ctx, dbID, name, entries, references, spec, aggregates...)
+		if err != nil {
+			return 0, fmt.Errorf("creating bucket %q in database %q: %w", name, db, err)
+		}
+		return bucketID, nil
+	})
 }
 
 // AlterBucket adds and drops fields of bucket name in database db and returns the field
-// table in force afterwards (conv 20): the new table is written as a pending field, then one
+// table in force afterwards: the new table is written as a pending field, then one
 // BUMP_SCHEMA publishes it. It is safe to repeat; a repeat after an interrupted alter
 // finishes it. Adding a field rewrites no document.
 func (n *Node) AlterBucket(ctx context.Context, db, name string, change AlterChange) (machine.FieldTable, error) {
@@ -1639,9 +1993,17 @@ func (b bucketRef) documentFieldOps(doc bson.D, checkTypes bool) (string, []clus
 		}
 		entry, ok := entryNamed(b.table, element.Key)
 		if !ok || isStoreType(entry.Type) {
-			return "", nil, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-				"field": element.Key, "db": b.db, "bucket": b.name, "declared": declaredScalars(b.table),
-			})}
+			var value []byte
+			if kind, raw, err := bson.MarshalValue(element.Value); err == nil {
+				value = append([]byte{byte(kind)}, raw...)
+			}
+			refusal := fieldNotDeclared(b.db, b.name, b.table, element.Key, value)
+			if !ok {
+				// Only a missing name can be a lag: a field that is declared as a store stays one after the
+				// node catches up, so a catch-up would only repeat the refusal at the cost of a round.
+				return "", nil, b.undeclaredIn(refusal)
+			}
+			return "", nil, refusal
 		}
 		kind, raw, err := bson.MarshalValue(element.Value)
 		if err != nil {
@@ -1676,15 +2038,14 @@ type writeOptions struct {
 }
 
 // WithRequestID sends the write under a request id of the caller's choosing. A retry with
-// the same id is answered from the first attempt (conv §18); without it every call draws a
-// fresh id.
+// the same id is answered from the first attempt; without it every call draws a fresh id.
 func WithRequestID(id [16]byte) WriteOption {
 	return func(o *writeOptions) { o.requestID = id }
 }
 
 // WithConcern asks for a write concern of level on this write instead of the database's
-// default (conv §17): ConcernOne is answered `applied` on the owner's copy alone, which a
-// later failover may discard. The zero level keeps the database default.
+// default: ConcernOne is answered `applied` on the owner's copy alone, which a later
+// failover may discard. The zero level keeps the database default.
 func WithConcern(level machine.Concern) WriteOption {
 	return func(o *writeOptions) { o.concern = level }
 }
@@ -1736,18 +2097,19 @@ func (n *Node) Insert(ctx context.Context, db, bucket string, doc bson.D, option
 	if err != nil {
 		return Inserted{}, err
 	}
-	ref, err := n.bucket(ctx, db, bucket)
-	if err != nil {
-		return Inserted{}, err
-	}
-	id, fields, err := ref.documentOp(doc)
-	if err != nil {
-		return Inserted{}, err
-	}
-	template := ref.template()
-	template.Fields = fields
-	answer, err := n.coord.Insert(ctx, InsertRequest{
-		Database: db, Bucket: bucket, DBID: ref.dbID, ID: id, Template: template, RequestID: opts.requestID, Deadline: opts.deadline, Concern: opts.concern,
+	var answer InsertAnswer
+	err = n.withCurrentTable(ctx, db, bucket, true, func(ref bucketRef) error {
+		id, fields, err := ref.documentOp(doc)
+		if err != nil {
+			return err
+		}
+		template := ref.template()
+		template.Fields = fields
+		observeStamp(ref, template.DeclVersion)
+		answer, err = n.coord.Insert(ctx, InsertRequest{
+			Database: db, Bucket: bucket, DBID: ref.dbID, ID: id, Template: template, RequestID: opts.requestID, Deadline: opts.deadline, Concern: opts.concern,
+		})
+		return err
 	})
 	if err != nil {
 		return Inserted{}, err
@@ -1802,6 +2164,11 @@ func bucketApplyFailureError(db, bucket string, answer WriteAnswer) error {
 	if answer.ApplyFailure == nil {
 		return nil
 	}
+	if answer.Unlogged {
+		return notApplied(errors.Join(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
+			"the write to %s.%s failed in the memory store after it took position %s, and a memory database keeps no log of document writes, so it left nothing behind. Nothing was written. Retry it",
+			db, bucket, answer.Pos)}, answer.ApplyFailure))
+	}
 	return outcomeAfterApplyFailure(answer, errors.Join(&cluster.Error{Code: cluster.CodeUnavailable, Message: fmt.Sprintf(
 		"the write to %s.%s is durable at %s but applying it failed, so it has no result. Retry it with the same request id to read its answer once the pair has recovered",
 		db, bucket, answer.Pos)}, answer.ApplyFailure))
@@ -1814,25 +2181,29 @@ func (n *Node) Upsert(ctx context.Context, db, bucket string, doc bson.D, option
 	if err != nil {
 		return Inserted{}, err
 	}
-	ref, err := n.bucket(ctx, db, bucket)
-	if err != nil {
-		return Inserted{}, err
-	}
-	id, fields, err := ref.documentOp(doc)
-	if err != nil {
-		return Inserted{}, err
-	}
-	if id == "" {
-		return Inserted{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
-			"an upsert into %s.%s needs an _id_. Nothing was written. Send db.%s.upsert({_id_: \"<id>\", …}), or db.%s.insert({…}) to have one made", db, bucket, bucket, bucket)}
-	}
-	encID, err := store.EncodeComponent(id)
-	if err != nil {
-		return Inserted{}, fmt.Errorf("encoding the _id_ %q: %w", id, err)
-	}
-	op := ref.template()
-	op.Class, op.IDValue, op.Fields = cluster.OpUpsert, stringValue(id), fields
-	answer, err := n.send(ctx, ref, encID, op, opts)
+	var id string
+	var answer WriteAnswer
+	err = n.withCurrentTable(ctx, db, bucket, true, func(ref bucketRef) error {
+		var fields []cluster.FieldOp
+		var err error
+		id, fields, err = ref.documentOp(doc)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf(
+				"an upsert into %s.%s needs an _id_. Nothing was written. Send db.%s.upsert({_id_: \"<id>\", …}), or db.%s.insert({…}) to have one made", db, bucket, bucket, bucket)}
+		}
+		encID, err := store.EncodeComponent(id)
+		if err != nil {
+			return fmt.Errorf("encoding the _id_ %q: %w", id, err)
+		}
+		op := ref.template()
+		op.Class, op.IDValue, op.Fields = cluster.OpUpsert, stringValue(id), fields
+		observeStamp(ref, op.DeclVersion)
+		answer, err = n.send(ctx, ref, encID, op, opts)
+		return err
+	})
 	if err != nil {
 		return Inserted{}, err
 	}
@@ -1880,23 +2251,22 @@ func (n *Node) GetFields(ctx context.Context, db, bucket, id string, fields []st
 	if err := checkFieldNames("fields", fields); err != nil {
 		return Document{}, err
 	}
-	ref, err := n.bucket(ctx, db, bucket)
-	if err != nil {
-		return Document{}, err
-	}
-	project, err := ref.projection(fields)
-	if err != nil {
-		return Document{}, err
-	}
-	encID, err := store.EncodeComponent(id)
-	if err != nil {
-		return Document{}, fmt.Errorf("encoding the _id_ %q: %w", id, err)
-	}
-	doc, err := n.readDocument(ctx, ref, encID, project)
-	if err != nil {
-		return Document{}, fmt.Errorf("reading %q from %s.%s: %w", id, db, bucket, err)
-	}
-	return doc, nil
+	var doc Document
+	err := n.withCurrentTable(ctx, db, bucket, false, func(ref bucketRef) error {
+		project, err := ref.projection(fields)
+		if err != nil {
+			return err
+		}
+		encID, err := store.EncodeComponent(id)
+		if err != nil {
+			return fmt.Errorf("encoding the _id_ %q: %w", id, err)
+		}
+		if doc, err = n.readDocument(ctx, ref, encID, project); err != nil {
+			return fmt.Errorf("reading %q from %s.%s: %w", id, db, bucket, err)
+		}
+		return nil
+	})
+	return doc, err
 }
 
 // readDocument reads the document encID of ref from its slot's owner. project is the
@@ -1911,6 +2281,13 @@ func (n *Node) readDocumentFrom(ctx context.Context, ref bucketRef, encID []byte
 	slot := ref.slot(encID)
 	n.own.Acquire(slot, ref.dbID)
 	return n.reader.Read(ctx, ReadRequest{Slot: slot, DBID: ref.dbID, BucketID: ref.entry.Decl.BucketID, EncID: encID, Fields: project, Local: local})
+}
+
+// readDocumentPinned is readDocument through the dump snapshot pin names.
+func (n *Node) readDocumentPinned(ctx context.Context, ref bucketRef, encID []byte, project []uint16, pin pinRead) (Document, error) {
+	slot := ref.slot(encID)
+	n.own.Acquire(slot, ref.dbID)
+	return n.reader.Read(ctx, pin.onto(ReadRequest{Slot: slot, DBID: ref.dbID, BucketID: ref.entry.Decl.BucketID, EncID: encID, Fields: project}))
 }
 
 // Delete removes a document. Deleting one that is not there is not an error.
@@ -1937,9 +2314,7 @@ func (n *Node) Delete(ctx context.Context, db, bucket, id string, options ...Wri
 func (b bucketRef) storeField(field string) (uint16, error) {
 	entry, ok := entryNamed(b.table, field)
 	if !ok || !isStoreType(entry.Type) {
-		return 0, &cluster.Error{Code: cluster.CodeFieldType, Message: cluster.CodeFieldType.Text(cluster.CondFieldNotDeclared, map[string]string{
-			"field": field, "db": b.db, "bucket": b.name, "declared": declaredScalars(b.table),
-		})}
+		return 0, fieldNotDeclared(b.db, b.name, b.table, field, nil)
 	}
 	return entry.ID, nil
 }
@@ -2024,11 +2399,11 @@ type Lease struct {
 	Until int64
 	// Elements are the leased messages in claim order, each a BSON document. A retry
 	// answered from the recorded entry (Deduped) returns the lease id and deadline without
-	// them: the owner records only those 24 bytes (conv §18). A client that lost the first
-	// reply sends the claim again with the same request id, takes the lease id from the
-	// answer and reads the messages with LeaseElements (the lease_get read, 0x87) while the
-	// lease is live; once the lease is acked, released or expired that read answers
-	// not found and the messages are back in the field to claim again.
+	// them: the owner records only those 24 bytes. A client that lost the first reply sends
+	// the claim again with the same request id, takes the lease id from the answer and
+	// reads the messages with LeaseElements (the lease_get read, 0x87) while the lease is
+	// live; once the lease is acked, released or expired that read answers not found and
+	// the messages are back in the field to claim again.
 	Elements [][]byte
 	// Deduped says the lease was recomposed from an earlier attempt of the same request.
 	Deduped bool
@@ -2210,10 +2585,15 @@ func (n *Node) Close() error {
 			n.bootReplayStop()
 			<-n.bootReplayDone
 		}
+		n.sectionTouches.stop()
 		if n.retention != nil {
 			n.retention.Stop()
 		}
 		n.retire.Close()
+		if n.cut != nil {
+			// No attempt of the log cut outlives the log or the store.
+			n.cut.close()
+		}
 		errs = append(errs, n.stopCluster())
 		if n.raft != nil {
 			errs = append(errs, n.raft.Close())
@@ -2231,6 +2611,13 @@ func (n *Node) Close() error {
 				n.buffered.failed(walErr)
 			}
 			errs = append(errs, walErr)
+		}
+		if n.walLockRelease != nil {
+			n.walLockRelease()
+			n.walLockRelease = nil
+		}
+		if n.mem != nil {
+			errs = append(errs, n.mem.Close())
 		}
 		if n.kv != nil {
 			errs = append(errs, n.kv.Close())
@@ -2277,9 +2664,9 @@ func (n *Node) handLeadershipOver() {
 }
 
 // BumpSchema commits BUMP_SCHEMA{db_id, from, to}. It returns once this node's FSM has applied
-// the command, which includes the node's own publication over its pair locks (conv 20 step
-// 6). A command built on a version that is no longer the committed one is refused
-// SCHEMA_NOT_CURRENT, and one built on an older state_seq STATE_MOVED; neither changed anything.
+// the command, which includes the node's own publication over its pair locks. A command built on
+// a version that is no longer the committed one is refused SCHEMA_NOT_CURRENT, and one built on
+// an older state_seq STATE_MOVED; neither changed anything.
 func (n *Node) BumpSchema(ctx context.Context, dbID uint64, from, to int64, note cluster.BumpNote) error {
 	if _, err := n.propose(ctx, cluster.CommandBumpSchema, cluster.BumpSchemaNoteBody(int64(dbID), from, to, note)); err != nil {
 		return fmt.Errorf("committing the schema bump of database %d from %d to %d: %w", dbID, from, to, err)

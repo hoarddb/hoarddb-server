@@ -13,14 +13,17 @@ import (
 )
 
 // The BUG-0808 renewal tests commit heartbeat_ms 250 instead of the default 100, so the quorum
-// bound (three heartbeats) is 750 ms and so is the lease clock check (three heartbeats between
-// renewer ticks, lease-renewer-cadence R2). The rule is the product's; only the scale is larger,
-// so that the renewer keeps ample room on a loaded race-detector VM while a slow step of 1.5 s is
-// still twice the bound: the slow-step test is red on a renewer inside the step by construction.
+// bound (five heartbeats) is 1250 ms and the lease clock check (three heartbeats between
+// renewer ticks) is 750 ms. The rule is the product's; only the scale is larger, so that the renewer keeps
+// ample room on a loaded race-detector VM while a slow step of 1.5 s is still over the first and twice the
+// second: the slow-step test is red on a renewer inside the step by construction.
 const (
 	renewalHeartbeatMs = 250
-	renewalBound       = 3 * renewalHeartbeatMs * time.Millisecond
-	renewalSlowStep    = 1500 * time.Millisecond
+	renewalBound       = 5 * renewalHeartbeatMs * time.Millisecond
+	// renewalTickGap is the lease clock check: a tick later than this voids the lease
+	// (machine.LeaseConfig.TickGapLimit). It is a bound of its own and does not follow renewalBound.
+	renewalTickGap  = 3 * renewalHeartbeatMs * time.Millisecond
+	renewalSlowStep = 1500 * time.Millisecond
 	// renewalStepDown is the committed step_down_ms (the default): a lease outlives its last
 	// renewal by up to this, and the quorum bound exists to stop serving well before it.
 	renewalStepDown = 2000 * time.Millisecond
@@ -50,10 +53,10 @@ func renewalClusterWith(t *testing.T, opts harness.Options) *harness.Cluster {
 // TestASlowSupervisorStepDoesNotStopANodeServing is BUG-0808: a supervisor step slowed by
 // something that is not a quorum round (an activation ask, a voter reconcile, a disk sync on a
 // loaded host) must not make a healthy node refuse NO_QUORUM or LEASE_LAPSED. Every step of
-// every node waits 1.5 s, twice the quorum bound, while the network and the quorum rounds are
+// every node waits 1.5 s, longer than the quorum bound, while the network and the quorum rounds are
 // untouched. A renewer that runs inside the step renews once per 1.5 s and the node refuses;
 // a renewer of its own keeps every node servable and every write is acknowledged on the first
-// try, with no retry (lease-renewer-cadence H1, R3; mutation M6 turns it red).
+// try, with no retry.
 func TestASlowSupervisorStepDoesNotStopANodeServing(t *testing.T) {
 	c := renewalCluster(t)
 	for _, id := range c.IDs() {

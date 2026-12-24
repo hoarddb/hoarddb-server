@@ -77,7 +77,7 @@ func wantRebuiltEmailIndex(t *testing.T, s *Server, count int) {
 	}
 }
 
-// TestPreBuildIndexIsRebuiltWithNullEntries (spec §10's
+// TestPreBuildIndexIsRebuiltWithNullEntries (the
 // TestV1IndexDirectoryIsRebuiltNotTranslated, recast: there are no v1
 // directories, only descriptors that predate the null rule): a bucket whose
 // catalog holds a version-0 index comes up with a null entry for each
@@ -89,7 +89,7 @@ func TestPreBuildIndexIsRebuiltWithNullEntries(t *testing.T) {
 	wantRebuiltEmailIndex(t, second.core, 9)
 	// The null entries serve search({Email: null}), which answers what find
 	// answers for it — find matches an explicit null, and a missing field
-	// matches nothing — because search re-applies the filter (Step 12).
+	// matches nothing — because search re-applies the filter.
 	byNull := map[string]interface{}{"Email": nil}
 	keys, used := searchKeys(t, second.core, "users", byNull)
 	if want := scanKeys(t, second.core, "users", byNull); used != "Email_1" || strings.Join(keys, ",") != strings.Join(want, ",") {
@@ -97,9 +97,9 @@ func TestPreBuildIndexIsRebuiltWithNullEntries(t *testing.T) {
 	}
 }
 
-// TestRebuildClearsTheIndexRangeFirst (spec §10's TestRebuildDropsStaleV1Entries,
-// recast): an entry for a value no document carries is gone after the
-// rebuild. Clearing first is what makes a restart mid-rebuild idempotent.
+// TestRebuildClearsTheIndexRangeFirst (the TestRebuildDropsStaleV1Entries,
+// recast): an entry for a value no document carries is gone after the rebuild.
+// Clearing first is what makes a restart mid-rebuild idempotent.
 func TestRebuildClearsTheIndexRangeFirst(t *testing.T) {
 	dataDir := t.TempDir()
 	first := seedPreBuildIndex(t, dataDir, 6)
@@ -152,9 +152,9 @@ func smallRebuildBatches(t *testing.T, n int) {
 	t.Cleanup(func() { rebuildBatchEntries = previous })
 }
 
-// TestSearchRefusedWhileBuilding (spec §10): while a rebuild is held after its
-// first batch, search on the index is refused naming the state and the way
-// out; find and count answer, because they use no index.
+// TestSearchRefusedWhileBuilding: while a rebuild is held after its first
+// batch, search on the index is refused naming the state and the way out; find
+// and count answer, because they use no index.
 func TestSearchRefusedWhileBuilding(t *testing.T) {
 	dataDir := t.TempDir()
 	first := seedPreBuildIndex(t, dataDir, 30)
@@ -202,10 +202,9 @@ func TestSearchRefusedWhileBuilding(t *testing.T) {
 	}
 }
 
-// TestCrashMidRebuildRestartsCleanly (spec §10): a rebuild that fails after
-// its second batch leaves the index building and version 0 on disk; the next
-// start rebuilds it whole — complete, version 2, no duplicate and no stale
-// entry.
+// TestCrashMidRebuildRestartsCleanly: a rebuild that fails after its second
+// batch leaves the index building and version 0 on disk; the next start
+// rebuilds it whole — complete, version 2, no duplicate and no stale entry.
 func TestCrashMidRebuildRestartsCleanly(t *testing.T) {
 	dataDir := t.TempDir()
 	first := seedPreBuildIndex(t, dataDir, 30)
@@ -307,11 +306,11 @@ func seedConflictedUnique(t *testing.T, dataDir string) *catalogServer {
 	return cs
 }
 
-// TestRebuildRefusesToMarkReadyOnDuplicate (spec §10; guard 5): a unique
-// index rebuilt over documents that already hold one value twice is marked
-// conflicted — persisted, so a restart does not forget it — and search refuses
-// it naming both documents; find and count answer, and nothing is deleted or
-// chosen for the operator.
+// TestRebuildRefusesToMarkReadyOnDuplicate (guard 5): a unique index rebuilt
+// over documents that already hold one value twice is marked conflicted —
+// persisted, so a restart does not forget it — and search refuses it naming
+// both documents; find and count answer, and nothing is deleted or chosen for
+// the operator.
 func TestRebuildRefusesToMarkReadyOnDuplicate(t *testing.T) {
 	dataDir := t.TempDir()
 	first := seedConflictedUnique(t, dataDir)
@@ -341,8 +340,8 @@ func TestRebuildRefusesToMarkReadyOnDuplicate(t *testing.T) {
 	}
 }
 
-// TestConflictedIndexDoesNotTakeTheBucketOffline (spec §10): another index of
-// the bucket still answers search.
+// TestConflictedIndexDoesNotTakeTheBucketOffline: another index of the bucket
+// still answers search.
 func TestConflictedIndexDoesNotTakeTheBucketOffline(t *testing.T) {
 	dataDir := t.TempDir()
 	first := seedConflictedUnique(t, dataDir)

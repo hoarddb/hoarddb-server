@@ -11,9 +11,9 @@ import (
 )
 
 // constantsFileName is the file beside v1.json that holds the numbers a driver's
-// consume loop needs (claim-ack-spec 13.4): the server's bounds, which come from
-// the store's exported constants so they cannot drift, and the loop's own backoff
-// and margin, which the driver owns and the generator states once for all three.
+// consume loop needs: the server's bounds, which come from the store's exported
+// constants so they cannot drift, and the loop's own backoff and margin, which
+// the driver owns and the generator states once for all three.
 const constantsFileName = "consume-constants.json"
 
 // consumeConstants is the content of constantsFileName.
@@ -29,7 +29,7 @@ type consumeConstants struct {
 	MaxDeliveries  int   `json:"max_deliveries"`
 	ItemIDsMax     int   `json:"item_ids_max"`
 
-	// The consume loop's (claim-ack-spec 13.2).
+	// The consume loop's.
 	ConsumeBackoffFloorMs   int64   `json:"consume_backoff_floor_ms"`
 	ConsumeBackoffCeilingMs int64   `json:"consume_backoff_ceiling_ms"`
 	ConsumeBackoff          string  `json:"consume_backoff"`

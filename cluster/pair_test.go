@@ -23,9 +23,8 @@ func TestPairStateIsOneValuePerPair(t *testing.T) {
 	if other := set.Snapshot(7, 4); other != (Pair{}) {
 		t.Fatalf("a different database must have its own state, got %+v", other)
 	}
-	// 80 B: the owner state with the append's epoch beside its seq (write path §3.1) and the
-	// peer string header; a copy per bucket would show up as growth here, so pin the
-	// ceiling.
+	// 80 B: the owner state with the append's epoch beside its seq and the peer string
+	// header; a copy per bucket would show up as growth here, so pin the ceiling.
 	if size := unsafe.Sizeof(Pair{}); size > 80 {
 		t.Fatalf("Pair is %d bytes, want at most 80", size)
 	}

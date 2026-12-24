@@ -10,7 +10,7 @@ import (
 )
 
 // sqlLogFixture is an application: its schema dump and a captured query log
-// in one of the formats (spec section 10).
+// in one of the formats.
 type sqlLogFixture struct {
 	name, schema, log string
 }
@@ -82,7 +82,7 @@ func TestPlanSQLQueueMatchesGolden(t *testing.T) {
 
 // TestPlanSQLReportingIsNotAFit: run-time GROUP BY joins and transactions across
 // orders, lines and stock are most of the executions, so rules 3 and 5 fail and
-// half or more of the workload cannot be served (Q2).
+// half or more of the workload cannot be served.
 func TestPlanSQLReportingIsNotAFit(t *testing.T) {
 	fixture := sqlLogFixtures[3]
 	fixture.checkGoldens(t)
@@ -116,9 +116,9 @@ func TestPlanSQLRuleEvidenceHasNoRepeats(t *testing.T) {
 	}
 }
 
-// TestPlanSQLLogWritesNoLiteral is the canary test of section 8: the blog log is
-// seeded with names, ids and addresses in its literals, and none of them reaches
-// any output, with or without --json, in a saved model, saved answers or stderr.
+// TestPlanSQLLogWritesNoLiteral is the canary test: the blog log is seeded with
+// names, ids and addresses in its literals, and none of them reaches any output,
+// with or without --json, in a saved model, saved answers or stderr.
 func TestPlanSQLLogWritesNoLiteral(t *testing.T) {
 	for _, fixture := range append(slices.Clone(sqlLogFixtures), sqlLogFixture{"blog digest", "blog.mysql.sql", "blog.mysql.digest.tsv"}) {
 		t.Run(fixture.name, func(t *testing.T) {

@@ -10,9 +10,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Step 5 of the shared-storage build: the apply fence belongs to Server, is
-// reference-counted, and takes its mode from the opcode. These are the fence
-// halves of spec T-27(a).
+// The apply fence belongs to Server, is reference-counted, and takes its mode
+// from the opcode. These are the fence halves.
 
 func handlerSend(t *testing.T, handler transport.RequestHandler, op transport.Opcode, req any) *transport.Frame {
 	t.Helper()
@@ -79,8 +78,8 @@ func TestStandaloneDropWaitsForInFlightWrites(t *testing.T) {
 	}
 }
 
-// TestFenceMapIsBoundedByInFlight is N-12: the fence map holds an entry per
-// name with an operation in flight, not one per name ever written.
+// TestFenceMapIsBoundedByInFlight: the fence map holds an entry per name with
+// an operation in flight, not one per name ever written.
 func TestFenceMapIsBoundedByInFlight(t *testing.T) {
 	const names = 10000
 	s := newTestServer(t)

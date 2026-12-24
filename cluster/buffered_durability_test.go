@@ -8,14 +8,14 @@ import (
 	"testing"
 )
 
-// The refusal texts of buffered-durability spec 5.1, written out here so a rewording is a test
-// change. Each names the database, says nothing was changed and gives the exact command that fixes it.
+// The refusal texts, written out here so a rewording is a test change. Each names the database, says
+// nothing was changed and gives the exact command that fixes it.
 const (
 	bufferedR1 = `Database "%s": durability: buffered keeps one copy in this release, and this create asks for replication_factor %d. Nothing was created. Run 'create database %s { replication_factor: 1, durability: buffered }', or leave out durability to keep every acknowledged write durable with %d copies.`
 	bufferedR2 = `Database "%s": a memory database writes no log, so there is nothing to buffer and it is already lost on restart. Nothing was created. Leave out durability.`
 	bufferedR3 = `Database "%s" is buffered (durability: buffered) and keeps one copy in this release, so its replication factor cannot be raised. Nothing was changed. Run 'alter database %s { durability: durable }' first, then 'alter database %s { replication_factor: %d }'.`
 	bufferedR4 = `Database "%s" keeps every acknowledged write durable, and making it buffered is not supported in this release. Nothing was changed. Create a new database with 'create database <name> { replication_factor: 1, durability: buffered }' and load it with the restore or ingest command's --buffered flag.`
-	// R4b is a buffered row asked to become buffered.
+	// One case is a buffered row asked to become buffered.
 	bufferedR4b = `Database "%s" is already buffered. Nothing was changed. Run 'describe database %s' to see its durability.`
 	bufferedR5  = `Database "%s": this alter sets both replication_factor and durability, and one alter changes one of them. Nothing was changed. Run 'alter database %s { durability: durable }' first, then 'alter database %s { replication_factor: <n> }'.`
 	bufferedR6  = `alter_database: send rf, the replication factor to raise the database to (2 or more copies needs 3 voters), or durability: durable to make a buffered database durable.`
@@ -51,12 +51,13 @@ func bufferedRefused(t *testing.T, st ClusterState, kind byte, body []byte, code
 	}
 }
 
-// TestBufferedCreateAndRaiseRefusals is T7a: the refusals of spec 5.1 through the state machine, in
-// their order, with the texts exact. Against: no refusal for a buffered create with rf 2, R1 after the
-// RF_UNSUPPORTED rules, an alter that takes both or neither member, a raise of a buffered row.
+// TestBufferedCreateAndRaiseRefusals: the refusals through the state machine, in their order, with
+// the texts exact. Against: no refusal for a buffered create with rf 2, the buffered refusal after
+// the RF_UNSUPPORTED rules, an alter that takes both or neither member, a raise of a buffered row.
 func TestBufferedCreateAndRaiseRefusals(t *testing.T) {
 	t.Run("R1 buffered with rf 2 is refused before the RF_UNSUPPORTED rules", func(t *testing.T) {
-		// One voter and one data member: without R1 first this would be RF_UNSUPPORTED.
+		// One voter and one data member: without the buffered refusal first this would
+		// be RF_UNSUPPORTED.
 		st := ru3State(t, StateLevel)
 		bufferedRefused(t, st, CommandCreateDatabase, bufferedCreateBody("log", st.NextDatabaseID, 2, fsmStr("durability", "buffered")),
 			CodeInvalidArgument, fmt.Sprintf(bufferedR1, "log", 2, "log", 2))
@@ -126,10 +127,10 @@ func TestBufferedCreateAndRaiseRefusals(t *testing.T) {
 	})
 }
 
-// TestTheBufferedRowSurvivesTheSnapshotAndTheLog is T16: a buffered row survives a snapshot encode
-// and decode and a replay of the commands that made it, and a state with no buffered database
-// carries no "durability" anywhere, so it is byte-identical to the level before except the level.
-// Against: a decoder that drops the element, an encoder that writes it for every row.
+// TestTheBufferedRowSurvivesTheSnapshotAndTheLog: a buffered row survives a snapshot encode and
+// decode and a replay of the commands that made it, and a state with no buffered database carries
+// no "durability" anywhere, so it is byte-identical to the level before except the level. Against:
+// a decoder that drops the element, an encoder that writes it for every row.
 func TestTheBufferedRowSurvivesTheSnapshotAndTheLog(t *testing.T) {
 	commands := []struct {
 		kind byte
@@ -179,8 +180,8 @@ func TestTheBufferedRowSurvivesTheSnapshotAndTheLog(t *testing.T) {
 	}
 }
 
-// TestTheVocabularyGateRefusesBufferedBelowTheLevel is T16b: with the cluster at one version below
-// the level, a create carrying durability: buffered, an alter naming durability and a snapshot row
+// TestTheVocabularyGateRefusesBufferedBelowTheLevel: with the cluster at one version below the
+// level, a create carrying durability: buffered, an alter naming durability and a snapshot row
 // carrying it are each refused with RequireFeature's text; at the level they pass. Against: a row
 // missing from the vocabulary table, an encoder that does not gate the snapshot path.
 func TestTheVocabularyGateRefusesBufferedBelowTheLevel(t *testing.T) {

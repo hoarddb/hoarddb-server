@@ -89,10 +89,9 @@ type DurabilityAlterResult struct {
 // AlterDatabaseDurability makes a buffered database durable, then confirms every write acknowledged while it
 // was buffered: the commit moves the row, and the log sync that follows makes the entries answered before the
 // commit durable on every member. The sync runs even when the row is already durable, so a repeat after an
-// UNAVAILABLE finishes the confirmation (buffered-durability spec 5.3). A write that re-reads the row after a
-// member applied the commit takes the durable path, and one that read it before appended its entry before the
-// member's log sync, which LOG_SYNC's wait for the sender's state seq orders after the commit. The caller holds
-// ringServer.adminMu.
+// UNAVAILABLE finishes the confirmation. A write that re-reads the row after a member applied the commit takes
+// the durable path, and one that read it before appended its entry before the member's log sync, which
+// LOG_SYNC's wait for the sender's state seq orders after the commit. The caller holds ringServer.adminMu.
 func (n *Node) AlterDatabaseDurability(ctx context.Context, name string) (DurabilityAlterResult, error) {
 	return n.alterDurable(ctx, name, nil)
 }
@@ -146,8 +145,8 @@ type SyncResult struct {
 	SyncedNodes int
 }
 
-// SyncDatabase makes every write acknowledged to the database before the call durable on every member
-// (buffered-durability spec 4.1). It is accepted on a durable database, so a loader needs no branch.
+// SyncDatabase makes every write acknowledged to the database before the call durable on every
+// member. It is accepted on a durable database, so a loader needs no branch.
 func (n *Node) SyncDatabase(ctx context.Context, name string) (SyncResult, error) {
 	row, err := n.databaseRowForSync(name)
 	if err != nil {

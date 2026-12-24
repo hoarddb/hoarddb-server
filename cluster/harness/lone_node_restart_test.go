@@ -9,11 +9,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 )
 
-// TestALoneNodeKeepsItsDataAcrossAStop (A1a-9, passes before and after: a cluster of one is what a
-// cluster-off node already was, so this pins what the zero-config start relies on): one node takes
-// a write and is stopped cleanly, the way SIGTERM stops a server. The stop returns at once,
-// because there is no other voter to hand leadership to, and the reopened node elects itself and
-// still holds the write.
+// TestALoneNodeKeepsItsDataAcrossAStop (a cluster of one is what a cluster-off node already was,
+// so this pins what the zero-config start relies on): one node takes a write and is stopped
+// cleanly, the way SIGTERM stops a server. The stop returns at once, because there is no other
+// voter to hand leadership to, and the reopened node elects itself and still holds the write.
 func TestALoneNodeKeepsItsDataAcrossAStop(t *testing.T) {
 	c := harness.NewCluster(t, 1, harness.Options{})
 	lone := c.AwaitLeader(10 * time.Second)

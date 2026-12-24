@@ -5,8 +5,8 @@ package server
 import "errors"
 
 // Off Linux every host probe refuses rather than report a value it did not
-// read (node-capacity-spec.md N-4): the sampler then reports each resource as
-// unavailable, never as empty.
+// read: the sampler then reports each resource as unavailable, never as
+// empty.
 
 func readOpenFDs() (open, limit int64, err error) {
 	return 0, 0, errors.New("fds capacity measurement is only implemented on linux")

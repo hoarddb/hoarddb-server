@@ -179,8 +179,8 @@ func TestAReplayingBatchEntryKeepsItsPairHeld(t *testing.T) {
 
 // TestABatchThatDoesNotComeBackInTimeLeavesItsPairsToTheSingleQuery: a batch still out after
 // handoffBatchWait leaves its pairs to the single query, so a slow or hung peer costs one wait and
-// never holds a pair for good (review R2), and the Tick still ends within its budget.
-// [BREAK: on a late batch, hold its pairs instead of asking the single query]
+// never holds a pair for good, and the Tick still ends within its budget. [BREAK: on a late batch,
+// hold its pairs instead of asking the single query]
 func TestABatchThatDoesNotComeBackInTimeLeavesItsPairsToTheSingleQuery(t *testing.T) {
 	node, owned := batchNode(t, 5)
 	node.link.batchHang["B"] = true
@@ -209,12 +209,27 @@ type hookLink struct {
 	hookPeer string
 	once     sync.Once
 	hook     func()
+	// finished is closed when the hook has run. A single query waits for it: the hook changes what
+	// the node is, and a Tick that stopped waiting for the batch (a loaded host can hold the hook for
+	// hundreds of ms, past the Tick's 100 ms wait) must not read the pair before it has finished.
+	finished chan struct{}
+}
+
+func (l *hookLink) QueryPosition(ctx context.Context, peer string, query PositionQuery) (PositionReply, error) {
+	if l.hook != nil {
+		select {
+		case <-l.finished:
+		case <-ctx.Done():
+			return PositionReply{}, ctx.Err()
+		}
+	}
+	return l.u33Link.QueryPosition(ctx, peer, query)
 }
 
 func (l *hookLink) QueryPositions(ctx context.Context, peer string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
 	entries, err := l.u33Link.QueryPositions(ctx, peer, db, slots)
 	if peer == l.hookPeer && l.hook != nil {
-		l.once.Do(l.hook)
+		l.once.Do(func() { l.hook(); close(l.finished) })
 	}
 	return entries, err
 }
@@ -239,7 +254,7 @@ func hookNodeOf(t *testing.T, count int) (*u33Node, *hookLink, []uint16) {
 		}
 	}
 	node := newU33Node("A")
-	link := &hookLink{u33Link: node.link, hookPeer: "B"}
+	link := &hookLink{u33Link: node.link, hookPeer: "B", finished: make(chan struct{})}
 	node.h = NewHandoff(HandoffConfig{Self: "A", Pairs: node.pairs, Link: link, CatchUp: node.catch, Drain: node.drain, Clock: node.clock, Retry: u33Retry})
 	node.h.OnEpoch(state)
 	for _, slot := range owned {
@@ -267,12 +282,12 @@ func wantTargetNotFromTheBatch(t *testing.T, node *u33Node, owned []uint16, ahea
 	}
 }
 
-// TestABatchAnswerIsNotUsedAfterAnEpochMovesThePair is review F2: epochs fed while the batch is out
-// change the pair's generation without freeing its entry. A is committed down (epoch 6, B owns, A's
-// entry becomes a sending hold), then active again (epoch 7, the same entry awaits B again) and B
-// proves its stop, holding writes at epoch 6 that its batch answer, taken at epoch 5, does not show.
-// The answer was planned for the generation before and must not be taken.
-// [BREAK: in positionBatch.answer, check only that the entry is the one planned]
+// TestABatchAnswerIsNotUsedAfterAnEpochMovesThePair: epochs fed while the batch is out change the
+// pair's generation without freeing its entry. A is committed down (epoch 6, B owns, A's entry
+// becomes a sending hold), then active again (epoch 7, the same entry awaits B again) and B proves
+// its stop, holding writes at epoch 6 that its batch answer, taken at epoch 5, does not show. The
+// answer was planned for the generation before and must not be taken. [BREAK: in
+// positionBatch.answer, check only that the entry is the one planned]
 func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePair(t *testing.T) {
 	node, link, owned := hookNode(t)
 	ahead := cluster.Position{Epoch: 6, Seq: 9}
@@ -301,17 +316,17 @@ func TestABatchAnswerIsNotUsedAfterAnEpochMovesThePair(t *testing.T) {
 		node.link.replies["B"] = PositionReply{State: PositionStateReady, AppliedPos: ahead}
 		node.link.mu.Unlock()
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	wantTargetNotFromTheBatch(t, node, owned, ahead)
 }
 
-// TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgain is review F1 (an ABA on the pair's entry):
-// while B's batch is out, A is committed down (epoch 6, B owns and sends READY, so A's entry is
-// freed), then active again (epoch 7, A owns, a new entry whose generation starts again, with B
-// the predecessor) and B proves its stop. B acknowledged writes at epoch 6 that its batch answer,
+// TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgain (an ABA on the pair's entry): while B's
+// batch is out, A is committed down (epoch 6, B owns and sends READY, so A's entry is freed),
+// then active again (epoch 7, A owns, a new entry whose generation starts again, with B the
+// predecessor) and B proves its stop. B acknowledged writes at epoch 6 that its batch answer,
 // taken at epoch 5, does not show; before the fix all four pairs opened behind them with no
-// further query.
-// [BREAK: key the batch's answers by the pair and its generation only, not the planned entry]
+// further query. [BREAK: key the batch's answers by the pair and its generation only, not the
+// planned entry]
 func TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgain(t *testing.T) {
 	node, link, owned := hookNode(t)
 	ahead := cluster.Position{Epoch: 6, Seq: 9}
@@ -336,14 +351,14 @@ func TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgain(t *testing.T) {
 		node.link.replies["B"] = PositionReply{State: PositionStateReady, AppliedPos: ahead}
 		node.link.mu.Unlock()
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	wantTargetNotFromTheBatch(t, node, owned, ahead)
 }
 
-// TestBatchStatsCountLateAndFailedBatches is review F4: a batch not answered within handoffBatchWait
-// sends its pairs to the single query, the slow path at thousands of pairs, so the node counts batches
-// sent, late, not sent and failed, and a slow restart can say whether that is why.
-// [BREAK: do not count a late batch]
+// TestBatchStatsCountLateAndFailedBatches: a batch not answered within handoffBatchWait sends its
+// pairs to the single query, the slow path at thousands of pairs, so the node counts batches sent,
+// late, not sent and failed, and a slow restart can say whether that is why. [BREAK: do not count a
+// late batch]
 func TestBatchStatsCountLateAndFailedBatches(t *testing.T) {
 	node, _ := batchNode(t, 5)
 	node.link.batchHang["B"] = true
@@ -356,12 +371,12 @@ func TestBatchStatsCountLateAndFailedBatches(t *testing.T) {
 	}
 }
 
-// TestAdvanceDoesNotFinishAPairReCreatedDuringItsCatchUp is review R4: advance reads the pair's entry,
-// unlocks for the catch-up and re-checks it after. Inside the catch-up the entry is freed (A down,
-// B owns and sends READY) and re-created (A back at epoch 7, B proves its stop) and the new entry's
-// own target is taken (B at 0:0, so applied already meets it). The catch-up advance ran was the old
-// entry's: the new one must stay held until its own advance, never open on it.
-// [BREAK: in advance's re-check, compare the gen only, not the entry]
+// TestAdvanceDoesNotFinishAPairReCreatedDuringItsCatchUp: advance reads the pair's entry, unlocks for
+// the catch-up and re-checks it after. Inside the catch-up the entry is freed (A down, B owns and
+// sends READY) and re-created (A back at epoch 7, B proves its stop) and the new entry's own target is
+// taken (B at 0:0, so applied already meets it). The catch-up advance ran was the old entry's: the new
+// one must stay held until its own advance, never open on it. [BREAK: in advance's re-check, compare
+// the gen only, not the entry]
 func TestAdvanceDoesNotFinishAPairReCreatedDuringItsCatchUp(t *testing.T) {
 	node, _, owned := hookNodeOf(t, 1)
 	slot := owned[0]
@@ -412,11 +427,10 @@ func (l *deadlineLink) QueryPositions(ctx context.Context, peer string, db uint6
 	return l.u33Link.QueryPositions(ctx, peer, db, slots)
 }
 
-// TestABatchThatHitsADeadlineIsLateNotFailed is review N3: on a loaded VM most batches failed with a
-// socket i/o timeout (os.ErrDeadlineExceeded) that arrived before the context's own timer, and were
-// counted as a silent peer, holding their pairs, instead of late, leaving them to the single query.
-// A deadline is lateness, whichever timer fires first.
-// [BREAK: classify only a done context as late]
+// TestABatchThatHitsADeadlineIsLateNotFailed: on a loaded VM most batches failed with a socket i/o
+// timeout (os.ErrDeadlineExceeded) that arrived before the context's own timer, and were counted as
+// a silent peer, holding their pairs, instead of late, leaving them to the single query. A deadline
+// is lateness, whichever timer fires first. [BREAK: classify only a done context as late]
 func TestABatchThatHitsADeadlineIsLateNotFailed(t *testing.T) {
 	node, owned := batchNode(t, 5)
 	link := &deadlineLink{u33Link: node.link, peer: "B"}
@@ -437,4 +451,19 @@ func TestABatchThatHitsADeadlineIsLateNotFailed(t *testing.T) {
 	if stats := node.h.BatchStats(); stats.Failed != 0 || stats.Late == 0 {
 		t.Fatalf("batch stats %+v, want B's batch counted late and none failed", stats)
 	}
+}
+
+// tickPastHook is a Tick, then a Tick after the link's hook has finished. On a loaded host the hook
+// takes longer than the Tick's 100 ms batch wait, so the first Tick may end with the hook half done:
+// what must hold either way is that no pair opens on the answer asked before the hook, and that is
+// read after the second Tick.
+func tickPastHook(t *testing.T, node *u33Node, link *hookLink) {
+	t.Helper()
+	_ = node.h.Tick(context.Background())
+	select {
+	case <-link.finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the link's hook did not finish")
+	}
+	_ = node.h.Tick(context.Background())
 }

@@ -34,7 +34,7 @@ var hostCgroupPaths = cgroupPaths{
 
 // memoryLimitSource says where the memory ratio's denominator came from. The
 // sampler announces it, because a limit set by memory.high means "throttled",
-// not "full" (node-capacity-build.md §0.2).
+// not "full".
 type memoryLimitSource int
 
 const (
@@ -75,10 +75,9 @@ type cgroupMount struct {
 }
 
 // readMemoryLimit resolves the memory limit the kernel applies to this
-// process (node-capacity-spec.md §3.2, with build doc §0.2 and §0.3 item 1).
-// It never turns a failed read into MemTotal: MemTotal is returned only when
-// the walk proves no visible level sets a limit, or when the host's memory
-// controller is cgroup v1's.
+// process. It never turns a failed read into MemTotal: MemTotal is returned
+// only when the walk proves no visible level sets a limit, or when the host's
+// memory controller is cgroup v1's.
 func readMemoryLimit(p cgroupPaths) (memoryLimit, error) {
 	cgroupLines, err := readLines(p.procCgroup)
 	if err != nil {

@@ -18,9 +18,9 @@ import (
 // sync that sampled a lower floor before a concurrent sync sampled a higher one, and that writes
 // the marker last with the higher version, writes the higher floor, so the newer slot never
 // carries a floor below the older slot's and the next open after a clean Close succeeds; red
-// while the advance writes its own sampled floor: the open refuses the store as damaged (review
-// of S-3, F-1)]. The order: A samples floor 3 and stalls; B samples 7, syncs, reads its version
-// and advances (V_B, 7); A then syncs, reads V_A > V_B and advances.
+// while the advance writes its own sampled floor: the open refuses the store as damaged]. The
+// order: A samples floor 3 and stalls; B samples 7, syncs, reads its version and advances (V_B,
+// 7); A then syncs, reads V_A > V_B and advances.
 func TestTwoConcurrentSyncsThatSampledTheirFloorsOutOfOrderLeaveAMarkerTheNextOpenReads(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "badger")
 	kv, err := openVouchedTestStore(dir, vouchedTestTuning)
@@ -99,8 +99,7 @@ func requirePoisonedWith(t *testing.T, err, cause error, who string) {
 // check while another sync's marker advance was in flight, and then waited for the marker's mutex,
 // returns the poison that advance's failure set and writes nothing; red while the poison is read
 // only before the mutex: the queued sync advances the marker after the failure, so the failed
-// advance is retried (review of S-3, F-2: "A returned the error, B returned nil, syncMarkerFile
-// called twice")].
+// advance is retried ("A returned the error, B returned nil, syncMarkerFile called twice")].
 func TestASyncQueuedBehindAFailedMarkerAdvanceReturnsThePoison(t *testing.T) {
 	kv, _ := openVouchedForTest(t)
 	setDurably(t, kv, "warm")
@@ -152,8 +151,8 @@ func TestASyncQueuedBehindAFailedMarkerAdvanceReturnsThePoison(t *testing.T) {
 // Badger sync succeeded, that passed its poison check and waits for the marker's mutex while a
 // third sync's Badger sync fails and poisons the store, returns that poison and writes nothing:
 // the failed Badger sync may have covered a write this one's success does not prove on disk
-// (write_refusal.go); red while the poison is read only before the mutex (review of S-3, F-2,
-// the Badger-sync window)]. C holds the mutex in its slot write; B queues; A's Badger sync fails.
+// (write_refusal.go); red while the poison is read only before the mutex (the Badger-sync
+// window)]. C holds the mutex in its slot write; B queues; A's Badger sync fails.
 func TestASyncQueuedOnTheMarkerWhileAnotherBadgerSyncFailedReturnsThePoison(t *testing.T) {
 	kv, _ := openVouchedForTest(t)
 	setDurably(t, kv, "warm")

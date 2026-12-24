@@ -17,9 +17,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The result budget's tests: query-pipelining spec §8 T-4, T-4b and T-4c, and
-// the build doc's TestBudgetChargesEqualEncodedSize and
-// TestQueryWalkObservesContext. T-6's accountant cases are in
+// The result budget's tests. The accountant's cases are in
 // query_retention_test.go.
 
 // testBudget and testWalk are the default budget and a never-cancelled walk,
@@ -139,12 +137,12 @@ func createTestBucketWithOptions(t testing.TB, s *Server, db, bucket string, bty
 	}
 }
 
-// TestBudgetChargesEqualEncodedSize proves R-3 by derivation: for random pages
+// TestBudgetChargesEqualEncodedSize proves it by derivation: for random pages
 // of every response type, what the budget still holds when the query returns
 // is exactly the byte length of the element array the response marshals to,
-// plus the sort keys or distinct keys that shape holds beside its elements.
-// So a ceiling C bounds the elements of the frame by C, whatever the
-// documents look like.
+// plus the sort keys or distinct keys that shape holds beside its elements. So
+// a ceiling C bounds the elements of the frame by C, whatever the documents
+// look like.
 func TestBudgetChargesEqualEncodedSize(t *testing.T) {
 	s := newTestServer(t)
 	rng := rand.New(rand.NewSource(3))
@@ -230,7 +228,7 @@ func TestBudgetChargesEqualEncodedSize(t *testing.T) {
 				}
 				if want := encodedElementBytes(t, response, query.field) + extra; report.retained != want {
 					t.Fatalf("skip %d limit %d: the budget holds %d bytes for elements that encode to %d: it does not count "+
-						"what the frame carries, so the ceiling does not bound the frame (R-3)", skip, limit, report.retained, want)
+						"what the frame carries, so the ceiling does not bound the frame", skip, limit, report.retained, want)
 				}
 			}
 		})

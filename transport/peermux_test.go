@@ -237,3 +237,35 @@ func TestChannelFiveIsRoutedAndChannelSixIsRefused(t *testing.T) {
 		t.Fatal("Encode accepted channel 6")
 	}
 }
+
+// TestAuditFix04OneAddressCannotFillTheRoutingStep: callers from one address that say nothing
+// hold only that address's share of the routing step, so a member from another address is
+// still routed.
+func TestAuditFix04OneAddressCannotFillTheRoutingStep(t *testing.T) {
+	base, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := NewPeerMuxWithLimits(base, PeerMuxLimits{MaxPending: 8, PeekTimeout: 10 * time.Second})
+	t.Cleanup(func() { _ = mux.Close() })
+	data := ServeChannel(mux.Listener(ChannelData), ChannelData, nil, func(context.Context, Handshake, Message) (*Message, error) {
+		return &Message{Env: Envelope{Version: EnvelopeVersion, Kind: 0x03}}, nil
+	})
+	t.Cleanup(func() { _ = data.Close() })
+	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2")}}
+	for range 8 {
+		conn, err := dialer.Dial("tcp", mux.Addr().String())
+		if err != nil {
+			t.Skipf("cannot bind a second loopback address: %v", err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+	}
+	time.Sleep(200 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	client := NewChannelClient(mux.Addr().String(), ChannelData, muxTestHello("n9"))
+	t.Cleanup(func() { _ = client.Close() })
+	if _, err := client.Call(ctx, Message{Env: Envelope{Version: EnvelopeVersion, Kind: 0x03}}); err != nil {
+		t.Fatalf("a member from another address was not routed while one address sent nothing: %v", err)
+	}
+}

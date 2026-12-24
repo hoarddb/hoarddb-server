@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// Seeding slice S4, step A1: the node's one seed byte rate, divided over the pulls in flight
-// (the entry ring seeding completion spec §4).
+// The node's one seed byte rate, divided over the pulls in flight.
 
 const s4MiB = 1 << 20
 

@@ -35,6 +35,32 @@
       "needs_database": true
     },
     {
+      "id": "form.alter-cluster",
+      "verb": "alter cluster",
+      "group": "Cluster",
+      "syntax": "alter cluster { stale_reads: on|off }",
+      "arguments": [
+        {
+          "name": "stale_reads",
+          "kind": "choice",
+          "show": "on|off",
+          "optional": false,
+          "choices": [
+            "on",
+            "off"
+          ]
+        }
+      ],
+      "examples": [
+        "alter cluster { stale_reads: on }",
+        "alter cluster { stale_reads: off }"
+      ],
+      "needs_database": false,
+      "unavailable": {
+        "reason": "Not available yet in this shell: the server takes it, and the shell sends it once its Go client does. Until then one read can ask a ready copy to answer: 'db.<bucket>[\"<id>\"].get({local: true})'."
+      }
+    },
+    {
       "id": "form.alter-database",
       "verb": "alter database",
       "group": "Schema",
@@ -186,11 +212,17 @@
           "name": "options",
           "kind": "database_options",
           "show": "{ <options> }",
-          "optional": true
+          "optional": true,
+          "keys": [
+            "replication_factor",
+            "storage",
+            "durability"
+          ]
         }
       ],
       "examples": [
         "create database app",
+        "create database cache { replication_factor: 1, storage: memory }",
         "create database app { replication_factor: 1, durability: buffered }"
       ],
       "needs_database": false
@@ -345,7 +377,7 @@
       ],
       "needs_database": false,
       "unavailable": {
-        "reason": "Not available yet."
+        "reason": "Not available yet: drop one bucket at a time with 'drop bucket <name> in <db>'; no statement drops a whole database in this release."
       }
     },
     {
@@ -606,7 +638,7 @@
       ],
       "needs_database": false,
       "unavailable": {
-        "reason": "Not available yet."
+        "reason": "Not available yet: run 'nodes' to see the members; no statement takes a live member out in this release."
       }
     },
     {
@@ -683,7 +715,7 @@
       ],
       "needs_database": false,
       "unavailable": {
-        "reason": "Not available yet."
+        "reason": "Not available yet: the server can take a member that is down or dead out of the cluster; this shell command follows in a later release. Run 'nodes' to see the members."
       }
     },
     {
@@ -942,7 +974,7 @@
       ],
       "needs_database": false,
       "unavailable": {
-        "reason": "Not available yet."
+        "reason": "Not available yet: run 'nodes' to see the members and 'status' for this node's view; no statement shows which member owns a slot yet."
       }
     },
     {
@@ -975,7 +1007,7 @@
       ],
       "needs_database": false,
       "unavailable": {
-        "reason": "Not available yet."
+        "reason": "Not available yet: run 'status seeding' to see the slots this node is copying or keeping; no statement shows every copy's position yet."
       }
     },
     {
@@ -1319,6 +1351,1200 @@
       "unavailable_on": [
         "heapStore"
       ]
+    }
+  ],
+  "commands": [
+    {
+      "id": "cli.dump",
+      "verb": "dump",
+      "examples": [
+        "hoarddb dump --db app --out app.hoarddump"
+      ],
+      "flags": [
+        {
+          "name": "address",
+          "kind": "string",
+          "usage": "hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty",
+          "default": "localhost:7433"
+        },
+        {
+          "name": "bucket",
+          "kind": "string",
+          "usage": "dump only this bucket; needs exactly one --db"
+        },
+        {
+          "name": "config",
+          "kind": "string",
+          "usage": "path to YAML configuration file"
+        },
+        {
+          "name": "db",
+          "kind": "list",
+          "usage": "dump only this database; repeat for more than one"
+        },
+        {
+          "name": "fingerprint",
+          "kind": "list",
+          "usage": "pin a server's certificate fingerprint, SHA256:<64 hex>; each server prints its own when it starts. On a cluster the dump reads every member, so repeat it once per member (or pass -insecure for nodes you started yourself)"
+        },
+        {
+          "name": "insecure",
+          "kind": "boolean",
+          "usage": "skip TLS certificate verification (local development only)"
+        },
+        {
+          "name": "json",
+          "kind": "boolean",
+          "usage": "print one JSON result object to stdout as well as the text summary on stderr"
+        },
+        {
+          "name": "member",
+          "kind": "list",
+          "usage": "the client address of a cluster member that publishes none, as <node id>=<host:port>; repeat for each such member (run 'nodes' to see the ids)"
+        },
+        {
+          "name": "out",
+          "kind": "string",
+          "usage": "the file to write; a plain name goes in the current directory",
+          "default": "hoarddb-<UTC time>.hoarddump"
+        },
+        {
+          "name": "parallel",
+          "kind": "integer",
+          "usage": "how many entities of a bucket are read at once, from 1 to 64; for a database nobody writes to, the file is the same whatever the number",
+          "default": "8"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "usage": "the account's password (env: HOARDDB_ROOT_PASSWORD)"
+        },
+        {
+          "name": "settle-queues",
+          "kind": "boolean",
+          "usage": "give back the messages of queue leases that ran out before the dump starts to read, so they are normally in the file (some may still be missing). Stop consumers first and wait out the longest lease. It writes to the ring (needs the writer role on every database) and costs one pass over the documents of every bucket with a queue field and one replicated write per queue field per round; for an upgrade run, not nightly backups"
+        },
+        {
+          "name": "user",
+          "kind": "string",
+          "usage": "user name (env: HOARDDB_ROOT_USER)"
+        }
+      ]
+    },
+    {
+      "id": "cli.hoarddb",
+      "verb": "hoarddb",
+      "examples": [
+        "hoarddb -insecure --db app -f setup.hql"
+      ],
+      "flags": [
+        {
+          "name": "address",
+          "kind": "string",
+          "usage": "hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty",
+          "default": "localhost:7433"
+        },
+        {
+          "name": "c",
+          "kind": "list",
+          "usage": "run one statement and exit; repeat for more (stdin is never read)"
+        },
+        {
+          "name": "config",
+          "kind": "string",
+          "usage": "path to YAML configuration file"
+        },
+        {
+          "name": "continue-on-error",
+          "kind": "boolean",
+          "usage": "keep running the statements of a -c or -f run after one fails; the exit code is the first failure's"
+        },
+        {
+          "name": "db",
+          "kind": "string",
+          "usage": "the database a -c or -f run starts in, as if it began with 'use <db>'"
+        },
+        {
+          "name": "debug",
+          "kind": "boolean",
+          "usage": "enable debug output"
+        },
+        {
+          "name": "eval",
+          "kind": "list",
+          "usage": "same as -c"
+        },
+        {
+          "name": "extjson",
+          "kind": "boolean",
+          "usage": "print documents as Extended JSON (relaxed) so dates keep their type"
+        },
+        {
+          "name": "f",
+          "kind": "list",
+          "usage": "run the statements in a file, one per line, and exit; '-' reads standard input"
+        },
+        {
+          "name": "file",
+          "kind": "list",
+          "usage": "same as -f"
+        },
+        {
+          "name": "fingerprint",
+          "kind": "list",
+          "usage": "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts"
+        },
+        {
+          "name": "insecure",
+          "kind": "boolean",
+          "usage": "skip TLS certificate verification (local development only — the connection cannot be trusted)"
+        },
+        {
+          "name": "json",
+          "kind": "boolean",
+          "usage": "print one JSON object per statement of a -c or -f run, or of piped statements, instead of text; a statement with no --json form is refused with JSON_UNSUPPORTED"
+        },
+        {
+          "name": "no-pager",
+          "kind": "boolean",
+          "usage": "print long reports in full instead of a screen at a time (a piped run never pages)"
+        },
+        {
+          "name": "password",
+          "kind": "boolean",
+          "usage": "the account's password: a bare -password asks for it on a terminal, -password=VALUE gives it on the command line (env: HOARDDB_ROOT_PASSWORD)"
+        },
+        {
+          "name": "password-file",
+          "kind": "string",
+          "usage": "read the new password for user creation from this 0600 file (never a command-line password)"
+        },
+        {
+          "name": "password-stdin",
+          "kind": "boolean",
+          "usage": "read the new password for user creation from the line after the statement in a piped script"
+        },
+        {
+          "name": "pretty",
+          "kind": "boolean",
+          "usage": "print each document on several lines instead of one JSON object per line"
+        },
+        {
+          "name": "theme",
+          "kind": "string",
+          "usage": "prompt theme: a path to a theme.yml, or 'plain' for no colour; 'help theme' lists the file's keys (env: HOARDDB_THEME)"
+        },
+        {
+          "name": "user",
+          "kind": "string",
+          "usage": "user name (env: HOARDDB_ROOT_USER)"
+        },
+        {
+          "name": "v",
+          "kind": "boolean",
+          "usage": "print the version and exit"
+        },
+        {
+          "name": "version",
+          "kind": "boolean",
+          "usage": "print the version and exit"
+        }
+      ]
+    },
+    {
+      "id": "cli.ingest",
+      "verb": "ingest",
+      "examples": [
+        "hoarddb ingest users.bson --into app.users --dry-run"
+      ],
+      "flags": [
+        {
+          "name": "address",
+          "kind": "string",
+          "usage": "hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty",
+          "default": "localhost:7433"
+        },
+        {
+          "name": "batch",
+          "kind": "integer",
+          "usage": "documents per request, 1 to 255 (a 2 MiB byte budget applies as well)",
+          "default": "100"
+        },
+        {
+          "name": "buffered",
+          "kind": "boolean",
+          "usage": "create a missing database buffered (one copy, writes answered before they reach disk, much faster) or load into a buffered one; the run ends by confirming every write"
+        },
+        {
+          "name": "config",
+          "kind": "string",
+          "usage": "path to YAML configuration file"
+        },
+        {
+          "name": "dry-run",
+          "kind": "boolean",
+          "usage": "read the file and say what would be created and written, but write nothing"
+        },
+        {
+          "name": "fingerprint",
+          "kind": "list",
+          "usage": "pin the server's certificate fingerprint, SHA256:<64 hex>; the server prints it when it starts (or pass -insecure for a node you started yourself)"
+        },
+        {
+          "name": "format",
+          "kind": "string",
+          "usage": "bson or jsonl; overrides detection by file name"
+        },
+        {
+          "name": "insecure",
+          "kind": "boolean",
+          "usage": "skip TLS certificate verification (local development only)"
+        },
+        {
+          "name": "into",
+          "kind": "string",
+          "usage": "target as <database>.<bucket> (required)"
+        },
+        {
+          "name": "json",
+          "kind": "boolean",
+          "usage": "print one JSON result object to stdout as well as the text summary on stderr"
+        },
+        {
+          "name": "no-create",
+          "kind": "boolean",
+          "usage": "refuse rather than create a missing database or bucket"
+        },
+        {
+          "name": "on-error",
+          "kind": "string",
+          "usage": "stop (default) or skip a document that cannot be loaded",
+          "default": "stop"
+        },
+        {
+          "name": "parallel",
+          "kind": "integer",
+          "usage": "requests in flight at once, 1 to 16; 1 sends one request at a time",
+          "default": "4"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "usage": "the account's password (env: HOARDDB_ROOT_PASSWORD)"
+        },
+        {
+          "name": "rejects",
+          "kind": "string",
+          "usage": "with --on-error skip: write the skipped documents to this file (created 0600, never overwritten)"
+        },
+        {
+          "name": "user",
+          "kind": "string",
+          "usage": "user name (env: HOARDDB_ROOT_USER)"
+        }
+      ]
+    },
+    {
+      "id": "cli.plan",
+      "verb": "plan",
+      "examples": [
+        "hoarddb plan dump/ --trace app.trace.jsonl --out -"
+      ],
+      "flags": [
+        {
+          "name": "address",
+          "kind": "string",
+          "usage": "hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty",
+          "default": "localhost:7433"
+        },
+        {
+          "name": "answers",
+          "kind": "string",
+          "usage": "answers file, JSON Lines"
+        },
+        {
+          "name": "config",
+          "kind": "string",
+          "usage": "path to YAML configuration file"
+        },
+        {
+          "name": "count",
+          "kind": "boolean",
+          "usage": "with --from: count each bucket's documents (walks every document of every bucket)"
+        },
+        {
+          "name": "counts",
+          "kind": "string",
+          "usage": "row counts for a SQL schema: one table<TAB>rows per line"
+        },
+        {
+          "name": "database",
+          "kind": "string",
+          "usage": "for a SQL dump of several databases: the one to plan"
+        },
+        {
+          "name": "dialect",
+          "kind": "string",
+          "usage": "SQL dialect of the schema; found from the dump when left out"
+        },
+        {
+          "name": "fingerprint",
+          "kind": "list",
+          "usage": "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts"
+        },
+        {
+          "name": "force",
+          "kind": "boolean",
+          "usage": "overwrite an --out, --save-answers or --save-model file the advisor did not write"
+        },
+        {
+          "name": "from",
+          "kind": "string",
+          "usage": "plan from the declarations of this database on a running server"
+        },
+        {
+          "name": "insecure",
+          "kind": "boolean",
+          "usage": "skip TLS certificate verification (local development only)"
+        },
+        {
+          "name": "json",
+          "kind": "boolean",
+          "usage": "write the plan as JSON on stdout"
+        },
+        {
+          "name": "log",
+          "kind": "list",
+          "usage": "query log the schema was recorded against; repeat it for the rotated files of one log"
+        },
+        {
+          "name": "max-buckets",
+          "kind": "integer",
+          "usage": "most files read from one directory, tables read from a schema, or buckets read with --from",
+          "default": "1000"
+        },
+        {
+          "name": "no-input",
+          "kind": "boolean",
+          "usage": "ask nothing; leave every choice open"
+        },
+        {
+          "name": "out",
+          "kind": "string",
+          "usage": "plan file, or - for stdout",
+          "default": "hoarddb-plan.md"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "usage": "the account's password (env: HOARDDB_ROOT_PASSWORD)"
+        },
+        {
+          "name": "sample",
+          "kind": "string",
+          "usage": "documents read per file, or all",
+          "default": "10000"
+        },
+        {
+          "name": "save-answers",
+          "kind": "string",
+          "usage": "write the answers given to this file"
+        },
+        {
+          "name": "save-model",
+          "kind": "string",
+          "usage": "write the model built from the inputs to this file"
+        },
+        {
+          "name": "thresholds",
+          "kind": "boolean",
+          "usage": "print the thresholds and exit"
+        },
+        {
+          "name": "trace",
+          "kind": "string",
+          "usage": "access trace, JSON Lines"
+        },
+        {
+          "name": "user",
+          "kind": "string",
+          "usage": "user name (env: HOARDDB_ROOT_USER)"
+        }
+      ]
+    },
+    {
+      "id": "cli.plan-trace-from-profile",
+      "verb": "plan trace-from-profile",
+      "examples": [
+        "hoarddb plan trace-from-profile profile/app/system.profile.bson"
+      ],
+      "flags": [
+        {
+          "name": "db",
+          "kind": "string",
+          "usage": "convert only the operations of this database"
+        },
+        {
+          "name": "force",
+          "kind": "boolean",
+          "usage": "overwrite an existing --out file"
+        },
+        {
+          "name": "out",
+          "kind": "string",
+          "usage": "trace file, or - for stdout",
+          "default": "-"
+        }
+      ]
+    },
+    {
+      "id": "cli.restore",
+      "verb": "restore",
+      "examples": [
+        "hoarddb restore app.hoarddump --db app --as app_restored"
+      ],
+      "flags": [
+        {
+          "name": "address",
+          "kind": "string",
+          "usage": "hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty",
+          "default": "localhost:7433"
+        },
+        {
+          "name": "as",
+          "kind": "string",
+          "usage": "restore the database --db selects under this name"
+        },
+        {
+          "name": "buffered",
+          "kind": "boolean",
+          "usage": "create each database buffered, a much faster load that keeps one copy, and make it durable at the end"
+        },
+        {
+          "name": "config",
+          "kind": "string",
+          "usage": "path to YAML configuration file"
+        },
+        {
+          "name": "db",
+          "kind": "string",
+          "usage": "restore only this database of the dump"
+        },
+        {
+          "name": "fingerprint",
+          "kind": "list",
+          "usage": "pin a server's certificate fingerprint, SHA256:<64 hex>; each server prints its own when it starts. On a cluster restore reads every member, so repeat it once per member (or pass -insecure for nodes you started yourself)"
+        },
+        {
+          "name": "insecure",
+          "kind": "boolean",
+          "usage": "skip TLS certificate verification (local development only)"
+        },
+        {
+          "name": "json",
+          "kind": "boolean",
+          "usage": "print one JSON result object to stdout as well as the text lines on stderr"
+        },
+        {
+          "name": "member",
+          "kind": "list",
+          "usage": "the client address of a cluster member that publishes none, as <node id>=<host:port>; repeat for each such member (run 'nodes' to see the ids)"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "usage": "the account's password (env: HOARDDB_ROOT_PASSWORD)"
+        },
+        {
+          "name": "user",
+          "kind": "string",
+          "usage": "user name (env: HOARDDB_ROOT_USER)"
+        },
+        {
+          "name": "verify",
+          "kind": "boolean",
+          "usage": "only check the file; contact no server"
+        }
+      ]
+    },
+    {
+      "id": "cli.seed",
+      "verb": "seed",
+      "examples": [
+        "hoarddb seed all --database demo --insecure"
+      ],
+      "flags": [
+        {
+          "name": "address",
+          "kind": "string",
+          "usage": "hoardDB server address (TCP driver port). Without it the CLI dials the tcp.listen address of the loaded configuration (env HOARDDB_TCP_LISTEN; 127.0.0.1:7433 when nothing is configured), and this default only if that is empty",
+          "default": "localhost:7433"
+        },
+        {
+          "name": "config",
+          "kind": "string",
+          "usage": "path to YAML configuration file"
+        },
+        {
+          "name": "database",
+          "kind": "string",
+          "usage": "base name of the databases to create; a layout goes into <database>_<layout>",
+          "default": "scenarios"
+        },
+        {
+          "name": "fingerprint",
+          "kind": "list",
+          "usage": "pin the server's certificate fingerprint, SHA256:<64 hex>, which the server prints when it starts"
+        },
+        {
+          "name": "insecure",
+          "kind": "boolean",
+          "usage": "skip TLS certificate verification (local development only)"
+        },
+        {
+          "name": "json",
+          "kind": "boolean",
+          "usage": "print one JSON result object per layout to stdout as well as the text summary on stderr"
+        },
+        {
+          "name": "password",
+          "kind": "string",
+          "usage": "the account's password (env: HOARDDB_ROOT_PASSWORD)"
+        },
+        {
+          "name": "user",
+          "kind": "string",
+          "usage": "user name (env: HOARDDB_ROOT_USER)"
+        }
+      ]
+    }
+  ],
+  "config_keys": [
+    {
+      "env": "HOARDDB_CONFIG",
+      "type": "string"
+    },
+    {
+      "env": "HOARDDB_ROOT_PASSWORD",
+      "type": "string"
+    },
+    {
+      "env": "HOARDDB_ROOT_PASSWORD_FILE",
+      "type": "string"
+    },
+    {
+      "env": "HOARDDB_ROOT_USER",
+      "type": "string",
+      "default": "admin"
+    },
+    {
+      "yaml": "audit.enabled",
+      "env": "HOARDDB_AUDIT_ENABLED",
+      "type": "boolean"
+    },
+    {
+      "yaml": "audit.output",
+      "env": "HOARDDB_AUDIT_OUTPUT",
+      "type": "string",
+      "default": "/var/log/hoarddb/audit.jsonl"
+    },
+    {
+      "yaml": "auth.auth_bootstrap_root",
+      "env": "HOARDDB_AUTH_BOOTSTRAP_ROOT",
+      "type": "boolean",
+      "default": "true"
+    },
+    {
+      "yaml": "auth.auth_deployment_id",
+      "env": "HOARDDB_AUTH_DEPLOYMENT_ID",
+      "type": "string"
+    },
+    {
+      "yaml": "auth.auth_max_derivations",
+      "env": "HOARDDB_AUTH_MAX_DERIVATIONS",
+      "type": "integer"
+    },
+    {
+      "yaml": "auth.password_min_length",
+      "env": "HOARDDB_PASSWORD_MIN_LENGTH",
+      "type": "integer",
+      "default": "12"
+    },
+    {
+      "yaml": "auth.require_root_password",
+      "env": "HOARDDB_REQUIRE_ROOT_PASSWORD",
+      "type": "boolean"
+    },
+    {
+      "yaml": "cluster.advertise",
+      "env": "HOARDDB_CLUSTER_ADVERTISE",
+      "type": "string"
+    },
+    {
+      "yaml": "cluster.allow_membership",
+      "env": "HOARDDB_CLUSTER_ALLOW_MEMBERSHIP",
+      "type": "boolean"
+    },
+    {
+      "yaml": "cluster.decl_cache_bytes",
+      "env": "HOARDDB_CLUSTER_DECL_CACHE_BYTES",
+      "type": "integer",
+      "default": "33554432"
+    },
+    {
+      "yaml": "cluster.decl_cache_entries",
+      "env": "HOARDDB_CLUSTER_DECL_CACHE_ENTRIES",
+      "type": "integer",
+      "default": "4096"
+    },
+    {
+      "yaml": "cluster.enabled",
+      "env": "HOARDDB_CLUSTER_ENABLED",
+      "type": "boolean",
+      "default": "true",
+      "retired": true
+    },
+    {
+      "yaml": "cluster.identity",
+      "env": "HOARDDB_CLUSTER_IDENTITY",
+      "type": "string"
+    },
+    {
+      "yaml": "cluster.listen",
+      "env": "HOARDDB_CLUSTER_LISTEN",
+      "type": "string"
+    },
+    {
+      "yaml": "cluster.peer_frame_timeout_ms",
+      "env": "HOARDDB_CLUSTER_PEER_FRAME_TIMEOUT_MS",
+      "type": "integer",
+      "default": "10000"
+    },
+    {
+      "yaml": "cluster.peer_idle_seconds",
+      "env": "HOARDDB_CLUSTER_PEER_IDLE_SECONDS",
+      "type": "integer",
+      "default": "120"
+    },
+    {
+      "yaml": "cluster.peer_max_conns",
+      "env": "HOARDDB_CLUSTER_PEER_MAX_CONNS",
+      "type": "integer",
+      "default": "256"
+    },
+    {
+      "yaml": "cluster.peer_max_in_flight",
+      "env": "HOARDDB_CLUSTER_PEER_MAX_IN_FLIGHT",
+      "type": "integer",
+      "default": "256"
+    },
+    {
+      "yaml": "cluster.peer_max_pending",
+      "env": "HOARDDB_CLUSTER_PEER_MAX_PENDING",
+      "type": "integer",
+      "default": "128"
+    },
+    {
+      "yaml": "cluster.raft_election_ms",
+      "env": "HOARDDB_CLUSTER_RAFT_ELECTION_MS",
+      "type": "integer",
+      "default": "400"
+    },
+    {
+      "yaml": "cluster.raft_heartbeat_ms",
+      "env": "HOARDDB_CLUSTER_RAFT_HEARTBEAT_MS",
+      "type": "integer",
+      "default": "400"
+    },
+    {
+      "yaml": "cluster.raft_idle_seconds",
+      "env": "HOARDDB_CLUSTER_RAFT_IDLE_SECONDS",
+      "type": "integer",
+      "default": "120"
+    },
+    {
+      "yaml": "cluster.raft_leader_lease_ms",
+      "env": "HOARDDB_CLUSTER_RAFT_LEADER_LEASE_MS",
+      "type": "integer",
+      "default": "300"
+    },
+    {
+      "yaml": "cluster.raft_max_conns",
+      "env": "HOARDDB_CLUSTER_RAFT_MAX_CONNS",
+      "type": "integer",
+      "default": "64"
+    },
+    {
+      "yaml": "cluster.raft_snapshot_threshold",
+      "env": "HOARDDB_CLUSTER_RAFT_SNAPSHOT_THRESHOLD",
+      "type": "integer",
+      "default": "128"
+    },
+    {
+      "yaml": "cluster.raft_trailing_logs",
+      "env": "HOARDDB_CLUSTER_RAFT_TRAILING_LOGS",
+      "type": "integer",
+      "default": "64"
+    },
+    {
+      "yaml": "cluster.voters",
+      "env": "HOARDDB_CLUSTER_VOTERS",
+      "type": "integer",
+      "default": "3"
+    },
+    {
+      "yaml": "cluster.witness",
+      "env": "HOARDDB_CLUSTER_WITNESS",
+      "type": "boolean"
+    },
+    {
+      "yaml": "debug.pprof_block_rate_ns",
+      "env": "HOARDDB_PPROF_BLOCK_RATE_NS",
+      "type": "integer",
+      "default": "1000000"
+    },
+    {
+      "yaml": "debug.pprof_enabled",
+      "env": "HOARDDB_PPROF_ENABLED",
+      "type": "boolean"
+    },
+    {
+      "yaml": "debug.pprof_mutex_fraction",
+      "env": "HOARDDB_PPROF_MUTEX_FRACTION",
+      "type": "integer",
+      "default": "100"
+    },
+    {
+      "yaml": "encryption.key_command",
+      "type": "list"
+    },
+    {
+      "yaml": "encryption.key_file",
+      "env": "HOARDDB_ENCRYPTION_KEY_FILE",
+      "type": "string"
+    },
+    {
+      "yaml": "encryption.keystore",
+      "env": "HOARDDB_ENCRYPTION_KEYSTORE",
+      "type": "string",
+      "default": "off"
+    },
+    {
+      "yaml": "encryption.mode",
+      "env": "HOARDDB_ENCRYPTION_MODE",
+      "type": "string",
+      "default": "off"
+    },
+    {
+      "yaml": "hash_ring.seed_nodes",
+      "env": "HOARDDB_SEED_NODES",
+      "type": "list"
+    },
+    {
+      "yaml": "logging.format",
+      "env": "HOARDDB_LOG_FORMAT",
+      "type": "string",
+      "default": "json"
+    },
+    {
+      "yaml": "logging.level",
+      "env": "HOARDDB_LOG_LEVEL",
+      "type": "string",
+      "default": "info"
+    },
+    {
+      "yaml": "logging.output",
+      "env": "HOARDDB_LOG_OUTPUT",
+      "type": "string",
+      "default": "stdout"
+    },
+    {
+      "yaml": "metrics.enabled",
+      "env": "HOARDDB_METRICS_ENABLED",
+      "type": "boolean",
+      "default": "true"
+    },
+    {
+      "yaml": "metrics.listen",
+      "env": "HOARDDB_METRICS_LISTEN",
+      "type": "string",
+      "default": "127.0.0.1:9433"
+    },
+    {
+      "yaml": "query.concurrency",
+      "env": "HOARDDB_QUERY_CONCURRENCY",
+      "type": "integer"
+    },
+    {
+      "yaml": "query.dump_snapshot_idle_seconds",
+      "env": "HOARDDB_QUERY_DUMP_SNAPSHOT_IDLE_SECONDS",
+      "type": "integer",
+      "default": "60"
+    },
+    {
+      "yaml": "query.dump_snapshot_max_age_seconds",
+      "env": "HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_AGE_SECONDS",
+      "type": "integer",
+      "default": "1800"
+    },
+    {
+      "yaml": "query.dump_snapshot_max_writes",
+      "env": "HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_WRITES",
+      "type": "integer",
+      "default": "2000000"
+    },
+    {
+      "yaml": "query.dump_snapshots_max",
+      "env": "HOARDDB_QUERY_DUMP_SNAPSHOTS_MAX",
+      "type": "integer",
+      "default": "4"
+    },
+    {
+      "yaml": "query.max_result_bytes",
+      "env": "HOARDDB_QUERY_MAX_RESULT_BYTES",
+      "type": "integer",
+      "default": "16777216"
+    },
+    {
+      "yaml": "query.nearest_max_elements",
+      "env": "HOARDDB_QUERY_NEAREST_MAX_ELEMENTS",
+      "type": "integer",
+      "default": "100000"
+    },
+    {
+      "yaml": "query.page_limit_default",
+      "env": "HOARDDB_QUERY_PAGE_LIMIT_DEFAULT",
+      "type": "integer",
+      "default": "100"
+    },
+    {
+      "yaml": "query.page_limit_max",
+      "env": "HOARDDB_QUERY_PAGE_LIMIT_MAX",
+      "type": "integer",
+      "default": "10000"
+    },
+    {
+      "yaml": "replication.dedupe_bytes",
+      "env": "HOARDDB_REPLICATION_DEDUPE_BYTES",
+      "type": "integer",
+      "default": "536870912"
+    },
+    {
+      "yaml": "replication.dedupe_window",
+      "env": "HOARDDB_REPLICATION_DEDUPE_WINDOW",
+      "type": "integer",
+      "default": "8192"
+    },
+    {
+      "yaml": "replication.handoff_drain_ms",
+      "env": "HOARDDB_REPLICATION_HANDOFF_DRAIN_MS",
+      "type": "integer",
+      "default": "2000"
+    },
+    {
+      "yaml": "replication.handoff_retry_ms",
+      "env": "HOARDDB_REPLICATION_HANDOFF_RETRY_MS",
+      "type": "integer",
+      "default": "200"
+    },
+    {
+      "yaml": "replication.incoming_seeds_max",
+      "env": "HOARDDB_REPLICATION_INCOMING_SEEDS_MAX",
+      "type": "integer",
+      "default": "4"
+    },
+    {
+      "yaml": "replication.log_max_bytes",
+      "env": "HOARDDB_REPLICATION_LOG_MAX_BYTES",
+      "type": "integer",
+      "default": "4294967296"
+    },
+    {
+      "yaml": "replication.repl_window",
+      "env": "HOARDDB_REPLICATION_REPL_WINDOW",
+      "type": "integer",
+      "default": "64"
+    },
+    {
+      "yaml": "replication.retained_log_seconds",
+      "env": "HOARDDB_REPLICATION_RETAINED_LOG_SECONDS",
+      "type": "integer",
+      "default": "1800"
+    },
+    {
+      "yaml": "replication.retention_check_seconds",
+      "env": "HOARDDB_REPLICATION_RETENTION_CHECK_SECONDS",
+      "type": "integer",
+      "default": "60"
+    },
+    {
+      "yaml": "replication.seed_buffer_bytes",
+      "env": "HOARDDB_REPLICATION_SEED_BUFFER_BYTES",
+      "type": "integer",
+      "default": "268435456"
+    },
+    {
+      "yaml": "replication.seed_bytes_per_second",
+      "env": "HOARDDB_REPLICATION_SEED_BYTES_PER_SECOND",
+      "type": "integer",
+      "default": "67108864"
+    },
+    {
+      "yaml": "replication.seed_chunk_bytes",
+      "env": "HOARDDB_REPLICATION_SEED_CHUNK_BYTES",
+      "type": "integer",
+      "default": "1048576"
+    },
+    {
+      "yaml": "replication.seed_chunk_entries",
+      "env": "HOARDDB_REPLICATION_SEED_CHUNK_ENTRIES",
+      "type": "integer",
+      "default": "1024"
+    },
+    {
+      "yaml": "replication.seed_disk_high_water_pct",
+      "env": "HOARDDB_REPLICATION_SEED_DISK_HIGH_WATER_PCT",
+      "type": "integer",
+      "default": "85"
+    },
+    {
+      "yaml": "replication.seed_idle_seconds",
+      "env": "HOARDDB_REPLICATION_SEED_IDLE_SECONDS",
+      "type": "integer",
+      "default": "120"
+    },
+    {
+      "yaml": "replication.seed_resume_hold_seconds",
+      "env": "HOARDDB_REPLICATION_SEED_RESUME_HOLD_SECONDS",
+      "type": "integer",
+      "default": "300"
+    },
+    {
+      "yaml": "replication.seed_slots_in_flight",
+      "env": "HOARDDB_REPLICATION_SEED_SLOTS_IN_FLIGHT",
+      "type": "integer",
+      "default": "2"
+    },
+    {
+      "yaml": "replication.seed_sync_bytes",
+      "env": "HOARDDB_REPLICATION_SEED_SYNC_BYTES",
+      "type": "integer",
+      "default": "67108864"
+    },
+    {
+      "yaml": "replication.seed_window_bytes",
+      "env": "HOARDDB_REPLICATION_SEED_WINDOW_BYTES",
+      "type": "integer",
+      "default": "8388608"
+    },
+    {
+      "yaml": "replication.stop_drain_ms",
+      "env": "HOARDDB_REPLICATION_STOP_DRAIN_MS",
+      "type": "integer",
+      "default": "8000"
+    },
+    {
+      "yaml": "replication.wc_timeout_ms",
+      "env": "HOARDDB_REPLICATION_WC_TIMEOUT_MS",
+      "type": "integer",
+      "default": "5000"
+    },
+    {
+      "yaml": "server.disk_high_water_pct",
+      "env": "HOARDDB_DISK_HIGH_WATER",
+      "type": "integer",
+      "default": "85"
+    },
+    {
+      "yaml": "server.listen",
+      "env": "HOARDDB_LISTEN",
+      "type": "string",
+      "default": "127.0.0.1:4433"
+    },
+    {
+      "yaml": "server.max_conns",
+      "env": "HOARDDB_MAX_CONNS",
+      "type": "integer",
+      "default": "1000"
+    },
+    {
+      "yaml": "server.max_peer_conns",
+      "env": "HOARDDB_MAX_PEER_CONNS",
+      "type": "integer",
+      "default": "64"
+    },
+    {
+      "yaml": "server.node_id",
+      "env": "HOARDDB_NODE_ID",
+      "type": "string"
+    },
+    {
+      "yaml": "server.replication_factor",
+      "env": "HOARDDB_REPLICATION_FACTOR",
+      "type": "integer",
+      "default": "1",
+      "refused": "above 1 at start"
+    },
+    {
+      "yaml": "server.ttl_sweep_budget_seconds",
+      "env": "HOARDDB_TTL_SWEEP_BUDGET_SECONDS",
+      "type": "integer",
+      "default": "5"
+    },
+    {
+      "yaml": "server.ttl_sweep_seconds",
+      "env": "HOARDDB_TTL_SWEEP_SECONDS",
+      "type": "integer",
+      "default": "60"
+    },
+    {
+      "yaml": "server.wal_retention_seconds",
+      "env": "HOARDDB_WAL_RETENTION_INTERVAL",
+      "type": "integer",
+      "default": "60"
+    },
+    {
+      "yaml": "storage.badger_block_cache_mb",
+      "env": "HOARDDB_BADGER_BLOCK_CACHE_MB",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.badger_index_cache_mb",
+      "env": "HOARDDB_BADGER_INDEX_CACHE_MB",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.badger_num_compactors",
+      "env": "HOARDDB_BADGER_NUM_COMPACTORS",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.badger_table_sync",
+      "env": "HOARDDB_BADGER_TABLE_SYNC",
+      "type": "string",
+      "default": "msync"
+    },
+    {
+      "yaml": "storage.blob_dir",
+      "env": "HOARDDB_BLOB_DIR",
+      "type": "string"
+    },
+    {
+      "yaml": "storage.data_dir",
+      "env": "HOARDDB_DATA_DIR",
+      "type": "string",
+      "default": "./data"
+    },
+    {
+      "yaml": "storage.document_cache_mb",
+      "env": "HOARDDB_DOCUMENT_CACHE_MB",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.max_blob_bytes",
+      "env": "HOARDDB_MAX_BLOB_BYTES",
+      "type": "integer",
+      "default": "16777216"
+    },
+    {
+      "yaml": "storage.max_document_bytes",
+      "env": "HOARDDB_MAX_DOCUMENT_BYTES",
+      "type": "integer",
+      "default": "25165824"
+    },
+    {
+      "yaml": "storage.memory_cap_mb",
+      "env": "HOARDDB_MEMORY_CAP_MB",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.memtable_mb",
+      "env": "HOARDDB_MEMTABLE_MB",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.reclaim_keys_per_second",
+      "env": "HOARDDB_RECLAIM_KEYS_PER_SECOND",
+      "type": "integer"
+    },
+    {
+      "yaml": "storage.unsafe_ack_before_sync",
+      "env": "HOARDDB_UNSAFE_ACK_BEFORE_SYNC",
+      "type": "boolean"
+    },
+    {
+      "yaml": "storage.wal_preallocate",
+      "env": "HOARDDB_WAL_PREALLOCATE",
+      "type": "string",
+      "default": "auto"
+    },
+    {
+      "yaml": "tcp.advertise",
+      "env": "HOARDDB_TCP_ADVERTISE",
+      "type": "string"
+    },
+    {
+      "yaml": "tcp.auth_max_fails",
+      "env": "HOARDDB_TCP_AUTH_MAX_FAILS",
+      "type": "integer",
+      "default": "20"
+    },
+    {
+      "yaml": "tcp.frame_timeout_seconds",
+      "env": "HOARDDB_TCP_FRAME_TIMEOUT",
+      "type": "integer",
+      "default": "30"
+    },
+    {
+      "yaml": "tcp.idle_timeout_seconds",
+      "env": "HOARDDB_TCP_IDLE_TIMEOUT",
+      "type": "integer",
+      "default": "300"
+    },
+    {
+      "yaml": "tcp.listen",
+      "env": "HOARDDB_TCP_LISTEN",
+      "type": "string",
+      "default": "127.0.0.1:7433"
+    },
+    {
+      "yaml": "tcp.max_conns_per_ip",
+      "env": "HOARDDB_TCP_MAX_CONNS_PER_IP",
+      "type": "integer",
+      "default": "64"
+    },
+    {
+      "yaml": "tcp.pipeline_bytes",
+      "env": "HOARDDB_TCP_PIPELINE_BYTES",
+      "type": "integer",
+      "default": "1048576"
+    },
+    {
+      "yaml": "tcp.pipeline_frames",
+      "env": "HOARDDB_TCP_PIPELINE_FRAMES",
+      "type": "integer",
+      "default": "16"
+    },
+    {
+      "yaml": "tls.ca",
+      "env": "HOARDDB_TLS_CA",
+      "type": "string"
+    },
+    {
+      "yaml": "tls.cert",
+      "env": "HOARDDB_TLS_CERT",
+      "type": "string"
+    },
+    {
+      "yaml": "tls.key",
+      "env": "HOARDDB_TLS_KEY",
+      "type": "string"
+    },
+    {
+      "yaml": "tls.mode",
+      "env": "HOARDDB_TLS_MODE",
+      "type": "string",
+      "default": "auto"
     }
   ]
 }

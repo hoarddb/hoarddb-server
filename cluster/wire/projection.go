@@ -11,10 +11,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// Field projection (build SPEC-GAP U87-1 to U87-7): a get or a list may name the declared
-// scalar fields to return. The body keeps _id_ first and the named scalars in field-id
-// order; a store field is never part of a projection, so a projected read opens no store
-// state at all.
+// Field projection: a get or a list may name the declared scalar fields to return. The
+// body keeps _id_ first and the named scalars in field-id order; a store field is never
+// part of a projection, so a projected read opens no store state at all.
 
 const (
 	// ringMaxFields is the most names a projection holds.
@@ -113,9 +112,9 @@ func (b bucketRef) projection(names []string) ([]uint16, error) {
 		entry, found := entryNamed(b.table, name)
 		switch {
 		case !found:
-			return nil, &cluster.Error{Code: cluster.CodeFieldType, Message: fmt.Sprintf(
-				"field %q is not declared in %s.%s (declared scalar fields: %s). Nothing was read. Run 'describe bucket %s in %s' to see the fields, or correct the name",
-				name, b.db, b.name, declaredScalars(b.table), b.name, b.db)}
+			err := fieldNotDeclared(b.db, b.name, b.table, name, nil)
+			err.Message += fmt.Sprintf(" Nothing was read. Run 'describe bucket %s in %s' to see the fields", b.name, b.db)
+			return nil, b.undeclaredIn(err)
 		case isStoreType(entry.Type):
 			verb := "list"
 			if entry.Type == "blobStore" {

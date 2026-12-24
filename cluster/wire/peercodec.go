@@ -13,12 +13,11 @@ import (
 )
 
 // This file is the byte layout of the data-channel messages the replication stream and
-// the forwards ride on. The registry (conventions 6.1) fixes WRITE's first byte and the
-// WRITE_ACK, CATCHUP_REQ and CATCHUP_CHUNK headers but gives a WRITE no position and no
-// log cursor, and names no forward message; the layouts below are this build's
-// (SPEC-GAP U57-1, U57-2). Every integer is big-endian. Every length is checked against
-// the bytes that remain before anything is allocated for it, and a body is accepted only
-// if it re-encodes to the same bytes.
+// the forwards ride on. The registry fixes WRITE's first byte and the WRITE_ACK,
+// CATCHUP_REQ and CATCHUP_CHUNK headers but gives a WRITE no position and no log cursor,
+// and names no forward message; the layouts below are this build's. Every integer is
+// big-endian. Every length is checked against the bytes that remain before anything is
+// allocated for it, and a body is accepted only if it re-encodes to the same bytes.
 
 const (
 	// recordFixedBytes is a PairRecord without its body: pos 16, cursor 8, class 1,
@@ -315,9 +314,15 @@ func DecodeWriteBatchBody(body []byte) ([]WriteEntry, error) {
 	return entries, r.done()
 }
 
-// EncodeCatchUpReqBody is the body of CATCHUP_REQ: [fromPosition:16][fromCursor:8].
+// EncodeCatchUpReqBody is the body of CATCHUP_REQ: [fromPosition:16][fromCursor:8] and, once the
+// cluster runs FeatureCatchUpKind, [kind:1]. The 24-byte form is written when Kind is unstated, so a
+// sender below that level keeps today's bytes.
 func EncodeCatchUpReqBody(req CatchUpRequest) []byte {
-	return binary.BigEndian.AppendUint64(cluster.AppendPosition(nil, req.From), req.FromCursor)
+	body := binary.BigEndian.AppendUint64(cluster.AppendPosition(nil, req.From), req.FromCursor)
+	if req.Kind != CatchUpKindUnstated {
+		body = append(body, byte(req.Kind))
+	}
+	return body
 }
 
 // DecodeCatchUpReqBody reads a CATCHUP_REQ body; the caller fills Slot, DB, Node and Epoch.
@@ -331,12 +336,24 @@ func DecodeCatchUpReqBody(body []byte) (CatchUpRequest, error) {
 	if err != nil {
 		return CatchUpRequest{}, err
 	}
-	return CatchUpRequest{From: from, FromCursor: cursor}, r.done()
+	req := CatchUpRequest{From: from, FromCursor: cursor}
+	if len(r.rest) == 0 {
+		return req, nil
+	}
+	kind, err := r.u8()
+	if err != nil {
+		return CatchUpRequest{}, err
+	}
+	if kind != byte(CatchUpKindCopy) && kind != byte(CatchUpKindShort) {
+		return CatchUpRequest{}, peerRefusal("CATCHUP_REQ names kind %d, want %d (copy) or %d (short)", kind, CatchUpKindCopy, CatchUpKindShort)
+	}
+	req.Kind = CatchUpKind(kind)
+	return req, r.done()
 }
 
 // EncodeCatchUpChunkBody is the body of CATCHUP_CHUNK:
 // [sourceAppendedPos:16][flags:1][recordCount:2][lastPosition:16][records]. Bit 0 of the
-// flags is the registry's caughtUp; bit 1 is divergent (SPEC-GAP U57-1).
+// flags is the registry's caughtUp; bit 1 is divergent.
 func EncodeCatchUpChunkBody(chunk CatchUpChunk) ([]byte, error) {
 	if len(chunk.Records) > maxChunkRecords {
 		return nil, peerRefusal("a catch-up chunk of %d records exceeds the 2-byte count (%d)", len(chunk.Records), maxChunkRecords)
@@ -399,8 +416,9 @@ func DecodeCatchUpChunkBody(body []byte) (CatchUpChunk, error) {
 // remaining budget in milliseconds, the batch shape, the concern, the client's epoch, the
 // request id, and the operation in cluster.EncodeClientOp's form: the client's bytes
 // unchanged, no flags byte and no stamp, because the ordering owner alone builds the record
-// body (storage-format spec §1.2). The slot and database ride in the envelope. A request
-// with a Rewrite or a ClaimSink cannot cross: both are closures over the forwarder's memory.
+// body. The slot and database ride in the envelope. A request with a Rewrite or a ClaimSink
+// cannot cross here: both are closures over the forwarder's memory. A Rewrite that has a
+// RewriteSpec crosses as FORWARD_REWRITE (EncodeForwardRewriteBody).
 func EncodeForwardWriteBody(req WriteRequest) ([]byte, error) {
 	if req.Rewrite != nil || req.ClaimSink != nil {
 		return nil, peerRefusal("a write with a read-modify-write or a claim sink cannot be forwarded in this build: send it to the owner of its slot")
@@ -428,6 +446,16 @@ func EncodeForwardWriteBody(req WriteRequest) ([]byte, error) {
 // FromNode and FrameEpoch from the envelope.
 func DecodeForwardWriteBody(body []byte) (WriteRequest, error) {
 	r := &peerReader{rest: body, what: "FORWARD_WRITE"}
+	req, err := r.forwardWrite()
+	if err != nil {
+		return WriteRequest{}, err
+	}
+	return req, r.done()
+}
+
+// forwardWrite reads the members of a FORWARD_WRITE body and leaves what follows them unread:
+// nothing for a FORWARD_WRITE, the rewrite trailer for a FORWARD_REWRITE.
+func (r *peerReader) forwardWrite() (WriteRequest, error) {
 	var req WriteRequest
 	var err error
 	if req.Hop, err = r.u8(); err != nil {
@@ -470,7 +498,7 @@ func DecodeForwardWriteBody(body []byte) (WriteRequest, error) {
 	if req.Op, err = cluster.DecodeClientOp(raw); err != nil {
 		return WriteRequest{}, fmt.Errorf("decoding the forwarded operation: %w", err)
 	}
-	return req, r.done()
+	return req, nil
 }
 
 // Reply statuses of FORWARD_WRITE_REPLY and FORWARD_READ_REPLY.
@@ -597,7 +625,7 @@ func decodeForwardRefusal(r *peerReader) error {
 }
 
 // The sub-kinds of a FORWARD_READ: a keyed document read (the reroute of check 3) and
-// the raw read of one stored document that conventions 20 uses for declarations.
+// the raw read of one stored document that is used for declarations.
 const (
 	forwardReadDocument byte = 0
 	forwardReadStored   byte = 1
@@ -608,6 +636,14 @@ const (
 	// forwardReadField is a store read (list, count, get, peek, lease_get) of one field of
 	// the document: the document form followed by the field read's own tail (fieldforward.go).
 	forwardReadField byte = 3
+	// forwardReadVouched is the stored read of a declaration that also carries the version the asker
+	// needs: the stored form followed by [asked:8]. Its reply is the stored reply followed by
+	// [vouched:8]. Only a member at the vouched read's level sends it (cluster.FeatureVouchedDeclarationRead).
+	forwardReadVouched byte = 4
+	// forwardReadSnapshot is bit 7 of the sub-kind: the read goes through the dump session whose
+	// 16-byte id ends the body. Sub-kinds 0, 2 and 3 may carry it; a declaration read (1, 4)
+	// never does.
+	forwardReadSnapshot byte = 0x80
 )
 
 // ForwardReadBody is a FORWARD_READ: the keyed read to answer. The slot and database ride
@@ -619,17 +655,33 @@ type ForwardReadBody struct {
 	// Field, when set, is a store read of one field of the document; Req is then its
 	// request and a projection is not carried.
 	Field *FieldForward
+	// Vouched is the vouched stored read (sub-kind 4): Asked is the schema version the asker needs
+	// the owner to have published. It carries no projection and no field.
+	Vouched bool
+	Asked   int64
 }
 
 // EncodeForwardReadBody is [sub:1][hop:1][bucketID:8][clientEpoch:8][requestID:16]
 // [idLen:2][id][encLen:2][encID], and for a projected read (sub-kind 2) the scalar field
-// ids to return, [count:1][id:2]..., after the encID.
+// ids to return, [count:1][id:2]..., after the encID. A read through a dump snapshot sets
+// bit 7 of the sub-kind and ends with [snapshot:16].
 func EncodeForwardReadBody(msg ForwardReadBody) ([]byte, error) {
 	if len(msg.Req.ID) > 1<<16-1 || len(msg.Req.EncID) > 1<<16-1 {
 		return nil, peerRefusal("a read id of %d/%d bytes does not fit the forward", len(msg.Req.ID), len(msg.Req.EncID))
 	}
+	snapshot := msg.Req.Snapshot
+	if msg.Field != nil && msg.Field.Req.Snapshot != ([16]byte{}) {
+		snapshot = msg.Field.Req.Snapshot
+	}
+	pinned := snapshot != ([16]byte{})
 	sub := forwardReadDocument
 	switch {
+	case pinned && (msg.Stored || msg.Vouched):
+		return nil, peerRefusal("a declaration read never goes through a dump snapshot; drop the snapshot")
+	case msg.Vouched && (msg.Stored || msg.Field != nil || msg.Req.Fields != nil):
+		return nil, peerRefusal("a vouched declaration read is its own form: it carries neither the stored flag, a projection nor a store read")
+	case msg.Vouched:
+		sub = forwardReadVouched
 	case msg.Field != nil && (msg.Stored || msg.Req.Fields != nil):
 		return nil, peerRefusal("a store read carries neither the stored form nor a projection")
 	case msg.Field != nil:
@@ -659,7 +711,17 @@ func EncodeForwardReadBody(msg ForwardReadBody) ([]byte, error) {
 		}
 	}
 	if sub == forwardReadField {
-		return appendFieldForward(body, *msg.Field)
+		var err error
+		if body, err = appendFieldForward(body, *msg.Field); err != nil {
+			return nil, err
+		}
+	}
+	if sub == forwardReadVouched {
+		body = binary.BigEndian.AppendUint64(body, uint64(msg.Asked))
+	}
+	if pinned {
+		body[0] |= forwardReadSnapshot
+		body = append(body, snapshot[:]...)
 	}
 	return body, nil
 }
@@ -687,10 +749,16 @@ func DecodeForwardReadBody(body []byte) (ForwardReadBody, error) {
 	if err != nil {
 		return ForwardReadBody{}, err
 	}
-	if sub > forwardReadField {
-		return ForwardReadBody{}, peerRefusal("FORWARD_READ sub-kind %d is not 0 document, 1 stored, 2 projected document or 3 store read", sub)
+	pinned := sub&forwardReadSnapshot != 0
+	sub &^= forwardReadSnapshot
+	if sub > forwardReadVouched {
+		return ForwardReadBody{}, peerRefusal("FORWARD_READ sub-kind %d is not 0 document, 1 stored, 2 projected document, 3 store read or 4 vouched stored read", sub)
+	}
+	if pinned && (sub == forwardReadStored || sub == forwardReadVouched) {
+		return ForwardReadBody{}, peerRefusal("FORWARD_READ sub-kind %d is a declaration read and carries the dump snapshot flag, which only a document or store read takes", sub)
 	}
 	msg.Stored = sub == forwardReadStored
+	msg.Vouched = sub == forwardReadVouched
 	if msg.Req.Hop, err = r.u8(); err != nil {
 		return ForwardReadBody{}, err
 	}
@@ -749,6 +817,26 @@ func DecodeForwardReadBody(body []byte) (ForwardReadBody, error) {
 			return ForwardReadBody{}, err
 		}
 		msg.Field = &field
+	}
+	if sub == forwardReadVouched {
+		asked, err := r.u64()
+		if err != nil {
+			return ForwardReadBody{}, err
+		}
+		msg.Asked = int64(asked)
+	}
+	if pinned {
+		id, err := r.take(16)
+		if err != nil {
+			return ForwardReadBody{}, err
+		}
+		copy(msg.Req.Snapshot[:], id)
+		if !msg.Req.Pinned() {
+			return ForwardReadBody{}, peerRefusal("FORWARD_READ carries the dump snapshot flag and an all-zero session id")
+		}
+		if msg.Field != nil {
+			msg.Field.Req.Snapshot = msg.Req.Snapshot
+		}
 	}
 	return msg, r.done()
 }
@@ -840,9 +928,42 @@ func EncodeForwardReadStored(stored map[uint16][]byte, found bool) ([]byte, erro
 	return body, nil
 }
 
+// EncodeForwardReadVouched is the reply of a vouched stored read (sub-kind 4): the stored reply
+// followed by [vouched:8], the schema version the owner had published when it read.
+func EncodeForwardReadVouched(stored map[uint16][]byte, found bool, vouched int64) ([]byte, error) {
+	body, err := EncodeForwardReadStored(stored, found)
+	if err != nil {
+		return nil, err
+	}
+	return binary.BigEndian.AppendUint64(body, uint64(vouched)), nil
+}
+
 // DecodeForwardReadStored reads the reply of a stored read.
 func DecodeForwardReadStored(body []byte) (stored map[uint16][]byte, found bool, err error) {
 	r := &peerReader{rest: body, what: "FORWARD_READ_REPLY"}
+	stored, found, err = r.storedReply()
+	if err != nil {
+		return nil, false, err
+	}
+	return stored, found, r.done()
+}
+
+// DecodeForwardReadVouched reads the reply of a vouched stored read.
+func DecodeForwardReadVouched(body []byte) (stored map[uint16][]byte, found bool, vouched int64, err error) {
+	r := &peerReader{rest: body, what: "FORWARD_READ_REPLY"}
+	stored, found, err = r.storedReply()
+	if err != nil {
+		return nil, false, 0, err
+	}
+	word, err := r.u64()
+	if err != nil {
+		return nil, false, 0, err
+	}
+	return stored, found, int64(word), r.done()
+}
+
+// storedReply reads a stored reply up to its last field; the caller decides what may follow.
+func (r *peerReader) storedReply() (stored map[uint16][]byte, found bool, err error) {
 	status, err := r.u8()
 	if err != nil {
 		return nil, false, err
@@ -888,5 +1009,5 @@ func DecodeForwardReadStored(body []byte) (stored map[uint16][]byte, found bool,
 		}
 		stored[id] = append([]byte(nil), value...)
 	}
-	return stored, flag == 1, r.done()
+	return stored, flag == 1, nil
 }

@@ -97,8 +97,8 @@ func (c *crashPoints) state() (flushesStarted, flushesCompleted int, failure err
 // table is unnamed: the open refuses, or would set a table aside whose commits only it holds).
 //
 // What it does not guard: the order of the table's entry into level 0 after the log's retirement.
-// It disables compactions and copies files, so an in-memory insert order is invisible to it (review
-// R-7: with the insert moved before the retirement it passes). That order is guarded by C1's tests,
+// It disables compactions and copies files, so an in-memory insert order is invisible to it (with
+// the insert moved before the retirement it passes). That order is guarded by C1's tests,
 // TestAFlushedLogIsGoneBeforeItsTableIsVisible and TestTheRemovalIsDurableBeforeTheTableIsInALevel
 // (third_party/badger/flushed_log_retire_test.go), both red under that mutation.
 func TestNoStepOfAFlushLeavesAFirstLogBesideALaterTable(t *testing.T) {
@@ -111,7 +111,7 @@ func TestNoStepOfAFlushLeavesAFirstLogBesideALaterTable(t *testing.T) {
 // guard repairs) are refused with the first-flush refusal and nothing is set aside, and every
 // other image opens holding every synced commit; red when the key is not passed through the
 // vouched open: the store is then plaintext, those images are repaired and set-aside images
-// appear]. Ring encryption at rest spec §7 and §9.1 step 5.
+// appear].
 func TestNoStepOfAnEncryptedFlushLeavesAFirstLogBesideALaterTableOrRepairsIt(t *testing.T) {
 	withVouchedTestKey(t)
 	runFlushCrashPoints(t, true)

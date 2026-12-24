@@ -3,6 +3,7 @@ package harness_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,10 +61,14 @@ func (w *bug0834World) requireJoinerBehind(t *testing.T, when string) cluster.Po
 // converged, so the joiner is still behind when it is promoted. The retired copy holds every
 // acknowledged push; promotion must take its position and catch up from it before serving.
 // Before the promotion rule asked the retired holder (Handoff.Target, Node.catchUpSource), the
-// new owner opened at 0:0 and served "is not in" for an acknowledged document.
+// new owner opened at 0:0 and served "is not in" for an acknowledged document. Since BUG-1194
+// the killed owner is owed: a down holder that may hold writes holds its slot until dead_ms
+// has run, so the test commits a short dead_ms and checks the hold before the audit.
 func TestAnOwnerKilledBeforeAJoinersCatchUpKeepsEveryAcknowledgedPush(t *testing.T) {
 	w := bug0834WindowSetup(t)
-	w.killOwnerAndAudit(t)
+	bug0834CommitHoldDeadMs(t, w.c)
+	w.requireJoinerBehind(t, "after committing dead_ms, before the kill")
+	w.killOwnerAndAuditTheHold(t, w.c.Node(w.joiner).State().Epoch)
 }
 
 // TestARetiredHolderIsNotDeletedWhileItHoldsTheOnlyCopy (BUG-0834, the retire gate): the same
@@ -145,4 +150,61 @@ func bug0834SameSlotID(t *testing.T, slot uint16, taken string) string {
 	}
 	t.Fatalf("no document id of a million lands on slot %d", slot)
 	return ""
+}
+
+// bug0834HoldDeadMs is the dead_ms the owed-hold tests commit: short enough to see the pair
+// open inside a test, long enough that the hold is seen refusing first.
+const bug0834HoldDeadMs = 20_000
+
+// bug0834CommitHoldDeadMs commits bug0834HoldDeadMs on the leader.
+func bug0834CommitHoldDeadMs(t *testing.T, c *harness.Cluster) {
+	t.Helper()
+	bug0834Retry(t, "committing dead_ms for the owed hold", func(ctx context.Context) error {
+		return c.Node(c.AwaitLeader(30*time.Second)).SetSetting(ctx, "dead_ms", bug0834HoldDeadMs)
+	})
+}
+
+// killOwnerAndAuditTheHold kills the owner and, once the survivors have committed it down
+// past afterEpoch, checks the owed hold of BUG-1194 (a down holder keeps its slot up to dead_ms at
+// every RF, which replaced BUG-0926's open-at-once rule): the killed owner ordered the acknowledged pushes and the
+// joiner's own record does not vouch, so the joiner must not serve the pair before dead_ms
+// has run from the down commit (so from the kill), and must never answer that an acknowledged write is missing.
+// After dead_ms the pair opens and every acknowledged push must be served.
+func (w *bug0834World) killOwnerAndAuditTheHold(t *testing.T, afterEpoch int64) {
+	t.Helper()
+	deadAfter := time.Duration(bug0834HoldDeadMs) * time.Millisecond
+	killedAt := time.Now()
+	w.c.Kill(w.owner)
+	w.c.Await("the survivors to commit the owner down (an epoch bump)", 60*time.Second, func() bool {
+		for _, id := range w.c.Running() {
+			if w.c.Node(id).State().Epoch <= afterEpoch {
+				return false
+			}
+		}
+		return true
+	})
+	t.Logf("the survivors saw the owner %s committed down %.1fs after the kill; dead_ms is %s", w.owner, time.Since(killedAt).Seconds(), deadAfter)
+	// The hold's deadline runs from the down commit each node applied, which is never before the
+	// kill, and the harness sees that commit late (it waits for every member): the hold is
+	// measured from the kill, with a margin for the deadline's own rounding.
+	// Every look Await takes peeks once, and the wait ends when the hold's span has run.
+	holdUntil := killedAt.Add(deadAfter - 2*time.Second)
+	w.c.Await("the joiner to keep refusing the pair until dead_ms has nearly run", time.Until(holdUntil)+30*time.Second, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := w.c.Node(w.joiner).Peek(ctx, wire.PeekRequest{StoreTarget: w.target(), Count: 100})
+		cancel()
+		if err == nil {
+			t.Fatalf("BUG-1194: the joiner %s served the pair %.1fs after the owner %s was killed, before dead_ms (%s): the owed down owner must hold the slot",
+				w.joiner, time.Since(killedAt).Seconds(), w.owner, deadAfter)
+		}
+		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "is not in") {
+			t.Fatalf("DATA LOSS: while the owed owner %s is down the joiner %s answered that the acknowledged document is missing: %v", w.owner, w.joiner, err)
+		}
+		return !time.Now().Before(holdUntil)
+	})
+	t.Logf("the pair was held for %.1fs after the kill", time.Since(killedAt).Seconds())
+	w.c.AwaitLeader(30 * time.Second)
+	w.c.AwaitLeases(30 * time.Second)
+	w.auditServed(t, 60*time.Second)
+	t.Logf("served %.1fs after the kill (dead_ms %s)", time.Since(killedAt).Seconds(), deadAfter)
 }

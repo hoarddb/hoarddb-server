@@ -24,7 +24,7 @@ Error: INVALID_ARGUMENT: field "Name" in app.User is declared string and this st
 [h]oardDB [app]> alter bucket User { drop Nmae }
 Error: INVALID_ARGUMENT: field "Nmae" is not declared in app.User, so there is nothing to drop (declared: Name string, Purchases fifoStore, Email string, Orders fifoStore). Nothing was changed. Run 'describe bucket User in app' to see the fields; if an earlier drop of Nmae finished, it is already gone
 [h]oardDB [app]> alter bucket Nope { add A string }
-Error: NOT_FOUND: bucket "Nope" not found in database "app": the declaration fetch returned no document under that name in app._buckets. Run 'show buckets in app' to list what exists, or 'create bucket Nope { <Field> string }' to create it
+Error: NOT_FOUND: no bucket named "Nope" in database "app". Run 'show buckets in app' to list what exists, or 'create bucket Nope { <Field> string }' to create it
 [h]oardDB [app]> alter bucket User { drop Age }
 Error: INVALID_ARGUMENT: field "Age" is not declared in app.User, so there is nothing to drop (declared: Name string, Purchases fifoStore, Email string, Orders fifoStore). Nothing was changed. Run 'describe bucket User in app' to see the fields; if an earlier drop of Age finished, it is already gone
 [h]oardDB [app]> alter bucket User { add Age int }

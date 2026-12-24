@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// v2SegmentHeader is a format 2 WAL segment header (spec §3.1), built by hand
-// so this package does not reach into storage: the v1 sealed signature, flags
-// 0x01 for format 2 plus 0x02 when the entries are sealed, a reserved zero,
-// the epoch and a non-zero generation.
+// v2SegmentHeader is a format 2 WAL segment header, built by hand so this
+// package does not reach into storage: the v1 sealed signature, flags 0x01
+// for format 2 plus 0x02 when the entries are sealed, a reserved zero, the
+// epoch and a non-zero generation.
 func v2SegmentHeader(flags byte, epoch uint64) []byte {
 	header := []byte{0x00, 0x48, 0x44, 0x42, 0x02, 0x04, flags, 0x00}
 	header = binary.BigEndian.AppendUint64(header, epoch)
@@ -21,7 +21,7 @@ func v2SegmentHeader(flags byte, epoch uint64) []byte {
 // material when its flags say its entries are sealed (0x03), and never when they
 // are plain (0x01), whose header is the same 24 bytes. Fails on the parent:
 // findSealedWALSegments parses with sealed.ParseFileHeader, which refuses every
-// v2 header, so a sealed v2 log reads as holding no sealed material (spec §5).
+// v2 header, so a sealed v2 log reads as holding no sealed material.
 func TestFindSealedMaterialSeesV2SealedSegmentsOnly(t *testing.T) {
 	dataDir := t.TempDir()
 	walDir := filepath.Join(dataDir, walDirName)
@@ -57,8 +57,8 @@ func TestFindSealedMaterialSeesV2SealedSegmentsOnly(t *testing.T) {
 // TestFindSealedMaterialSkipsTheSpareNames: a WAL segment is born as
 // wal_spare.tmp, and a preallocated spare waits as wal_spare.ready, each with a
 // full v2 header. Neither is a segment, so neither counts as sealed material,
-// however sealed its header looks (spec §2.1). Break by: widening
-// walSegmentGlob to every wal_ file.
+// however sealed its header looks. Break by: widening walSegmentGlob to every
+// wal_ file.
 func TestFindSealedMaterialSkipsTheSpareNames(t *testing.T) {
 	dataDir := t.TempDir()
 	walDir := filepath.Join(dataDir, walDirName)

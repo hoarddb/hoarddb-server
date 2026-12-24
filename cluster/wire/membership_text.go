@@ -9,9 +9,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The refusal texts of the membership node-side plan (sections 1.5, 2.2, 3.8 and 6). Each names
-// the thing, then the exact statement or key that fixes it; every statement it quotes is one the
-// CLI grammar accepts (cli.TestOneGrammarForEveryQuotedFix).
+// The refusal texts of the membership node-side plan. Each names the thing, then the exact
+// statement or key that fixes it; every statement it quotes is one the CLI grammar accepts
+// (cli.TestOneGrammarForEveryQuotedFix).
 
 func membershipRefusal(code cluster.Code, format string, args ...any) error {
 	return &cluster.Error{Code: code, Message: fmt.Sprintf(format, args...)}
@@ -23,22 +23,22 @@ func filled(code cluster.Code, template string, pairs ...string) error {
 	return &cluster.Error{Code: code, Message: strings.NewReplacer(pairs...).Replace(template)}
 }
 
-// identityKeyBelongsToAnother is I1: a node answered at addr, and says it is another node than
-// the one named.
+// identityKeyBelongsToAnother: a node answered at addr, and says it is another node than the
+// one named.
 func identityKeyBelongsToAnother(id, addr, other string) error {
 	return filled(cluster.CodeClusterMismatch,
 		"cannot join <node>@<addr>: the node at <addr> says it is <other>, not <node>. Nothing was changed. "+
 			"A node is joined under its own id (server.node_id): run 'nodes' to see the members and their addresses, "+
-			"then retry with the id and the address of the node you mean, as 'join <node>@<addr>'",
+			"then retry with the id and the address of the node you mean, as 'join <node>@<addr> --key-id <key id>'",
 		"<node>", id, "<addr>", addr, "<other>", other)
 }
 
-// identityHoldsOwnCluster is I3: the node holds Raft state and names no cluster.
+// identityHoldsOwnCluster: the node holds Raft state and names no cluster.
 func identityHoldsOwnCluster(id, addr string) error {
 	return filled(cluster.CodeClusterMismatch,
 		"cannot join <node>@<addr>: it has bootstrapped a cluster of its own, or another node's Raft reached it first (it holds Raft state and names no cluster), "+
 			"so joining it here would run two clusters from one data directory, or run this one on a term nobody here set. Stop <node>, start it on a fresh data directory "+
-			"with hash_ring.seed_nodes naming this cluster, then retry 'join <node>@<addr>'",
+			"with hash_ring.seed_nodes naming this cluster, then retry 'join <node>@<addr> --key-id <key id>'",
 		"<node>", id, "<addr>", addr)
 }
 
@@ -54,36 +54,36 @@ func identityHoldsStateWithoutRow(id, addr string) error {
 		"<node>", id, "<addr>", addr)
 }
 
-// identityAddressDiffers is I4: the node advertises an address other than the one typed.
+// identityAddressDiffers: the node advertises an address other than the one typed.
 func identityAddressDiffers(id, typed, advertised string) error {
 	return filled(cluster.CodeInvalidArgument,
 		"cannot join <node>@<typed>: <node> advertises <addr> (cluster.advertise, else cluster.listen), and its peers will dial that. "+
-			"Run 'join <node>@<addr>', or set cluster.advertise on <node> to <typed> and restart it",
+			"Run 'join <node>@<addr> --key-id <key id>', or set cluster.advertise on <node> to <typed> and restart it",
 		"<node>", id, "<typed>", typed, "<addr>", advertised)
 }
 
-// identityClientAddrRefused is I6: the node published a client address the cluster would refuse.
+// identityClientAddrRefused: the node published a client address the cluster would refuse.
 func identityClientAddrRefused(id, addr, client string, cause error) error {
 	return filled(cluster.CodeInvalidArgument,
 		"cannot join <node>@<addr>: <node> published the client address <client> and the cluster refuses it (<cause>). Nothing was changed. "+
-			"Set tcp.advertise on <node> to host:port on the machine it runs on, restart it, then run 'join <node>@<addr>'",
+			"Set tcp.advertise on <node> to host:port on the machine it runs on, restart it, then run 'join <node>@<addr> --key-id <key id>'",
 		"<node>", id, "<addr>", addr, "<client>", client, "<cause>", cause.Error())
 }
 
-// identityUnreachable is I5: the node did not answer the identity request.
+// identityUnreachable: the node did not answer the identity request.
 func identityUnreachable(id, addr string, cause error) error {
 	var refusal *transport.WireError
 	if errors.As(cause, &refusal) && strings.Contains(refusal.Message, errStarting.Error()) {
 		return &unreachableError{cause: cause, err: filled(cluster.CodeUnavailable,
 			"cannot join <node>@<addr>: <node> is still starting and cannot answer yet. Nothing was changed. "+
-				"Wait a few seconds, then run 'join <node>@<addr>' again",
+				"Wait a few seconds, then run 'join <node>@<addr> --key-id <key id>' again",
 			"<node>", id, "<addr>", addr)}
 	}
 	return &unreachableError{cause: cause, err: filled(cluster.CodeUnavailable,
 		"cannot join <node>@<addr>: <addr> did not answer the identity request (<cause>). Nothing was changed. "+
 			"Check that <node> is running with cluster.enabled: true and that <addr> is reachable from this node. "+
 			"If it is running, it may belong to another cluster (a node answers only the cluster it joined, or the one its --cluster-identity names), "+
-			"and then it refuses this node's connection before it can answer: start <node> on a fresh data directory, then retry 'join <node>@<addr>'",
+			"and then it refuses this node's connection before it can answer: start <node> on a fresh data directory, then retry 'join <node>@<addr> --key-id <key id>'",
 		"<node>", id, "<addr>", addr, "<cause>", fmt.Sprint(cause))}
 }
 
@@ -97,11 +97,11 @@ type unreachableError struct {
 func (e *unreachableError) Error() string { return e.err.Error() }
 func (e *unreachableError) Unwrap() error { return e.err }
 
-// joinStateRangeRefused is the leader's refusal of a joiner that cannot act at the cluster's version
-// (mixed-build spec 9.3). Nothing has been registered when it is returned. Before the committed
-// cluster version exists the cluster's version is the leader's own Writes. A joiner whose range
-// contains that version is admitted (cluster.JoinAdmits), so only one wholly below, wholly above or
-// declaring no range is refused here.
+// joinStateRangeRefused is the leader's refusal of a joiner that cannot act at the cluster's
+// version. Nothing has been registered when it is returned. Before the committed cluster version
+// exists the cluster's version is the leader's own Writes. A joiner whose range contains that
+// version is admitted (cluster.JoinAdmits), so only one wholly below, wholly above or declaring no
+// range is refused here.
 func joinStateRangeRefused(id, addr, build string, joiner cluster.StateRange, version uint8) error {
 	return joinRangeText(joinRefusal{
 		ID: id, Addr: addr, Build: build, Joiner: joiner, Version: version,
@@ -143,7 +143,7 @@ func joinRangeText(r joinRefusal) error {
 	default:
 		runs += fmt.Sprintf(", which supports cluster versions %d to %d", joiner.Min, joiner.Max)
 	}
-	const retry = "then run 'join <node>@<addr>' again."
+	const retry = "then run 'join <node>@<addr> --key-id <key id>' again."
 	var fix string
 	switch {
 	case moreThanOneNewer:
@@ -163,7 +163,7 @@ func joinRangeText(r joinRefusal) error {
 		"<node>", id, "<addr>", addr)
 }
 
-// identityOtherCluster is the conventions CLUSTER_MISMATCH text for a node that belongs to another cluster.
+// identityOtherCluster is the CLUSTER_MISMATCH text for a node that belongs to another cluster.
 func identityOtherCluster(id, addr string, theirs, ours [16]byte) error {
 	return &cluster.Error{Code: cluster.CodeClusterMismatch, Message: cluster.CodeClusterMismatch.Text(cluster.CondClusterMismatch, map[string]string{
 		"node": id, "node_cluster": fmt.Sprintf("%x", theirs[:4]), "this_cluster": fmt.Sprintf("%x", ours[:4]), "seed_addr": addr,
@@ -173,23 +173,24 @@ func identityOtherCluster(id, addr string, theirs, ours [16]byte) error {
 // AwaitingAdmissionNotice is the start-up warning of a cluster node that opened with no cluster state
 // to join one, and the fix it names. The node cannot tell from its disk whether it is new or a member
 // whose ring directory was moved aside, so it says what holds for both: it serves its peers only once
-// a member admits it (the BUG-0870 guard), the statement that admits a new node, and the one that
-// brings back a member that lost its data.
+// a member admits it (the BUG-0870), the statement that admits a new node, and the one that brings
+// back a member that lost its data.
 func AwaitingAdmissionNotice(node, addr string) (notice, fix string) {
 	return "this node holds no cluster state, so it serves its peers only once a member admits it",
 		strings.NewReplacer("<node>", node, "<addr>", addr).Replace(
-			"if <node> is a new node, run 'join <node>@<addr>' on any member; " +
+			"if <node> is a new node, run 'join <node>@<addr> --key-id <key id>' on any member; " +
 				"if <node> was a member that lost its data, keep the ring directory you moved aside, wait until 'nodes' shows <node> down, " +
-				"then run 'replace-node <node> --with <node>@<addr>' on any member; " +
-				"if this is the first node, remove the other nodes from hash_ring.seed_nodes (HOARDDB_SEED_NODES) and restart; the first node lists nobody, or only itself")
+				"then run 'replace-node <node> --with <node>@<addr> --key-id <key id>' on any member; " +
+				"if this is the first node, remove the other nodes from hash_ring.seed_nodes (HOARDDB_SEED_NODES) and restart; the first node lists nobody, or only itself; " +
+				"<key id> is the key_id <node> logs on its start-up line")
 }
 
 // voterLostItsState refuses a retried join of a joining row that already votes when the node holds no
-// Raft state (BUG-0870 guard, review F2).
+// Raft state (BUG-0870).
 func voterLostItsState(id, addr string) error {
 	return filled(cluster.CodeConflict,
 		"cannot join <node>@<addr>: <node> is a voter of this cluster and the node at <addr> holds no cluster state, so it lost the Raft log it voted with. "+
-			"Nothing was changed, and it stays out of the cluster. Run 'replace-node <node> --with <node>@<addr>' to bring it back under its own id: "+
+			"Nothing was changed, and it stays out of the cluster. Run 'replace-node <node> --with <node>@<addr> --key-id <key id>' to bring it back under its own id: "+
 			"it re-enters the cluster as a non-voter and pulls its slots from the other copies",
 		"<node>", id, "<addr>", addr)
 }

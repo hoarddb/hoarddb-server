@@ -56,10 +56,10 @@ func allSlots() []int {
 	return slots
 }
 
-// TestReplaceCountsAnOwnedPairWhoseBitIsNotReportedYet: [GUARD BUG-0870 review B-1: a pair the
-// target owns by placement, whose SEEDED bit nobody has committed yet (the reporter batches its
-// bits), is a pair only the target may hold: replace-node without --accept-loss must count it].
-// Red while soleCopiesOf walks only the bits the target has committed.
+// TestReplaceCountsAnOwnedPairWhoseBitIsNotReportedYet: [GUARD BUG-0870: a pair the target owns
+// by placement, whose SEEDED bit nobody has committed yet (the reporter batches its bits), is a
+// pair only the target may hold: replace-node without --accept-loss must count it]. Red while
+// soleCopiesOf walks only the bits the target has committed.
 func TestReplaceCountsAnOwnedPairWhoseBitIsNotReportedYet(t *testing.T) {
 	st := soleState(t)
 	owned := ownedBy(st, testSelf)
@@ -78,11 +78,10 @@ func TestReplaceCountsAnOwnedPairWhoseBitIsNotReportedYet(t *testing.T) {
 	}
 }
 
-// TestReplaceCountsNoCopyOnADownOrDeadMember: [GUARD BUG-0870 review B-3: only an active or joining
-// member's committed bit is a copy replace-node may rely on; a down member may never come back, and a
-// dead one will not, so a pair whose other copy is on a down or dead member counts as only the
-// target's]. BREAK: count a down holder (M9) fails the down half; count a dead holder (M5) fails the
-// dead half.
+// TestReplaceCountsNoCopyOnADownOrDeadMember: [GUARD BUG-0870: only an active or joining member's
+// committed bit is a copy replace-node may rely on; a down member may never come back, and a dead one
+// will not, so a pair whose other copy is on a down or dead member counts as only the target's].
+// BREAK: count a down holder fails the down half; count a dead holder fails the dead half.
 func TestReplaceCountsNoCopyOnADownOrDeadMember(t *testing.T) {
 	st := soleState(t)
 	for _, other := range []string{"n1", "n3", "n4"} {
@@ -105,9 +104,9 @@ func TestReplaceCountsNoCopyOnADownOrDeadMember(t *testing.T) {
 	}
 }
 
-// TestReplaceCountsTheOwnedPairsOfADeadTarget: [GUARD BUG-0870 review B-1: a dead target is not
-// ranked, so its pairs are found by ranking it as if it were active (its id ranks as it always
-// did)]. BREAK: build the table from the committed state as it is.
+// TestReplaceCountsTheOwnedPairsOfADeadTarget: [GUARD BUG-0870: a dead target is not ranked, so
+// its pairs are found by ranking it as if it were active (its id ranks as it always did)].
+// BREAK: build the table from the committed state as it is.
 func TestReplaceCountsTheOwnedPairsOfADeadTarget(t *testing.T) {
 	st := soleState(t)
 	owned := ownedBy(st, testSelf)
@@ -117,11 +116,10 @@ func TestReplaceCountsTheOwnedPairsOfADeadTarget(t *testing.T) {
 	}
 }
 
-// TestReplaceCountsAJoiningCopyOnlyOnceItsBitIsCommitted: [GUARD BUG-0870 re-review F-3 (a), (b),
-// (c): a joining member's committed bit is a copy (the reporter commits it only once the joiner's
-// record of the pair is ready); a joining member with no committed bit is none; a witness's bit is
-// never a copy]. BREAK: drop joining holders (a), count every joining member as a holder (b), or
-// count witnesses (c).
+// TestReplaceCountsAJoiningCopyOnlyOnceItsBitIsCommitted: [GUARD BUG-0870: a joining member's
+// committed bit is a copy (the reporter commits it only once the joiner's record of the pair is
+// ready); a joining member with no committed bit is none; a witness's bit is never a copy]. BREAK:
+// drop joining holders (a), count every joining member as a holder (b), or count witnesses (c).
 func TestReplaceCountsAJoiningCopyOnlyOnceItsBitIsCommitted(t *testing.T) {
 	st := soleState(t)
 	withBitsOf(t, &st, "n3", allSlots()...)
@@ -146,9 +144,9 @@ func TestReplaceCountsAJoiningCopyOnlyOnceItsBitIsCommitted(t *testing.T) {
 	}
 }
 
-// TestTheLossGateRefusesOrNamesTheLoss: [GUARD BUG-0870 re-review F-1: the R4 gate is one function
-// for the first replace and for a repeat that clears a held joining node's bits: without
-// accept_loss a sole copy is refused with the R4 text; with it the loss is returned to be named].
+// TestTheLossGateRefusesOrNamesTheLoss: [GUARD BUG-0870: the loss gate is one function for the
+// first replace and for a repeat that clears a held joining node's bits: without accept_loss a
+// sole copy is refused with the gate's text; with it the loss is returned to be named].
 func TestTheLossGateRefusesOrNamesTheLoss(t *testing.T) {
 	st := soleState(t)
 	setState(t, &st, testSelf, "joining")

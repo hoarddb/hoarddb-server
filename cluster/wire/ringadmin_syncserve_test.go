@@ -15,10 +15,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestSyncDatabaseNeedsWriteOnTheDatabase is T20: sync_database is authorized as a
-// keyed write (cluster.OpInsert) on the database, asked once for any database and once for the named one, and a
-// refusal reaches no member: the fan-out is never started.
-// Against: authorizing as an admin class, skipping the database-scoped ask, and fanning out before the ask.
+// TestSyncDatabaseNeedsWriteOnTheDatabase: sync_database is authorized as a keyed write (cluster.OpInsert) on
+// the database, asked once for any database and once for the named one, and a refusal reaches no member: the
+// fan-out is never started. Against: authorizing as an admin class, skipping the database-scoped ask, and
+// fanning out before the ask.
 func TestSyncDatabaseNeedsWriteOnTheDatabase(t *testing.T) {
 	for _, req := range []RingAdminRequest{
 		{Cmd: AdminSyncDatabase, Database: u30iDB},
@@ -52,13 +52,12 @@ func TestSyncDatabaseNeedsWriteOnTheDatabase(t *testing.T) {
 	}
 }
 
-// TestAlterToDurableConfirmsTheBufferedWindowBeforeItAnswers is T8, the first half of spec 5.3's argument: writes
-// acknowledged while the database was buffered are not on disk (the flusher never ticks here), the alter
-// commits the row and only then makes the log durable, and the log is durable through every entry when it
-// answers. A repeat of the alter commits nothing and still confirms the log, so one refused UNAVAILABLE is
-// finished by running it again.
-// Against: an alter that commits and answers without the sync, one that skips the sync when the row is already
-// durable, and one that syncs before it commits.
+// TestAlterToDurableConfirmsTheBufferedWindowBeforeItAnswers: writes acknowledged while the database was
+// buffered are not on disk (the flusher never ticks here), the alter commits the row and only then makes the
+// log durable, and the log is durable through every entry when it answers. A repeat of the alter commits
+// nothing and still confirms the log, so one refused UNAVAILABLE is finished by running it again. Against: an
+// alter that commits and answers without the sync, one that skips the sync when the row is already durable, and
+// one that syncs before it commits.
 func TestAlterToDurableConfirmsTheBufferedWindowBeforeItAnswers(t *testing.T) {
 	rig := openBufferedPowerCutRig(t, 0)
 	ctx := context.Background()
@@ -111,11 +110,11 @@ func TestAlterToDurableConfirmsTheBufferedWindowBeforeItAnswers(t *testing.T) {
 	}
 }
 
-// TestAWriteAfterTheAlterIsDurableBeforeItIsAnswered is T8's second half: a write that reads the row after the
-// alter takes the durable path, so the log is synced through it when it is answered, with no flusher tick.
-// (One node cannot lag; the claim about a member that applies the alter late rests on LOG_SYNC waiting for the
-// sender's state seq, which TestLogSyncWaitsForTheSendersStateSeq holds.)
-// Against: a write path that keeps the buffered choice after the row changed.
+// TestAWriteAfterTheAlterIsDurableBeforeItIsAnswered: a write that reads the row after the alter takes the
+// durable path, so the log is synced through it when it is answered, with no flusher tick. (One node cannot
+// lag; the claim about a member that applies the alter late rests on LOG_SYNC waiting for the sender's state
+// seq, which TestLogSyncWaitsForTheSendersStateSeq holds.) Against: a write path that keeps the buffered
+// choice after the row changed.
 func TestAWriteAfterTheAlterIsDurableBeforeItIsAnswered(t *testing.T) {
 	rig := openBufferedPowerCutRig(t, 0)
 	ctx := context.Background()
@@ -222,8 +221,8 @@ func TestAnAlterToDurableDoesNotHoldTheCreateLockWhileItWaitsForAMember(t *testi
 }
 
 // TestAClosedLogIsNotAFailedFsync: a node that is stopping answers a log sync with its log closed, which is
-// neither R11 nor a poisoned buffered window.
-// Against: reporting every SyncThrough error as a failed fsync.
+// neither the failed-fsync refusal nor a poisoned buffered window. Against: reporting every SyncThrough
+// error as a failed fsync.
 func TestAClosedLogIsNotAFailedFsync(t *testing.T) {
 	rig := openBufferedPowerCutRig(t, 0)
 	ctx := context.Background()

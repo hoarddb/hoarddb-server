@@ -14,9 +14,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestTheReplayGateDoesNotCountAnAuthAsAFailedLogin (review M1): while the gate is shut an AUTH
-// frame is answered UNAVAILABLE without its credential being looked at, so the per-IP ledger must
-// not count it; more AUTHs than tcp.auth_max_fails during one replay would otherwise lock the
+// TestTheReplayGateDoesNotCountAnAuthAsAFailedLogin: while the gate is shut an AUTH frame is
+// answered UNAVAILABLE without its credential being looked at, so the per-IP ledger must not
+// count it; more AUTHs than tcp.auth_max_fails during one replay would otherwise lock the
 // operator out after the node is ready. Break: drop the MarkCredentialUnchecked call.
 func TestTheReplayGateDoesNotCountAnAuthAsAFailedLogin(t *testing.T) {
 	reached := false
@@ -36,10 +36,10 @@ func TestTheReplayGateDoesNotCountAnAuthAsAFailedLogin(t *testing.T) {
 	}
 }
 
-// TestTheReplayGateLetsAWaitingNodeBeInspected (review M1): the read-only liveness, health and
-// describe_node frames pass while the gate is shut, so the CLI can say what a waiting node is
-// doing; every data frame and every other admin command stays gated.
-// Break: exempt nothing (the first half fails); exempt every admin command (the second half fails).
+// TestTheReplayGateLetsAWaitingNodeBeInspected: the read-only liveness, health and describe_node
+// frames pass while the gate is shut, so the CLI can say what a waiting node is doing; every data
+// frame and every other admin command stays gated. Break: exempt nothing (the first half fails);
+// exempt every admin command (the second half fails).
 func TestTheReplayGateLetsAWaitingNodeBeInspected(t *testing.T) {
 	describeNode, err := wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDescribeNode})
 	if err != nil {
@@ -80,10 +80,10 @@ func TestTheReplayGateLetsAWaitingNodeBeInspected(t *testing.T) {
 	}
 }
 
-// TestASignalReceivedBeforeWaitForExitStopsTheServer (review M2): main registers its signal
-// channel before Start, so a SIGTERM that arrives during Start's wait is already buffered when
-// WaitForExit begins; it must go through Stop and exit 0. The registration order and the abort of
-// the boot wait are tested in cmd/server (TestRunServiceRegistersSignalsBeforeStart).
+// TestASignalReceivedBeforeWaitForExitStopsTheServer: main registers its signal channel before
+// Start, so a SIGTERM that arrives during Start's wait is already buffered when WaitForExit
+// begins; it must go through Stop and exit 0. The registration order and the abort of the boot
+// wait are tested in cmd/server (TestRunServiceRegistersSignalsBeforeStart).
 func TestASignalReceivedBeforeWaitForExitStopsTheServer(t *testing.T) {
 	dataDir := t.TempDir()
 	ports := reserveNodePorts(t)
@@ -99,7 +99,7 @@ func TestASignalReceivedBeforeWaitForExitStopsTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.Start(); err != nil {
 		t.Fatal(err)
 	}

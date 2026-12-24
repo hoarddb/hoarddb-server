@@ -19,10 +19,10 @@ func closedWithin(ch <-chan struct{}, d time.Duration) bool {
 	}
 }
 
-// TestDivergedClosesOnTheFirstDivergenceOnly (F2, mixed-build spec 6.1 item 4): Raft.Diverged is
-// open until a divergence is recorded, closed once the first one is, and a second refused entry
-// neither panics (a double close) nor reopens it. Break: never close it (the first wait times
-// out), or close it in noteDivergence outside the compare-and-swap (the second entry panics).
+// TestDivergedClosesOnTheFirstDivergenceOnly: Raft.Diverged is open until a divergence is
+// recorded, closed once the first one is, and a second refused entry neither panics (a double
+// close) nor reopens it. Break: never close it (the first wait times out), or close it in
+// noteDivergence outside the compare-and-swap (the second entry panics).
 func TestDivergedClosesOnTheFirstDivergenceOnly(t *testing.T) {
 	r := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	createDatabase(t, r, "app", 1)
@@ -42,8 +42,8 @@ func TestDivergedClosesOnTheFirstDivergenceOnly(t *testing.T) {
 
 // TestDivergedIsClosedAtOnceForADivergenceRecordedDuringReplay: a log that holds a refused entry
 // closes the channel while OpenRaft is still replaying, and a caller that asks after OpenRaft
-// returned finds it closed (review m6: the server checks once right after Start). Break: create
-// the channel after NewRaft, so a Restore at start closes a channel nobody holds.
+// returned finds it closed (the server checks once right after Start). Break: create the channel
+// after NewRaft, so a Restore at start closes a channel nobody holds.
 func TestDivergedIsClosedAtOnceForADivergenceRecordedDuringReplay(t *testing.T) {
 	dir := t.TempDir()
 	first := openOrFail(t, quickRaft(t, dir, "n1"))
@@ -73,11 +73,11 @@ var fatalLineWants = []string{
 	"Exit code 70.",
 }
 
-// TestTheFatalLineIsTextOneAndNamesTheLeaderOnlyWhenKnown (F2, text 1 and check 24; also test 10's
-// start-fresh sentence): the line the node logs at the first divergence is text 1 with the entry,
-// the term and the reason; the leader of that term is named when the node knows it (a real Raft
-// whose leader is this node) and the clause is absent when it does not (an FSM with no raft
-// behind it). Break: drop the replace-node sentence, or name an empty leader (", )").
+// TestTheFatalLineIsTextOneAndNamesTheLeaderOnlyWhenKnown (with the start-fresh sentence): the
+// line the node logs at the first divergence names the entry, the term and the reason; the leader
+// of that term is named when the node knows it (a real Raft whose leader is this node) and the
+// clause is absent when it does not (an FSM with no raft behind it). Break: drop the replace-node
+// sentence, or name an empty leader (", )").
 func TestTheFatalLineIsTextOneAndNamesTheLeaderOnlyWhenKnown(t *testing.T) {
 	var sink lockedBuffer
 	cfg := quickRaft(t, t.TempDir(), "n1")
@@ -115,9 +115,9 @@ func TestTheFatalLineIsTextOneAndNamesTheLeaderOnlyWhenKnown(t *testing.T) {
 	}
 }
 
-// TestTextFourSaysTheNodeIsStopping (F2): with the exit in place the refusal of a proposal says
-// what is true of the node, as the spec's text 4: it is stopping, the reason is in the earlier
-// error, and the command goes to another member. Break: restore G1's "restart this node".
+// TestTextFourSaysTheNodeIsStopping: with the exit in place the refusal of a proposal says what
+// is true of the node, as the text 4: it is stopping, the reason is in the earlier error, and
+// the command goes to another member. Break: restore the "restart this node" text.
 func TestTextFourSaysTheNodeIsStopping(t *testing.T) {
 	text := divergedProposalRefusal().Error()
 	for _, want := range []string{"is stopping", "see the earlier error", "Send the command to another member"} {

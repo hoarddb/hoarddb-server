@@ -16,8 +16,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestExplainErrorNamesTheRecoveryStep covers AGENTS.md rule 3 for the failures
-// that are hardest to diagnose from the client side.
+// TestExplainErrorNamesTheRecoveryStep covers the failures that are hardest to
+// diagnose from the client side.
 //
 // A full disk used to reach the client as an empty Success:false with a bare error
 // opcode, which is indistinguishable from a malformed request. The filesystem's

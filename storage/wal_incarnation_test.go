@@ -17,11 +17,11 @@ func incarnationID(n byte) [16]byte {
 	return id
 }
 
-// TestAPositionIsValidOnlyUpToTheBaseOfEveryLaterIncarnation is T-87's table:
-// a position learned under link j is valid up to the lowest base of any later
-// link, and unbounded under the last. The chain's bases are not in order
-// (a restore makes a later link's base lower than an earlier one's), so a
-// limit read from the last link alone is wrong for every row before it.
+// TestAPositionIsValidOnlyUpToTheBaseOfEveryLaterIncarnation: a position
+// learned under link j is valid up to the lowest base of any later link, and
+// unbounded under the last. The chain's bases are not in order (a restore
+// makes a later link's base lower than an earlier one's), so a limit read
+// from the last link alone is wrong for every row before it.
 func TestAPositionIsValidOnlyUpToTheBaseOfEveryLaterIncarnation(t *testing.T) {
 	restored := []WALIncarnation{
 		{ID: incarnationID(1), Base: 0},
@@ -78,10 +78,10 @@ func appendEntries(t *testing.T, w *WAL, n int) uint64 {
 	return seq
 }
 
-// TestEveryOpenOfAnExistingLogMintsALink is A-4.1: every open of a log mints a
-// link whose base is the last sequence found at that open, so a position a
-// peer learned from an earlier process is never mistaken for one of this
-// process, however much the log has grown since it opened. Nothing else mints.
+// TestEveryOpenOfAnExistingLogMintsALink: every open of a log mints a link
+// whose base is the last sequence found at that open, so a position a peer
+// learned from an earlier process is never mistaken for one of this process,
+// however much the log has grown since it opened. Nothing else mints.
 func TestEveryOpenOfAnExistingLogMintsALink(t *testing.T) {
 	dir := t.TempDir()
 	reopen := func(w *WAL) *WAL {

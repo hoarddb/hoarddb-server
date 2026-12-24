@@ -15,9 +15,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/authrules"
 )
 
-// The user table of a ring cluster (ring user store spec 4.1): users, roles and grants are rows of
-// the replicated state, changed only by the six user commands and read by each node's login path.
-// The table is per cluster: nothing in it is per bucket, store or document.
+// The user table of a ring cluster: users, roles and grants are rows of the replicated state,
+// changed only by the six user commands and read by each node's login path. The table is per
+// cluster: nothing in it is per bucket, store or document.
 
 // UserRequestIDLen is the length of a user command's request id: the RING frame's own request id.
 const UserRequestIDLen = 16
@@ -29,7 +29,7 @@ const UserAlgo = "scram-argon2id"
 const PepperKIDLen = 8
 
 // UserRow is one account. Its slices are never written once the row is in a committed state: an
-// applier that changes a row builds a new row and a new table (copy-on-write, spec 4.1).
+// applier that changes a row builds a new row and a new table (copy-on-write).
 type UserRow struct {
 	Name string
 	// Roles is sorted by (role, db) and holds each grant once.
@@ -71,9 +71,8 @@ type UserRequest struct {
 	StateSeq int64
 }
 
-// UserView is the user table as one node has applied it, read without copying the rest of the state
-// (spec 6.3, B16). Its slices are shared with the committed state: a reader must never write into
-// them.
+// UserView is the user table as one node has applied it, read without copying the rest of the
+// state. Its slices are shared with the committed state: a reader must never write into them.
 type UserView struct {
 	Users     []UserRow
 	Requests  []UserRequest
@@ -189,8 +188,8 @@ func canonicalUsers(st ClusterState) ([]UserRow, error) {
 }
 
 // checkUserTable refuses a table over the user ceiling and a row whose pepper key id is not the
-// state's: every credential names the state's kid (spec 4.2), so rows and an empty kid, or two
-// kids, cannot both be committed.
+// state's: every credential names the state's kid, so rows and an empty kid, or two kids,
+// cannot both be committed.
 func checkUserTable(users []UserRow, stateKID string) error {
 	if len(users) > authrules.MaxUsers {
 		return stateRefusal("cluster state holds %d users and at most %d are kept", len(users), authrules.MaxUsers)

@@ -29,9 +29,9 @@ type sqlKindBuild struct {
 	unsigned []string
 }
 
-// sqlSchemaModel builds the plan model of a schema (spec section 4). Facts a
-// schema cannot give (presence, sizes, counts) are left at their honest
-// values, and every judgement the reader made is written to Notes.
+// sqlSchemaModel builds the plan model of a schema. Facts a schema cannot
+// give (presence, sizes, counts) are left at their honest values, and every
+// judgement the reader made is written to Notes.
 func sqlSchemaModel(req sqlModelRequest) (*PlanModel, error) {
 	schema := req.schema
 	builds := sqlGroupTables(schema)

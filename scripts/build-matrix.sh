@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# scripts/build-matrix.sh — the platform matrix build (GAP-25, REL-5's
-# "binaries for the supported platforms").
+# scripts/build-matrix.sh — the platform matrix build.
 #
 # Cross-builds hoarddb-server and hoarddb for every platform in the
 # supported matrix, asserts each artifact's architecture with `file` (so a
@@ -9,10 +8,8 @@
 # quietly wrong), and writes SHA-256 checksums for whatever it produced.
 #
 # The checksums step is a SEAM, not a release: this script never publishes
-# anything. REL-5's own release mechanics (the tag cut, the checksum
-# publication alongside a GitHub release, the release checklist) read
-# dist/checksums.txt and dist/*, they are not generated here. Do not extend
-# this script to do that — that is REL-5's dispatch, not this one's.
+# anything. The release workflow reads dist/checksums.txt and dist/*. Do not
+# extend this script to publish.
 #
 # Usage:
 #   scripts/build-matrix.sh            build every platform, assert, checksum
@@ -26,13 +23,12 @@
 #
 # No new dependencies: go, file, sha256sum (or shasum -a 256 on a machine
 # without sha256sum, e.g. macOS). CGO_ENABLED=0 throughout; Badger is pure
-# Go, so this is expected to work for all four (see the header of
-# scripts/ci.sh's caller and the dispatch guard it was written against).
+# Go, so this is expected to work for every platform.
 
 set -uo pipefail
 
-# Layout-aware: the private repository keeps the module in hoardDB/, the
-# published tree (scripts/publish-tree.sh) IS the module. No git needed.
+# Layout-aware: the development repository keeps the module in hoardDB/, the
+# published tree IS the module. No git needed.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO_MODULE_DIR="$REPO_ROOT/hoardDB"
 [ -f "$GO_MODULE_DIR/go.mod" ] || GO_MODULE_DIR="$REPO_ROOT"
@@ -43,7 +39,7 @@ GREEN=$'\033[0;32m'
 YELLOW=$'\033[1;33m'
 NC=$'\033[0m'
 
-# The matrix (GAP-25, publish-checklist.md GAP-25 row; market study A-1/G-7).
+# The matrix.
 # GOOS/GOARCH/expected-`file`-substring, one row per supported platform.
 PLATFORMS=(
     "linux:amd64:ELF 64-bit LSB executable, x86-64"
@@ -88,8 +84,8 @@ BUILT_ARTIFACTS=()
 
 # build_one GOOS GOARCH NAME PKG
 # Builds one binary, reporting (and counting, not exiting on) failure so
-# every platform in the matrix is attempted — the dispatch guard is explicit
-# that a failing target must be reported, never silently dropped.
+# every platform in the matrix is attempted: a failing
+# target must be reported, never silently dropped.
 build_one() {
     local goos="$1" goarch="$2" name="$3" pkg="$4"
     local out="$DIST_DIR/${name}-${goos}-${goarch}"
@@ -146,7 +142,7 @@ else
 fi
 echo
 
-# FreeBSD is a source platform, not a released one (docs/internals/freebsd-port-note.md), so it has no
+# FreeBSD is a source platform, not a released one, so it has no
 # PLATFORMS row. Its types differ where darwin's do not: Statfs_t.Bavail and Rlimit.Cur are signed and
 # syscall.O_DSYNC does not exist, so the same vet is the gate that keeps it building.
 echo "${YELLOW}--- cross-platform vet: freebsd/amd64 ---${NC}"

@@ -9,20 +9,27 @@ import (
 	"unicode/utf8"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
+	"github.com/hoarddb/hoarddb-server/cluster/peer"
 )
 
-// This file is the codec of the identity channel (membership node-side plan section 1.2): the
-// leader sends IDENTITY_REQUEST to a node it is about to add, and the node answers with the facts
-// only it holds. The codec is canonical: fixed widths, lengths 1 to 255, UTF-8 without a control
-// character, a body over identityMaxBytes refused before anything is allocated, no trailing byte,
-// flag bits 4 to 7 of the reply zero. Flag bit 1 says a client address follows the node id; it is
-// written only when the node has one, so a node with none encodes as before. The request is the
-// nonce and one flags byte whose bit 0 admits the node (BUG-0870); bits 1 to 7 are refused, and so
-// is the 8-byte request of the earlier build (no compatibility before the first release).
+// This file is the codec of the identity channel: the leader sends IDENTITY_REQUEST to a node it
+// is about to add, and the node answers with the facts only it holds. The codec is canonical:
+// fixed widths, lengths 1 to 255, UTF-8 without a control character, a body over identityMaxBytes
+// refused before anything is allocated, no trailing byte, flag bits 4 to 7 of the reply zero. Flag
+// bit 1 says a client address follows the node id; it is written only when the node has one, so a
+// node with none encodes as before. The request is the nonce and one flags byte whose bit 0 admits
+// the node (BUG-0870); bits 1 to 7 are refused, and so is the 8-byte request of the earlier build
+// (no compatibility before the first release).
 
 const (
 	// identityRequestBytes is the body of IDENTITY_REQUEST: the nonce, then the flags byte.
 	identityRequestBytes = 8 + 1
+	// maxIdentityLedgerBytes bounds the ledger a stranger may make a node decode at the largest
+	// one a leader can send: the request travels in one peer message. The ledger only grows and
+	// nothing compacts it, so a tighter bound would one day refuse a real cluster's join. The
+	// entry count needs no bound of its own: replay is linear in the entries, and the bytes
+	// bound the entries.
+	maxIdentityLedgerBytes = peer.DefaultMaxMessageBytes - identityRequestBytes
 	// identityRequestAdmit is the request's flags bit 0: the asker admits the node to its Raft
 	// channel. It is the request's only flag.
 	identityRequestAdmit = 1 << 0
@@ -57,7 +64,7 @@ type IdentityRequest struct {
 	// no Raft state may take the leader's Raft traffic from now on.
 	Admit bool
 	// Ledger is flags bit 1: the cluster's trust ledger, pushed by the leader so a node that does not
-	// know its key yet can verify it (replication admission spec 4.5); nil when none is sent.
+	// know its key yet can verify it; nil when none is sent.
 	Ledger *cluster.Ledger
 }
 
@@ -119,6 +126,10 @@ func DecodeIdentityRequest(body []byte) (IdentityRequest, error) {
 			return IdentityRequest{}, ringRefusal("an IDENTITY_REQUEST without a ledger is exactly %d bytes, and this one is %d", identityRequestBytes, len(body))
 		}
 		return request, nil
+	}
+	if len(rest) > maxIdentityLedgerBytes {
+		return IdentityRequest{}, ringRefusal("refused an IDENTITY_REQUEST whose ledger is %d bytes: a cluster member sends at most %d MiB in one message, so no member of a hoardDB cluster sent it. "+
+			"If the asker should join this node, check that it is a member of the cluster you meant and run 'join <node>@<host:port> --key-id <key id>' on that cluster's leader", len(rest), peer.DefaultMaxMessageBytes>>20)
 	}
 	ledger, err := cluster.DecodeLedger(rest)
 	if err != nil {

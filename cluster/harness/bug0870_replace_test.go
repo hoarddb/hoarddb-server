@@ -19,9 +19,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The BUG-0870 replace-node tests (design section 7.2): a member whose ring directory was lost is
-// started again on an empty one with its key, id and address, and 'replace-node <node> --with
-// <node>@<addr>' gives it its identity back; it re-seeds every pair it owns from the other copies.
+// The BUG-0870 replace-node tests: a member whose ring directory was lost is started again on an
+// empty one with its key, id and address, and 'replace-node <node> --with <node>@<addr>' gives it
+// its identity back; it re-seeds every pair it owns from the other copies.
 
 const replaceBucket = "Box"
 
@@ -72,6 +72,11 @@ func replaceInsert(t *testing.T, c *harness.Cluster, database, id string) {
 		owner, _, err := c.Node(c.Running()[0]).Owner(ctx, database, replaceBucket, id)
 		if err != nil {
 			return err
+		}
+		if owner == "" {
+			// Owner answers "" with no error while a slot has no owner yet (its member is committed dead and
+			// the survivors are still taking it over); c.Node("") would fail the test instead of retrying.
+			return fmt.Errorf("no owner for %q yet", id)
 		}
 		_, err = c.Node(owner).Insert(ctx, database, replaceBucket, bson.D{{Key: "_id_", Value: id}, {Key: "name", Value: "Ada " + id}})
 		return err
@@ -169,13 +174,13 @@ func requireCopiesHeld(t *testing.T, c *harness.Cluster, database, victim string
 	return held
 }
 
-// TestAWipedNodeOfAClusterHoldingDataCanBeReplacedAndCatchesUp: [GUARD BUG-0870 replace (design
-// section 5.2): three voters hold an RF 2 database with documents; one member's ring directory is
-// removed (its key, id and address kept) and it is started again, held out of Raft by the guard, and
-// committed down. 'replace-node' entered on another follower (so the statement and its accept_loss
-// flag are forwarded) is accepted, the node joins under its own id, re-seeds, is activated and votes
-// again, holds every document it owns a copy of, and the cluster serves a new write]. Red while the
-// statement answers "is not available in this build".
+// TestAWipedNodeOfAClusterHoldingDataCanBeReplacedAndCatchesUp: [GUARD BUG-0870: three voters hold
+// an RF 2 database with documents; one member's ring directory is removed (its key, id and address
+// kept) and it is started again, held out of Raft by the guard, and committed down. 'replace-node'
+// entered on another follower (so the statement and its accept_loss flag are forwarded) is
+// accepted, the node joins under its own id, re-seeds, is activated and votes again, holds every
+// document it owns a copy of, and the cluster serves a new write]. Red while the statement answers
+// "is not available in this build".
 func TestAWipedNodeOfAClusterHoldingDataCanBeReplacedAndCatchesUp(t *testing.T) {
 	const database = "rp"
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, JoinerActivation: true, WCTimeout: 5 * time.Second})
@@ -204,13 +209,12 @@ func TestAWipedNodeOfAClusterHoldingDataCanBeReplacedAndCatchesUp(t *testing.T) 
 	requireCopiesHeld(t, c, database, victim, []string{"after-replace"})
 }
 
-// TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair: [GUARD BUG-0870 replace R4: at replication
-// factor 1 the lost node held the only copy of its pairs; replace-node without --accept-loss is
-// refused INVALID_ARGUMENT naming the count, the database and the flag, and changes nothing (the row
-// and the node's seed bits stay); with accept_loss the same statement is accepted and the node
-// becomes active and serves]. Red while
-// replace-node is refused by name, or (BREAK: drop the only-holder check) when the statement
-// without the flag goes through.
+// TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair: [GUARD BUG-0870: at replication factor 1
+// the lost node held the only copy of its pairs; replace-node without --accept-loss is refused
+// INVALID_ARGUMENT naming the count, the database and the flag, and changes nothing (the row and the
+// node's seed bits stay); with accept_loss the same statement is accepted and the node becomes
+// active and serves]. Red while replace-node is refused by name, or (BREAK: drop the only-holder
+// check) when the statement without the flag goes through.
 func TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair(t *testing.T) {
 	const database = "solo"
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, JoinerActivation: true, WCTimeout: 5 * time.Second})
@@ -241,8 +245,8 @@ func TestReplaceRefusesWhenTheTargetIsTheOnlyHolderOfAPair(t *testing.T) {
 	replaceInsert(t, c, database, "after-replace")
 }
 
-// TestReplaceRefusesAMemberThatIsActive: [GUARD BUG-0870 replace R2: a member that is active (here:
-// every member of a cluster with no database) is refused CONFLICT naming its state and the fix, and
+// TestReplaceRefusesAMemberThatIsActive: [GUARD BUG-0870: a member that is active (here: every
+// member of a cluster with no database) is refused CONFLICT naming its state and the fix, and
 // nothing is committed]. BREAK: drop the state check.
 func TestReplaceRefusesAMemberThatIsActive(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true})
@@ -251,7 +255,7 @@ func TestReplaceRefusesAMemberThatIsActive(t *testing.T) {
 	before := leader.State().StateSeq
 	_, err := c.Membership(leader.Identity().ID).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeConflict, "node "+victim+" is active", "Nothing was changed", "'replace-node "+victim+" --with "+victim+"@"+c.Addr(victim)+"'")
-	// Re-review F-3 (e): --accept-loss waives R4 only.
+	// --accept-loss waives only the refusal of a loss.
 	_, err = c.Membership(leader.Identity().ID).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true)
 	requireRefusal(t, err, cluster.CodeConflict, "node "+victim+" is active")
 	if after := leader.State().StateSeq; after != before {
@@ -259,26 +263,26 @@ func TestReplaceRefusesAMemberThatIsActive(t *testing.T) {
 	}
 }
 
-// TestReplaceRefusesAnotherAddress: [GUARD BUG-0870 replace R3 (same address only): a
-// down member named at an address other than its committed one is refused INVALID_ARGUMENT naming
-// the committed address and the statement with it, and its row is unchanged]. BREAK: drop the
-// address check (the identity ask at the typed address then fails another way).
+// TestReplaceRefusesAnotherAddress: [GUARD BUG-0870 (same address only): a down member named at
+// an address other than its committed one is refused INVALID_ARGUMENT naming the committed
+// address and the statement with it, and its row is unchanged]. BREAK: drop the address check
+// (the identity ask at the typed address then fails another way).
 func TestReplaceRefusesAnotherAddress(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true})
 	victim := followerOf(t, c)
 	before := wipeAndAwaitDown(t, c, victim)
 	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "127.0.0.1:1", "its own address, "+c.Addr(victim), "Nothing was changed", "'replace-node "+victim+" --with "+victim+"@"+c.Addr(victim)+"'")
-	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", c.KeyID(victim), true) // F-3 (e)
+	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, "127.0.0.1:1", c.KeyID(victim), true) // --accept-loss does not waive it
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "its own address, "+c.Addr(victim))
 	requireRowUnchanged(t, c, before)
 }
 
-// TestReplaceRefusesANodeThatHoldsClusterState: [GUARD BUG-0870 replace R5: a member committed down
-// whose process restarted on its own ring directory still holds the cluster's state, so it did not
-// lose its data; replace-node is refused CONFLICT saying so, and its row (and its seed bits) are
-// left alone]. The harness holds a down member's activation, so the restarted node stays down.
-// BREAK: drop the holds-state check (the replace then clears the bits of a node that has its data).
+// TestReplaceRefusesANodeThatHoldsClusterState: [GUARD BUG-0870: a member committed down whose
+// process restarted on its own ring directory still holds the cluster's state, so it did not lose
+// its data; replace-node is refused CONFLICT saying so, and its row (and its seed bits) are left
+// alone]. The harness holds a down member's activation, so the restarted node stays down. BREAK:
+// drop the holds-state check (the replace then clears the bits of a node that has its data).
 func TestReplaceRefusesANodeThatHoldsClusterState(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true})
 	victim := followerOf(t, c)
@@ -287,18 +291,18 @@ func TestReplaceRefusesANodeThatHoldsClusterState(t *testing.T) {
 	c.RestartUnsynced(victim)
 	c.Await(victim+" to apply the cluster's state again", 30*time.Second, func() bool { return c.Node(victim).State().StateSeq > 0 })
 	_, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
-	// BUG-0870 review B-4: the conventions catalog's REPLACE_TARGET_HAS_DATA is this refusal, word for word.
+	// BUG-0870: REPLACE_TARGET_HAS_DATA is this refusal, word for word.
 	requireRefusal(t, err, cluster.CodeReplaceTargetHasData, `node "`+victim+`" cannot be replaced: the node at `+c.Addr(victim)+` holds cluster state`, "did not lose its data", "Nothing was changed")
-	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true) // F-3 (e)
+	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), true) // --accept-loss does not waive it
 	requireRefusal(t, err, cluster.CodeReplaceTargetHasData, "did not lose its data")
 	requireRowUnchanged(t, c, before)
 }
 
-// TestAReplaceRetriedAfterTheNodeRestartedMidSeedFinishes: [GUARD BUG-0870 replace, idempotence
-// (design section 5.2 step 8): the replaced node is killed while it pulls its pairs and starts again
-// on the Raft state it had taken; the repeated statement finds the row joining and a node that
-// holds state, commits nothing new and answers, and the node finishes its seed and becomes active].
-// BREAK: refuse a joining row like an active one (R2).
+// TestAReplaceRetriedAfterTheNodeRestartedMidSeedFinishes: [GUARD BUG-0870 replace, idempotence: the
+// replaced node is killed while it pulls its pairs and starts again on the Raft state it had taken;
+// the repeated statement finds the row joining and a node that holds state, commits nothing new and
+// answers, and the node finishes its seed and becomes active]. BREAK: refuse a joining row like an
+// active one.
 func TestAReplaceRetriedAfterTheNodeRestartedMidSeedFinishes(t *testing.T) {
 	const database = "mid"
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, JoinerActivation: true, WCTimeout: 5 * time.Second})
@@ -339,11 +343,11 @@ func TestAReplaceRetriedAfterTheNodeRestartedMidSeedFinishes(t *testing.T) {
 }
 
 // TestAReplaceRetriedForANodeThatNeverTookRaftStateFinishes: [GUARD BUG-0870 replace, idempotence
-// (design section 5.2 step 8; the state a leader change between the commit and the admission
-// leaves): the first replace commits the row joining and re-enters the node while the leader's
-// Raft dials to it are cut, so the node never takes any Raft state; it is restarted, held again by
-// the guard, and the repeated statement re-enters and admits it, and it seeds and becomes active].
-// BREAK: answer a joining row from the row without asking the node (it then stays held).
+// (the state a leader change between the commit and the admission leaves): the first replace
+// commits the row joining and re-enters the node while the leader's Raft dials to it are cut, so
+// the node never takes any Raft state; it is restarted, held again by the guard, and the repeated
+// statement re-enters and admits it, and it seeds and becomes active]. BREAK: answer a joining row
+// from the row without asking the node (it then stays held).
 func TestAReplaceRetriedForANodeThatNeverTookRaftStateFinishes(t *testing.T) {
 	const database = "cut"
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, JoinerActivation: true, WCTimeout: 5 * time.Second})
@@ -377,12 +381,12 @@ func TestAReplaceRetriedForANodeThatNeverTookRaftStateFinishes(t *testing.T) {
 	requireCopiesHeld(t, c, database, victim, ids)
 }
 
-// TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet: [GUARD BUG-0870 review B-1 and B-2: the
-// seed reporters are held, so no member has committed a SEEDED bit; the lost node owned documents at
-// replication factor 1. replace-node without --accept-loss is refused naming --accept-loss and
-// changes nothing; with it the statement goes through and its line says how many pairs, in how many
-// databases, it accepted to lose]. Red while the only-holder check walks only committed bits (the
-// statement then goes through with the normal line).
+// TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet: [GUARD BUG-0870: the seed reporters are
+// held, so no member has committed a SEEDED bit; the lost node owned documents at replication factor
+// 1. replace-node without --accept-loss is refused naming --accept-loss and changes nothing; with it
+// the statement goes through and its line says how many pairs, in how many databases, it accepted to
+// lose]. Red while the only-holder check walks only committed bits (the statement then goes through
+// with the normal line).
 func TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet(t *testing.T) {
 	const database = "held"
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, HoldSeedReports: true, WCTimeout: 5 * time.Second, CaptureLog: true})
@@ -419,16 +423,16 @@ func TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet(t *testing.T) {
 			t.Errorf("the accepted-loss line lacks %q: %s", want, got.Result)
 		}
 	}
-	// Re-review F-3 (d): the leader logs the loss too.
+	// The leader logs the loss too.
 	requireLogged(t, c, "replace-node "+victim+" accepted the loss of")
 
-	// Re-review F-1: the node loses its ring directory again while it is joining. The repeat clears
-	// its bits, so it passes the same gate: refused without --accept-loss, named with it.
+	// The node loses its ring directory again while it is joining. The repeat clears its bits, so
+	// it passes the same gate: refused without --accept-loss, named with it.
 	c.WipeRing(victim)
 	c.RestartUnsynced(victim)
 	requireNoClusterState(t, c, victim, "after its second wipe")
-	// Narrow review B-2: the refused repeat commits nothing, its bit clear included. The reporters are
-	// held and the node's row is joining, so nothing else moves the state in between.
+	// The refused repeat commits nothing, its bit clear included. The reporters are held and the
+	// node's row is joining, so nothing else moves the state in between.
 	seqBefore := c.Node(c.AwaitLeader(10 * time.Second)).State().StateSeq
 	_, err = c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false)
 	requireRefusal(t, err, cluster.CodeInvalidArgument, "replace-node "+victim, "Nothing was changed", "--accept-loss")
@@ -444,10 +448,10 @@ func TestReplaceRefusesAnOwnerWhoseCopiesAreNotReportedYet(t *testing.T) {
 	}
 }
 
-// replaceOnceReported runs replace-node without --accept-loss through entry, repeating it while R4
-// refuses it: right after the documents are written the members have not all reported their copies
-// (the reporters batch them about every two seconds), and replace-node counts an unreported copy as
-// none by design (review B-1). Any other answer is returned at once.
+// replaceOnceReported runs replace-node without --accept-loss through entry, repeating it while the
+// loss refusal answers: right after the documents are written the members have not all reported
+// their copies (the reporters batch them about every two seconds), and replace-node counts an
+// unreported copy as none by design. Any other answer is returned at once.
 func replaceOnceReported(t *testing.T, c *harness.Cluster, entry, victim string) (wire.MembershipOutcome, error) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -469,10 +473,10 @@ func requireLogged(t *testing.T, c *harness.Cluster, want string) {
 	})
 }
 
-// TestAReplaceRetriedForAHeldJoiningNodeClearsItsBitsAgain: [GUARD BUG-0870 review B-3: a replaced
-// node that reported pairs and then lost its ring directory again is held, with its row still
-// joining and its bits committed; the repeated replace-node clears those bits before it admits the
-// node, so no later replace counts a copy the node no longer has]. BREAK: resume without the clear.
+// TestAReplaceRetriedForAHeldJoiningNodeClearsItsBitsAgain: [GUARD BUG-0870: a replaced node that
+// reported pairs and then lost its ring directory again is held, with its row still joining and its
+// bits committed; the repeated replace-node clears those bits before it admits the node, so no
+// later replace counts a copy the node no longer has]. BREAK: resume without the clear.
 func TestAReplaceRetriedForAHeldJoiningNodeClearsItsBitsAgain(t *testing.T) {
 	const database = "twice"
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, WCTimeout: 5 * time.Second})
@@ -501,8 +505,8 @@ func TestAReplaceRetriedForAHeldJoiningNodeClearsItsBitsAgain(t *testing.T) {
 	c.Await(victim+" to report some of its pairs", 60*time.Second, func() bool { return bitsOf() > 0 })
 	c.WipeRing(victim)
 	c.RestartUnsynced(victim)
-	// Re-review F-3: the node cannot report again (its proposals travel on the control channel), so the
-	// count after the statement is the clear's alone, not a race with the next two-second batch.
+	// The node cannot report again (its proposals travel on the control channel), so the count after
+	// the statement is the clear's alone, not a race with the next two-second batch.
 	for _, other := range c.IDs() {
 		if other != victim {
 			c.DropChannel(victim, other, transport.ChannelControl, 1<<20)

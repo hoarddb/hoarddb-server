@@ -1,7 +1,7 @@
 package cluster
 
-// Regression tests for the second fix round of the state-loaded rule (review N1 fix: M1 install
-// snapshot on a quiet cluster, M2 damaged newest snapshot, m1 two-entry uncommitted tail).
+// Regression tests for the state-loaded rule: an installed snapshot on a quiet cluster, a
+// damaged newest snapshot, a two-entry uncommitted tail.
 
 import (
 	"fmt"
@@ -102,8 +102,8 @@ func injectTail(t *testing.T, dir string, n int, stateSeq uint64) {
 	}
 }
 
-// Same as the B1 tail probe, but two uncommitted trailing commands; the leader commits one
-// non-command entry.
+// Same as the one-entry tail test, but two uncommitted trailing commands; the leader
+// commits one non-command entry.
 func TestProbe3TwoEntryTail(t *testing.T) {
 	for _, n := range []int{1, 2} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {

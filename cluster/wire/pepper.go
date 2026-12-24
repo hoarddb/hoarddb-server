@@ -18,12 +18,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The cluster pepper on a ring node (ring user store spec 5): the node that proposes USER_BOOTSTRAP
-// generates it; every other data member fetches it from a member that holds it, over the pinned
-// control channel, and keeps it in its own credential file. Witnesses never ask for it and are
-// refused it. It is never proposed, logged or replicated.
+// The cluster pepper on a ring node: the node that proposes USER_BOOTSTRAP generates it; every
+// other data member fetches it from a member that holds it, over the pinned control channel, and
+// keeps it in its own credential file. Witnesses never ask for it and are refused it. It is never
+// proposed, logged or replicated.
 //
-// Rule 11: one 32-byte file, one atomic pointer and at most one goroutine per node (the fetcher,
+// Cost: one 32-byte file, one atomic pointer and at most one goroutine per node (the fetcher,
 // which exits once the node holds the state's key and never runs on a witness); nothing per
 // bucket, store or user. A joiner fetches the key once: one request and one reply, O(1) in
 // buckets and users.
@@ -41,7 +41,7 @@ type PepperFile interface {
 	MoveAside(kid string) (string, error)
 }
 
-// The values of a node's password_key status (spec 5.2): describe_node and health report one.
+// The values of a node's password_key status: describe_node and health report one.
 const (
 	// PasswordKeyHeld: the node holds the key the state names; it serves logins.
 	PasswordKeyHeld = "held"
@@ -55,7 +55,7 @@ const (
 
 const (
 	// pepperFirstBackoff and pepperMaxBackoff bound the fetcher's wait between rounds; a change of
-	// the state's kid wakes it at once (B2).
+	// the state's kid wakes it at once.
 	pepperFirstBackoff = time.Second
 	pepperMaxBackoff   = 30 * time.Second
 	// pepperAskTimeout bounds one PEPPER_REQUEST.
@@ -66,8 +66,8 @@ const (
 // cluster password hash now.
 var ErrNoPasswordKey = errors.New("no cluster password key on this node")
 
-// PasswordKeyError is why a node cannot check a password now, with the rule 3 text for the case
-// (spec 6.2): no users yet, fetching, or witness.
+// PasswordKeyError is why a node cannot check a password now, with the rule 3 text for the
+// case: no users yet, fetching, or witness.
 type PasswordKeyError struct {
 	// Status is one of PasswordKeyNoneYet, PasswordKeyFetching or PasswordKeyWitness.
 	Status string
@@ -79,14 +79,14 @@ func (e *PasswordKeyError) Error() string { return e.text }
 // Unwrap lets errors.Is match ErrNoPasswordKey.
 func (e *PasswordKeyError) Unwrap() error { return ErrNoPasswordKey }
 
-// The no-key texts of spec 6.2. Their facts are fixed by the spec; 'nodes' parses in the ring CLI.
+// The no-key texts. Their facts are fixed by the spec; 'nodes' parses in the ring CLI.
 const (
 	noUsersYetText = "this cluster has no users yet, so no login can succeed. Set HOARDDB_ROOT_PASSWORD on one data node (not a witness) and start it; that node creates the first administrator."
 	fetchingText   = "password logins are not available on this node yet: it has not received the cluster's password key (auth.cluster.pepper) from another member. " +
 		"It asks again whenever the cluster changes and at least every 30 seconds; log in on another node meanwhile. " +
 		"If this lasts, run 'nodes' on another node to check that the others are up, and look for \"pepper\" in this node's log. " +
 		noHolderFix
-	// noHolderFix is the one way out when no member can hand the key over (spec 6.2, review F2).
+	// noHolderFix is the one way out when no member can hand the key over.
 	noHolderFix = "If no data node holds the key any more, restore auth.cluster.pepper from a backup of this node's own data directory and restart it: " +
 		"with encryption at rest on, only this node's own backup works, because a sealed copy opens only on the node that sealed it."
 	witnessNoKeyText = "this node is a witness: it holds no password key and serves no logins or statements. Connect to a data node instead; 'nodes' on any data node lists them."
@@ -95,7 +95,7 @@ const (
 // pepperKeeper is a node's cluster pepper: the file, the key it holds (nil until loaded, generated
 // or fetched), and the fetcher's wake. Readers load the pointer without a lock; a wrong key is
 // cleared before its file is moved, so a reader sees nil or one whole key, never a wrong one after
-// the finding (spec 7.1).
+// the finding.
 type pepperKeeper struct {
 	file PepperFile
 	held atomic.Pointer[clusterpepper.Pepper]
@@ -111,7 +111,7 @@ type pepperKeeper struct {
 	// log writes an operator line; startCluster points it at the node's logger.
 	log func(line string)
 	// stuckKID names a wrong key whose file could not be moved aside; under mu. While it is set the
-	// node stores no fetched key, so the wrong file is never renamed over (review F6).
+	// node stores no fetched key, so the wrong file is never renamed over.
 	stuckKID string
 	// derived caches the key and kid of the held pepper for the cluster id it was derived for; it
 	// is used only while its pepper is still the one held, so a cleared key is never used.
@@ -173,7 +173,7 @@ func (k *pepperKeeper) heldKey() *clusterpepper.Pepper {
 }
 
 // notePepperKID is called by the apply hook on the FSM goroutine: it wakes the fetcher when the
-// state's kid changed (spec 5.3, B2). It never blocks.
+// state's kid changed. It never blocks.
 func (c *clusterParts) notePepperKID(kid string) {
 	k := c.pepper
 	if k == nil || kid == k.seenKID {
@@ -204,8 +204,7 @@ func (n *Node) PasswordKeyStatus() string {
 
 // PasswordKey returns the key this node checks and makes cluster password hashes with, and its
 // kid, which is always the state's. A node that cannot (no users yet, the key not fetched yet, or a
-// witness) gets a *PasswordKeyError with the case's text, and must refuse before it runs Argon2
-// (spec 5.5).
+// witness) gets a *PasswordKeyError with the case's text, and must refuse before it runs Argon2.
 func (n *Node) PasswordKey() (clusterpepper.Key, string, error) {
 	switch status := n.PasswordKeyStatus(); status {
 	case PasswordKeyHeld:
@@ -230,11 +229,11 @@ func (n *Node) PasswordKey() (clusterpepper.Key, string, error) {
 }
 
 // FirstAdministratorReady reports whether this node may make a pepper and propose the cluster's
-// first administrator now (ring user store spec 6.5), and the cluster id the root hash is peppered
-// for: it knows a leader, and its own row is a committed data member that is joining, active or
-// down (as servePepper serves; a leaving or dead member creates nothing). A joiner
-// that has not been admitted, or has not applied the state that admits it, sees an empty table
-// that is not the cluster's, so it waits; a pepper made then would be a wrong one.
+// first administrator now, and the cluster id the root hash is peppered for: it knows a leader,
+// and its own row is a committed data member that is joining, active or down (as servePepper
+// serves; a leaving or dead member creates nothing). A joiner that has not been admitted, or has
+// not applied the state that admits it, sees an empty table that is not the cluster's, so it
+// waits; a pepper made then would be a wrong one.
 func (n *Node) FirstAdministratorReady() ([16]byte, bool) {
 	if n.cfg.Witness || n.cl == nil || n.raft.Leader() == "" {
 		return [16]byte{}, false
@@ -245,9 +244,9 @@ func (n *Node) FirstAdministratorReady() ([16]byte, bool) {
 	return view.ClusterID, member && !self.Witness && live
 }
 
-// BootstrapPepper is the pepper this node peppers its USER_BOOTSTRAP root hash with (spec 5.2):
-// the one it holds while the state names no kid (a crash before the commit keeps it), or a new one
-// it generates and writes durably first. It refuses on a witness, on a node that keeps no pepper
+// BootstrapPepper is the pepper this node peppers its USER_BOOTSTRAP root hash with: the one it
+// holds while the state names no kid (a crash before the commit keeps it), or a new one it
+// generates and writes durably first. It refuses on a witness, on a node that keeps no pepper
 // file, and once the state names a kid, because then the cluster's key exists and this node
 // fetches it instead.
 func (n *Node) BootstrapPepper() (clusterpepper.Pepper, error) {
@@ -283,9 +282,9 @@ func (n *Node) BootstrapPepper() (clusterpepper.Pepper, error) {
 	return p, nil
 }
 
-// servePepper answers a PEPPER_REQUEST (spec 5.3). The control channel admitted the asker as a
-// pinned, committed member of this cluster when the connection opened; a pooled connection can
-// outlive a removal, so the asker's committed row is read again here for every request (F12).
+// servePepper answers a PEPPER_REQUEST. The control channel admitted the asker as a pinned,
+// committed member of this cluster when the connection opened; a pooled connection can outlive
+// a removal, so the asker's committed row is read again here for every request.
 func (n *Node) servePepper(_ context.Context, from transport.Handshake, req transport.PepperRequest) transport.PepperReply {
 	reply := transport.PepperReply{Nonce: req.Nonce}
 	refuse := func(text string) transport.PepperReply {
@@ -320,13 +319,13 @@ func (n *Node) servePepper(_ context.Context, from transport.Handshake, req tran
 }
 
 // startsPepperFetcher reports whether this node runs the fetcher: a cluster member that keeps a
-// pepper file and is not configured as a witness (F16).
+// pepper file and is not configured as a witness.
 func (n *Node) startsPepperFetcher() bool {
 	return n.cl != nil && n.cl.pepper != nil && !n.cfg.Witness
 }
 
-// runPepperFetcher is the node's one pepper goroutine (spec 5.3): it heals a wrong key and fetches
-// the state's, woken by a change of the state's kid and, while a kid exists and no member gave the
+// runPepperFetcher is the node's one pepper goroutine: it heals a wrong key and fetches the
+// state's, woken by a change of the state's kid and, while a kid exists and no member gave the
 // key, at least every 30 seconds. While the state names no kid there is nothing to fetch, so it
 // waits for the kid alone. It exits once the node holds the state's key or the node closes.
 func (n *Node) runPepperFetcher(ctx context.Context) {
@@ -394,8 +393,8 @@ func (n *Node) pepperStep(ctx context.Context) bool {
 	return n.fetchPepper(ctx, view)
 }
 
-// healWrongPepper stops using a key the state does not name and keeps its file aside (spec 5.4).
-// No committed hash can use a key whose kid is not the state's, so the file is useless here.
+// healWrongPepper stops using a key the state does not name and keeps its file aside. No
+// committed hash can use a key whose kid is not the state's, so the file is useless here.
 func (n *Node) healWrongPepper(wrong clusterpepper.Pepper, stateKID string) error {
 	k := n.cl.pepper
 	k.mu.Lock()
@@ -534,10 +533,10 @@ func (n *Node) askPepper(ctx context.Context, member, stateKID string) (clusterp
 	return p, ""
 }
 
-// ProposeUserCommand commits one of the six user commands (ring user store spec 4.2) wherever the
-// Raft leader is, as propose does for every cluster command. The replicated user binding and the
-// root bootstrap task send their commands through it; any other kind is refused before anything is
-// sent. Its body must already carry the peppered hash: the pepper itself never enters a command.
+// ProposeUserCommand commits one of the six user commands wherever the Raft leader is, as propose
+// does for every cluster command. The replicated user binding and the root bootstrap task send
+// their commands through it; any other kind is refused before anything is sent. Its body must
+// already carry the peppered hash: the pepper itself never enters a command.
 func (n *Node) ProposeUserCommand(ctx context.Context, kind byte, body []byte) (cluster.Result, error) {
 	if !cluster.UserCommandKind(kind) {
 		return cluster.Result{}, fmt.Errorf("kind 0x%02x is not a user command; ProposeUserCommand sends only kinds 0x%02x to 0x%02x", kind, cluster.CommandUserBootstrap, cluster.CommandUserRevoke)
@@ -552,8 +551,8 @@ func (n *Node) ProposeUserCommand(ctx context.Context, kind byte, body []byte) (
 // UndecidedError is the error of a user command after an attempt whose outcome this node never
 // learned (a relay cut after the send, a leader that could not commit in time, a commit not yet
 // applied here) and whose effect the committed state does not show: the command may or may not
-// be applied, so its caller must not answer "nothing changed" (ring user store spec 6.1 step 6,
-// 6.2 B3, B5). Err is the last ending, a fence refusal included.
+// be applied, so its caller must not answer "nothing changed". Err is the last ending, a fence
+// refusal included.
 type UndecidedError struct {
 	Err error
 }

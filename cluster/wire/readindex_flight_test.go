@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// TestReadIndexFlightSharesARoundOnlyWithLoginsBeforeIt (login spec §17 item 1, one round per
-// login and no more): ten logins that arrive while a read-index ask runs share the next ask, not
-// the running one, so eleven logins cost two asks and none of the ten is answered by a round that
-// started before it. Break: let a login join the round in flight; red (the ten read 1). Break: ask
-// once per login; red (eleven asks).
+// TestReadIndexFlightSharesARoundOnlyWithLoginsBeforeIt (one round per login and no more): ten
+// logins that arrive while a read-index ask runs share the next ask, not the running one, so
+// eleven logins cost two asks and none of the ten is answered by a round that started before it.
+// Break: let a login join the round in flight; red (the ten read 1). Break: ask once per login;
+// red (eleven asks).
 func TestReadIndexFlightSharesARoundOnlyWithLoginsBeforeIt(t *testing.T) {
 	var flight readIndexFlight
 	var asks atomic.Int64

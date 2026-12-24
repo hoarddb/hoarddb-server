@@ -6,10 +6,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// row builds the facts of one line of the answer table (write path §9).
-// Every field a row does not name keeps the value that makes the row's own
-// answer the interesting one: a lease that is valid, a level that is met by
-// a count that backs it.
+// row builds the facts of one line of the answer table. Every field a row
+// does not name keeps the value that makes the row's own answer the
+// interesting one: a lease that is valid, a level that is met by a count that
+// backs it.
 func row(mutate func(*WriteState)) WriteState {
 	facts := WriteState{
 		Durable:            true,
@@ -26,8 +26,8 @@ func row(mutate func(*WriteState)) WriteState {
 	return facts
 }
 
-// TestAnswerTableRows covers every line of write path §9 (rows A to F) and
-// the lease re-check row of conventions §15 (E'), one case each.
+// TestAnswerTableRows covers every line (rows A to F) and the lease re-check
+// row (E'), one case each.
 func TestAnswerTableRows(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -286,7 +286,7 @@ func TestConcernIsARefusalToLowerTheBar(t *testing.T) {
 }
 
 // TestMajorityIsFloorHalfPlusOneOfTheConfiguredRF pins the arithmetic the
-// worked example in conventions §17 states.
+// worked example states.
 func TestMajorityIsFloorHalfPlusOneOfTheConfiguredRF(t *testing.T) {
 	cases := []struct{ rf, want uint8 }{{1, 1}, {2, 2}, {3, 2}, {4, 3}, {5, 3}}
 	for _, c := range cases {
@@ -339,7 +339,7 @@ func TestARefusalBeforeTheAppendIsNeverUnknown(t *testing.T) {
 	}
 }
 
-// TestOutcomeNamesAreTheWireWords pins the three values of conventions §17.
+// TestOutcomeNamesAreTheWireWords pins the three values.
 func TestOutcomeNamesAreTheWireWords(t *testing.T) {
 	cases := map[Outcome]string{
 		OutcomeApplied:         "applied",

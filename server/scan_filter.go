@@ -24,19 +24,17 @@ func substituteNowSentinels(value interface{}) interface{} {
 }
 
 // compiledFilter is a filter whose field keys are parsed into paths once per
-// query, so each document examined pays the walk and never the parse (spec
-// §4.9.5).
+// query, so each document examined pays the walk and never the parse.
 //
-// The grammar is the v1 set of the scan-find-all-spec record 4.1: a field
-// maps to a value (equality) or to an operator document ($gt, $gte, $lt,
-// $lte, $in, $regex), and the reserved top-level keys $and and $or hold lists
-// of filters. A field key is a path (typed-fields spec §4.9.6): a missing
-// member, a position past the end or a non-document on the way is absent, and
-// a name segment never reaches into an array. Comparison is type-aware —
-// numbers compare numerically, strings lexicographically, dates compare by
-// instant, and a type mismatch matches nothing rather than erroring — and an
-// absent field matches nothing, comparisons included. A missing field is not
-// zero.
+// The grammar is a small set: a field maps to a value (equality) or to an
+// operator document ($gt, $gte, $lt, $lte, $in, $regex), and the reserved
+// top-level keys $and and $or hold lists of filters. A field key is a path: a
+// missing member, a position past the end or a non-document on the way is
+// absent, and a name segment never reaches into an array. Comparison is
+// type-aware — numbers compare numerically, strings lexicographically, dates
+// compare by instant, and a type mismatch matches nothing rather than
+// erroring — and an absent field matches nothing, comparisons included. A
+// missing field is not zero.
 //
 // The document is read as decoded BSON or JSON: numbers may be int64, int32
 // or float64, and arrays are []interface{} in process but bson.A once decoded
@@ -272,8 +270,8 @@ func compareValues(left, right interface{}) (int, bool) {
 // toFloat64 converts any numeric kind to float64. A decoded document's
 // numbers may be int32, int64 or float64 depending on how the value was
 // stored, and a filter parsed from JSON is always float64. It explicitly
-// rejects primitive.DateTime to enforce D-3's type bracketing (no coercion
-// between dates and numbers).
+// rejects primitive.DateTime to enforce type bracketing (no coercion between
+// dates and numbers).
 func toFloat64(value interface{}) (float64, bool) {
 	switch number := value.(type) {
 	case float64:
@@ -281,7 +279,7 @@ func toFloat64(value interface{}) (float64, bool) {
 	case float32:
 		return float64(number), true
 	case primitive.DateTime:
-		// Reject dates explicitly: D-3 forbids date-to-number coercion
+		// Reject dates explicitly: there is no date-to-number coercion
 		return 0, false
 	}
 	reflected := reflect.ValueOf(value)
@@ -315,8 +313,8 @@ const (
 )
 
 // numberOf classifies any numeric kind toFloat64 accepts, rejecting the
-// same values (dates first: primitive.DateTime is an int64 underneath, and D-3
-// forbids date-to-number coercion). An unsigned value that fits int64 is
+// same values (dates first: primitive.DateTime is an int64 underneath, and
+// there is no date-to-number coercion). An unsigned value that fits int64 is
 // held as signed, so each integer has one representation.
 func numberOf(value interface{}) (number, bool) {
 	switch typed := value.(type) {

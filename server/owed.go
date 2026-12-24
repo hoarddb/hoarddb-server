@@ -10,19 +10,18 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The owed-sequence registry (spec §11 Q24, build doc SA-28). A write whose
-// store apply failed on the owner is recorded in its bucket's failed_seqs and
-// retried by replay — but only while the WAL still holds it, and the replicas
-// acknowledge it (they applied it), so retention would otherwise prune the only
-// copy. The registry holds every such sequence this node still owes, and
-// Cluster.retentionBound keeps the log below the lowest of them.
+// The owed-sequence registry. A write whose store apply failed on the owner is
+// recorded in its bucket's failed_seqs and retried by replay — but only while
+// the WAL still holds it, and the replicas acknowledge it (they applied it), so
+// retention would otherwise prune the only copy. The registry holds every such
+// sequence this node still owes, and Cluster.retentionBound keeps the log below
+// the lowest of them.
 //
 // It is node-wide, never per bucket: O(outstanding failures), zero when
 // nothing has failed. Replay rebuilds it before the first retention pass,
 // because replay runs before the listeners start and a restarted node's first
-// bound is 0. The cost, stated as SA-28 requires: one outstanding failure
-// holds the whole node's log until the next restart, because replay is the
-// only retry.
+// bound is 0. The cost: one outstanding failure holds the whole node's log
+// until the next restart, because replay is the only retry.
 
 // owedBucket names the bucket an owed sequence belongs to. id is what a drop
 // forgets it by: a bucket of the same name created since is another id, and
@@ -111,15 +110,14 @@ type appliedWrite struct {
 	emptyPop bool
 }
 
-// noteApplyOutcome is the server's side of spec §4.4 rule 5 for one mutation
-// of a bucket on the shared store, called under the bucket mutex with the
-// store's answer. A store failure where failures are recorded is owed and
-// holds WAL retention (SA-28); any other outcome settles the sequence. The
-// loud path (SA-27) logs its ERROR and counts it. A recorded failure the log no
-// longer holds is logged as lost, and a set past failedSeqsWarnAt warns once.
-// Last, the bucket's carry is settled in the carry table, so the next engine
-// built for the bucket carries what this one owes. The caller still returns
-// the error to its client: the write failed.
+// noteApplyOutcome is the server's side for one mutation of a bucket on the
+// shared store, called under the bucket mutex with the store's answer. A store
+// failure where failures are recorded is owed and holds WAL retention; any
+// other outcome settles the sequence. The loud path logs its ERROR and counts
+// it. A recorded failure the log no longer holds is logged as lost, and a set
+// past failedSeqsWarnAt warns once. Last, the bucket's carry is settled in the
+// carry table, so the next engine built for the bucket carries what this one
+// owes. The caller still returns the error to its client: the write failed.
 func (s *Server) noteApplyOutcome(ctx context.Context, write appliedWrite, applyErr error) {
 	s.logKeyReadFailure(applyErr)
 	seq := applySeqFrom(ctx)
@@ -202,7 +200,8 @@ func (b *inMemoryBucket) owedApplies() *store.OwedApplies {
 	}
 }
 
-// notReplayedMessage is SA-27's ERROR text, verbatim with its values filled in.
+// notReplayedMessage is the ERROR text of a failure that replay could not
+// apply.
 func notReplayedMessage(write appliedWrite, seq uint64) string {
 	return fmt.Sprintf("Bucket %q in database %q has a write at sequence %d (%s) that failed on this node and "+
 		"was applied on its replicas, and a later write to the same key has already applied here. Applying "+

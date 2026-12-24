@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-// This is C3's live acceptance leg: it reads what the server logged about the restore's and the
-// ingest's own connections. The server writes one "client connect" record per connection
-// (server/dispatch.go) with the name the client sent at AUTH, which is the only observation
-// that tells the two clients apart (the wire is otherwise the same).
+// This is the live acceptance leg of restore and ingest on the hoarddb-go driver: it reads what the server
+// logged about the restore's and the ingest's own connections. The server writes one "client connect" record
+// per connection (server/dispatch.go) with the name the client sent at AUTH, which is the only observation that
+// tells the two clients apart (the wire is otherwise the same).
 //
-// It starts one server, so it runs on a test VM with the rest of the live set:
-//   scripts/vm-run.sh --heavy -- go test -race -count=1 -run '^TestTheRestoreAndIngestWriteThroughTheGoDriver$' ./cli
+// It starts one server, so run it apart: go test -race -count=1 -run
+// '^TestTheRestoreAndIngestWriteThroughTheGoDriver$' ./cli
 
 // TestTheRestoreAndIngestWriteThroughTheGoDriver: one node, a dump of a seeded database, a
 // restore of it into a second node, and an ingest into a third bucket. Every connection the two
@@ -51,7 +51,7 @@ func TestTheRestoreAndIngestWriteThroughTheGoDriver(t *testing.T) {
 // requireDriverLogins fails unless every connection the run made logged in as the driver. The
 // number of connections is reported, not asserted: a failed link would open a second client of
 // the same driver, so the count cannot tell that apart from a redial on the older client, and the
-// guard for D8 is the source test in ringrestore_c3_test.go, not this leg.
+// guard for that is the source test in ringrestore_c3_test.go, not this leg.
 func requireDriverLogins(t *testing.T, verb string, names []string) {
 	t.Helper()
 	if len(names) == 0 {

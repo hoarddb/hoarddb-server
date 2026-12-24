@@ -318,7 +318,7 @@ func TestHelpJSONReportsAFailedWrite(t *testing.T) {
 
 // TestHelpJSONMatchesTheGolden pins the whole document. A rewrite is deliberate:
 // HOARDDB_UPDATE_GOLDENS=1, the same switch the REPL goldens use, and the diff of
-// testdata/help-card.json is the review.
+// testdata/help-card.json shows every change to it.
 func TestHelpJSONMatchesTheGolden(t *testing.T) {
 	_, stdout, _ := runHelpJSON(t)
 	// The build's version differs between builds and goldens; the same substitution

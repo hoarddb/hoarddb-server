@@ -80,8 +80,8 @@ func TestU80DescribeDatabaseRefusalKeepsTheServerCode(t *testing.T) {
 	}
 }
 
-// TestU80CompletionAsksTheServerForDatabases replaces the session-only list (SPEC-GAP U52-4):
-// a database another session made is offered, from the 5-second cache.
+// TestU80CompletionAsksTheServerForDatabases replaces the session-only list: a database
+// another session made is offered, from the 5-second cache.
 func TestU80CompletionAsksTheServerForDatabases(t *testing.T) {
 	session, fake := u52Session()
 	fake.databases["elsewhere"] = 1

@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-// TestIdleConnectionTimesOutAfterItsLastResponse is the idle-timeout test
-// (query-pipelining spec §3.4 step 3): idle is measured from the moment
-// the connection last had nothing in flight. A request that runs longer than
-// the idle timeout is answered, and the connection then has a whole idle
-// timeout, jitter included, before the server closes it: neither at once,
-// because the deadline ran out while the request was in flight, nor never,
-// because the reader cleared a deadline the last response had armed.
+// TestIdleConnectionTimesOutAfterItsLastResponse is the idle-timeout test:
+// idle is measured from the moment the connection last had nothing in flight.
+// A request that runs longer than the idle timeout is answered, and the
+// connection then has a whole idle timeout, jitter included, before the
+// server closes it: neither at once, because the deadline ran out while the
+// request was in flight, nor never, because the reader cleared a deadline the
+// last response had armed.
 func TestIdleConnectionTimesOutAfterItsLastResponse(t *testing.T) {
 	const (
 		idleTimeout = 200 * time.Millisecond
@@ -106,8 +106,8 @@ func authenticatedTestConn(t *testing.T, ln *TCPListener) (*tls.Conn, *bufio.Rea
 // TestOversizeRequestGivesBackItsWindowSlot: a request over the frame limit
 // is answered on the reader and its body discarded, and the read slot the
 // reader reserved for it is given back. Kept, it was never released, so at a
-// window of one frame the connection read nothing after it; and with QP-3's
-// idle rule, which arms the idle deadline only when nothing is in flight, the
+// window of one frame the connection read nothing after it; and with the idle
+// rule, which arms the idle deadline only when nothing is in flight, the
 // connection would never idle out after one.
 func TestOversizeRequestGivesBackItsWindowSlot(t *testing.T) {
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{FrameTimeout: 20 * time.Second, PipelineFrames: 1}), authEchoHandler, nil)
@@ -129,11 +129,11 @@ func TestOversizeRequestGivesBackItsWindowSlot(t *testing.T) {
 	}
 }
 
-// TestIdleDeadlineArmsWithNothingInFlight is RF-2's other half: a reader that
-// starts waiting for the next frame with nothing in flight arms the idle
-// deadline itself, and must not clear it afterwards. An oversize request is
-// answered on the reader, so the reader then waits with nothing in flight
-// whatever the scheduling.
+// TestIdleDeadlineArmsWithNothingInFlight: a reader that starts waiting for
+// the next frame with nothing in flight arms the idle deadline itself, and
+// must not clear it afterwards. An oversize request is answered on the
+// reader, so the reader then waits with nothing in flight whatever the
+// scheduling.
 func TestIdleDeadlineArmsWithNothingInFlight(t *testing.T) {
 	const idleTimeout = 300 * time.Millisecond
 	ln := startTestTCPListener(t, testTCPConfig(TCPConfig{IdleTimeout: idleTimeout, FrameTimeout: 20 * time.Second}), authEchoHandler, nil)

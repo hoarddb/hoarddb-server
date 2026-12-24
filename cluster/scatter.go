@@ -12,7 +12,7 @@ import (
 )
 
 // MaskBytes is the size of a sub-scan's slot mask: bit s is slot s, the least
-// significant bit of byte 0 being slot 0 (conventions 6.3).
+// significant bit of byte 0 being slot 0.
 const MaskBytes = tableSlots / 8
 
 // SlotMask is the set of slots one owner owes a sub-scan.
@@ -48,8 +48,8 @@ type ListEntry struct {
 	Body  []byte
 }
 
-// SlotListRequest is the SLOT_LIST body (conventions 6.3). Epoch rides in the
-// envelope on the wire; it is a field here so the owner can fence on it.
+// SlotListRequest is the SLOT_LIST body. Epoch rides in the envelope on the
+// wire; it is a field here so the owner can fence on it.
 type SlotListRequest struct {
 	Epoch    uint64
 	DBID     uint64
@@ -69,6 +69,12 @@ type SlotListRequest struct {
 	Fields []uint16
 	// MaxBytes is a stop condition for this owner, never a refusal.
 	MaxBytes int64
+	// Snapshot is the dump session the owner reads the page through, all zeros for none: the
+	// optional last member of the SLOT_LIST body.
+	Snapshot [16]byte
+	// User is the session user of a pinned page at its entry, checked against the pin's. It is
+	// not on the wire: a member's SLOT_LIST was checked at its entry.
+	User string
 }
 
 // SlotListReply is the SLOT_LIST_REPLY body.
@@ -79,6 +85,9 @@ type SlotListReply struct {
 	More bool
 }
 
+// Pinned reports whether the page is read through a dump snapshot.
+func (r SlotListRequest) Pinned() bool { return r.Snapshot != [16]byte{} }
+
 // SlotCountRequest is the SLOT_COUNT body.
 type SlotCountRequest struct {
 	Epoch    uint64
@@ -88,7 +97,7 @@ type SlotCountRequest struct {
 	Mask     SlotMask
 }
 
-// maxEntryID is the 1024-byte cap of an encoded _id_ (conventions 5).
+// maxEntryID is the 1024-byte cap of an encoded _id_.
 const maxEntryID = 1024
 
 // entrySize is the length AppendEntry adds for entry.
@@ -193,7 +202,7 @@ type ScanTopology interface {
 	Refresh(ctx context.Context) error
 }
 
-// ScanLimits are the page bounds of conventions 16.
+// ScanLimits are the page bounds.
 type ScanLimits struct {
 	// DefaultLimit is the page size when a request names none (100).
 	DefaultLimit int
@@ -352,7 +361,7 @@ func fanOut[T any](ctx context.Context, c *Coordinator, name callName, groups []
 	return answers, nil
 }
 
-// limit applies conventions 16: absent or 0 is the default, below 1 or above the maximum is refused.
+// limit: absent or 0 is the default, below 1 or above the maximum is refused.
 func (c *Coordinator) limit(req ListRequest) (int, error) {
 	args := map[string]string{
 		"n": strconv.Itoa(req.Limit), "max": strconv.Itoa(c.cfg.Limits.MaxLimit),

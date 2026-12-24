@@ -92,12 +92,11 @@ func TestNewCapacityServiceBuildsAOneNodeCluster(t *testing.T) {
 }
 
 // newCapacityService builds a server through NewService on a one-node cluster (the only supported
-// layout, AGENTS.md rule 12; A2a refuses cluster.enabled false): a default config, a temporary data
-// directory and a reserved pair of loopback listeners. The listeners are handed to the service
-// before Start, so no other process can take a port in the gap; an edit that names an address of
-// its own is bound from the configuration instead, which is what the ring cluster tests assert.
-// edit, when non-nil, changes the config before NewService reads it; logger, when non-nil, is the
-// server's logger. The caller stops the service.
+// layout): a default config, a temporary data directory and a reserved pair of loopback listeners.
+// The listeners are handed to the service before Start, so no other process can take a port in the
+// gap; an edit that names an address of its own is bound from the configuration instead, which is
+// what the ring cluster tests assert. edit, when non-nil, changes the config before NewService
+// reads it; logger, when non-nil, is the server's logger. The caller stops the service.
 func newCapacityService(t testing.TB, edit func(*config.Config), logger *slog.Logger) *Service {
 	t.Helper()
 	cfg := config.DefaultConfig()
@@ -117,9 +116,6 @@ func newCapacityService(t testing.TB, edit func(*config.Config), logger *slog.Lo
 	}
 	if cfg.TCP.Listen == ports.driverAddr {
 		qs.driverListener = ports.driver
-	}
-	if cfg.Server.Listen == ports.ringAddr {
-		qs.internodeListener = ports.internode
 	}
 	return qs
 }

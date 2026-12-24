@@ -254,8 +254,8 @@ func TestAnOlderServerDecoratesNothing(t *testing.T) {
 	}
 }
 
-// Owner decision 2026-10-12: the lookups that decide how a document or element
-// is written (a push with a numeric priority, a field put with a data key, a
-// field push with a fractional priority) never trust the session's cached
-// declaration. A wrong cached answer there changes what is stored, with no
-// refusal to notice, so each statement asks one fresh BUCKET_INFO.
+// The lookups that decide how a document or element is written (a push with a
+// numeric priority, a field put with a data key, a field push with a
+// fractional priority) never trust the session's cached declaration. A wrong
+// cached answer there changes what is stored, with no refusal to notice, so
+// each statement asks one fresh BUCKET_INFO.

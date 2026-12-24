@@ -9,7 +9,7 @@ import (
 
 // TestStatusShowsWhetherTheNodeHasBeenAdded: status prints the membership row
 // a cluster node sends, with the way out when it has not been added, and
-// nothing for a standalone server (join-freeze spec §5.4).
+// nothing for a standalone server.
 func TestStatusShowsWhetherTheNodeHasBeenAdded(t *testing.T) {
 	for _, tt := range []struct {
 		name       string

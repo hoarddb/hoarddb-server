@@ -23,9 +23,9 @@ const restoreListedNames = 10
 const restoreSkimPrefixBytes = 32
 
 // dumpSkimmer walks the records of a dump that pass 1 has verified and hands back only the
-// db and bucket records, seeking past every other one (section 3.4, pass 2): a record
-// starts with its own length, so a skip costs one small read and no allocation however
-// large the entity is. It keeps an offset and one record, never the file.
+// db and bucket records, seeking past every other one (pass 2): a record starts with its
+// own length, so a skip costs one small read and no allocation however large the entity
+// is. It keeps an offset and one record, never the file.
 type dumpSkimmer struct {
 	file   *os.File
 	offset int64
@@ -341,9 +341,9 @@ func storageWord(word string) string {
 }
 
 // nonEmptyTargetText is the refusal of a database that already holds buckets: the one
-// section 3.4 fixes, with the drop commands for the buckets that are active, and the wait
-// line for those that are still dropping. A drop database statement does not exist on the ring, so
-// the text says the buckets are dropped one by one and never quotes it as a command (a quoted
+// fixed word for word, with the drop commands for the buckets that are active, and the wait line
+// for those that are still dropping. A drop database statement does not exist on the ring, so the
+// text says the buckets are dropped one by one and never quotes it as a command (a quoted
 // statement must parse: TestOneGrammarForEveryQuotedFix).
 func nonEmptyTargetText(target string, state restoreTargetState, renameCommand string) string {
 	var text strings.Builder
@@ -427,7 +427,7 @@ func (r *ringRestoreRun) checkBucketStillEmpty(flags *ringRestoreFlags, dumpData
 	}
 	if r.members != nil {
 		list = func(ctx context.Context) (ring.EntryPage, error) {
-			return r.members.ListDocuments(ctx, target, bucket, ring.PageRequest{Limit: 1})
+			return r.members.ListDocuments(ctx, target, bucket, [16]byte{}, ring.PageRequest{Limit: 1})
 		}
 	}
 	page, err := list(r.ctx)

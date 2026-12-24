@@ -22,20 +22,16 @@ import (
 // (OpBlobWrite) is checked in NewHandler, ahead of cluster routing, the WAL
 // append and every hash or file write, and not in BlobWriteCtx, which all three
 // routes share. A document put into a blob bucket (OpPut) is refused: a blob
-// bucket is written with put (BLOB_WRITE), and the handler refuses the PUT
-// (build doc BD-7). The door refuses a large one before it is logged when the
-// entering node holds the bucket (Server.refuseBlobBucketPut); a node that has
-// not learned the bucket, or sees it with its create in flight, cannot resolve
-// its type, so the door applies only the ceiling common to every type there
-// and marks the put as deferred, and the bucket's owner, which knows the type,
-// judges the put when it applies it (Cluster.refuseOwnerPutSize, called from
+// bucket is written with put (BLOB_WRITE), and the handler refuses the PUT. The door refuses a large one
+// before it is logged when the entering node holds the bucket (Server.refuseBlobBucketPut); a node that has
+// not learned the bucket, or sees it with its create in flight, cannot resolve its type, so the door applies
+// only the ceiling common to every type there and marks the put as deferred, and the bucket's owner, which
+// knows the type, judges the put when it applies it (Cluster.refuseOwnerPutSize, called from
 // Cluster.applyAsOwner, the owner's client-write path only). The owner measures only a deferred put, so read
-// repair, restore, replica applies and replays are never measured. A replica
-// applying the owner's live entry and a replay reach
-// Server.dispatch through Cluster.applyLocal without passing applyAsOwner.
-// Migration and restore never call the cap either: migration moves payload
-// files under Badger keys (server/migrate.go:writeMigratedPayloads) and a dump
-// carries no blob content to restore.
+// repair, restore, replica applies and replays are never measured. A replica applying the owner's live entry
+// and a replay reach Server.dispatch through Cluster.applyLocal without passing applyAsOwner. Migration and
+// restore never call the cap either: migration moves payload files under Badger keys
+// (server/migrate.go:writeMigratedPayloads) and a dump carries no blob content to restore.
 
 // ErrBlobTooLarge is the sentinel under every blob refused for its size or for
 // the size of the frame that would carry it to a replica. It reaches the wire
@@ -106,11 +102,11 @@ func (s *Server) refuseBlobWriteFrame(payload []byte) error {
 // the smaller of the blob cap and the document limit whose bucket may be a
 // blob bucket. resolved reports that the put was judged here, so the document
 // limit is not applied after it. The bucket is looked up only for such a
-// document, so the ordinary put pays for one length read and no catalog read
-// (rule 11; build doc BD-7). A held blob bucket refuses the put outright: a
-// blob bucket is written with put (BLOB_WRITE), and a small document PUT into
-// one is refused by its handler, logged and consumed like any constraint
-// refusal. A held bucket of another type is left to the document limit.
+// document, so the ordinary put pays for one length read and no catalog read.
+// A held blob bucket refuses the put outright: a blob bucket is written with
+// put (BLOB_WRITE), and a small document PUT into one is refused by its
+// handler, logged and consumed like any constraint refusal. A held bucket of
+// another type is left to the document limit.
 //
 // A bucket this node has not learned, or sees with its create still in flight
 // (id 0), has no type to read, so only what holds for every type is applied:
@@ -130,7 +126,7 @@ func (s *Server) refuseBlobBucketPut(insert insertFields, document bson.Raw, pay
 	if held && facts.id != 0 {
 		// A blob bucket is written with put (BLOB_WRITE), never with a
 		// document PUT, so the door refuses it as the handler would, before
-		// it is logged (build doc BD-7).
+		// it is logged.
 		return facts.bucketType == BucketTypeBlob, false, refuseInsertOnBlob(insert.bucket.text, facts.bucketType)
 	}
 	return true, true, s.checkPutCeiling(insert, document, payloadBytes)

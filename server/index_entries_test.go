@@ -58,13 +58,12 @@ func indexedView(t *testing.T, s *Server, served *inMemoryBucket, options map[st
 	return view
 }
 
-// TestMissingFieldIndexesAsNull (spec §10, §5.5): an index this build
-// declares writes one null (0x10) entry for a document that lacks the field
-// and one for a document whose field is BSON null — the entry the unique
-// "one document missing the field" rule and a compound key both need. An
-// index declared before this build writes none until it is rebuilt: null
-// entries in half of a pre-build index would leave a mixture no one could
-// identify (§4 F-9).
+// TestMissingFieldIndexesAsNull: an index this build declares writes one null
+// (0x10) entry for a document that lacks the field and one for a document
+// whose field is BSON null — the entry the unique "one document missing the
+// field" rule and a compound key both need. An index declared before this
+// build writes none until it is rebuilt: null entries in half of a pre-build
+// index would leave a mixture no one could identify.
 func TestMissingFieldIndexesAsNull(t *testing.T) {
 	s := newTestServer(t)
 	createIndexedTestBucket(t, s, "app", "declared", []interface{}{"Email"})
@@ -104,7 +103,7 @@ func TestMissingFieldIndexesAsNull(t *testing.T) {
 	}
 }
 
-// TestUnindexableValueWritesNothing (spec §10's
+// TestUnindexableValueWritesNothing (the
 // TestArrayValuedFieldIsRefusedAndWritesNothing and
 // TestNaNAndInfInAnIndexedFieldAreRefusedAndWriteNothing, parameterised): a
 // value no index key can hold refuses the write inside its batch, naming the
@@ -150,9 +149,9 @@ func TestUnindexableValueWritesNothing(t *testing.T) {
 	}
 }
 
-// TestIndexKeysAreNotCountedAsDocuments (spec §10, a pin): index entries live
-// in their own namespace, so a recount of the documents does not count them —
-// the "count doubles on restart" class, now a namespace byte (C-33).
+// TestIndexKeysAreNotCountedAsDocuments (a pin): index entries live in their
+// own namespace, so a recount of the documents does not count them — the
+// "count doubles on restart" class, now a namespace byte.
 func TestIndexKeysAreNotCountedAsDocuments(t *testing.T) {
 	s := newTestServer(t)
 	createIndexedTestBucket(t, s, "app", "users", []interface{}{"Email", "Age"})
@@ -204,9 +203,9 @@ func TestEntryPrefixIsUnchangedForAPreBuildIndex(t *testing.T) {
 
 // TestDocumentIsDecodedOncePerWrite: a write decodes its document once for
 // every index it maintains, not once per index — extractField marshalled and
-// unmarshalled the whole document per indexed field, twice on an update
-// (C-57). Measured as allocations: the extra cost of two more indexes on a
-// 200-field document must be their entries, not two more decodes of it.
+// unmarshalled the whole document per indexed field, twice on an update.
+// Measured as allocations: the extra cost of two more indexes on a 200-field
+// document must be their entries, not two more decodes of it.
 func TestDocumentIsDecodedOncePerWrite(t *testing.T) {
 	s := newTestServer(t)
 	createIndexedTestBucket(t, s, "app", "one", []interface{}{"A"})
@@ -237,7 +236,7 @@ func TestDocumentIsDecodedOncePerWrite(t *testing.T) {
 	}
 }
 
-// TestCLIFloatSearchFindsAnInt32Document (the server half of spec §10's
+// TestCLIFloatSearchFindsAnInt32Document (the server half of the
 // TestNumericKeyIsTheMathematicalValue; a pin): the CLI sends 30 as a float64,
 // a driver may have stored it as an int32, and the index key is the
 // mathematical value either way.
@@ -253,9 +252,9 @@ func TestCLIFloatSearchFindsAnInt32Document(t *testing.T) {
 	}
 }
 
-// TestObjectIDIndexedFieldIsWritten (U3): an ObjectID is a key type (conventions
-// §5), so a document whose indexed field holds one gets an index entry, and a
-// search by that value finds the document.
+// TestObjectIDIndexedFieldIsWritten: an ObjectID is a key type, so a document
+// whose indexed field holds one gets an index entry, and a search by that
+// value finds the document.
 func TestObjectIDIndexedFieldIsWritten(t *testing.T) {
 	s := newTestServer(t)
 	createIndexedTestBucket(t, s, "app", "users", []interface{}{"Owner"})

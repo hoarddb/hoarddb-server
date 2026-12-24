@@ -30,7 +30,7 @@ func TestConnLimiterClientBudget(t *testing.T) {
 
 // TestConnLimiterPeerBudgetIndependent verifies the reserved peer budget
 // still admits peers while the client budget is full — a client flood must
-// not starve replication (spec 5.6).
+// not starve replication.
 func TestConnLimiterPeerBudgetIndependent(t *testing.T) {
 	lim := NewConnLimiter(1, 1)
 

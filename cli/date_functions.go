@@ -68,7 +68,7 @@ func evaluateDateLiteral(expr string) (interface{}, error) {
 }
 
 // checkForNamedTimeZone checks if a date string contains a bracketed timezone name
-// and returns an error if it does, with the offset form as the suggested fix (D-7).
+// and returns an error if it does, with the offset form as the suggested fix.
 func checkForNamedTimeZone(dateStr string) error {
 	// Look for pattern like [Europe/Tirane] in the date string
 	if strings.Contains(dateStr, "[") && strings.Contains(dateStr, "]") {

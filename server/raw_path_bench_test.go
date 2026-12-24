@@ -6,11 +6,10 @@ import (
 	"testing"
 )
 
-// The query paths step 7a moves from a map decode per visited document to
-// the resolver (bson-codec-spec 7.2, 9.2: informational, not a gate). Each
-// walks a 2,000-document hash bucket whose documents carry ten fields, and
-// returns or counts a tenth of them, so the cost per visited document is the
-// one that changes.
+// The query paths that read a visited document with the resolver and not a
+// map decode (informational, not a gate). Each walks a 2,000-document hash
+// bucket whose documents carry ten fields, and returns or counts a tenth of
+// them, so the cost per visited document is the one that changes.
 
 const rawPathBenchDocuments = 2000
 

@@ -43,7 +43,7 @@ func sealedNodeStartedWithTheWrongKey(t *testing.T, cfg *config.Config) (goodKEK
 	}
 	// The node runs once: a prepared but never started one-node cluster has no state and no
 	// administrator, so the second prepare below would refuse for want of a root password before
-	// it ever reaches the node master (cluster-always-on spec 7.3, step A3-cmd).
+	// it ever reaches the node master.
 	startedOnce(t, first)
 
 	wrongPath := filepath.Join(t.TempDir(), "wrong-kek")
@@ -99,10 +99,9 @@ func TestPrepareAuditsAFailedKeyUnwrap(t *testing.T) {
 	}
 }
 
-// TestPrepareStillFailsWhenTheAuditLogIsUnwritable is BUG-0315's second
-// acceptance criterion: the audit entry is best-effort. A node whose audit path
-// cannot be opened must still refuse with the original key error and warn,
-// never change the exit path.
+// TestPrepareStillFailsWhenTheAuditLogIsUnwritable (BUG-0315): the audit
+// entry is best-effort. A node whose audit path cannot be opened must still
+// refuse with the original key error and warn, never change the exit path.
 func TestPrepareStillFailsWhenTheAuditLogIsUnwritable(t *testing.T) {
 	cfg := loadStartConfigWithRoot(t)
 	sealedNodeStartedWithTheWrongKey(t, cfg)

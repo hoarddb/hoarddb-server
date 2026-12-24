@@ -20,11 +20,11 @@ const (
 	reclaimHead = 12
 	// reclaimScope is the slot, database and bucket id: 2 + 8 + 8 bytes.
 	reclaimScope = 18
-	// MaxEncodedID is conv §2's largest encID, exported so the vector generator holds its cap row to it.
+	// MaxEncodedID is the largest encID, exported so the vector generator holds its cap row to it.
 	MaxEncodedID = 1024
 )
 
-// ReclaimRecord is a delete's node-local 'd' record (conv §11, §12):
+// ReclaimRecord is a delete's node-local 'd' record:
 // [0xFFFF][0x00×8][0x08]['d'][slot:2][db:8][bucket:8][encID][epoch:8][seq:8],
 // with an empty value, stamped with the position that created it.
 type ReclaimRecord struct {

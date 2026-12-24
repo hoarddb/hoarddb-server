@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestLogSyncRoundTrips is T19's body half: LOG_SYNC_REPLY is [status:1] then the synced sequence
-// for OK or [len:2][message] for REFUSED, and a body of any other shape is refused whole.
-// Against: a decoder that reads a refusal as a sequence, an empty message, trailing bytes.
+// TestLogSyncRoundTrips: LOG_SYNC_REPLY is [status:1] then the synced sequence for OK or
+// [len:2][message] for REFUSED, and a body of any other shape is refused whole. Against: a
+// decoder that reads a refusal as a sequence, an empty message, trailing bytes.
 func TestLogSyncRoundTrips(t *testing.T) {
 	ok, err := EncodeLogSyncReply(LogSyncReply{SyncedSeq: 1 << 40})
 	if err != nil || len(ok) != 9 || ok[0] != 0 {
@@ -71,10 +71,10 @@ func logSyncPlanOf(peers logSyncCaller, local func(context.Context) error) logSy
 
 func noLocalWork(context.Context) error { return nil }
 
-// TestSyncDatabaseWaitsForEveryMembersFsync is T3: the fan-out returns only when every member has
-// confirmed, however long a peer takes; a peer that refuses (a failed fsync) is R11; a peer silent past
-// logSyncTimeout is R10, naming it. Against: a fan-out that returns on the first answer or on a quorum,
-// one that counts a refusal as a confirmation, and one with no bound.
+// TestSyncDatabaseWaitsForEveryMembersFsync: the fan-out returns only when every member has confirmed,
+// however long a peer takes; a peer that refuses (a failed fsync) is the failed-fsync refusal; a peer
+// silent past logSyncTimeout is the no-answer refusal, naming it. Against: a fan-out that returns on
+// the first answer or on a quorum, one that counts a refusal as a confirmation, and one with no bound.
 func TestSyncDatabaseWaitsForEveryMembersFsync(t *testing.T) {
 	t.Run("a blocked peer holds the answer until it is released", func(t *testing.T) {
 		release := make(chan struct{})
@@ -193,9 +193,9 @@ func unavailableMessage(t *testing.T, err error) string {
 	return coded.Message
 }
 
-// TestLogSyncWaitsForTheSendersStateSeq is T3b: a member that has not applied the state_seq the
-// sender had applied refuses with the reason, and one that has answers OK with its synced sequence.
-// Against: a serve that syncs at once and so confirms a log for a database its state does not know yet.
+// TestLogSyncWaitsForTheSendersStateSeq: a member that has not applied the state_seq the sender had
+// applied refuses with the reason, and one that has answers OK with its synced sequence. Against: a
+// serve that syncs at once and so confirms a log for a database its state does not know yet.
 func TestLogSyncWaitsForTheSendersStateSeq(t *testing.T) {
 	node := catchUpNode(t)
 	env := transport.Envelope{Kind: transport.KindLogSync, DBID: 1, StateSeq: uint64(node.raft.StateSeq()) + 5}

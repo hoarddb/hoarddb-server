@@ -12,15 +12,14 @@ import (
 	"time"
 )
 
-// TestTheMarkerWriteCostQuietAndUnderASeedingLoad is M0 of the vouched cut (review R, §4): the time
-// of one marker advance, the rename marker of format 1 (WriteFileDurably of its 32 bytes: a
-// temporary file, its fsync, the rename, the directory's fsync) against the in-place slot of format 2
-// (writeMarkerSlot and syncMarkerFile, as BadgerKV.advanceMarker calls them, on a file of two
-// slots), interleaved, on a quiet disk and under a seeding-like load: two workers committing synced
-// 64 KiB batches into a store on the same disk, as a joiner's two seed workers do. It measures; it
-// asserts nothing, and runs only with HOARDDB_MARKER_COST=1 (on one quiet VM at a time: the shared
-// host's disk is never quiet). HOARDDB_MARKER_COST_ADVANCES (default 1000) and
-// HOARDDB_MARKER_COST_RUNS (default 3) size it.
+// TestTheMarkerWriteCostQuietAndUnderASeedingLoad measures the time of one marker advance, the rename
+// marker of format 1 (WriteFileDurably of its 32 bytes: a temporary file, its fsync, the rename, the
+// directory's fsync) against the in-place slot of format 2 (writeMarkerSlot and syncMarkerFile, as
+// BadgerKV.advanceMarker calls them, on a file of two slots), interleaved, on a quiet disk and under
+// a seeding-like load: two workers committing synced 64 KiB batches into a store on the same disk, as
+// a joiner's two seed workers do. It measures; it asserts nothing, and runs only with
+// HOARDDB_MARKER_COST=1 (on one quiet VM at a time: the shared host's disk is never quiet).
+// HOARDDB_MARKER_COST_ADVANCES (default 1000) and HOARDDB_MARKER_COST_RUNS (default 3) size it.
 func TestTheMarkerWriteCostQuietAndUnderASeedingLoad(t *testing.T) {
 	if os.Getenv("HOARDDB_MARKER_COST") != "1" {
 		t.Skip("M0, a measurement: set HOARDDB_MARKER_COST=1 and run it on a quiet VM")

@@ -11,13 +11,13 @@ import (
 )
 
 // DumpEnumerator is what a dump needs of any bucket: its documents, and for a
-// queue or a heap the dead entries beside them, from the same snapshot
-// (claim-ack-spec §7.1, §7.2). IterateDump calls documents for every available
-// and every claimed entry in pop order. It calls dead for each heap twin of a
-// claimed entry, which restore-by-push would otherwise overwrite, and then for
-// every dead entry in key order. Engines with no dead entries are wrapped by
-// DocumentsOnly. A queue and a heap have no IterateDocuments of their own: a
-// walk that could not hand a dead entry to anyone would drop it silently.
+// queue or a heap the dead entries beside them, from the same snapshot.
+// IterateDump calls documents for every available and every claimed entry in
+// pop order. It calls dead for each heap twin of a claimed entry, which
+// restore-by-push would otherwise overwrite, and then for every dead entry in
+// key order. Engines with no dead entries are wrapped by DocumentsOnly. A
+// queue and a heap have no IterateDocuments of their own: a walk that could
+// not hand a dead entry to anyone would drop it silently.
 type DumpEnumerator interface {
 	IterateDump(documents func(key, value []byte) error, dead func(DeadRecord) error) error
 	DocCount() (int64, error)
@@ -48,7 +48,7 @@ type pendingEntry struct {
 
 // collectPending lists the bucket's claimed entries by one pass over 'e' that
 // reads keys only, sorted by origin suffix in the walk's direction. It is
-// skipped, with no seek, when nothing is pending (claim-ack-spec §7.1).
+// skipped, with no seek, when nothing is pending.
 func collectPending(snap storage.KVSnapshot, ref storage.BucketRef, st BucketState, reverse bool) []pendingEntry {
 	slot, databaseID, id := ref.Slot, ref.DatabaseID, ref.BucketID
 	if st.Pending == 0 {
@@ -224,7 +224,7 @@ func (h *HeapStore) IterateDump(documents func(key, value []byte) error, dead fu
 
 // dumpDeadEntries sends every dead entry to dead in key order, from the
 // snapshot the documents came from. A bucket with none opens no iterator on
-// the 'x' range (claim-ack-spec §7.4).
+// the 'x' range.
 func dumpDeadEntries(snap storage.KVSnapshot, ref storage.BucketRef, st BucketState, dead func(DeadRecord) error) error {
 	slot, databaseID, id := ref.Slot, ref.DatabaseID, ref.BucketID
 	if st.Dead == 0 {

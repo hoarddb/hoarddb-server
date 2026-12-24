@@ -12,10 +12,10 @@ import (
 
 // fileUnderName returns a descriptor for the file f has open that names path,
 // and closes f. A rotation opens the next segment while it is still
-// wal_spare.tmp (R0), so that nothing after the outgoing segment is retired can
-// fail for want of a descriptor; the segment is renamed later (R3), and every
-// error a write or a flush on it reports must name the segment, not the spare it
-// was born as. The duplicate is close-on-exec, as every descriptor Go opens is.
+// wal_spare.tmp, so that nothing after the outgoing segment is retired can fail
+// for want of a descriptor; the segment is renamed later, and every error a
+// write or a flush on it reports must name the segment, not the spare it was
+// born as. The duplicate is close-on-exec, as every descriptor Go opens is.
 func fileUnderName(f *os.File, path string) (*os.File, error) {
 	raw, err := f.SyscallConn()
 	if err != nil {

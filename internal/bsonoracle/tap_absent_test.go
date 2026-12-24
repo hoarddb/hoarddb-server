@@ -33,7 +33,7 @@ func goList(t *testing.T, arguments ...string) string {
 // bsonoracle tag, holds the oracle shim or the tap, so the tap that installs
 // the library's hook never reaches a binary. The first version of this test
 // also refused every hoarddb-bson package; that half cannot hold once the
-// swap makes the library the server's codec, and it is superseded by step 6d's
+// swap makes the library the server's codec, and it is superseded by the
 // boundary gates (TestBinariesLinkNoVendor and its neighbours in
 // boundary_test.go), which pin the other side of the boundary: no vendor in a
 // binary.

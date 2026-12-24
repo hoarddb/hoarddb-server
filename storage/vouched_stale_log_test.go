@@ -12,9 +12,9 @@ import (
 )
 
 // TestADeleteInAFlushedTableStaysDeletedWhenItsStaleLogIsReplayed is the deterministic form of a
-// failure T10 (TestStoreReopensAsAPrefix) hit in about 3 runs in 100 of one seed on a pool VM:
-// "the second image reopened is not the prefix of its commits ... unexpected k/089 (held at
-// version 15; set by 14@15, deleted by 34@35)". A deleted key was back after a power cut.
+// failure TestStoreReopensAsAPrefix hit in about 3 runs in 100 of one seed on a pool VM: "the
+// second image reopened is not the prefix of its commits ... unexpected k/089 (held at version
+// 15; set by 14@15, deleted by 34@35)". A deleted key was back after a power cut.
 //
 // How it happened. A memtable's log stayed on disk after its table was in the MANIFEST: for an
 // instant always, and for as long as a reader held the memtable. Nothing synced that log at the
@@ -148,11 +148,10 @@ func deleteStaysDeletedOverAFlushedLog(t *testing.T, open func(dir string) (*Bad
 	}
 }
 
-// TestADeleteInAFlushedTableStaysDeletedAfterAKill is the route the cut adds (the stale-log
-// design note of 2026-11-18, step 4 of its mechanism): no power cut, only a process kill, so the
-// first log keeps every byte it got. The vouched version falls inside that flushed log; the cut
-// keeps the set at or below it and discards the delete above it, whose only other copy a
-// compaction dropped.
+// TestADeleteInAFlushedTableStaysDeletedAfterAKill is the route the cut adds (a stale log): no
+// power cut, only a process kill, so the first log keeps every byte it got. The vouched version
+// falls inside that flushed log; the cut keeps the set at or below it and discards the delete
+// above it, whose only other copy a compaction dropped.
 func TestADeleteInAFlushedTableStaysDeletedAfterAKill(t *testing.T) {
 	deleteStaysDeletedOverAFlushedLog(t,
 		func(dir string) (*BadgerKV, error) { return openVouchedTestStore(dir, vouchedTestTuning) },

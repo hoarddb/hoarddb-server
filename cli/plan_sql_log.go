@@ -113,7 +113,7 @@ func (e *sqlEntryText) reset() { e.text.Reset(); e.over = false }
 
 // readSQLLog reads every statement of a log of the given format and calls
 // emit for each. Lines that carry no statement are dropped before any lexing:
-// connection lines, user and host, parameters and errors (spec section 8).
+// connection lines, user and host, parameters and errors.
 func readSQLLog(source io.Reader, format sqlLogFormat, emit func(sqlLogStatement)) (sqlLogFacts, error) {
 	var facts sqlLogFacts
 	counted := func(statement sqlLogStatement) {
@@ -549,8 +549,8 @@ func (w *sqlWorkload) readFile(path string, format sqlLogFormat) error {
 	return nil
 }
 
-// refuseIfEmpty is R6, R7 and R12: a log with no statement, and a log whose
-// statements are about some other database.
+// refuseIfEmpty refuses a log with no statement, and a log whose statements
+// are about some other database.
 func (w *sqlWorkload) refuseIfEmpty(path, schemaPath string) error {
 	if w.facts.statements == 0 {
 		switch w.format {

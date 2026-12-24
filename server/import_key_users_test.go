@@ -8,12 +8,11 @@ import (
 	"testing"
 )
 
-// TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile is BUG-0679 on a cluster-mode node
-// (cluster-always-on spec 7.3, step A3): -import-key checked an imported node master against the
-// credential files, the store key and the registries, but not against users.json, which is sealed
-// under the node master too. A wrong master was accepted and left every user unreadable. The check
-// stays with the import (spec 7.5, A4-3: no reader of UsersFilePath outside the import check and
-// the detection).
+// TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile is BUG-0679 on a cluster-mode node:
+// -import-key checked an imported node master against the credential files, the store key and the
+// registries, but not against users.json, which is sealed under the node master too. A wrong
+// master was accepted and left every user unreadable. The check stays with the import (no reader
+// of UsersFilePath outside the import check and the detection).
 func TestImportRefusesAMasterThatDoesNotOpenTheSealedUsersFile(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := sealedTestConfigAt(t, dataDir, sealEdit(t, "require"))

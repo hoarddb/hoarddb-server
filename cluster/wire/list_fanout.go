@@ -99,8 +99,12 @@ func (n *Node) serveSlotList(ctx context.Context, env transport.Envelope, body [
 	scan := cluster.SlotListRequest{
 		Epoch: env.Epoch, DBID: req.DBID, BucketID: req.BucketID, Filter: req.Filter,
 		ResumeSlot: req.ResumeSlot, ResumeID: req.ResumeID, Want: int(req.Want), MaxBytes: req.MaxBytes,
+		Snapshot: req.Snapshot,
 	}
 	copy(scan.Mask[:], req.Mask)
+	if refusal := n.refusedPinnedFromMember(req.Snapshot); refusal != nil {
+		return n.reply(KindSlotListReply, env, EncodeForwardRefusal(refusal)), nil
+	}
 	page, err := n.listSlots(ctx, scan)
 	var refusal *cluster.Error
 	if errors.As(err, &refusal) {
@@ -122,9 +126,9 @@ func (n *Node) serveSlotList(ctx context.Context, env transport.Envelope, body [
 	return n.reply(KindSlotListReply, env, raw), nil
 }
 
-// The status byte that starts every SLOT_LIST_REPLY body (conventions 6.3): 0 is an answer and a
-// BSON document of entries follows; 1 is a refusal and [code:2][len:4][message] follows. They are
-// the statuses of the forwards' replies, so one decoder reads the refusal of both.
+// The status byte that starts every SLOT_LIST_REPLY body: 0 is an answer and a BSON document of
+// entries follows; 1 is a refusal and [code:2][len:4][message] follows. They are the statuses of
+// the forwards' replies, so one decoder reads the refusal of both.
 const (
 	slotListAnswered = forwardAnswered
 	slotListRefused  = forwardRefused

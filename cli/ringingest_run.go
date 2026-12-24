@@ -19,6 +19,14 @@ import (
 // ringDefaultBatch is the default --batch: documents per RING_BATCH frame.
 const ringDefaultBatch = 100
 
+const (
+	// ringDefaultParallel is the default --parallel: frames in flight at once. A durable write
+	// waits for its fsync and its copies, so one frame at a time leaves the nodes idle.
+	ringDefaultParallel = 4
+	// ringMaxParallel is the most frames --parallel allows in flight.
+	ringMaxParallel = 16
+)
+
 const ringIngestUsageText = `Usage: hoarddb ingest <file> --into <database>.<bucket> [flags]
 
 Loads a BSON file (.bson) or a JSON Lines file (.jsonl, one document per line) into one
@@ -43,6 +51,7 @@ Examples:
   hoarddb ingest users.bson --into app.users
   hoarddb ingest users.bson --into app.users --dry-run
   hoarddb ingest users.bson --into app_fast.users --buffered
+  hoarddb ingest users.bson --into app.users --batch 255 --parallel 8
   hoarddb ingest events.jsonl --into app.events --on-error skip --rejects events.rejects.jsonl
 
 Flags:
@@ -90,21 +99,22 @@ type ringIngestFlags struct {
 	onError    string
 	rejects    string
 	batch      int
+	parallel   int
 	dryRun     bool
 	jsonOut    bool
 	// buffered creates a missing database buffered and refuses an existing durable one.
 	buffered bool
 }
 
-// RunRingIngestCommand implements the standalone 'hoarddb ingest' verb on the ring: one BSON
+// ingestVerb implements the standalone 'hoarddb ingest' verb on the ring: one BSON
 // or JSON Lines file into one bucket. Progress and every message go to stderr; the exit code
 // is the shared table of cli/exitcodes.go.
-func RunRingIngestCommand(args []string) int {
+func ingestVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
 	// SIGINT and SIGTERM end the run alike; see verbStopContext.
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runRingIngest(ctx, args, ringIngestEnv{stdout: os.Stdout, stderr: os.Stderr, stderrIsTerminal: isTerminalFile(os.Stderr) && terminalCanTakeEscapes()})
+	return runRingIngest(ctx, args, ringIngestEnv{stdout: inv.Stdout, stderr: inv.Stderr, stderrIsTerminal: writerIsTerminal(inv.Stderr) && terminalCanTakeEscapes()})
 }
 
 // refuseRingIngest prints a failure and returns its exit code. With --json it also prints the
@@ -145,6 +155,26 @@ func formatFromName(flags *ringIngestFlags) string {
 	return ""
 }
 
+// registerRingIngestFlags declares ingest's flags on fs, apart from the parse so that
+// `hoarddb help --json` walks the flags the verb really reads.
+func registerRingIngestFlags(fs *flag.FlagSet) *ringIngestFlags {
+	parsed := &ringIngestFlags{connection: registerConnectionFlags(fs), flagSet: fs}
+	// The ring pins a fingerprint (ringdial.go), which the legacy flag text still calls
+	// unsupported.
+	fs.Lookup("fingerprint").Usage = "pin the server's certificate fingerprint, SHA256:<64 hex>; the server prints it when it starts (or pass -insecure for a node you started yourself)"
+	fs.StringVar(&parsed.into, "into", "", "target as <database>.<bucket> (required)")
+	fs.StringVar(&parsed.format, "format", "", "bson or jsonl; overrides detection by file name")
+	fs.BoolVar(&parsed.noCreate, "no-create", false, "refuse rather than create a missing database or bucket")
+	fs.StringVar(&parsed.onError, "on-error", "stop", "stop (default) or skip a document that cannot be loaded")
+	fs.StringVar(&parsed.rejects, "rejects", "", "with --on-error skip: write the skipped documents to this file (created 0600, never overwritten)")
+	fs.IntVar(&parsed.batch, "batch", ringDefaultBatch, "documents per request, 1 to 255 (a 2 MiB byte budget applies as well)")
+	fs.IntVar(&parsed.parallel, "parallel", ringDefaultParallel, "requests in flight at once, 1 to 16; 1 sends one request at a time")
+	fs.BoolVar(&parsed.dryRun, "dry-run", false, "read the file and say what would be created and written, but write nothing")
+	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text summary on stderr")
+	fs.BoolVar(&parsed.buffered, "buffered", false, "create a missing database buffered (one copy, writes answered before they reach disk, much faster) or load into a buffered one; the run ends by confirming every write")
+	return parsed
+}
+
 // parseRingIngestArgs reads the flags, which may stand before or after the path (Go's flag
 // package stops at the first positional, so it parses again after taking one).
 func parseRingIngestArgs(args []string, env ringIngestEnv) (*ringIngestFlags, error) {
@@ -162,19 +192,7 @@ func parseRingIngestArgs(args []string, env ringIngestEnv) (*ringIngestFlags, er
 	var usage strings.Builder
 	fs := flag.NewFlagSet("hoarddb ingest", flag.ContinueOnError)
 	fs.SetOutput(&usage)
-	parsed := &ringIngestFlags{connection: registerConnectionFlags(fs), flagSet: fs}
-	// The ring pins a fingerprint (ringdial.go), which the legacy flag text still calls
-	// unsupported.
-	fs.Lookup("fingerprint").Usage = "pin the server's certificate fingerprint, SHA256:<64 hex>; the server prints it when it starts (or pass -insecure for a node you started yourself)"
-	fs.StringVar(&parsed.into, "into", "", "target as <database>.<bucket> (required)")
-	fs.StringVar(&parsed.format, "format", "", "bson or jsonl; overrides detection by file name")
-	fs.BoolVar(&parsed.noCreate, "no-create", false, "refuse rather than create a missing database or bucket")
-	fs.StringVar(&parsed.onError, "on-error", "stop", "stop (default) or skip a document that cannot be loaded")
-	fs.StringVar(&parsed.rejects, "rejects", "", "with --on-error skip: write the skipped documents to this file (created 0600, never overwritten)")
-	fs.IntVar(&parsed.batch, "batch", ringDefaultBatch, "documents per request, 1 to 255 (a 2 MiB byte budget applies as well)")
-	fs.BoolVar(&parsed.dryRun, "dry-run", false, "read the file and say what would be created and written, but write nothing")
-	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text summary on stderr")
-	fs.BoolVar(&parsed.buffered, "buffered", false, "create a missing database buffered (one copy, writes answered before they reach disk, much faster) or load into a buffered one; the run ends by confirming every write")
+	parsed := registerRingIngestFlags(fs)
 
 	var positionals []string
 	remaining := args
@@ -228,6 +246,8 @@ func (f *ringIngestFlags) validate() (database, bucket string, err error) {
 		return "", "", &ingestUsageError{Message: "--rejects saves the documents --on-error skip skips, so it needs --on-error skip"}
 	case f.batch < 1 || f.batch > ringMaxBatchDocuments:
 		return "", "", &ingestUsageError{Message: fmt.Sprintf("--batch is %d and a request carries 1 to %d documents. Example: --batch 100", f.batch, ringMaxBatchDocuments)}
+	case f.parallel < 1 || f.parallel > ringMaxParallel:
+		return "", "", &ingestUsageError{Message: fmt.Sprintf("--parallel is %d and a load keeps 1 to %d requests in flight. Example: --parallel 4, or --parallel 1 to send one at a time", f.parallel, ringMaxParallel)}
 	}
 	return database, bucket, nil
 }
@@ -441,7 +461,7 @@ func (r *ringIngestRun) execute(ctx context.Context, client *ring.Client) int {
 		r.printDryRun(scan, prepared)
 		return ExitOK
 	}
-	sender := newRingBatchSender(client, r.database, r.bucket, r.flags.batch)
+	sender := newRingBatchSender(client, r.database, r.bucket, r.flags.batch, r.flags.parallel)
 	defer sender.close()
 	outcome := r.write(ctx, scan, sender)
 	r.confirmBuffered(ctx, target, prepared, &outcome)
@@ -482,7 +502,14 @@ func (r *ringIngestRun) failScan(ctx context.Context, err error) int {
 // write is pass 2: it reads the file again and sends every document that pass 1 accepted.
 func (r *ringIngestRun) write(ctx context.Context, scan scanResult, sender *ringBatchSender) (outcome ringIngestOutcome) {
 	// A named result, so the deferred copy of the sender's counters reaches the caller.
-	defer func() { outcome.stats = sender.stats }()
+	defer func() { outcome.stats = sender.snapshot() }()
+	// Registered after the copy, so it runs before it, and before the caller closes the client:
+	// every way out of write, a stop included, waits for the frames in flight and counts them.
+	// It starts none, and a refusal in one of them is only counted, since the run is over.
+	defer func() {
+		failures, _ := sender.drain()
+		r.skipRefused(&outcome, failures)
+	}()
 	reader, closer, err := r.input.open(ctx)()
 	if err != nil {
 		outcome.stopped, outcome.stopExit = err.Error(), ExitUsage
@@ -561,12 +588,33 @@ func (r *ringIngestRun) stopOnSendError(ctx context.Context, outcome *ringIngest
 	}
 	var unknown *ringOutcomeUnknownError
 	if errors.As(err, &unknown) {
-		outcome.stopped = fmt.Sprintf("%s. Run the same command again: every document is an upsert, so the ones that did arrive are not added twice.", terminalSafeText(unknown.Error()))
+		outcome.stopped = fmt.Sprintf("%s. Run the same command again: every document is an upsert, so the ones that did arrive are not added twice.", terminalSafeText(unknown.Error())) + inFlightNote(err)
 		outcome.stopExit = ExitUnavailable
 		return
 	}
 	failure := ringFailure(err)
 	outcome.stopped, outcome.stopExit = failure.Message, failure.Exit
+	outcome.stopped += inFlightNote(err)
+}
+
+// inFlightNote says what became of the other requests that were in flight when one failed: they
+// were waited for, not cancelled, so the written count is what the ring confirmed.
+func inFlightNote(err error) string {
+	var inFlight *ringInFlightError
+	if !errors.As(err, &inFlight) {
+		return ""
+	}
+	var note string
+	switch {
+	case inFlight.Others == 1:
+		note = " 1 other request was in flight when it failed; it was finished first and what it wrote is in the written count."
+	case inFlight.Others > 1:
+		note = fmt.Sprintf(" %s other requests were in flight when it failed; they were finished first and what they wrote is in the written count.", formatCount(int64(inFlight.Others)))
+	}
+	if inFlight.AlsoFailed > 0 {
+		note += fmt.Sprintf(" %s of them also failed, and their documents are not in the count.", formatCount(int64(inFlight.AlsoFailed)))
+	}
+	return note
 }
 
 // skip applies --on-error to one document: under stop it ends the run naming the document,
@@ -670,6 +718,11 @@ func (r *ringIngestRun) finish(scan scanResult, prepared preparedTarget, outcome
 	return code
 }
 
+// syncedNodesText is the count of nodes that confirmed a sync, with its noun: "1 node", "3 nodes".
+func syncedNodesText(count int32) string {
+	return fmt.Sprintf("%d %s", count, plural(int(count), "node", "nodes"))
+}
+
 // printDurability says what the closing sync of a buffered target did. The database stays buffered,
 // so the line names the statement that ends it.
 func (r *ringIngestRun) printDurability(prepared preparedTarget, outcome ringIngestOutcome) {
@@ -679,8 +732,8 @@ func (r *ringIngestRun) printDurability(prepared preparedTarget, outcome ringIng
 	case prepared.Buffered && outcome.interrupted:
 		_, _ = fmt.Fprintf(r.out, "durable: NOT confirmed: the run was interrupted before its closing sync; run the same command again, or run 'alter database %s { durability: durable }'\n", r.database)
 	case prepared.Buffered:
-		_, _ = fmt.Fprintf(r.out, "durable: confirmed on %d nodes (database %s stays buffered: when the last file is loaded run 'alter database %s { durability: durable }')\n",
-			outcome.syncedNodes, r.database, r.database)
+		_, _ = fmt.Fprintf(r.out, "durable: confirmed on %s (database %s stays buffered: when the last file is loaded run 'alter database %s { durability: durable }')\n",
+			syncedNodesText(outcome.syncedNodes), r.database, r.database)
 	}
 }
 
@@ -743,6 +796,7 @@ type ringIngestField struct {
 
 // ringIngestReport is the one object --json prints.
 type ringIngestReport struct {
+	FormatVersion    int    `json:"format_version"`
 	OK               bool   `json:"ok"`
 	Partial          bool   `json:"partial"`
 	DryRun           bool   `json:"dry_run"`
@@ -775,7 +829,7 @@ type ringIngestReport struct {
 // newRingIngestReport starts a report whose lists are empty rather than null, so a script can
 // iterate them.
 func newRingIngestReport(input, format string, dryRun bool) *ringIngestReport {
-	return &ringIngestReport{Input: input, Format: format, DryRun: dryRun, Declaration: []ringIngestField{}, Warnings: []string{}, Errors: []ringIngestFailure{}}
+	return &ringIngestReport{FormatVersion: verbJSONFormatVersion, Input: input, Format: format, DryRun: dryRun, Declaration: []ringIngestField{}, Warnings: []string{}, Errors: []ringIngestFailure{}}
 }
 
 func declarationReport(fields []ring.FieldDecl) []ringIngestField {

@@ -224,7 +224,7 @@ func TestGetManyAuthorizesEachKey(t *testing.T) {
 
 // TestGetManyAnswersAnAbsentOrDroppedBucketUniformly: a key whose bucket id no database has, or
 // whose bucket was dropped, answers the uniform PERMISSION_DENIED and the others are answered;
-// 255 keys naming one unknown id make one lookup, not 255 (the refusal memo, R7).
+// 255 keys naming one unknown id make one lookup, not 255 (the refusal memo).
 func TestGetManyAnswersAnAbsentOrDroppedBucketUniformly(t *testing.T) {
 	world := newGetManyWorld(t, u70AllowAll{})
 	node, ctx := world.server.node, context.Background()
@@ -271,7 +271,7 @@ func TestGetManyAnswersAnAbsentOrDroppedBucketUniformly(t *testing.T) {
 }
 
 // TestGetManyAcrossDatabasesAnswersEachKey: one frame over two databases; each key is read in
-// its own database. (Different replication factors need a cluster: step G7.)
+// its own database. (Different replication factors need a cluster.)
 func TestGetManyAcrossDatabasesAnswersEachKey(t *testing.T) {
 	world := newGetManyWorld(t, u70AllowAll{})
 	node, ctx := world.server.node, context.Background()
@@ -391,7 +391,7 @@ func TestGetManyAKeyErrorIsThatKeysAnswer(t *testing.T) {
 
 // TestGetManyWithMoreThanSixteenHeldKeysOnOneOwner: 30 keys parked in a hold on owner A take at
 // most the frame's share of in-flight reads; owner B's keys are read while A's are parked, and A's
-// keys beyond that share wait for the release (spec section 3.4).
+// keys beyond that share wait for the release.
 func TestGetManyWithMoreThanSixteenHeldKeysOnOneOwner(t *testing.T) {
 	world := newGetManyWorld(t, u70AllowAll{})
 	ids := map[string][]string{}
@@ -665,8 +665,8 @@ func TestGetManyAnswerThatFillsTheBudgetExactlyIsKept(t *testing.T) {
 
 // TestGetManyFrameMemoryIsBounded: 255 keys of 64 KiB documents under a 256 KiB budget. The bytes
 // of answers the handler holds never pass the budget and at most 16 reads are in flight, so the
-// frame holds at most the budget plus 16 documents (R2). A handler that kept every answer and
-// trimmed afterwards would hold all 255.
+// frame holds at most the budget plus 16 documents. A handler that kept every answer and trimmed
+// afterwards would hold all 255.
 func TestGetManyFrameMemoryIsBounded(t *testing.T) {
 	const size, budget = 64 << 10, 256 << 10
 	world, launched := getManyPaddedWorld(t, budget, func(string) int { return size }, func(string) time.Duration { return time.Millisecond })
@@ -770,9 +770,9 @@ func getManyDeadlineTexts(t *testing.T, reply RingReply, deadlineMs int) (cutOff
 	return cutOff, notRead
 }
 
-// TestGetManyDeadlineSpentAnswersTheTailNotRead: the frame's deadline_ms bounds every key (R3):
-// keys in flight when it passes answer "cut off while it was being read", keys never launched
-// answer "was not read", and the frame is answered soon after the deadline.
+// TestGetManyDeadlineSpentAnswersTheTailNotRead: the frame's deadline_ms bounds every key: keys
+// in flight when it passes answer "cut off while it was being read", keys never launched answer
+// "was not read", and the frame is answered soon after the deadline.
 func TestGetManyDeadlineSpentAnswersTheTailNotRead(t *testing.T) {
 	world := getManyBlockingWorld(t, 3*time.Second, func(ctx context.Context) error { return ctx.Err() })
 	const deadline = 150

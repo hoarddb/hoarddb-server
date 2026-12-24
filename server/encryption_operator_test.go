@@ -75,7 +75,7 @@ func encryptionSeries(t testing.TB, qs *Service) map[string]int {
 
 // TestMetricsReportASealedNode: /metrics says whether the node's store is
 // sealed, as one 0/1 gauge, and carries the mode and keystore as bounded info
-// labels (inventory D4).
+// labels.
 func TestMetricsReportASealedNode(t *testing.T) {
 	sealed := gatherSampler(t, newSealedService(t).core.capacity)
 	if value, ok := seriesValue(sealed, "hoarddb_node_encryption_sealed", "", ""); !ok || value != 1 {
@@ -125,8 +125,8 @@ func TestMetricsCarryNoPerBucketEncryptionSeries(t *testing.T) {
 // TestStatusReportsTheStructuralCheckNotTheConfiguredMode: the answer is what
 // the store's files show, computed once when the store opened. A store opened
 // plaintext under a config that says "on" must not say yes, and a sealed store
-// under a config that says "off" must not say no (spec §5.3: reporting the
-// configured mode is how a mixed state stays invisible).
+// under a config that says "off" must not say no (reporting the configured
+// mode is how a mixed state stays invisible).
 func TestStatusReportsTheStructuralCheckNotTheConfiguredMode(t *testing.T) {
 	plaintext := newPlaintextService(t)
 	plaintext.core.config.Encryption.Mode = "on"
@@ -310,7 +310,7 @@ func mustListBuckets(t testing.TB, qs *Service) *ListBucketsResponse {
 }
 
 // TestDescribeBucketNamesTheNodesEncryption: describe bucket, stats() and show
-// buckets read the node's state (spec §5.3).
+// buckets read the node's state.
 func TestDescribeBucketNamesTheNodesEncryption(t *testing.T) {
 	for _, tc := range []struct {
 		name string

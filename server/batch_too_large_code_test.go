@@ -8,10 +8,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// BUG-0467 G11: a batch over the store's atomic bound is an ERROR frame with
-// its own code, BATCH_TOO_LARGE, so a driver halves the batch on the code and
-// not on a phrase of the message. These tests fail before the fix: the answer
-// was BATCH_PUT_OK with success false and no code.
+// BUG-0467: a batch over the store's atomic bound is an ERROR frame with its
+// own code, BATCH_TOO_LARGE, so a driver halves the batch on the code and not
+// on a phrase of the message. These tests fail before the fix: the answer was
+// BATCH_PUT_OK with success false and no code.
 
 // overBoundBatchFrame is a BATCH_PUT of count documents of bodyBytes each.
 func overBoundBatchFrame(t *testing.T, bucket string, count, bodyBytes int) *transport.Frame {

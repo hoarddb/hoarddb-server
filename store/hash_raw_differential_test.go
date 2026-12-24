@@ -19,19 +19,18 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage/kvfault"
 )
 
-// The raw-byte hash store differential (bson-codec-spec 7.2, path "hash
-// store"). The hash store decoded every stored document it
-// indexed, unindexed or checked for expiry into a map, although an index
-// reads only its own top-level fields. The oracle below is that map path,
-// copied from store/hash.go as it stood before the move (next at bbf315c7),
-// and the tests put the oracle and the store's path through the same
-// documents on twin stores: the documents of the existing tests, the v1.0
-// corpus and generated documents with every BSON type. They compare every
-// error and every key the two leave in their stores.
+// The raw-byte hash store differential (path "hash store"). The hash store
+// decoded every stored document it indexed, unindexed or checked for expiry
+// into a map, although an index reads only its own top-level fields. The
+// oracle below is that map path, copied from store/hash.go as it stood before
+// the move, and the tests put the oracle and the store's path through the
+// same documents on twin stores: the documents of the existing tests, the
+// v1.0 corpus and generated documents with every BSON type. They compare
+// every error and every key the two leave in their stores.
 //
-// A document that repeats a top-level key is not a ruled difference here: the
-// field reader keeps the last element of a repeated name, as the map decode
-// does, so it is compared like any other.
+// A document that repeats a top-level key is not an accepted difference here:
+// the field reader keeps the last element of a repeated name, as the map
+// decode does, so it is compared like any other.
 
 // --- byte builders, with no codec ---
 

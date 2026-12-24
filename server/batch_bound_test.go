@@ -14,11 +14,10 @@ import (
 // longHexRun matches the storage key the old refusal leaked to the client.
 var longHexRun = regexp.MustCompile(`[0-9a-f]{16,}`)
 
-// TestOverBudgetBatchRefusalSaysWhatToDo defends CLAUDE.md rule 3:
-// a batch over the store's atomic bound is refused whole, and the client text
-// names the bound, says nothing was written, says what to send instead, and
-// keeps the sentinel that ingest matches to halve a batch. The hex storage key
-// belongs in the server log.
+// TestOverBudgetBatchRefusalSaysWhatToDo: a batch over the store's atomic
+// bound is refused whole, and the client text names the bound, says nothing
+// was written, says what to send instead, and keeps the sentinel that ingest
+// matches to halve a batch. The hex storage key belongs in the server log.
 func TestOverBudgetBatchRefusalSaysWhatToDo(t *testing.T) {
 	engines := []BucketType{BucketTypeHash, BucketTypeBTree, BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap}
 	for _, engine := range engines {

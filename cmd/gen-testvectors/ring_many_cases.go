@@ -15,8 +15,8 @@ import (
 
 // manyVectors are the exchanges of push many (verb 6) and put many (verb 7): a push many on a
 // fifoStore, on a heapStore, a put many, a deduped retry of it, and the two refusals a driver meets: a key
-// named twice (R3, given by the owner) and 1,001 elements (R1, given at the edge). They come last, so no earlier
-// request id moves (TestPublishedRowsKeepTheirIdentity, TestRowsOnNextKeepTheirIdentity).
+// named twice and 1,001 elements (refused at the edge). They come last, so no earlier request id moves
+// (TestPublishedRowsKeepTheirIdentity, TestRowsOnNextKeepTheirIdentity).
 func (b *ringBuilder) manyVectors(stamp func(wire.RingReply) wire.RingReply, encID []byte) {
 	prologue := wire.RingPrologue{Epoch: 4, StateSeq: 9, DeadlineMs: 5000}
 	copies := int32(1)
@@ -74,7 +74,7 @@ func (b *ringBuilder) manyVectors(stamp func(wire.RingReply) wire.RingReply, enc
 		elements[i] = []byte{5, 0, 0, 0, 0}
 	}
 	oversized := b.must(bson.Marshal(bson.D{{Key: "vs", Value: items}}))
-	// The server's own encoder refuses the list with R1 in the words the edge gives it.
+	// The server's own encoder refuses the list in the words the edge gives it.
 	var tooLarge *hc.Error
 	if _, err := wire.ElementsArg(elements); !errors.As(err, &tooLarge) {
 		b.fail("the server's encoder does not refuse %d elements with a coded error: %v", len(elements), err)

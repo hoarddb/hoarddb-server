@@ -13,10 +13,9 @@ import (
 )
 
 // The lease verbs: claim takes entries under a lease, ack finishes them,
-// release gives them back at once and extend moves the lease's end out
-// (claim-ack-spec 12). Each reads one option document through the shared
-// strict reader, and the CLI refuses what it can in the user's own words
-// before anything is sent.
+// release gives them back at once and extend moves the lease's end out. Each
+// reads one option document through the shared strict reader, and the CLI
+// refuses what it can in the user's own words before anything is sent.
 
 // leaseUnits are the units a lease is written in, in milliseconds.
 var leaseUnits = map[string]int64{"ms": 1, "s": 1000, "m": 60_000, "h": 3_600_000}
@@ -268,7 +267,7 @@ func claimedNote(bucketName string, pending, dead, returned int64) string {
 
 // claimedBeside is what len() and peek say of the entries a lease holds and of
 // the dead entries len() does not count: they are not in the number, and some
-// may be due back. The dead hint is len()'s alone (claim-ack-spec §8.1).
+// may be due back. The dead hint is len()'s alone.
 func claimedBeside(bucketName string, pending, dead int64, expired bool) string {
 	bucketName = terminalSafe(bucketName)
 	var parts []string
@@ -358,7 +357,7 @@ func (h *CommandHandler) handleExtend(dbName, bucketName string, args []string) 
 // sendLease sends one ack, release or extend and turns an answer that did not
 // do it into an error. An unknown or expired lease is a refusal with the
 // server's message, which names the fix, so a script sees a non-zero exit and
-// never a success line (spec 12).
+// never a success line.
 func (h *CommandHandler) sendLease(verb string, opcode transport.Opcode, req *server.LeaseRequest) (*server.LeaseResponse, error) {
 	var resp server.LeaseResponse
 	if err := h.send(opcode, req, &resp); err != nil {
@@ -375,8 +374,8 @@ func (h *CommandHandler) sendLease(verb string, opcode transport.Opcode, req *se
 }
 
 // refuseOnAStoreField is the answer to a lease verb or a dead verb addressed to
-// a store field: a field has no leases and no dead entries (spec 9.5, D-15),
-// and its consuming verb is pop. Nothing is sent.
+// a store field: a field has no leases and no dead entries, and its consuming
+// verb is pop. Nothing is sent.
 func refuseOnAStoreField(verb string, cmd *Cmd) error {
 	address := fmt.Sprintf("db.%s[%q].%s", cmd.Bucket, cmd.DocKey, cmd.Field)
 	return usagef("%s is not available on a store field: %s is consumed with %s.pop(), which removes at most once. Claim, ack, release, extend and the dead verbs work on a fifo, lifo or heap bucket",

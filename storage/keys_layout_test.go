@@ -12,9 +12,8 @@ import (
 	"github.com/cespare/xxhash/v2"
 )
 
-// frozenSlotRow is one row of testdata/slot-vectors.json, the conventions §3
-// table written out. The rows come from the spec's byte layout, never from the
-// function under test.
+// frozenSlotRow is one row of testdata/slot-vectors.json. The rows come from
+// the byte layout, never from the function under test.
 type frozenSlotRow struct {
 	Database        string `json:"database"`
 	Bucket          string `json:"bucket"`
@@ -36,18 +35,18 @@ func readFrozenSlotRows(t *testing.T) []frozenSlotRow {
 		t.Fatalf("decoding the slot vectors: %v", err)
 	}
 	if len(file.Vectors) < 6 {
-		t.Fatalf("the slot vector file holds %d rows, want the six conventions §3 rows", len(file.Vectors))
+		t.Fatalf("the slot vector file holds %d rows, want six rows", len(file.Vectors))
 	}
 	return file.Vectors
 }
 
-// TestKeyLayoutIsExact pins conventions §1 and placement §3 byte for byte: the
-// database id comes before the bucket id, so drop database is one range per
-// slot, and every document key is the 19-byte prefix plus its body.
+// TestKeyLayoutIsExact pins the key layout byte for byte: the database id
+// comes before the bucket id, so drop database is one range per slot, and
+// every document key is the 19-byte prefix plus its body.
 func TestKeyLayoutIsExact(t *testing.T) {
 	encID := []byte{0x50, 0x70, 0x31, 0x00, 0x00}
 
-	// Placement §3's worked example: database 1, bucket 41, _id_ "p1", slot 0x1362.
+	// The worked example: database 1, bucket 41, _id_ "p1", slot 0x1362.
 	header := Key(0x1362, 1, 41, NSDocuments, encID)
 	wantHeader := []byte{
 		0x13, 0x62,
@@ -161,7 +160,7 @@ func TestNodeRecordSlotIsOutsideEveryRange(t *testing.T) {
 		}
 	}
 	if NSSeedState != 0x0F {
-		t.Fatalf("NSSeedState = %#x, want 0x0F (conventions §1)", NSSeedState)
+		t.Fatalf("NSSeedState = %#x, want 0x0F", NSSeedState)
 	}
 	if node := NodeKey(NSSeedState, []byte{0x01}); !bytes.HasPrefix(node, []byte{0xFF, 0xFF}) {
 		t.Fatalf("NodeKey(NSSeedState) = %x does not start in the node block", node)

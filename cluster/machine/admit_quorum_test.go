@@ -13,7 +13,7 @@ func quorumAdmission() Admission {
 }
 
 // TestAValidLeaseWithoutAQuorumIsRefusedNoQuorum: a lease can outlive the majority that
-// granted it by up to step_down_ms; the quorum input closes that window (membership 8).
+// granted it by up to step_down_ms; the quorum input closes that window.
 func TestAValidLeaseWithoutAQuorumIsRefusedNoQuorum(t *testing.T) {
 	a := quorumAdmission()
 	a.QuorumLost = true

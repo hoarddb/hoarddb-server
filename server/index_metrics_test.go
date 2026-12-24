@@ -15,10 +15,10 @@ import (
 // Observability, aggregate only: a
 // 10^6 buckets must not be 10^6 series.
 
-// TestNoMetricIsLabelledByABucketName (§4 F-14): no metric in either metric
-// file takes a label that carries a user string — a bucket, a database, an
-// index, a field, a name. Read from the source, so a metric added later is
-// held to it without anyone remembering to add it here.
+// TestNoMetricIsLabelledByABucketName: no metric in either metric file takes
+// a label that carries a user string — a bucket, a database, an index, a
+// field, a name. Read from the source, so a metric added later is held to it
+// without anyone remembering to add it here.
 func TestNoMetricIsLabelledByABucketName(t *testing.T) {
 	banned := []string{"bucket", "database", "index", "name", "field"}
 	checked := 0
@@ -92,9 +92,9 @@ func gatheredGauge(t *testing.T, name, label, value string) float64 {
 	return 0
 }
 
-// TestConflictedAndUnreadableIndexesAreVisibleWithoutALog (spec §11's first
-// bullet): an operator who never reads the log still sees an index that is
-// conflicted or unreadable — in the aggregate gauge, and in describe.
+// TestConflictedAndUnreadableIndexesAreVisibleWithoutALog (the first bullet):
+// an operator who never reads the log still sees an index that is conflicted
+// or unreadable — in the aggregate gauge, and in describe.
 func TestConflictedAndUnreadableIndexesAreVisibleWithoutALog(t *testing.T) {
 	dataDir := t.TempDir()
 	first := seedConflictedUnique(t, dataDir)

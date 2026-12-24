@@ -52,8 +52,8 @@ func seedDocuments(tb testing.TB, s *Server, database, bucket string, count int,
 }
 
 // BenchmarkInsertWithIndexes: insert throughput with 0, 1, 3 and 12 indexes,
-// and with one unique index — the per-write cost §6.2 reasons about (one
-// decode, k entries, one bounded seek per unique index).
+// and with one unique index — the per-write cost (one decode, k entries, one
+// bounded seek per unique index).
 func BenchmarkInsertWithIndexes(b *testing.B) {
 	declarations := []struct {
 		name    string
@@ -131,7 +131,7 @@ func newIndexBenchServer(b *testing.B) *Server {
 	if err != nil {
 		b.Fatalf("NewService: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	b.Cleanup(func() { _ = qs.Stop() })
 	if _, err := qs.core.CreateDatabase("bench"); err != nil {
 		b.Fatalf("CreateDatabase: %v", err)
@@ -139,8 +139,8 @@ func newIndexBenchServer(b *testing.B) *Server {
 	return qs.core
 }
 
-// TestMeasureUpgradeRebuildRate: the upgrade rebuild's documents per second
-// (Step 4), over a bucket seeded under a pre-build index.
+// TestMeasureUpgradeRebuildRate: the upgrade rebuild's documents per second,
+// over a bucket seeded under a pre-build index.
 func TestMeasureUpgradeRebuildRate(t *testing.T) {
 	count := measurementSize(t, 1_000_000)
 	dataDir := t.TempDir()
@@ -175,7 +175,7 @@ func TestMeasureUpgradeRebuildRate(t *testing.T) {
 }
 
 // TestMeasureSweepDrainRateStandalone: the sweep's sustained drain rate on
-// one node (Step 17).
+// one node.
 func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 	count := measurementSize(t, 20_000)
 	s := newClusterTestServer(t)
@@ -201,8 +201,8 @@ func TestMeasureSweepDrainRateStandalone(t *testing.T) {
 }
 
 // TestMeasureStoreAfterMassExpiry: whether the node store shrinks after every
-// document of a bucket expires, and on what horizon (spec §6.6, Q6). It
-// samples BadgerKV.Size across the horizon; nothing here forces a compaction.
+// document of a bucket expires, and on what horizon. It samples BadgerKV.Size
+// across the horizon; nothing here forces a compaction.
 func TestMeasureStoreAfterMassExpiry(t *testing.T) {
 	count := measurementSize(t, 200_000)
 	s := newClusterTestServer(t)

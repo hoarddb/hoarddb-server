@@ -140,8 +140,8 @@ func TestOwnerKillAfterDegradedAckLosesNothingAnAppliedAckSaid(t *testing.T) {
 
 // TestCommittedDownCopyEndsTheWaitAtOnce: with the failure detector on, once the committed state
 // calls the copy holder down it is no longer a copy of the pair, and a write answers
-// applied_degraded at once instead of waiting wc_timeout (finding 1 of the design note).
-// [BREAK: Await waits for the timeout whatever the copy set and the peer marks say].
+// applied_degraded at once instead of waiting wc_timeout. [BREAK: Await waits for the timeout
+// whatever the copy set and the peer marks say].
 func TestCommittedDownCopyEndsTheWaitAtOnce(t *testing.T) {
 	c := proofSetup(t, harness.Options{FastDetection: true, WCTimeout: breakerWCTimeout})
 	id, owner, copyNode, outsider := proofID(t, c, "brk-cd")

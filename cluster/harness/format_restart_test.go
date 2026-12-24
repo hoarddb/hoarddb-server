@@ -11,11 +11,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// TestAnAcknowledgedWriteSurvivesAKillAndRestart (storage-format slice A, F4 data-safety a):
-// N acknowledged writes in record format 2, the owner killed without a graceful drain and
-// restarted on its own directory, and all N read back. The harness Kill is a clean Close of
-// the node (it does not drop unsynced Badger writes); the log-only rebuild of an unsynced
-// batch is pinned by TestRetriedPopAfterRestartReturnsTheRecordedValue and
+// TestAnAcknowledgedWriteSurvivesAKillAndRestart: N acknowledged writes in record format 2,
+// the owner killed without a graceful drain and restarted on its own directory, and all N
+// read back. The harness Kill is a clean Close of the node (it does not drop unsynced Badger
+// writes); the log-only rebuild of an unsynced batch is pinned by
+// TestRetriedPopAfterRestartReturnsTheRecordedValue and
 // TestAStampedRecordReplaysToTheSameState in cluster/wire.
 func TestAnAcknowledgedWriteSurvivesAKillAndRestart(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true, WCTimeout: 5 * time.Second})

@@ -112,7 +112,7 @@ func startCountingRefusalServer(t *testing.T, reason transport.AuthFailReason) (
 	return listener.Addr().String(), authFrames
 }
 
-// TestARefusedLoginEndsTheCLIsLogin: §6.1's terminal rule on the CLI. The CLI used to turn
+// TestARefusedLoginEndsTheCLIsLogin: the terminal rule on the CLI. The CLI used to turn
 // OpAuthFail into an *AuthError before ringclient.Login saw it, so the Login never ended and a
 // later connect ran the exchange again with the keys it had cached for the wrong password. The
 // refusal still reaches the caller as an *AuthError (exit 7), also on the later connect.

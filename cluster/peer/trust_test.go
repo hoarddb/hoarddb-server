@@ -105,11 +105,11 @@ func TestClientConfigForHoldsADialToTheMembersOwnKey(t *testing.T) {
 	}
 }
 
-// TestACommittedKeyIsBelievedWithoutBeingPinned: [GUARD admission spec S2a at the TLS layer. A
-// trust that was started with no peer key refuses a dial to B; once the cluster's state is bound
-// and names B's key, the same trust dials B, holds a dial to B to B's committed key and no other
-// member's, and accepts B inbound. A key the state does not name is still refused. Only
-// ClientConfigAny, the dial to a node the cluster does not know yet, takes any key].
+// TestACommittedKeyIsBelievedWithoutBeingPinned: [GUARD at the TLS layer. A trust that was
+// started with no peer key refuses a dial to B; once the cluster's state is bound and names B's
+// key, the same trust dials B, holds a dial to B to B's committed key and no other member's, and
+// accepts B inbound. A key the state does not name is still refused. Only ClientConfigAny, the
+// dial to a node the cluster does not know yet, takes any key].
 func TestACommittedKeyIsBelievedWithoutBeingPinned(t *testing.T) {
 	addrB, fpB, _ := trustServer(t)
 	addrC, fpC, _ := trustServer(t)

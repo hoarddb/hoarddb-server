@@ -19,8 +19,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
-// The relay of cluster commands to the Raft leader (conventions 6.1 kinds 0x19 and 0x1A, build
-// doc SPEC-GAP R-1).
+// The relay of cluster commands to the Raft leader (kinds 0x19 and 0x1A).
 //
 // A command (create database, schema bump, member state, setting) can be committed only by the
 // Raft leader. A node that is not the leader hands the command to the leader on the control
@@ -69,11 +68,11 @@ const (
 // bootstrap, join, promote and removal change the Raft configuration. The seed commands are
 // relayable for the sender's own bits only, which relayAuthority enforces: a node reports the
 // bits it holds, and a witness holds none. The six user commands are relayable from any member
-// that is not a witness (ring user store spec 6.1 step 4): a user change is accepted on whichever
-// data node the client is logged in to. ALTER_DATABASE is relayable because its rule is the state
-// machine's (cluster.CheckAlterRF at apply time), so a relayed raise is checked against the state
-// the leader holds, whichever member sent it. SET_CLUSTER_VERSION is relayable from any committed
-// member, a witness included: the leader asks every member again before it appends (finalize).
+// that is not a witness: a user change is accepted on whichever data node the client is logged in
+// to. ALTER_DATABASE is relayable because its rule is the state machine's (cluster.CheckAlterRF
+// at apply time), so a relayed raise is checked against the state the leader holds, whichever
+// member sent it. SET_CLUSTER_VERSION is relayable from any committed member, a witness included:
+// the leader asks every member again before it appends (finalize).
 func relayable(kind byte) bool {
 	return cluster.UserCommandKind(kind) || slices.Contains([]byte{cluster.CommandSetMemberState, cluster.CommandCreateDatabase, cluster.CommandSetSetting, cluster.CommandBumpSchema,
 		cluster.CommandSeeded, cluster.CommandRetire, cluster.CommandAlterDatabase, cluster.CommandSetClusterVersion}, kind)
@@ -281,9 +280,9 @@ func (n *Node) relayAuthority(ctx context.Context, sender string, req transport.
 			return denied("%s is a witness or not a member: it serves no client logins, so it may not change users. Run the statement on a data node", sender)
 		}
 		// Who asked is the sender's claim, so only a member the cluster still counts may make it:
-		// the states the pepper hand-out serves (spec 5.3), never a dead or leaving one. The
-		// handshake refuses a dead member's new connection (Raft.AdmitPeer) but not one that was
-		// open before the dead commit, and it admits a leaving one.
+		// the states the pepper hand-out serves, never a dead or leaving one. The handshake
+		// refuses a dead member's new connection (Raft.AdmitPeer) but not one that was open
+		// before the dead commit, and it admits a leaving one.
 		if member.State != cluster.MemberJoining && member.State != cluster.MemberActive && member.State != cluster.MemberDown {
 			return denied("%s is %s, not a live member of this cluster, so it may not change users. Run the statement on a data node that is joining, active or down", sender, member.State)
 		}
@@ -391,7 +390,7 @@ func (n *Node) propose(parent context.Context, kind byte, body []byte) (cluster.
 
 // proposeTracked is propose that also reports whether any attempt was undecided: sent, with its
 // outcome never learned. A caller that must tell "nothing changed" from "may have changed" reads
-// it (ring user store spec 6.1 step 6, 6.2 B3).
+// it.
 func (n *Node) proposeTracked(parent context.Context, kind byte, body []byte) (result cluster.Result, undecided bool, err error) {
 	// An attempt that may have appended leaves every ending of the proposal unknown to the ring's admin
 	// write boundary, whatever refusal the last attempt met.
@@ -600,10 +599,9 @@ func bumpTarget(body []byte) (dbID, to int64, ok bool) {
 // another bump that went further is harmless: the alter re-reads the table in force. Their
 // expect fields make a second application a refusal, so "the effect is there" and "applied
 // once" agree. A user command shows its effect when its request id is in the cluster's list of
-// applied user commands (ring user store spec 6.1 step 6): not the row, which a later change may
-// have moved or a drop removed (B1, B5), and the same for USER_BOOTSTRAP, so a node whose own
-// bootstrap reply was lost reports it done (B14). Its Result carries the state_seq that applied
-// it; a user command never moves the epoch, so Epoch is left zero.
+// applied user commands: not the row, which a later change may have moved or a drop removed, and the
+// same for USER_BOOTSTRAP, so a node whose own bootstrap reply was lost reports it done. Its Result
+// carries the state_seq that applied it; a user command never moves the epoch, so Epoch is left zero.
 func (n *Node) committedEffect(kind byte, body []byte) (cluster.Result, bool) {
 	if cluster.UserCommandKind(kind) {
 		users := n.raft.Users()

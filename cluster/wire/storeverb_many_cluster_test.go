@@ -172,8 +172,8 @@ func TestManyOpAtRF2CopiesHoldTheSameKeys(t *testing.T) {
 // TestManyOpAtRF2CopyWithTheSmallestMemtableApplies: the owner runs a 256 MiB memtable, whose own batch
 // bound is about 40 MB, and its copy the smallest a member may run, about 5 MB. A list whose batch is
 // over the cluster-wide room is refused before a position, and the largest list the owner admits (the
-// fit R6 names) is applied by the copy too, which is not left marked for a replay. With the owner's own
-// bound the whole list would be admitted, and the copy could never commit it.
+// fit the refusal names) is applied by the copy too, which is not left marked for a replay. With the
+// owner's own bound the whole list would be admitted, and the copy could never commit it.
 func TestManyOpAtRF2CopyWithTheSmallestMemtableApplies(t *testing.T) {
 	c, ctx := manyCluster(t)
 	if owner, copyBound := c.Node("n1").MaxBatchBytesForTest(), c.Node("n2").MaxBatchBytesForTest(); owner < 8*copyBound/2 || copyBound > 6_000_000 {

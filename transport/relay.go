@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// The control kinds of the proposal relay (conventions section 6.1, SPEC-GAP R-1): a member
-// that is not the Raft leader hands one cluster command to the leader, once.
+// The control kinds of the proposal relay: a member that is not the Raft leader hands
+// one cluster command to the leader, once.
 const (
 	// KindRelayProposal is RELAY_PROPOSAL: one cluster command for the leader to commit.
 	KindRelayProposal byte = 0x19

@@ -22,9 +22,9 @@ const (
 )
 
 // TestStoreKeyWrappedBeforeTheRenameStillOpens: the node store's data key is
-// sealed under purpose 0x03, now named for what it is (spec rev 4 §2.3; §0.6
-// item 4). The rename moves no byte: the frozen store key unwraps through
-// nodeStoreDataKey to the frozen data key.
+// sealed under purpose 0x03, now named for what it is. The rename moves no
+// byte: the frozen store key unwraps through nodeStoreDataKey to the frozen
+// data key.
 func TestStoreKeyWrappedBeforeTheRenameStillOpens(t *testing.T) {
 	if sealed.PurposeStoreKey != 0x03 {
 		t.Fatalf("PurposeStoreKey is %#02x; the store key has always been sealed under 0x03", sealed.PurposeStoreKey)

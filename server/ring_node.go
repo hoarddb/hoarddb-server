@@ -26,8 +26,8 @@ const ringDirName = "ring"
 
 // RefuseFinalizedRing refuses a data directory whose ring a later release finalized, reading files
 // only. The start runs it before the node store, the keys or any credential file is opened or
-// written, so the refusal leaves every file under the data directory as it was (rolling-upgrades
-// contract G8): the node store is opened before the ring, and its Badger rewrites files at open.
+// written, so the refusal leaves every file under the data directory as it was: the node store is
+// opened before the ring, and its Badger rewrites files at open.
 func RefuseFinalizedRing(cfg *config.Config) error {
 	return wire.RefuseFinalizedRingDir(filepath.Join(cfg.Storage.DataDir, ringDirName))
 }
@@ -53,6 +53,7 @@ func advertiseFor(cfg *config.Config) string {
 func ringNodeConfig(cfg *config.Config) wire.NodeConfig {
 	blockCacheMB, indexCacheMB := ringCacheSizesMB(cfg, hostMemoryLimit)
 	return wire.NodeConfig{
+		MemoryCapMB:    ringMemoryCapMB(cfg, hostMemoryLimit),
 		Dir:            filepath.Join(cfg.Storage.DataDir, ringDirName),
 		NodeID:         cfg.Server.NodeID,
 		TableSync:      cfg.Storage.BadgerTableSync,
@@ -70,12 +71,20 @@ func ringNodeConfig(cfg *config.Config) wire.NodeConfig {
 
 		ReclaimKeysPerSecond: cfg.Storage.ReclaimKeysPerSecond,
 		RetentionCheck:       time.Duration(cfg.Replication.RetentionCheckSeconds) * time.Second,
-		NearestMaxElements:   cfg.Query.NearestMaxElements,
-		GuardObserved:        observeGuard,
-		DrainObserved:        observeDrain,
-		StoreManyObserved:    observeStoreMany,
-		ClassObserved:        observeRingClass,
-		RefusalObserved:      observeRingRefusal,
+		LogPolicy: &wire.LogPolicy{
+			Window:   cfg.RetainedLogWindow(),
+			MaxBytes: cfg.Replication.LogMaxBytes,
+		},
+		NearestMaxElements: cfg.Query.NearestMaxElements,
+		DumpSnapshots: wire.DumpPinOptions{
+			Max: cfg.Query.DumpSnapshotsMax, MaxAge: time.Duration(cfg.Query.DumpSnapshotMaxAgeSeconds) * time.Second,
+			Idle: time.Duration(cfg.Query.DumpSnapshotIdleSeconds) * time.Second, MaxWrites: uint64(cfg.Query.DumpSnapshotMaxWrites),
+		},
+		GuardObserved:     observeGuard,
+		DrainObserved:     observeDrain,
+		StoreManyObserved: observeStoreMany,
+		ClassObserved:     observeRingClass,
+		RefusalObserved:   observeRingRefusal,
 
 		BufferedFlushObserved: bufferedFlushesTotal.Inc,
 		BufferedFlushFailed:   bufferedFlushFailuresTotal.Inc,
@@ -137,8 +146,8 @@ func (qs *Service) ringNodeSettings() (wire.NodeConfig, net.Listener, error) {
 	if err != nil {
 		return wire.NodeConfig{}, nil, err
 	}
-	// The cluster's password key lives beside the other credential files and is sealed like them
-	// (ring user store spec 5.4). A witness keeps none; the node does not read it there.
+	// The cluster's password key lives beside the other credential files and is sealed like
+	// them. A witness keeps none; the node does not read it there.
 	options.Pepper = newClusterPepperFile(qs.core.credentials, qs.config.Storage.DataDir)
 	options.ProposalBudget = qs.proposalBudget
 	options.OnBound = func(identity string) {
@@ -153,7 +162,7 @@ func (qs *Service) ringNodeSettings() (wire.NodeConfig, net.Listener, error) {
 // openRingNode opens the entry-ring node and returns the driver listener's handler: the ring
 // handler in front of the legacy one, asking this server's own authorizer. With encryption at
 // rest on the node seals its store and its log under the keys loadRingAtRest unwrapped, or
-// creates them (ring encryption at rest spec §5.3).
+// creates them.
 func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	settings, listener, err := qs.ringNodeSettings()
 	if err != nil {
@@ -206,6 +215,10 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("register the seeding metrics: %w", err), node.Close())
 	}
+	qs.core.ringStateMetrics, err = newRingStateMetrics(node)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("register the ring state metrics: %w", err), node.Close())
+	}
 	if err := qs.startDocumentCache(node, settings); err != nil {
 		return nil, errors.Join(err, node.Close())
 	}
@@ -215,12 +228,15 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 		mode = "join"
 	}
 	state := node.State()
-	if notice, fix := ringStartNotice(qs.ringJoin, len(state.Members), state.StateSeq, qs.config.Server.NodeID, node.Identity().DataAddr); notice != "" {
-		fields := []any{"seeds", qs.config.HashRing.SeedNodes, "fix", fix}
+	if notice, fix, level := ringStartNotice(qs.ringJoin, node.MintedAtOpen(), len(state.Members), len(qs.config.HashRing.SeedNodes), qs.config.Server.NodeID, node.Identity().DataAddr); notice != "" {
+		fields := []any{"seeds", qs.config.HashRing.SeedNodes}
+		if fix != "" {
+			fields = append(fields, "fix", fix)
+		}
 		if !qs.ringJoin {
 			fields = append(fields, ringStartDetails(qs.config)...)
 		}
-		qs.logger.Warn(notice, fields...)
+		qs.logger.Log(qs.core.ctx, level, notice, fields...)
 	}
 	if err := recordNodeID(qs.config.Storage.DataDir, qs.config.Server.NodeID); err != nil {
 		return nil, errors.Join(err, node.Close())
@@ -230,18 +246,27 @@ func (qs *Service) openRingNode() (transport.RequestHandler, error) {
 	} else if qs.config.Server.NodeIDDefaulted {
 		qs.logger.Info("node id: " + qs.config.Server.NodeID + " (from this machine's hostname; set HOARDDB_NODE_ID to name it)")
 	}
-	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "key_id", qs.core.fingerprint, "cluster_identity", clusterIdentityText(state.AnchorKeyID()),
+	logMemoryRestarts(qs.core.ctx, qs.logger, node)
+	qs.logger.Info("entry-ring node open", "id", qs.config.Server.NodeID, "key_id", qs.core.fingerprint, "cluster_identity", clusterIdentityText(state.AnchorKeyID(), node.ClusterIdentityOnDisk(), qs.ringJoin),
 		"data_addr", node.Identity().DataAddr, "mode", mode, "dir", filepath.Join(qs.config.Storage.DataDir, ringDirName))
 	return handler, nil
 }
 
-// clusterIdentityText is the cluster_identity of the start-up line: the anchor's key id, or what a
-// node that holds no cluster yet is waiting for.
-func clusterIdentityText(anchorKeyID string) string {
-	if anchorKeyID == "" {
+// clusterIdentityText is the cluster_identity of the start-up line: the anchor's key id, the
+// identity the directory recorded when the live state has not loaded yet, or what a node that
+// holds no cluster yet is waiting for. A restarted founder is a member of the cluster it founded
+// and its state is empty only until a leader reaches it, so it is never told to be joined
+// (BUG-1122).
+func clusterIdentityText(anchorKeyID, onDiskKeyID string, joining bool) string {
+	switch {
+	case anchorKeyID != "":
+		return anchorKeyID
+	case onDiskKeyID != "":
+		return onDiskKeyID
+	case joining:
 		return "none yet (waiting to be joined: run 'join <node>@<host:port> --key-id <key id>' on a member, with this node's key_id)"
 	}
-	return anchorKeyID
+	return "unknown yet (its cluster state has not loaded: run 'status' once it serves)"
 }
 
 // startDocumentCache registers the document cache series and says at start that the cache is on,
@@ -264,7 +289,7 @@ func (qs *Service) startDocumentCache(node *wire.Node, settings wire.NodeConfig)
 }
 
 // ringAtRestLine is the start-up line that says whether the ring store and log are sealed,
-// from the keys the ring node was handed (ring encryption at rest spec §6).
+// from the keys the ring node was handed.
 func (s *Server) ringAtRestLine() string {
 	if s.ringAtRest == nil {
 		return "ring store and log are not encrypted (encryption.mode off)"
@@ -272,20 +297,28 @@ func (s *Server) ringAtRestLine() string {
 	return fmt.Sprintf("ring store and log encrypted at rest (node master kid %s)", s.ringAtRest.nodeMaster.Kid())
 }
 
-// ringStartNotice is the warning a cluster start gives, and the fix it names, or two empty
-// strings when there is nothing to say. A node that waits to be joined says so only while it
-// holds no member row: a joined member restarts with its seeds still configured. A node that
-// has just minted a cluster says so once, at its first state, so an operator who meant to
-// join learns it before a second cluster exists.
-func ringStartNotice(joining bool, members int, stateSeq int64, node, addr string) (notice, fix string) {
+// ringStartNotice is the start-up notice a cluster start gives, the fix it names, and the level
+// to log it at, or two empty strings when there is nothing to say. A node that waits to be joined
+// says so at WARN only while it holds no member row: a joined member restarts with its seeds still
+// configured. A node that has just minted a cluster says so once, and the notice comes from what
+// the open did, not from the state's sequence: 0 is both a fresh directory's state and a restart
+// whose state has not loaded yet, and warning that restart would tell an operator with data to
+// empty the directory (BUG-1122). With no seeds configured the mint is the normal first start, so
+// it logs at INFO with no join advice; with seeds configured it stayed a cluster of one, which is
+// suspicious and warns with the advice (BUG-1214).
+func ringStartNotice(joining, minted bool, members, seeds int, node, addr string) (notice, fix string, level slog.Level) {
 	switch {
 	case joining && members == 0:
-		return wire.AwaitingAdmissionNotice(node, addr)
-	case !joining && stateSeq <= 1:
-		return "this node started a new cluster",
-			"if you meant to join an existing cluster, put the existing nodes in hash_ring.seed_nodes (HOARDDB_SEED_NODES) and restart with an empty data directory"
+		notice, fix = wire.AwaitingAdmissionNotice(node, addr)
+		return notice, fix, slog.LevelWarn
+	case minted:
+		if seeds > 0 {
+			return "this node started a new cluster",
+				"if you meant to join an existing cluster, put the existing nodes in hash_ring.seed_nodes (HOARDDB_SEED_NODES) and restart with an empty data directory", slog.LevelWarn
+		}
+		return "this node started a new cluster", "", slog.LevelInfo
 	}
-	return "", ""
+	return "", "", slog.LevelInfo
 }
 
 // prefixBloomLogFields names the eleven prefix bloom counters for the log line the node's close
@@ -372,6 +405,23 @@ func ringCacheSizesMB(cfg *config.Config, limit func() (memoryLimit, error)) (bl
 	return blockMB, indexMB
 }
 
+// ringMemoryCapMB is the cap of the node's volatile store, in MiB: storage.memory_cap_mb as given.
+// Otherwise it is a quarter of the memory limit. A host whose limit cannot be read returns 0, which
+// the node reads as its own default, so a small device is never given a large cap.
+func ringMemoryCapMB(cfg *config.Config, limit func() (memoryLimit, error)) int {
+	if cfg.Storage.MemoryCapMB != 0 {
+		return cfg.Storage.MemoryCapMB
+	}
+	hostLimit, err := limit()
+	if err != nil {
+		return 0
+	}
+	return int(hostLimit.bytes >> 20 / ringMemoryCapDivide)
+}
+
+// ringMemoryCapDivide makes the default cap a quarter of the host's memory limit.
+const ringMemoryCapDivide = 4
+
 // Diverged returns a channel closed when the entry-ring node records a divergence from the
 // cluster, and a channel that never closes when no ring node is open.
 func (qs *Service) Diverged() <-chan struct{} {
@@ -402,4 +452,17 @@ func recordNodeID(dataDir, nodeID string) error {
 		return fmt.Errorf("record the node id in %s: %w", path, err)
 	}
 	return nil
+}
+
+// memoryRestarter is what logMemoryRestarts needs of the node, so a test can stand in for it.
+type memoryRestarter interface {
+	MemoryRestarts(ctx context.Context) []wire.MemoryRestart
+}
+
+// logMemoryRestarts logs one line per memory database saying it came back empty, so an
+// operator who restarts a node learns that the documents are gone and the buckets stay.
+func logMemoryRestarts(ctx context.Context, logger *slog.Logger, node memoryRestarter) {
+	for _, restart := range node.MemoryRestarts(ctx) {
+		logger.Info(restart.Line())
+	}
 }

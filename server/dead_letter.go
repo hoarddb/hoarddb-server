@@ -14,8 +14,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The dead verbs on the wire (claim-ack-spec 8.3, 9): list the entries that were
-// claimed too many times, write them back to the queue, or drop them.
+// The dead verbs on the wire: list the entries that were claimed too many times,
+// write them back to the queue, or drop them.
 
 // ErrDeadOption is under every refusal of a dead verb's options: a dead_id that
 // is not one a list returned, both or neither of dead_id and all, a list limit
@@ -219,8 +219,7 @@ func (s *Server) DeadList(req DeadListRequest) (*DeadListResponse, error) {
 // deadListAnswer is the response to a list that returned. A nil next with
 // stoppedShort false is the only complete list; a list the visitor stopped
 // before its first record has listed nothing and is not complete, so it is
-// answered as the refusal it is, never as an empty page (coordinator decision
-// 2026-10-18, D3 verification error 3).
+// answered as the refusal it is, never as an empty page.
 func deadListAnswer(items []DeadItem, next []byte, stoppedShort bool, refusal resultTooLargeError, banner string) (*DeadListResponse, error) {
 	if stoppedShort && len(items) == 0 {
 		refusal.documents = 0

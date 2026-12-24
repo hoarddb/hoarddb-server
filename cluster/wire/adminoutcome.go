@@ -3,6 +3,9 @@ package wire
 import (
 	"errors"
 	"slices"
+	"strings"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // stepGuard keeps a multi-step admin command honest about what it may claim. A create, an alter and a drop
@@ -45,25 +48,71 @@ func (g *stepGuard) bound(err error) error {
 	return unknownOutcome(err)
 }
 
+// boundSaying is bound for a refusal a client reads: once a step has committed, the text also carries
+// sentence, which says what the earlier step may have done. The refusal's own text describes the attempt
+// that failed ("this attempt wrote nothing"), which is true of the attempt and not of the statement. An
+// error bound leaves alone, because the command's last step answered applied, is left alone here too.
+func (g *stepGuard) boundSaying(err error, sentence string) error {
+	bounded := g.bound(err)
+	var last *finalApplied
+	if err == nil || g.committed == 0 || errors.As(err, &last) {
+		return bounded
+	}
+	said := &afterCommittedStep{err: bounded, sentence: sentence}
+	var coded *cluster.Error
+	if errors.As(err, &coded) {
+		said.coded = &cluster.Error{Code: coded.Code, Message: joinSentence(coded.Message, sentence)}
+	}
+	return said
+}
+
+// afterCommittedStep is a refusal with one sentence added to what a client reads. The ring answers a
+// coded error with its message alone (ringRefusalOf), so the lengthened message is a coded error that
+// errors.As finds first; the refusal as it was built stays in the tree for its tag and its cause.
+type afterCommittedStep struct {
+	err      error
+	coded    *cluster.Error
+	sentence string
+}
+
+func (e *afterCommittedStep) Error() string { return joinSentence(e.err.Error(), e.sentence) }
+
+// Unwrap gives the lengthened coded refusal first, when the refusal was coded, then the refusal itself.
+func (e *afterCommittedStep) Unwrap() []error {
+	if e.coded == nil {
+		return []error{e.err}
+	}
+	return []error{e.coded, e.err}
+}
+
+// joinSentence is text followed by sentence, with a full stop between them when text has none.
+func joinSentence(text, sentence string) string {
+	if strings.HasSuffix(text, ".") {
+		return text + " " + sentence
+	}
+	return text + ". " + sentence
+}
+
 // adminStateChanging lists the RING_ADMIN verbs that change state, so their UNAVAILABLE may carry
 // write_outcome. Every other verb is a read and carries none. TestTheAdminWriteBoundaryCoversTheWriteVerbs
 // keeps it equal to the write list that partitions AdminCommands.
 var adminStateChanging = []string{AdminCreateDatabase, AdminCreateBucket, AdminAlterBucket, AdminDropBucket, AdminAlterDatabase,
 	AdminSeedingRetry, AdminSeedingForget, AdminFinalize, AdminJoin, AdminPromote, AdminLeave, AdminRemoveNode, AdminReplaceNode,
-	AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminSyncDatabase}
+	AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminSyncDatabase, AdminAlterCluster}
 
 // isAdminWrite says whether cmd changes state.
 func isAdminWrite(cmd string) bool { return slices.Contains(adminStateChanging, cmd) }
 
 // adminWriteBoundary is the default every error of a state-changing admin command takes on its way out. The
 // commands whose steps carry their own tags (the database and bucket commands, which run under a stepGuard,
-// and the user commands, which tag at the proposal) keep them, and an untagged error is unknown. The others
+// the user commands, which tag at the proposal, and alter_cluster, whose one proposal is tagged by propose) keep
+// them, and an untagged error is unknown. The others
 // (membership, seeding, finalize, sync, and an alter to durable, which proposes and then syncs) run several
 // steps with no guard, so a tag inside their error describes one step and not the command: they answer
 // unknown whatever the tree holds.
 func adminWriteBoundary(req RingAdminRequest, err error) error {
 	switch req.Cmd {
-	case AdminCreateDatabase, AdminCreateBucket, AdminAlterBucket, AdminDropBucket, AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole:
+	case AdminCreateDatabase, AdminCreateBucket, AdminAlterBucket, AdminDropBucket, AdminCreateUser, AdminAlterUser, AdminDropUser, AdminGrantRole, AdminRevokeRole, AdminAlterCluster:
 		return atWriteBoundary(err)
 	case AdminAlterDatabase:
 		if req.Durability == "" {

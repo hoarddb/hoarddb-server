@@ -35,9 +35,9 @@ func TestPeerLimitsReachEachBound(t *testing.T) {
 	}
 }
 
-// TestEveryPeerKeyReachesItsLimit (pi F10): each of the seven cluster keys lands in the
-// bound it names, so a swapped or forgotten key cannot go unseen. The server's ClusterOptions
-// builder (C2) must call LimitsFromConfig. [GUARD: map a key to the wrong field]
+// TestEveryPeerKeyReachesItsLimit: each of the seven cluster keys lands in the bound it
+// names, so a swapped or forgotten key cannot go unseen. The server's ClusterOptions builder
+// must call LimitsFromConfig. [GUARD: map a key to the wrong field]
 func TestEveryPeerKeyReachesItsLimit(t *testing.T) {
 	c := config.DefaultClusterConfig()
 	c.PeerMaxPending, c.PeerMaxConns, c.PeerMaxInFlight = 11, 12, 13

@@ -10,7 +10,7 @@ import (
 )
 
 // retiredProtoTypes are the server/proto.go types the static rows used to build
-// their payloads from. server/proto.go dies with the legacy protocol (D2c), so a
+// their payloads from. server/proto.go dies with the legacy protocol, so a
 // static row that names one of them again makes the generator die with it.
 var retiredProtoTypes = []string{"FindRequest", "ErrorResponse", "AuthFailResponse", "DeleteResponse"}
 

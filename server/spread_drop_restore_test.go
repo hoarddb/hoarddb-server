@@ -7,9 +7,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests of step 4 where dump, restore and the drop meet (spread MVP note,
-// section 4 and test 14): the printed sequence of build step 12b, restore into
-// a spread collection, and restore --drop of one.
+// Tests of where dump, restore and the drop meet: the printed sequence,
+// restore into a spread collection, and restore --drop of one.
 
 // TestDeclareOfStoreFieldsOnASpreadCollection: a declare of a store field the
 // collection has is the identity a whole bucket answers; a new one is refused

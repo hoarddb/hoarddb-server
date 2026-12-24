@@ -10,7 +10,7 @@ const WALFlushBuckets = 12
 
 // walFlushBucketBounds are the upper bounds of the group-commit flush
 // histogram: 0.5 ms to 1 s, doubling, so an idle flush, a preallocated one and
-// a growing one each land in a bucket of their own (spec §8).
+// a growing one each land in a bucket of their own.
 var walFlushBucketBounds = [WALFlushBuckets]time.Duration{
 	500 * time.Microsecond, time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond,
 	8 * time.Millisecond, 16 * time.Millisecond, 32 * time.Millisecond, 64 * time.Millisecond,

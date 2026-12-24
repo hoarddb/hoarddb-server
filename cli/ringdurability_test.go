@@ -8,10 +8,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/internal/repofile"
 )
 
-// TestDurabilityOptionParsesAndCompletes is T21a: the durability option of create database and
-// alter database parses (R8's texts for a word that is no mode and for an unknown key), completion
-// offers it, the ring help page and the user's HQL spec list it.
-// Against: an option that is an unknown key, a completion list without the word.
+// TestDurabilityOptionParsesAndCompletes: the durability option of create database and alter
+// database parses (with its texts for a word that is no mode and for an unknown key),
+// completion offers it, the ring help page and the user's HQL page list it. Against: an option
+// that is an unknown key, a completion list without the word.
 func TestDurabilityOptionParsesAndCompletes(t *testing.T) {
 	st, err := Parse("create database app { replication_factor: 1, durability: buffered }", "")
 	if err != nil {
@@ -53,10 +53,10 @@ func TestDurabilityOptionParsesAndCompletes(t *testing.T) {
 	}
 }
 
-// TestDurabilityStatementsPrint is T21b: the create, alter and describe lines of a buffered
-// database, run through the stub API, and the refusals a statement can make before it is sent.
-// Against: statements that are refused as not sent, a buffered create sent as a durable one, an
-// alter that sends a replication factor, and a describe with no durability row.
+// TestDurabilityStatementsPrint: the create, alter and describe lines of a buffered database,
+// run through the stub API, and the refusals a statement can make before it is sent. Against:
+// statements that are refused as not sent, a buffered create sent as a durable one, an alter
+// that sends a replication factor, and a describe with no durability row.
 func TestDurabilityStatementsPrint(t *testing.T) {
 	session, fake := u52Session()
 	printed, err := u52Run(session, "create database app { replication_factor: 1, durability: buffered }")
@@ -111,9 +111,9 @@ func TestDurabilityStatementsPrint(t *testing.T) {
 	}
 }
 
-// TestDescribeNeverClaimsDurableForAWordItDoesNotKnow is F7: an empty word is durable, the two
-// known words print their lines, and any other word is printed as the server sent it.
-// Against: a describe that prints durable for a mode this build has never heard of.
+// TestDescribeNeverClaimsDurableForAWordItDoesNotKnow: an empty word is durable, the two known
+// words print their lines, and any other word is printed as the server sent it. Against: a
+// describe that prints durable for a mode this build has never heard of.
 func TestDescribeNeverClaimsDurableForAWordItDoesNotKnow(t *testing.T) {
 	session, fake := u52Session()
 	if _, err := u52Run(session, "create database app"); err != nil {
@@ -129,7 +129,7 @@ func TestDescribeNeverClaimsDurableForAWordItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// TestBufferedCreatePrintsWhatTheServerAnswered is F8: the create line states the durability the
+// TestBufferedCreatePrintsWhatTheServerAnswered: the create line states the durability the
 // server returned, and the warning about answered writes is printed only for a buffered answer.
 // Against: a line that says buffered whatever the server did.
 func TestBufferedCreatePrintsWhatTheServerAnswered(t *testing.T) {

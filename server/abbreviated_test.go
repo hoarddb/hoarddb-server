@@ -10,7 +10,7 @@ import (
 // client sent is echoed cut to 64 bytes, and the cut never splits a character.
 // Split, the half character is escaped by %q as \xc3 in the refusal, or sent
 // as invalid UTF-8 by any caller that does not quote it. Guard: cut at the
-// byte limit in abbreviated (D4 verification finding S2).
+// byte limit in abbreviated.
 func TestAbbreviatedCutsOnACharacterBoundary(t *testing.T) {
 	text := strings.Repeat("a", 63) + "é" + strings.Repeat("b", 10)
 	cut := abbreviated(text, 64)

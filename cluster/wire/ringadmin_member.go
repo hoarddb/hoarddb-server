@@ -14,12 +14,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// This file is the codec and the server end of the five membership commands of RING_ADMIN
-// (entry-ring-admin-wire.md, "Membership"): join, promote, leave, remove_node and
-// replace_node. The codec follows ringadmin.go: members in the stated order, none duplicated
-// or extra, an optional member absent rather than written as its default, sizes checked
-// before a document is unpacked. The server end authorizes the class once, with no database,
-// and hands the request to a MembershipOps; what the node does is not decided here.
+// This file is the codec and the server end of the five membership commands of RING_ADMIN:
+// join, promote, leave, remove_node and replace_node. The codec follows ringadmin.go:
+// members in the stated order, none duplicated or extra, an optional member absent rather
+// than written as its default, sizes checked before a document is unpacked. The server end
+// authorizes the class once, with no database, and hands the request to a MembershipOps;
+// what the node does is not decided here.
 
 // The cmd values of the membership commands.
 const (

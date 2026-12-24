@@ -29,11 +29,11 @@ var ErrMultiFieldSort = errors.New("sorting by more than one field is not suppor
 // Scan returns one page of a bucket's documents in the store's natural
 // order, after applying filter, plus the total number of matches.
 //
-// Order per store type, per the scan-find-all-spec record 4.2: hash and
-// btree ascending key, fifo oldest first, lifo newest first, heap highest
-// priority first. A blob bucket refuses, because a blob's value is binary
-// content rather than a document. Total counts every match in the bucket, not
-// just the page, so the CLI's "showing N of M" line is truthful.
+// Order per store type: hash and btree ascending key, fifo oldest first, lifo
+// newest first, heap highest priority first. A blob bucket refuses, because a
+// blob's value is binary content rather than a document. Total counts every
+// match in the bucket, not just the page, so the CLI's "showing N of M" line
+// is truthful.
 //
 // A scan reads one snapshot, opened as the name resolved (resolveForRead), so
 // concurrent scans of one bucket do not serialise against each other and a
@@ -43,13 +43,13 @@ func (s *Server) Scan(req ScanRequest) (*ScanResponse, error) {
 }
 
 // ScanCtx is Scan under a context, which its walk observes, and a result
-// budget, which bounds what it holds to the node's ceiling (query-pipelining
-// spec §3.2): the page's documents, and for a sorted scan the keys it ranks.
+// budget, which bounds what it holds to the node's ceiling: the page's
+// documents, and for a sorted scan the keys it ranks.
 func (s *Server) ScanCtx(ctx context.Context, req ScanRequest) (*ScanResponse, error) {
 	bucket, snap, err := s.resolveForRead(req.Database, req.Bucket)
 	if err != nil {
 		// A client that asked to continue a scan of a particular bucket is
-		// told its bucket is gone, not that the name has no rows (T-25).
+		// told its bucket is gone, not that the name has no rows.
 		if req.ExpectBucketID != 0 && s.nameNoLongerResolves(req.Database, err) {
 			return nil, &bucketGenerationError{database: req.Database, bucket: req.Bucket}
 		}
@@ -147,9 +147,9 @@ func (s *Server) nameNoLongerResolves(database string, err error) bool {
 
 // bucketGenerationError is the refusal of a scan page that would not continue
 // the previous one: the bucket it was taken from was dropped, and the name now
-// resolves to a different bucket or to none (spec §3.1). It is an
-// ErrBucketNotFound, so it reaches the wire as ErrNotFound, and its text is the
-// spec's sentence alone, without the sentinel's prefix.
+// resolves to a different bucket or to none. It is an ErrBucketNotFound, so it
+// reaches the wire as ErrNotFound, and its text is the sentence alone, without
+// the sentinel's prefix.
 type bucketGenerationError struct{ database, bucket string }
 
 func (e *bucketGenerationError) Error() string {
@@ -326,9 +326,8 @@ func pageBucketDocuments(bucket *inMemoryBucket, location string, req store.Page
 }
 
 // walkBucketDocuments calls visit with each stored document's BSON bytes, in
-// the store's natural order (the scan-find-all-spec record 4.2): hash and
-// btree ascending key, fifo oldest first, lifo newest first, heap highest
-// priority first.
+// the store's natural order: hash and btree ascending key, fifo oldest first,
+// lifo newest first, heap highest priority first.
 func walkBucketDocuments(bucket *inMemoryBucket, database, bucketName string, visit func(rawEntry []byte) error) error {
 	switch bucket.bucketType {
 	case BucketTypeHash:
@@ -383,10 +382,10 @@ func walkHashDocuments(bucket *inMemoryBucket, location string, visit func(rawEn
 
 // walkBTreeDocuments is walkHashDocuments for a btree bucket: visit sees each
 // stored document in key order, one at a time, over one snapshot, so the walk
-// retains one document rather than the bucket, as Range(nil, nil, 0) would
-// (query-pipelining spec §3.2). IterateDocuments wraps a visit's error in
-// "iterating key %q:", so the visit's own error is captured and returned in
-// its place: it is the caller's, already worded for the client.
+// retains one document rather than the bucket, as Range(nil, nil, 0) would.
+// IterateDocuments wraps a visit's error in "iterating key %q:", so the
+// visit's own error is captured and returned in its place: it is the
+// caller's, already worded for the client.
 func walkBTreeDocuments(bucket *inMemoryBucket, location string, visit func(rawEntry []byte) error) error {
 	var visitErr error
 	walkErr := bucket.btreeStore.IterateDocuments(func(_, rawEntry []byte) error {

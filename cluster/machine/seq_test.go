@@ -522,9 +522,10 @@ func TestStillOwnerKeepsOwnershipAcrossABump(t *testing.T) {
 	}
 }
 
-// TestACopyInsideAnEpochNeverResetsOnARetransmittedOpener: ruling B. (e,1) seen
-// again after (e,5) is a duplicate, not an ahead copy.
-// Guard: drop the AppliedPos.Epoch < Epoch guard from the ahead row.
+// TestACopyInsideAnEpochNeverResetsOnARetransmittedOpener: a retransmitted
+// opener is not a new epoch. (e,1) seen again after (e,5) is a duplicate, not
+// an ahead copy. Guard: drop the AppliedPos.Epoch < Epoch guard from the ahead
+// row.
 func TestACopyInsideAnEpochNeverResetsOnARetransmittedOpener(t *testing.T) {
 	s := PairSeq{Epoch: 5, AppliedPos: pos(5, 5), AppliedID: idOf(pos(5, 5))}
 	out, changed := s.Apply(record(pos(5, 1), pos(4, 95)))

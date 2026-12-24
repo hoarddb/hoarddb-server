@@ -8,15 +8,15 @@ import (
 	"github.com/hoarddb/hoarddb-server/ringclient"
 )
 
-// TestUnknownNameChallengeMatchesAClientCreatedAccount (final review F2, replaces M23): an unknown
-// name is challenged exactly as an account a client created, and as the administrator the server
-// derived, on a one-node cluster (the only layout). The comparison is with real accounts'
-// challenges, the client-created one through ringclient, never with a derivation at the node's own
-// configuration (M23 compared with that and passed while the property failed). The red run of
-// this test, at the commit before the fix, set auth.argon2_iterations 4, auth.argon2_parallelism 2
-// and auth.argon2_salt_length 32; those keys are refused at start now
-// (config.TestRemovedTokenKeysRefusedAtStart), so no node can be configured into the mismatch.
-// Break: challenge unknown names at anything but the clients' constants; red.
+// TestUnknownNameChallengeMatchesAClientCreatedAccount: an unknown name is challenged exactly as
+// an account a client created, and as the administrator the server derived, on a one-node cluster
+// (the only layout). The comparison is with real accounts' challenges, the client-created one
+// through ringclient, never with a derivation at the node's own configuration (such a comparison
+// passed while the property failed). The red run of this test, at the commit before the fix, set
+// auth.argon2_iterations 4, auth.argon2_parallelism 2 and auth.argon2_salt_length 32; those keys
+// are refused at start now (config.TestRemovedTokenKeysRefusedAtStart), so no node can be
+// configured into the mismatch. Break: challenge unknown names at anything but the clients'
+// constants; red.
 func TestUnknownNameChallengeMatchesAClientCreatedAccount(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	createClientAccount(t, addr, "ada")

@@ -174,20 +174,6 @@ func TestDocumentRenderingEscapesKeysAndValues(t *testing.T) {
 	}
 }
 
-// TestDumpProgressEscapesNames covers the dump and restore progress and
-// summary lines, which name databases and buckets taken from a listing or a
-// dump directory.
-func TestDumpProgressEscapesNames(t *testing.T) {
-	var out bytes.Buffer
-	summary := newDumpSummary()
-	summary.incomplete = true
-	summary.failures = append(summary.failures, dumpFailure{Database: hostileText, Bucket: hostileText, Error: hostileText})
-	printDumpSummary(&out, summary)
-	if character, found := drivesTerminal(out.String()); found {
-		t.Errorf("dump summary holds %U: %q", character, out.String())
-	}
-}
-
 // TestPrintfAndNotefNeutraliseControls pins the funnel itself: the four
 // methods every statement's output goes through escape what they are given,
 // so a call site that forgot to escape a name is still caught.

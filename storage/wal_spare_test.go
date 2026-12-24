@@ -183,16 +183,16 @@ func (f *fillWatch) wait() error {
 	}
 }
 
-// headerGeneration is the generation in the v2 header of the file at path.
+// headerGeneration is the generation in the format 3 header of the file at path.
 func headerGeneration(t *testing.T, path string) uint64 {
 	t.Helper()
 	header, err := readHeaderPrefix(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	format, err := parseWALv2Header(header)
+	format, err := parseWALv3Header(header)
 	if err != nil {
-		t.Fatalf("%s has no v2 header: %v", filepath.Base(path), err)
+		t.Fatalf("%s has no format 3 header: %v", filepath.Base(path), err)
 	}
 	return format.gen
 }
@@ -238,21 +238,21 @@ var spareKeyModes = []struct {
 }
 
 // TestWALSpareValidation: a spare is used only once it is exactly what a
-// segment born now would be (spec §2.1 "Validation at use"). At open, a
-// wal_spare.tmp is deleted before anything can rename it, even beside a ready
-// spare the open takes (E15: the background fill's own delete must not be what
-// removes it). A wal_spare.ready of the wrong size, with a bad header, or with
-// a non-zero byte in the 4 KiB after its header is deleted and not used, at the
-// open and at a rotation. A ready spare whose sealed flag or epoch is not this
-// run's is re-headed, same file, with a new generation, and used. (With
-// Preallocate false the open deletes a ready spare with the INFO line:
+// segment born now would be. At open, a wal_spare.tmp is deleted before
+// anything can rename it, even beside a ready spare the open takes (the
+// background fill's own delete must not be what removes it). A wal_spare.ready
+// of the wrong size, with a bad header, or with a non-zero byte in the 4 KiB
+// after its header is deleted and not used, at the open and at a rotation. A
+// ready spare whose sealed flag or epoch is not this run's is re-headed, same
+// file, with a new generation, and used. (With Preallocate false the open
+// deletes a ready spare with the INFO line:
 // TestWALOpenWithoutPreallocateRemovesTheReadySpare.) Break by: dropping the
 // open's removal of wal_spare.tmp, any one validation check, or the re-head.
 func TestWALSpareValidation(t *testing.T) {
 	for _, mode := range spareKeyModes {
 		t.Run(mode.name, func(t *testing.T) {
 			keys := mode.keys()
-			good := headerOnlySegment(keys)
+			good := headerOnlySegment(keys, 1)
 
 			t.Run("a leftover wal_spare.tmp beside a ready spare is deleted at open", func(t *testing.T) {
 				dir := t.TempDir()
@@ -306,8 +306,8 @@ func TestWALSpareValidation(t *testing.T) {
 					return spare
 				}, spareTestSegment},
 				{"no magic", func() []byte { return withHeaderByte(good, 1, 0x00) }, spareTestSegment},
-				{"a non-zero byte right after the header", func() []byte { return withTailByte(good, walFileHeaderLen) }, spareTestSegment},
-				{"a non-zero byte at the end of the 4 KiB checked", func() []byte { return withTailByte(good, walFileHeaderLen+4095) }, spareTestSegment},
+				{"a non-zero byte right after the header", func() []byte { return withTailByte(good, WALSegmentHeaderLen) }, spareTestSegment},
+				{"a non-zero byte at the end of the 4 KiB checked", func() []byte { return withTailByte(good, WALSegmentHeaderLen+4095) }, spareTestSegment},
 			}
 			for _, bad := range unusable {
 				t.Run("at open, deleted and not used: "+bad.name, func(t *testing.T) {
@@ -334,7 +334,7 @@ func TestWALSpareValidation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := f.WriteAt([]byte{0xff}, walFileHeaderLen+10); err != nil {
+				if _, err := f.WriteAt([]byte{0xff}, WALSegmentHeaderLen+10); err != nil {
 					t.Fatal(err)
 				}
 				if err := f.Close(); err != nil {
@@ -363,16 +363,16 @@ func TestWALSpareValidation(t *testing.T) {
 			}{
 				{"the other key mode", func() []byte {
 					if keys == nil {
-						return newWALv2Format(true, 3).header
+						return newWALv2Format(true, 3).encodedHeader()
 					}
-					return newWALv2Format(false, 0).header
+					return newWALv2Format(false, 0).encodedHeader()
 				}},
 			}
 			if keys != nil {
 				stale = append(stale, struct {
 					name   string
 					header func() []byte
-				}{"another epoch", func() []byte { return newWALv2Format(true, keys.CurrentEpoch()+1).header }})
+				}{"another epoch", func() []byte { return newWALv2Format(true, keys.CurrentEpoch()+1).encodedHeader() }})
 			}
 			for _, old := range stale {
 				t.Run("at open, re-headed and used: "+old.name, func(t *testing.T) {
@@ -391,7 +391,7 @@ func TestWALSpareValidation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					format, err := parseWALv2Header(header)
+					format, err := parseWALv3Header(header)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -510,10 +510,10 @@ func TestWALRotationWaitsForTheInFlightFill(t *testing.T) {
 
 // TestWALRotationRefusesWhenTheFillItWaitedForFails: a rotation that waited for
 // the background fill and saw it fail refuses the entry with that failure; it
-// does not fill again at once (spec §9: within 10 s a failed fill is not
-// retried, and a refusal changes nothing). The log is not poisoned, no
-// sequence is drawn, and the refusal is the rotation's cached one. Break by:
-// ignoring the failure of the fill waited for and filling synchronously.
+// does not fill again at once (within 10 s a failed fill is not retried, and a
+// refusal changes nothing). The log is not poisoned, no sequence is drawn, and
+// the refusal is the rotation's cached one. Break by: ignoring the failure of
+// the fill waited for and filling synchronously.
 func TestWALRotationRefusesWhenTheFillItWaitedForFails(t *testing.T) {
 	injected := fmt.Errorf("simulated EIO mid-fill: %w", syscall.EIO)
 	var armed atomic.Bool
@@ -660,9 +660,9 @@ func TestWALRotationUnderLoad(t *testing.T) {
 // TestWALFlushIsFdatasyncOnlyOnPreallocatedSegments: the group commit and R1
 // flush a preallocated segment with the data-only flush, and a growing one
 // with a whole-file fsync; R2 cuts a retired preallocated segment and fsyncs
-// it, since its size changed (spec §4.1). Break by: the data-only flush on a
-// growing segment (it would not make the size durable), or none on a
-// preallocated one.
+// it, since its size changed. Break by: the data-only flush on a growing
+// segment (it would not make the size durable), or none on a preallocated
+// one.
 func TestWALFlushIsFdatasyncOnlyOnPreallocatedSegments(t *testing.T) {
 	for _, preallocate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("preallocate=%v", preallocate), func(t *testing.T) {
@@ -820,12 +820,11 @@ func TestWALWriteErrorOnPreallocatedSegmentPoisons(t *testing.T) {
 	requireNextAppend(t, w, 3)
 }
 
-// TestWALProductionFlushIsTheRightCall (S1 verifier finding (a)): the table an
-// open fills has the real flushes, and a log picks the whole-file one for a
-// growing segment and the data-only one for a preallocated segment. Every test
-// that reaches a flush replaces it first, so without this a no-op flush in the
-// production table passes them all. Break by: a no-op flush in
-// realWALSyscalls.
+// TestWALProductionFlushIsTheRightCall: the table an open fills has the real
+// flushes, and a log picks the whole-file one for a growing segment and the
+// data-only one for a preallocated segment. Every test that reaches a flush
+// replaces it first, so without this a no-op flush in the production table
+// passes them all. Break by: a no-op flush in realWALSyscalls.
 func TestWALProductionFlushIsTheRightCall(t *testing.T) {
 	pointer := func(fn func(*os.File) error) uintptr { return reflect.ValueOf(fn).Pointer() }
 	fileSync, datasync := pointer((*os.File).Sync), pointer(fdatasyncFile)
@@ -852,8 +851,8 @@ func TestWALProductionFlushIsTheRightCall(t *testing.T) {
 }
 
 // TestWALSegmentBytesCountsTheSpare: the disk the log holds includes its ready
-// spare and a spare being filled, which are not segments (spec §2.1, P16).
-// Break by: counting segment names only.
+// spare and a spare being filled, which are not segments. Break by: counting
+// segment names only.
 func TestWALSegmentBytesCountsTheSpare(t *testing.T) {
 	dir := t.TempDir()
 	w := openPreallocatedWAL(t, dir, nil, spareTestSegment)
@@ -894,11 +893,11 @@ func openWithHeldFiller(t *testing.T, dir string, size int64, change func(sys *w
 // TestWALFailedFillDeletesItsSpareAtOnce: a background fill that fails after
 // its blocks were allocated and some zeros written deletes wal_spare.tmp before
 // the failure is reported, closes it, and leaves the spare idle. On ext4 a
-// failed fallocate keeps the blocks it got (NR-1), so the delete is what gives
-// the space back; waiting for the next retry would hold it for 10 s, and
-// forever on a filesystem that stays full. The log is not poisoned. Break by:
-// leaving the file on the failure path, deleting it only on the next attempt,
-// or not closing it.
+// failed fallocate keeps the blocks it got, so the delete is what gives the
+// space back; waiting for the next retry would hold it for 10 s, and forever on
+// a filesystem that stays full. The log is not poisoned. Break by: leaving the
+// file on the failure path, deleting it only on the next attempt, or not
+// closing it.
 func TestWALFailedFillDeletesItsSpareAtOnce(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	injected := fmt.Errorf("simulated ENOSPC mid-fill: %w", syscall.ENOSPC)
@@ -936,7 +935,7 @@ func TestWALFailedFillDeletesItsSpareAtOnce(t *testing.T) {
 }
 
 // TestWALFillRefusesWithoutRoomForTwoSegments: a fill starts only when the
-// filesystem has room for two segments (B2), and refuses with ENOSPC before it
+// filesystem has room for two segments, and refuses with ENOSPC before it
 // allocates or writes anything: a fill must never take the filesystem to its
 // last bytes, which the store needs. Break by: skipping the statfs check.
 func TestWALFillRefusesWithoutRoomForTwoSegments(t *testing.T) {

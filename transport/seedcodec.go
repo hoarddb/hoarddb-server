@@ -7,10 +7,10 @@ import (
 	"hash/crc32"
 )
 
-// The seed channel codec of conventions section 6.1 (kinds 0x20 to 0x27).
-// Every message is one frame payload: the 30-byte envelope, then the body.
-// There is no SEED_DEDUPE (0x28): a dedupe entry is an ordinary key of the
-// pair's range, so a snapshot already carries it.
+// The seed channel codec (kinds 0x20 to 0x27). Every message is one frame
+// payload: the 30-byte envelope, then the body. There is no SEED_DEDUPE
+// (0x28): a dedupe entry is an ordinary key of the pair's range, so a
+// snapshot already carries it.
 
 const (
 	// Kinds of the seed channel. 0x28 is deliberately absent.
@@ -43,7 +43,7 @@ const (
 	seedMaxTracked = 1024
 )
 
-// Reasons of SEED_REFUSED and SEED_RESTART (conventions section 6.1).
+// Reasons of SEED_REFUSED and SEED_RESTART.
 const (
 	seedRefusedReasonMax byte = 5
 	seedRestartReasonMax byte = 4

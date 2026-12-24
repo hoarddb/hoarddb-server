@@ -8,11 +8,10 @@ import (
 	"testing"
 )
 
-// The RU-4 acceptance tests of package cluster (RU-4 acceptance tests).
-// They run the pure parts of finalize and 'status upgrade': which refusal a finalize meets, what
-// the report says, and how the state machine's refusals are worded for the operator. The texts are
-// ru4-note.md section 3 (F1 to F7) and the spec's 7.4. No test here calls t.Parallel, because K2 swaps
-// the release table.
+// The acceptance tests of the finalize plan. F1 to F6 are its refusal texts (upgrade.go). They run
+// the pure parts of finalize and 'status upgrade': which refusal a finalize meets, what the report
+// says, and how the state machine's refusals are worded for the operator. No test here calls
+// t.Parallel, because one of them swaps the release table.
 
 // ru4Levels is the range of the members cvState builds: they can run 7 to 9.
 var ru4Levels = StateRange{Min: 7, Max: 9, Writes: 7}
@@ -43,19 +42,19 @@ func ru4Want(t *testing.T, err error, code Code, text string) {
 	}
 }
 
-// TestTheFeatureRefusalQuotesTheFinalizeStatement (K1, D6): once the statements exist, the feature
-// refusal of cluster-version spec 7.5 names 'status upgrade' and 'finalize to <L>' (the release-2
-// form), so a clause that is off tells the operator the exact line. Against: today's baseline
-// sentence, which says only that the cluster must be finalized.
+// TestTheFeatureRefusalQuotesTheFinalizeStatement: once the statements exist, the feature refusal
+// names 'status upgrade' and 'finalize to <L>' (the release-2 form), so a clause that is off tells
+// the operator the exact line. Against: today's baseline sentence, which says only that the
+// cluster must be finalized.
 func TestTheFeatureRefusalQuotesTheFinalizeStatement(t *testing.T) {
 	err := RequireFeature(7, Feature{Name: "declaring a bucket field of the next release", Level: 8})
 	ru4Want(t, err, CodeInvalidArgument, "declaring a bucket field of the next release needs cluster version 8, and this cluster runs version 7, so it is off. "+
 		"Every member must run a build that supports version 8 ('status upgrade' shows which do); then run 'finalize to 8'.")
 }
 
-// TestThePreviousReleaseRefusalQuotesFinalize (K1, D6): the below-Min text of cluster-version spec
-// 4.4 and the handshake text of 7.6 name the statements the build now has. Against: the unquoted
-// "finalize the cluster" they carry today.
+// TestThePreviousReleaseRefusalQuotesFinalize: the below-Min text and the handshake text of 7.6
+// name the statements the build now has. Against: the unquoted "finalize the cluster" they carry
+// today.
 func TestThePreviousReleaseRefusalQuotesFinalize(t *testing.T) {
 	below := (&ClusterVersionError{Version: 7, Range: StateRange{Min: 8, Max: 9, Writes: 8}}).Error()
 	for _, want := range []string{"run 'finalize to 8' while every member runs it", "Exit code 70"} {
@@ -69,11 +68,11 @@ func TestThePreviousReleaseRefusalQuotesFinalize(t *testing.T) {
 	}
 }
 
-// TestPlanFinalizeRefusesInTheOrderOfTheNote (K2, D4): the first refusal that applies, in the order
-// F4, F3, F5, then the first member in id order that is not ready as F1 or F2 with the count of the
-// others, and a plan only when every member answered with a range that contains the target. Against:
-// readiness checked before the target or the states, or F1 and F2 given in two passes (every
-// silent member before any old one).
+// TestPlanFinalizeRefusesInTheOrderOfTheNote: the first refusal that applies, in the order F4, F3,
+// F5, then the first member in id order that is not ready as F1 or F2 with the count of the others,
+// and a plan only when every member answered with a range that contains the target. Against:
+// readiness checked before the target or the states, or F1 and F2 given in two passes (every silent
+// member before any old one).
 func TestPlanFinalizeRefusesInTheOrderOfTheNote(t *testing.T) {
 	state := cvState(t, 7, ru4Levels)
 	joining := cvState(t, 7, ru4Levels)
@@ -92,7 +91,7 @@ func TestPlanFinalizeRefusesInTheOrderOfTheNote(t *testing.T) {
 		return "cannot finalize to version 8: " + runs + ". Upgrade " + id + " to " + fix +
 			" (hoarddb-server -v on it prints state_range), then run 'finalize to 8' again. 'status upgrade' lists every member." + others
 	}
-	noRelease := "a build whose state_range includes 8"
+	const release14 = "1.4 or later"
 	f2 := func(id, cause, others string) string {
 		return "cannot finalize to version 8: node " + id + " did not answer (" + cause + "), so the cluster cannot tell whether it can run version 8, " +
 			"and once the cluster moves a node that cannot is refused by every member. Start " + id + " or fix the network to it, check it with 'status upgrade', " +
@@ -127,11 +126,11 @@ func TestPlanFinalizeRefusesInTheOrderOfTheNote(t *testing.T) {
 				"If the join was abandoned, finish it with 'replace-node n2 --with n2@<addr>'."},
 		{"a member that is leaving", leaving, silentFirst, 8, CodeConflict,
 			"cannot finalize while node n2 is leaving. Wait until 'nodes' no longer shows it leaving, then run 'finalize to 8' again."},
-		{"a member on an older build", state, old3, 8, CodeClusterMismatch, f1("n3", "1.3.4", noRelease, "")},
-		{"two members on older builds", state, older2, 8, CodeClusterMismatch, f1("n2", "1.3.4", noRelease, " 1 other member is not ready either.")},
-		{"a member that sent no build name", state, noName, 8, CodeClusterMismatch, f1("n3", "", noRelease, "")},
+		{"a member on an older build", state, old3, 8, CodeClusterMismatch, f1("n3", "1.3.4", release14, "")},
+		{"two members on older builds", state, older2, 8, CodeClusterMismatch, f1("n2", "1.3.4", release14, " 1 other member is not ready either.")},
+		{"a member that sent no build name", state, noName, 8, CodeClusterMismatch, f1("n3", "", release14, "")},
 		{"a silent member before an older one", state, silentFirst, 8, CodeUnavailable, f2("n2", "connection refused", " 1 other member is not ready either.")},
-		{"an older member before a silent one", state, oldFirst, 8, CodeClusterMismatch, f1("n1", "1.3.4", noRelease, " 1 other member is not ready either.")},
+		{"an older member before a silent one", state, oldFirst, 8, CodeClusterMismatch, f1("n1", "1.3.4", release14, " 1 other member is not ready either.")},
 		{"a target above every build", state, all(7, 9), 12, CodeInvalidArgument,
 			"cannot finalize to version 12: the cluster runs version 7, and the highest version every member can run is 9. Run 'status upgrade', then 'finalize to 9'."},
 		{"no build above the version", state, all(7, 7), 8, CodeInvalidArgument,
@@ -156,16 +155,16 @@ func TestPlanFinalizeRefusesInTheOrderOfTheNote(t *testing.T) {
 		if err == nil {
 			t.Fatal("a finalize was planned with three members not ready")
 		}
-		ru4Want(t, err, CodeClusterMismatch, f1("n2", "1.3.4", noRelease, " 2 other members are not ready either."))
+		ru4Want(t, err, CodeClusterMismatch, f1("n2", "1.3.4", release14, " 2 other members are not ready either."))
 	})
 
-	t.Run("a release the table records is named", func(t *testing.T) {
+	t.Run("a level no release records is named by its state range", func(t *testing.T) {
 		saved := stateVersions
-		// Level 8 has a row with no release yet; the test names one in a copy of the table.
+		// Level 8 is release 1.4; the test clears it in a copy of the table, as a level is mid-cycle.
 		stateVersions = slices.Clone(saved)
 		for i := range stateVersions {
 			if stateVersions[i].Level == 8 {
-				stateVersions[i].FirstRelease = "1.4"
+				stateVersions[i].FirstRelease = ""
 			}
 		}
 		t.Cleanup(func() { stateVersions = saved })
@@ -173,12 +172,12 @@ func TestPlanFinalizeRefusesInTheOrderOfTheNote(t *testing.T) {
 		if err == nil {
 			t.Fatal("a member that cannot run 8 was planned")
 		}
-		ru4Want(t, err, CodeClusterMismatch, f1("n3", "1.3.4", "1.4 or later", ""))
+		ru4Want(t, err, CodeClusterMismatch, f1("n3", "1.3.4", "a build whose state_range includes 8", ""))
 	})
 }
 
-// TestPlanFinalizePlansWhatEveryMemberCanRun (K3): every member answered with a range that holds
-// the target, so the plan carries from, to and the members the check saw, and the target may jump
+// TestPlanFinalizePlansWhatEveryMemberCanRun: every member answered with a range that holds the
+// target, so the plan carries from, to and the members the check saw, and the target may jump
 // several versions up to the lowest Max. Against: a plan with the leader's own range only, or a
 // target limited to V+1.
 func TestPlanFinalizePlansWhatEveryMemberCanRun(t *testing.T) {
@@ -207,14 +206,14 @@ func TestPlanFinalizePlansWhatEveryMemberCanRun(t *testing.T) {
 	}
 }
 
-// TestAFinalizeRefusedByTheStateMachineIsWordedForTheOperator (K4, B14): the refusals the leader's
-// dry run can answer, produced by the real applier, reach the proposer as F4, F6 and F1, never with
-// the stop line of a node ("Exit code 70"), which is what refusal 3 carries. Refusal 1 only says the
-// cluster moved: it is F4 ("nothing to finalize") only when the cluster now runs the target or
-// more, and otherwise tells the operator to check and run the same finalize again (a finalize to 9
-// is still possible when the cluster moved from 7 to 8). The proposer's view is never ahead of the
-// leader's, so every refusal-1 case has the cluster ahead of the body's from. Against: the error
-// passed through, or refusal 1 always F4.
+// TestAFinalizeRefusedByTheStateMachineIsWordedForTheOperator: the refusals the leader's dry run can
+// answer, produced by the real applier, reach the proposer as F4, F6 and F1, never with the stop
+// line of a node ("Exit code 70"), which is what refusal 3 carries. Refusal 1 only says the cluster
+// moved: it is F4 ("nothing to finalize") only when the cluster now runs the target or more, and
+// otherwise tells the operator to check and run the same finalize again (a finalize to 9 is still
+// possible when the cluster moved from 7 to 8). The proposer's view is never ahead of the leader's,
+// so every refusal-1 case has the cluster ahead of the body's from. Against: the error passed
+// through, or refusal 1 always F4.
 func TestAFinalizeRefusedByTheStateMachineIsWordedForTheOperator(t *testing.T) {
 	state := cvState(t, 7, ru4Levels)
 	members := state.Members
@@ -254,22 +253,22 @@ func TestAFinalizeRefusedByTheStateMachineIsWordedForTheOperator(t *testing.T) {
 		t.Fatalf("SCENARIO NOT REACHED: refusal 3 is %v, want a *ClusterVersionError that ends in the stop line", err)
 	}
 	ru4Want(t, MapFinalizeRefusal(err, FinalizeAttempt{From: 7, To: 8, Current: 7, Self: "n1", SelfBuild: "1.3.4"}), CodeClusterMismatch,
-		"cannot finalize to version 8: node n1 runs build 1.3.4, which supports cluster versions 7 to 7. Upgrade n1 to a build whose state_range includes 8 "+
+		"cannot finalize to version 8: node n1 runs build 1.3.4, which supports cluster versions 7 to 7. Upgrade n1 to 1.4 or later "+
 			"(hoarddb-server -v on it prints state_range), then run 'finalize to 8' again. 'status upgrade' lists every member.")
 }
 
-// TestAFinalizeWhoseOutcomeIsUnknownSaysSoAndThatRepeatingIsSafe (K5, F7).
+// TestAFinalizeWhoseOutcomeIsUnknownSaysSoAndThatRepeatingIsSafe.
 func TestAFinalizeWhoseOutcomeIsUnknownSaysSoAndThatRepeatingIsSafe(t *testing.T) {
 	ru4Want(t, FinalizeUndecided(7, 8), CodeUnavailable,
 		"finalize to version 8 was sent, but the leader changed before this node saw it commit, so it may or may not have. "+
 			"Run 'status' to read the cluster version: if it still says 7, run 'finalize to 8' again; repeating it is safe.")
 }
 
-// TestUpgradeReportListsNotReadyFirstAndCountsEveryMember (K6, B9): the next version is the highest
-// Max an answering member reports above the version, ready is judged against it, the reasons are
-// the words of the note, the common version is known only when every member answered, and the
-// counts cover every member. Against: ready judged against the lowest Max, rows in id order, or
-// counts over the rows shown.
+// TestUpgradeReportListsNotReadyFirstAndCountsEveryMember: the next version is the highest Max an
+// answering member reports above the version, ready is judged against it, the reasons are fixed
+// words, the common version is known only when every member answered, and the counts cover every
+// member. Against: ready judged against the lowest Max, rows in id order, or counts over the rows
+// shown.
 func TestUpgradeReportListsNotReadyFirstAndCountsEveryMember(t *testing.T) {
 	state := cvState(t, 7, ru4Levels)
 	report := BuildUpgradeReport(state, []MemberReadiness{ru4Ready("n1", 7, 8), ru4Ready("n2", 7, 8), ru4Silent("n3", "connection refused")})
@@ -306,9 +305,9 @@ func TestUpgradeReportListsNotReadyFirstAndCountsEveryMember(t *testing.T) {
 	}
 }
 
-// TestUpgradeReportCapsTheRowsAndKeepsTheNotReadyOnes (K7, spec finding m7): a cluster of 70
-// members shows 64 rows, the not-ready member first, and counts the six left out, while Ready and
-// Total still cover all 70. Against: the first 64 rows by id, which would hide the member that blocks.
+// TestUpgradeReportCapsTheRowsAndKeepsTheNotReadyOnes: a cluster of 70 members shows 64 rows, the
+// not-ready member first, and counts the six left out, while Ready and Total still cover all 70.
+// Against: the first 64 rows by id, which would hide the member that blocks.
 func TestUpgradeReportCapsTheRowsAndKeepsTheNotReadyOnes(t *testing.T) {
 	var state ClusterState
 	state.ClusterVersion = 7
@@ -334,11 +333,11 @@ func TestUpgradeReportCapsTheRowsAndKeepsTheNotReadyOnes(t *testing.T) {
 	}
 }
 
-// TestPlanFinalizeAndTheReportSkipRemovedMembers (K8, review finding 4): a member the cluster has
-// removed holds nothing and answers nothing, so it is not asked, not counted and not a row; and the
-// plan still lists it, because the applier compares the body's members with the committed ones, row
-// for row. Against: a readiness set that asks every committed row (the removed one blocks forever,
-// F2) or a plan that leaves it out (the applier refuses the finalize as "members changed").
+// TestPlanFinalizeAndTheReportSkipRemovedMembers: a member the cluster has removed holds nothing
+// and answers nothing, so it is not asked, not counted and not a row; and the plan still lists it,
+// because the applier compares the body's members with the committed ones, row for row. Against: a
+// readiness set that asks every committed row (the removed one blocks forever, F2) or a plan that
+// leaves it out (the applier refuses the finalize as "members changed").
 func TestPlanFinalizeAndTheReportSkipRemovedMembers(t *testing.T) {
 	state := cvState(t, 7, ru4Levels)
 	state.Members[2].State = MemberRemoved

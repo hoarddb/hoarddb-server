@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"io"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -83,32 +84,49 @@ const testRootPassword = "test-root-password"
 // in the gap; an edit that names an address of its own is bound from the configuration instead.
 func newTCPEnabledServer(t *testing.T, mutate func(*config.Config)) (*Service, string) {
 	t.Helper()
-	cfg := config.DefaultConfig()
-	cfg.Storage.DataDir = t.TempDir()
-	ports := enableClusterForTest(t, cfg)
-	// The endpoint is on by default on one fixed loopback port, which every
-	// start in this package would compete for; no test here scrapes it.
-	cfg.Metrics.Enabled = false
-	if mutate != nil {
-		mutate(cfg)
-	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	qs, err := NewService(cfg, logger)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	if cfg.TCP.Listen == ports.driverAddr {
-		qs.driverListener = ports.driver
-	}
-	if cfg.Server.Listen == ports.ringAddr {
-		qs.internodeListener = ports.internode
-	}
-	if err := qs.BootstrapUsers("admin", testRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
-		t.Fatalf("seeding the root user: %v", err)
-	}
-	if err := qs.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	return newTCPEnabledServerWithPorts(t, mutate, nil)
+}
+
+// newTCPEnabledServerWithPorts is newTCPEnabledServer with a hook that sees each port
+// reservation before the service starts on it, so a test can occupy the derived ring address.
+func newTCPEnabledServerWithPorts(t *testing.T, mutate func(*config.Config), reserved func(*testNodePorts)) (*Service, string) {
+	t.Helper()
+	var qs *Service
+	// Each attempt takes a fresh data directory and reservation: the ring address is derived, not
+	// held, so a retry on the same reservation would meet the same taken port.
+	retryOnRingPortTaken(t, "Start", func() error {
+		cfg := config.DefaultConfig()
+		cfg.Storage.DataDir = t.TempDir()
+		ports := enableClusterForTest(t, cfg)
+		// The endpoint is on by default on one fixed loopback port, which every
+		// start in this package would compete for; no test here scrapes it.
+		cfg.Metrics.Enabled = false
+		if mutate != nil {
+			mutate(cfg)
+		}
+		if reserved != nil {
+			reserved(ports)
+		}
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		service, err := NewService(cfg, logger)
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		if cfg.TCP.Listen == ports.driverAddr {
+			service.driverListener = ports.driver
+		}
+		if err := service.BootstrapUsers("admin", testRootPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
+			t.Fatalf("seeding the root user: %v", err)
+		}
+		if err := service.Start(); err != nil {
+			if stopErr := service.Stop(); stopErr != nil {
+				t.Logf("stopping the failed start: %v", stopErr)
+			}
+			return err
+		}
+		qs = service
+		return nil
+	})
 	t.Cleanup(func() { _ = qs.Stop() })
 	awaitClusterRoot(t, qs, "admin")
 	addr := qs.tcpListener.Addr().String()
@@ -153,7 +171,7 @@ func TestNewTCPEnabledServerBuildsAOneNodeCluster(t *testing.T) {
 
 // TestTCPServerMaxConnsNamedRefusal verifies HOARDDB_MAX_CONNS is real: a
 // connection beyond the cap receives a named OpError (OVERLOADED) naming
-// the cap, not an opaque close (spec 5.6).
+// the cap, not an opaque close.
 func TestTCPServerMaxConnsNamedRefusal(t *testing.T) {
 	qs, addr := newTCPEnabledServer(t, func(cfg *config.Config) {
 		cfg.Server.MaxConns = 2
@@ -202,8 +220,8 @@ func TestTCPServerMaxConnsNamedRefusal(t *testing.T) {
 	fresh.loginResponse("admin", testRootPassword)
 }
 
-// TestTCPServerNodeToNodeRefused guards spec 7 over the real server: a
-// node-to-node opcode (REPL_PUSH) over TCP is refused by name.
+// TestTCPServerNodeToNodeRefused, over the real server: a node-to-node opcode
+// (REPL_PUSH) over TCP is refused by name.
 func TestTCPServerNodeToNodeRefused(t *testing.T) {
 	_, addr := newTCPEnabledServer(t, nil)
 	c := dialTCPServer(t, addr)
@@ -224,5 +242,34 @@ func TestTCPServerNodeToNodeRefused(t *testing.T) {
 	_ = bson.Unmarshal(f.Payload, &errResp)
 	if !strings.Contains(errResp.Message, "REPL_PUSH") {
 		t.Fatalf("refusal %q does not name the refused opcode", errResp.Message)
+	}
+}
+
+// TestTCPEnabledServerRetriesATakenRingPort (BUG-1158): the ring address is the internode port
+// minus one, which the port reservation cannot hold, so another socket can take it between the
+// reservation and Start. The fixture must come up anyway, on a fresh reservation.
+// Break: drop the retry around Start in newTCPEnabledServerWithPorts.
+func TestTCPEnabledServerRetriesATakenRingPort(t *testing.T) {
+	occupied := 0
+	qs, addr := newTCPEnabledServerWithPorts(t, nil, func(ports *testNodePorts) {
+		if occupied > 0 {
+			return
+		}
+		occupied++
+		squatter, err := net.Listen("tcp", ports.ringAddr)
+		if err != nil {
+			t.Skipf("could not occupy the ring address %s to force the race: %v", ports.ringAddr, err)
+		}
+		t.Cleanup(func() {
+			if err := squatter.Close(); err != nil {
+				t.Errorf("closing the ring-address squatter: %v", err)
+			}
+		})
+	})
+	if occupied != 1 {
+		t.Fatalf("the hook occupied the ring address %d times, want 1", occupied)
+	}
+	if qs == nil || addr == "" {
+		t.Fatalf("fixture returned service %v at %q", qs, addr)
 	}
 }

@@ -26,19 +26,19 @@ import (
 // KeyLen is the length of every key and proof in the exchange: SHA-256's output.
 const KeyLen = 32
 
-// MaskNonceLen is the length of the nonce the masking node draws for each credential (§3.2).
+// MaskNonceLen is the length of the nonce the masking node draws for each credential.
 const MaskNonceLen = 16
 
-// The two labels of the pepper mask (§3.2). Neither holds a 0x00 byte, so the PRF input
-// label || 0x00 || mask nonce || salt encodes injectively.
+// The two labels of the pepper mask. Neither holds a 0x00 byte, so the PRF input label
+// || 0x00 || mask nonce || salt encodes injectively.
 const (
 	LabelStoredKey = "hoardDB scram-argon2id v1 stored_key"
 	LabelServerKey = "hoardDB scram-argon2id v1 server_key"
 )
 
-// LabelUnknownUserSalt is the label of the salt an unknown name is challenged with (§4.3). It
-// holds no 0x00 byte and differs from both mask labels before their first 0x00, so the PRF's
-// inputs for the two uses never meet.
+// LabelUnknownUserSalt is the label of the salt an unknown name is challenged with. It holds
+// no 0x00 byte and differs from both mask labels before their first 0x00, so the PRF's inputs
+// for the two uses never meet.
 const LabelUnknownUserSalt = "hoardDB unknown-user salt v1"
 
 // The RFC 5802 HMAC labels that split SaltedPassword into the two keys.
@@ -64,7 +64,7 @@ type Keys struct {
 
 // WindowViolation says what in p or a salt of saltLen bytes lies outside the credential window
 // (authrules.CredentialWindowViolation), or "" when all of it lies inside. A client refuses a
-// challenge outside it, so every deriver, server-side ones included, must stay inside it (§3.5).
+// challenge outside it, so every deriver, server-side ones included, must stay inside it.
 func WindowViolation(p Params, saltLen int) string {
 	return authrules.CredentialWindowViolation(int64(p.MemoryKiB), int64(p.Iterations), int64(p.Parallelism), saltLen, KeyLen)
 }
@@ -144,8 +144,7 @@ func CheckServerSignature(serverKey [KeyLen]byte, authMessage, got []byte) bool 
 }
 
 // NewMaskNonce draws a mask nonce from crypto/rand. Only the node that masks draws it, never the
-// client, so two credentials' masks repeat with probability 2^-128 whatever salts clients send
-// (§3.2, review change R1).
+// client, so two credentials' masks repeat with probability 2^-128 whatever salts clients send.
 func NewMaskNonce() ([MaskNonceLen]byte, error) {
 	var maskNonce [MaskNonceLen]byte
 	if _, err := rand.Read(maskNonce[:]); err != nil {
@@ -155,7 +154,7 @@ func NewMaskNonce() ([MaskNonceLen]byte, error) {
 }
 
 // Mask is the pepper mask for one key of one credential: HMAC-SHA256(pepperKey, label || 0x00 ||
-// maskNonce || salt), where label is LabelStoredKey or LabelServerKey (§3.2). The pepper must be
+// maskNonce || salt), where label is LabelStoredKey or LabelServerKey. The pepper must be
 // reversible because the server uses both keys as HMAC keys, and an XOR mask is its smallest
 // reversible form.
 func Mask(pepperKey []byte, label string, maskNonce [MaskNonceLen]byte, salt []byte) ([KeyLen]byte, error) {
@@ -192,11 +191,11 @@ func MaskKey(pepperKey []byte, label string, maskNonce [MaskNonceLen]byte, salt 
 
 // UnknownUserSalt is the salt a node challenges a name with when no enabled account holds it: a
 // pure function of the pepper key and the name, so it is the same on every connection, from every
-// node of a cluster and after every restart, and differs between names (§4.3, M12). Its first
-// block is HMAC-SHA256(pepperKey, LabelUnknownUserSalt || 0x00 || name); a salt longer than one
-// block (the window allows up to 64 bytes) continues with HMAC-SHA256(pepperKey,
-// LabelUnknownUserSalt || 0x00 || name || 0x00 || i) for i = 1, 2, which stays injective because
-// a username holds no 0x00 byte. saltLen is the length a created account's salt has.
+// node of a cluster and after every restart, and differs between names. Its first block is
+// HMAC-SHA256(pepperKey, LabelUnknownUserSalt || 0x00 || name); a salt longer than one block (the
+// window allows up to 64 bytes) continues with HMAC-SHA256(pepperKey, LabelUnknownUserSalt ||
+// 0x00 || name || 0x00 || i) for i = 1, 2, which stays injective because a username holds no 0x00
+// byte. saltLen is the length a created account's salt has.
 func UnknownUserSalt(pepperKey []byte, name string, saltLen int) ([]byte, error) {
 	if len(pepperKey) == 0 {
 		return nil, errors.New("computing an unknown name's salt: the pepper key is empty")

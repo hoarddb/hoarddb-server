@@ -231,20 +231,19 @@ func TestRingNodeClosesWithTheServerAndKeepsItsDataAcrossARestart(t *testing.T) 
 // TestAStartThatFailsAfterTheRingNodeOpenedClosesIt: a bind failure after the node opened
 // must not leave its directory locked for the retry.
 func TestAStartThatFailsAfterTheRingNodeOpenedClosesIt(t *testing.T) {
-	taken := listenLoopback(t, "internode")
+	taken := listenLoopback(t, "driver")
 	// Held to the end of the test: an unreferenced listener is closed by the garbage collector.
 	t.Cleanup(func() { _ = taken.Close() })
 	dir := t.TempDir()
 	qs := newCapacityService(t, func(cfg *config.Config) {
 		cfg.Storage.DataDir = dir
-		cfg.TCP.Listen = "127.0.0.1:0"
-		cfg.TCP.InternodeListen = taken.Addr().String()
+		cfg.TCP.Listen = taken.Addr().String()
 	}, nil)
-	// The failure this test needs is the internode bind, after the ring node opened: the config's
+	// The failure this test needs is the driver bind, after the ring node opened: the config's
 	// taken address must be the one Start dials, not the reservation the builder handed over.
-	qs.internodeListener = nil
+	qs.driverListener = nil
 	if err := qs.Start(); err == nil {
-		t.Fatal("Start bound an internode address that was taken")
+		t.Fatal("Start bound a driver address that was taken")
 	}
 	if qs.ringNode != nil {
 		t.Fatal("a failed Start left the ring node open")

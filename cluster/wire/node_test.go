@@ -142,7 +142,7 @@ func TestNodeReportsAnUnknownDatabaseAndBucketWithTheFix(t *testing.T) {
 }
 
 // TestNodeWriteToAnAbsentBucketIdIsNotFound: the owner path told an id with no reverse
-// index answers NOT_FOUND, where it used to say SCHEMA_NOT_CURRENT (spec-patch 76).
+// index answers NOT_FOUND, where it used to say SCHEMA_NOT_CURRENT.
 func TestNodeWriteToAnAbsentBucketIdIsNotFound(t *testing.T) {
 	node, _ := u30iFresh(t)
 	ref, err := node.bucket(context.Background(), u30iDB, "User")

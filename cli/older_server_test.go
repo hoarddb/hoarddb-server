@@ -15,9 +15,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// What a real server built from the parent of the BUCKET_INFO merge (f6e448b9)
-// answers to OpBucketInfo (0xD9), captured from that binary through this CLI.
-// Its authorization layer rejects an opcode it has no rule for before the
+// What a real server built from the parent of the BUCKET_INFO merge answers to
+// OpBucketInfo (0xD9), captured from that binary through this CLI. Its
+// authorization layer rejects an opcode it has no rule for before the
 // dispatcher is reached, so the dispatcher's "unsupported opcode" never
 // appears: the first CLI that keyed off that phrase failed every get.
 const (

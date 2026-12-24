@@ -46,7 +46,8 @@ func admitGood() Admission {
 }
 
 // admitBreaker makes one check of a good admission fail. group is the number of the check in
-// conv §8 order (3a shares group 3), want the result when it is the only failure.
+// the order the protocol fixes (3a shares group 3), want the result when it is the only
+// failure.
 type admitBreaker struct {
 	name  string
 	group int
@@ -116,10 +117,9 @@ func TestGoodAdmissionIsAdmitted(t *testing.T) {
 	}
 }
 
-// TestWritePathCheckOrder shows every row of conv §8 fires alone, and that each check fires
-// only when every earlier check passes: a request failing checks j and k (j before k) is
-// reported as j, for every pair.
-// Guard: swap checks 4 and 5, then 1 and 4.
+// TestWritePathCheckOrder shows every row fires alone, and that each check fires only when
+// every earlier check passes: a request failing checks j and k (j before k) is reported as
+// j, for every pair. Guard: swap checks 4 and 5, then 1 and 4.
 func TestWritePathCheckOrder(t *testing.T) {
 	all := admitBreakers()
 	for _, b := range all {
@@ -437,10 +437,10 @@ func TestDroppingIsItsOwnRefusal(t *testing.T) {
 	}
 }
 
-// TestDroppingBeatsColdInCheck4 pins the order inside check 4 (ruling U13-6): missing, then
-// dropping, then cold. A declaration that reads dropping is BUCKET_DROPPING even when the
-// admission entry is otherwise absent, so a cold owner never turns it into a re-admit.
-// Guard: evaluate the cold row before the dropping row.
+// TestDroppingBeatsColdInCheck4 pins the order inside check 4: missing, then dropping, then
+// cold. A declaration that reads dropping is BUCKET_DROPPING even when the admission entry
+// is otherwise absent, so a cold owner never turns it into a re-admit. Guard: evaluate the
+// cold row before the dropping row.
 func TestDroppingBeatsColdInCheck4(t *testing.T) {
 	a := admitGood()
 	a.Present = false
@@ -494,11 +494,10 @@ func TestFenceIsCheckFourAlone(t *testing.T) {
 
 var admitApplySideName = regexp.MustCompile(`(?i)fence.*(apply|replay|catch|seed|drain)|(apply|replay|catch|seed|drain).*fence`)
 
-// TestSchemaFenceIsTheOwnersAlone is the call-graph property of conv §20: the fence is
-// evaluated by the owner's ordering path and by no copy, replay, catch-up or seed drain.
-// Inside this package that means Check is the only function that calls Fence, and no
-// apply-shaped fence function exists.
-// Guard: call Fence from an applier or a replay function.
+// TestSchemaFenceIsTheOwnersAlone is the call-graph property: the fence is evaluated by
+// the owner's ordering path and by no copy, replay, catch-up or seed drain. Inside this
+// package that means Check is the only function that calls Fence, and no apply-shaped
+// fence function exists. Guard: call Fence from an applier or a replay function.
 func TestSchemaFenceIsTheOwnersAlone(t *testing.T) {
 	paths, err := filepath.Glob("*.go")
 	if err != nil {

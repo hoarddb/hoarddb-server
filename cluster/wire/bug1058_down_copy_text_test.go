@@ -194,3 +194,27 @@ func TestADataPathRefusalWhoseDownCopyIsAnotherMemberKeepsItsText(t *testing.T) 
 		})
 	}
 }
+
+// TestAReadOfASlotWithEveryCopyDownIsRefusedWithoutAForward (BUG-1166): the read gate answered
+// "forward" for a slot no member owns, and the owner it named was "". The read is refused at the
+// gate, with the slot and the command that lists the down members, and nothing is forwarded.
+func TestAReadOfASlotWithEveryCopyDownIsRefusedWithoutAForward(t *testing.T) {
+	state, slot := bug1058Rig(t, "n1", "n2")
+	lease := &fakeLease{}
+	lease.valid.Store(true)
+	topo := &fakeTopology{committed: 1, self: "n1", members: 2, dbRow: DatabaseInfo{Name: "app", RF: 1}, table: cluster.BuildTable(state)}
+	gate := NewReadGate(ReadGateConfig{Topology: topo, Pairs: &cluster.PairSet{}, Schema: &fakeSchema{name: "users"}, Clock: fixedClock{}, Lease: lease})
+	verdict, err := gate.Admit(context.Background(), ReadRequest{Slot: slot, DBID: testDB, BucketID: testBucket})
+	if verdict.Forward {
+		t.Fatalf("the gate forwards a read of slot %d to owner %q, but no node owns it", slot, verdict.Owner)
+	}
+	var refusal *cluster.Error
+	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeUnavailable {
+		t.Fatalf("the read of an ownerless slot is not refused UNAVAILABLE: %v", err)
+	}
+	for _, want := range []string{fmt.Sprintf("slot %d", slot), "Run 'nodes'", "Nothing was returned"} {
+		if !strings.Contains(refusal.Message, want) {
+			t.Errorf("the refusal lacks %q: %s", want, refusal.Message)
+		}
+	}
+}

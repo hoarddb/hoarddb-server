@@ -71,6 +71,13 @@ func TestARestartedNodeAnswersDeclUnavailableOnlyWhileTheDeclarationOwnerIsOut(t
 		}
 	}
 
+	// BUG-1135: with two of three members out the restarted node never learns a commit index, so it
+	// applies only what its Raft snapshot holds. Whether a snapshot covering the database existed
+	// was chance (snapshot_threshold 128 entries); one run waited 30 s for a state that never came.
+	// The test is about an empty declaration cache, not a missing state, so snapshot first.
+	if err := c.Node(cold).TakeRaftSnapshot(); err != nil {
+		t.Fatalf("taking a Raft snapshot on %s: %v", cold, err)
+	}
 	l.Fault("kill " + cold + " and " + declOwner + ", restart " + cold)
 	c.Kill(cold)
 	c.Kill(declOwner)

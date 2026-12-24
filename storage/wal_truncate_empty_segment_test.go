@@ -118,7 +118,7 @@ func TestTruncateCountsAHeaderOnlyOrZeroFilledV2SegmentAsEmpty(t *testing.T) {
 					if !zeroFilled {
 						return
 					}
-					if err := os.Truncate(segmentFilePath(w.dir, index), walFileHeaderLen+defaultMaxFileSize); err != nil {
+					if err := os.Truncate(segmentFilePath(w.dir, index), WALSegmentHeaderLen+defaultMaxFileSize); err != nil {
 						t.Fatalf("filling segment %d with zeros: %v", index, err)
 					}
 				}

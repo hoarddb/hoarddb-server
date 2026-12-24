@@ -22,18 +22,17 @@ func factsState(second cluster.MemberState, rf int32) cluster.MembershipView {
 	}
 }
 
-// factsCaveat is the sentence that says what the margin is counted on (review finding F4).
+// factsCaveat is the sentence that says what the margin is counted on.
 const factsCaveat = "The margin counts voters (a write needs a majority of them and is never refused for want of copies) at the last committed state: " +
 	"a failure after it is not counted, and none can be committed once a majority of the voters is unreachable."
 
-// TestStatusNamesActualAndDeclaredRFAndTheCommand: [admission spec S1, section 4.10: at three nodes
-// and replication factor 3 with one member down, the status line states the voters and how many are
-// alive, the declared factor, the copy set and how many of it are in sync, that one more failure
-// stops writes, and the exact statement that brings the member back, with the voter count while
-// that statement runs. A dead member leaves the ranking, so the copy set is two; a healthy cluster names no
-// repair. Every line says the margin counts voters at the last committed state: a second failure
-// cannot be committed without a majority, so the line cannot be read as the live count (review
-// finding F4)]. BREAK: print the voter count as the alive count.
+// TestStatusNamesActualAndDeclaredRFAndTheCommand: [at three nodes and replication factor 3 with one member
+// down, the status line states the voters and how many are alive, the declared factor, the copy set and how
+// many of it are in sync, that one more failure stops writes, and the exact statement that brings the
+// member back, with the voter count while that statement runs. A dead member leaves the ranking, so the
+// copy set is two; a healthy cluster names no repair. Every line says the margin counts voters at the last
+// committed state: a second failure cannot be committed without a majority, so the line cannot be read as
+// the live count]. BREAK: print the voter count as the alive count.
 func TestStatusNamesActualAndDeclaredRFAndTheCommand(t *testing.T) {
 	down := MembershipFacts(factsState(cluster.MemberDown, 3))
 	for _, want := range []string{
@@ -63,8 +62,8 @@ func TestStatusNamesActualAndDeclaredRFAndTheCommand(t *testing.T) {
 	}
 }
 
-// TestTheMembershipFactsCountAWitnessAsAVoteAndNeverAsACopy: [admission spec Q4: a witness votes and
-// is not ranked, so it is in the voter count and outside the copy set, and the line says so].
+// TestTheMembershipFactsCountAWitnessAsAVoteAndNeverAsACopy: [a witness votes and is not ranked, so
+// it is in the voter count and outside the copy set, and the line says so].
 func TestTheMembershipFactsCountAWitnessAsAVoteAndNeverAsACopy(t *testing.T) {
 	state := factsState(cluster.MemberActive, 3)
 	state.Members[2].Witness = true
@@ -76,14 +75,14 @@ func TestTheMembershipFactsCountAWitnessAsAVoteAndNeverAsACopy(t *testing.T) {
 	}
 }
 
-// TestTheVoteDipOfAReplaceIsCountedFromTheVotersThatAreAlive: [admission review finding F4, as the
-// verifier corrected it: replace-node takes the member out of the Raft configuration and promotes
-// it again inside the one statement (Raft.ReenterAsJoiner, then Raft.PromoteWithin in
-// Node.completeJoin), so the voter count is one lower only between those two steps and the member
-// votes for the whole of its reseed. The line states the voters and the alive count of that moment
-// and draws the consequence from them: five voters with one lost keep committing through one more
-// failure; with two lost, a failure in between stops commits; a lost member that does not vote
-// changes no voter count]. Red while the line says the member does not vote while it reseeds.
+// TestTheVoteDipOfAReplaceIsCountedFromTheVotersThatAreAlive: [replace-node takes the member out
+// of the Raft configuration and promotes it again inside the one statement (Raft.ReenterAsJoiner,
+// then Raft.PromoteWithin in Node.completeJoin), so the voter count is one lower only between
+// those two steps and the member votes for the whole of its reseed. The line states the voters and
+// the alive count of that moment and draws the consequence from them: five voters with one lost
+// keep committing through one more failure; with two lost, a failure in between stops commits; a
+// lost member that does not vote changes no voter count]. Red while the line says the member does
+// not vote while it reseeds.
 func TestTheVoteDipOfAReplaceIsCountedFromTheVotersThatAreAlive(t *testing.T) {
 	five := func(lost ...string) cluster.MembershipView {
 		view := cluster.MembershipView{Databases: []cluster.Database{{ID: 1, Name: "app", RF: 3}}}
@@ -155,9 +154,8 @@ func TestAJoiningMemberThatVotesIsAVoterAndNotYetACopy(t *testing.T) {
 // anything, so the commit that marked the last voter down was acknowledged by a voter whose row
 // already said down or dead: one that runs on, which a dead voter may (it keeps its vote until a
 // removal). The leader's lease round counts the same configuration, so writes are not stopped in
-// the state this branch is first reached in. The line states the count and what writes then
-// depend on, and the replace clause does not promise a stop either]. Red while the line says
-// "Writes are stopped".
+// the state it is first reached in. The line states the count and what writes then depend on, and
+// the replace clause does not promise a stop either]. Red while the line says "Writes are stopped".
 func TestAMinorityOfVotersAliveIsStatedAndNotCalledAStop(t *testing.T) {
 	state := factsState(cluster.MemberDead, 3)
 	state.Members[2].State = cluster.MemberDown

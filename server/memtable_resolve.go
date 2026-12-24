@@ -15,11 +15,11 @@ import (
 )
 
 // The memtable is decided once, when the store is created, from the memory the
-// node is allowed, and kept from then on (memtable-host-scaled-design.md R-2).
-// Re-deriving it at every start would let a node that crashed at a larger size,
-// on a host since resized down, ask for a smaller one and be refused by the
-// shrink guard. Host sizing therefore runs only when the store directory holds
-// no store (no MANIFEST), which has no write-ahead log to replay.
+// node is allowed, and kept from then on. Re-deriving it at every start would
+// let a node that crashed at a larger size, on a host since resized down, ask
+// for a smaller one and be refused by the shrink guard. Host sizing therefore
+// runs only when the store directory holds no store (no MANIFEST), which has no
+// write-ahead log to replay.
 
 // memtableChoiceFileName is the store's choice, beside the memtable-size marker
 // so a copy of the store carries it. The marker means "last opened at" and is
@@ -266,7 +266,7 @@ func formatGiBUp(byteCount int64) string {
 // memtableOverrideHint is the start-up line's closing sentence.
 const memtableOverrideHint = "To use another size, set storage.memtable_mb (32 to 1024) in the config file."
 
-// startLine is the INFO every start logs (memtable-host-scaled-design.md §5.1).
+// startLine is the INFO every start logs.
 func (r memtableResolution) startLine() string {
 	applied := r.appliedMB
 	burst := fmt.Sprintf("Write bursts can peak near %s; the largest atomic batch is %s.", formatPeak(config.PredictedPeakBytes(applied)), formatBatch(applied))
@@ -334,9 +334,9 @@ func (r memtableResolution) warnings() []string {
 }
 
 // tooLargeWarning is the WARN for a memtable whose predicted peak is over a
-// third of the memory limit, whatever set it (memtable-host-scaled-design.md
-// §5.2). A third is a policy line, not a measured cliff. It is silent when no
-// limit was read: there is nothing to compare with.
+// third of the memory limit, whatever set it. A third is a policy line, not a
+// measured cliff. It is silent when no limit was read: there is nothing to
+// compare with.
 func (r memtableResolution) tooLargeWarning() (string, bool) {
 	if r.limitErr != nil {
 		return "", false

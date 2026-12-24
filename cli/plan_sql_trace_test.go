@@ -98,8 +98,8 @@ func describeTraceLine(line TraceLine) string {
 	return strings.Join(parts, " ")
 }
 
-// TestSQLShapeToTraceTable is spec section 5.2 row by row: each statement
-// shape, with how often it ran, and the trace lines it makes.
+// TestSQLShapeToTraceTable: each statement shape, with how often it ran, and
+// the trace lines it makes.
 func TestSQLShapeToTraceTable(t *testing.T) {
 	cases := []struct {
 		name       string

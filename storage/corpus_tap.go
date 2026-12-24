@@ -12,9 +12,8 @@ import (
 	"sync"
 )
 
-// The BSON corpus tap (bson-codec-spec.md §9.1.6, bson-codec-build.md step
-// 1d): under the bsoncorpus build tag, every value that frames as one BSON
-// document and is written to Badger is appended to
+// The BSON corpus tap: under the bsoncorpus build tag, every value that frames
+// as one BSON document and is written to Badger is appended to
 // $BSONCORPUS_OUT/records-<pid>.jsonl, so the first corpus holds what v1.0's
 // own codec wrote. The variable is deliberately not HOARDDB_-prefixed: it is a
 // build-time test tool, not a product setting. The tap never decodes a value.

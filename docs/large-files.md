@@ -82,9 +82,9 @@ To serve a request, a webserver:
 2. Opens `Path` on its own mount and serves it with `ContentType`.
 3. Uses `SHA256` as the `ETag`, and `Size` as the expected length.
 
-A webserver reaches hoardDB through a client library. The Go, Node.js and
-Python libraries are at `github.com/hoarddb`, and they are pre-release, so their
-APIs can still change.
+A webserver reaches hoardDB through a client library, each in its own repository
+under `github.com/hoarddb`. The Go library is published. The Node.js and Python
+libraries are pre-release, so their APIs can still change.
 
 ## Removing a file
 

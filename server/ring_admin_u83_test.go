@@ -65,17 +65,15 @@ func TestU83DescribeNodeRefusesWhatItDoesNotTake(t *testing.T) {
 
 // TestU83DescribeNodeFollowsTheLegacyHealthRule: [GUARD the class stands for the legacy health
 // request and needs what it needs (no action, no scope); a session with no grants is allowed,
-// and a context with no session, no identity or on the internode listener is refused].
+// and a context with no session or no identity is refused].
 func TestU83DescribeNodeFollowsTheLegacyHealthRule(t *testing.T) {
 	if got := ringLegacyOpcode[wire.RingClassDescribeNode]; got != transport.OpHealthCheck {
 		t.Fatalf("describe_node stands for %v, want the health request", got)
 	}
 	if rule := opRules[transport.OpHealthCheck]; rule.Action != ActionNone || rule.Scope != ScopeNone {
-		t.Fatalf("the health request is now ruled %+v: describe_node must follow it", rule)
+		t.Fatalf("the health request now needs %+v: describe_node must follow it", rule)
 	}
 	authz := newTestServer(t).RingAuthorizer()
-	peer := &transport.Session{Peer: true}
-	peer.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
 	cases := []struct {
 		name  string
 		ctx   context.Context
@@ -85,7 +83,6 @@ func TestU83DescribeNodeFollowsTheLegacyHealthRule(t *testing.T) {
 		{"a reader", u70Ctx(transport.ScopedGrant{Role: roleReader, DB: "app"}), true},
 		{"no session", context.Background(), false},
 		{"no identity", transport.WithSession(context.Background(), &transport.Session{}), false},
-		{"internode", transport.WithSession(context.Background(), peer), false},
 	}
 	for _, tc := range cases {
 		err := authz.Authorize(tc.ctx, wire.RingAccess{Class: wire.RingClassDescribeNode})

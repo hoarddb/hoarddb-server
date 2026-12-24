@@ -17,8 +17,8 @@ type sqlVariant struct {
 }
 
 // sqlFamilyKey is what the members of a family share: the main table, the
-// join set and the select list (spec section 5.3). An aggregate's select
-// list names its grouped column, which is what varies, so it is left out.
+// join set and the select list. An aggregate's select list names its grouped
+// column, which is what varies, so it is left out.
 func sqlFamilyKey(shape sqlShape) string {
 	edges := make([]string, len(shape.joins))
 	for position, edge := range shape.joins {

@@ -38,12 +38,11 @@ const PreAuthFrameLength = 64 << 10 // 64 KiB
 // length word claims.
 const frameBodyReadStep = 64 << 10
 
-// DumpChunkSize is the nominal size of one OpDumpChunk response
-// (the dump-restore-spec record §16.1): a chunk boundary never splits a
-// document, so a single document between this size and MaxFrameLength can
-// make one chunk larger than the nominal target — that is expected, not a
-// bug. 4 MiB leaves ample headroom under the 32 MiB frame cap after BSON and
-// frame header overhead.
+// DumpChunkSize is the nominal size of one OpDumpChunk response: a chunk
+// boundary never splits a document, so a single document between this size
+// and MaxFrameLength can make one chunk larger than the nominal target — that
+// is expected, not a bug. 4 MiB leaves ample headroom under the 32 MiB frame
+// cap after BSON and frame header overhead.
 const DumpChunkSize = 4 << 20 // 4 MiB
 
 // Frame represents a decoded wire frame.
@@ -55,8 +54,7 @@ type Frame struct {
 
 	// onWritten runs once the frame's write has returned, whatever its
 	// outcome: it is how a query's admission slot is held through the write
-	// of its result (query-pipelining spec §3.1, OC-2). Encode never sees
-	// it; only ServeFrame fires it.
+	// of its result. Encode never sees it; only ServeFrame fires it.
 	onWritten func()
 
 	// credentialUnchecked is set by an AUTH handler on a refusal it made

@@ -50,3 +50,34 @@ func TestRingCacheSizesAreSizedFromTheHostUnlessSet(t *testing.T) {
 		}
 	}
 }
+
+func TestRingMemoryCapMBIsAQuarterOfTheHostLimit(t *testing.T) {
+	const gib = int64(1) << 30
+	host := func(bytes int64) func() (memoryLimit, error) {
+		return func() (memoryLimit, error) { return memoryLimit{bytes: bytes}, nil }
+	}
+	unreadable := func() (memoryLimit, error) { return memoryLimit{}, errors.New("no limit") }
+	cases := []struct {
+		name  string
+		set   int
+		limit func() (memoryLimit, error)
+		want  int
+	}{
+		{"unset takes a quarter of the host", 0, host(16 * gib), 4096},
+		{"a set value is used as given", 300, host(16 * gib), 300},
+		{"an unreadable limit leaves the node's own default", 0, unreadable, 0},
+	}
+	for _, tc := range cases {
+		cfg := config.DefaultConfig()
+		cfg.Storage.MemoryCapMB = tc.set
+		if got := ringMemoryCapMB(cfg, tc.limit); got != tc.want {
+			t.Errorf("%s: got %d MiB, want %d", tc.name, got, tc.want)
+		}
+	}
+	cfg := config.DefaultConfig()
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Storage.MemoryCapMB = 77
+	if got := ringNodeConfig(cfg).MemoryCapMB; got != 77 {
+		t.Errorf("ringNodeConfig carries a cap of %d MiB, want 77", got)
+	}
+}

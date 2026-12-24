@@ -14,8 +14,8 @@ import (
 // TestReadersNeverGoBackwardsUnderWriters: writers increment a counter of each document while
 // readers read it, unprojected and projected, through a node with a cache. Per reader the value
 // never decreases, and it is never below what the writer had acknowledged before the read began.
-// A stress test, never the witness of one guard (build doc, S6): it catches what the guards'
-// own tests would miss between them.
+// A stress test, never the witness of one guard: it catches what the guards' own tests would
+// miss between them.
 func TestReadersNeverGoBackwardsUnderWriters(t *testing.T) {
 	const (
 		documents      = 6

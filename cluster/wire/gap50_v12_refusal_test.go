@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// wantV12Refusal is challenge-response spec §3.6's text, one for a single node and a member, naming the fix: the ring
-// directory, what wrote it, that nothing was touched, and the data directory to move aside.
+// wantV12Refusal is the text, one for a single node and a member, naming the fix: the ring directory, what
+// wrote it, that nothing was touched, and the data directory to move aside.
 func wantV12Refusal(ringDir string) string {
 	return "the ring data directory " + ringDir + " was written by hoardDB 1.2 (ring format 14), and hoardDB 1.3 cannot open it: " +
 		"logins became a challenge-response exchange and the cluster state changed, and there is no upgrade path from 1.2. " +
@@ -18,10 +18,10 @@ func wantV12Refusal(ringDir string) string {
 		"In a cluster, do this on every node and form the cluster again; the replace-node command cannot help, because every 1.3 node refuses a 1.2 directory"
 }
 
-// TestV12RefusalTextIsExactAtTheMarker pins challenge-response spec §3.6: a ring directory whose FORMAT names
-// format 14, the format v1.2 shipped at, is refused at the marker with RingFormatV12Refusal, on a
-// single node and on a member alike, before any store, log or snapshot is read; the start's first
-// look (RefuseFinalizedRingDir) refuses it the same way, and nothing in the directory changes.
+// TestV12RefusalTextIsExactAtTheMarker: a ring directory whose FORMAT names format 14, the format v1.2
+// shipped at, is refused at the marker with RingFormatV12Refusal, on a single node and on a member alike,
+// before any store, log or snapshot is read; the start's first look (RefuseFinalizedRingDir) refuses it the
+// same way, and nothing in the directory changes.
 func TestV12RefusalTextIsExactAtTheMarker(t *testing.T) {
 	for _, member := range []bool{false, true} {
 		dir := copyRingFixture(t)

@@ -23,10 +23,9 @@ type seedPaceState struct {
 	readyAt time.Time
 }
 
-// seedPacer is the node's one seed byte rate, divided evenly over the pulls in flight
-// (seeding-completion plan section 4). The rate decides when a pull's next SEED_ACK leaves,
-// never how large a grant is: a chunk is never split, so a credit below one entry would make
-// the source refuse it.
+// seedPacer is the node's one seed byte rate, divided evenly over the pulls in flight. The
+// rate decides when a pull's next SEED_ACK leaves, never how large a grant is: a chunk is
+// never split, so a credit below one entry would make the source refuse it.
 //
 // Cost: one object per node and a time value per pull in flight (at most
 // replication.seed_slots_in_flight, default 2); nothing per bucket, no goroutine, no metric.

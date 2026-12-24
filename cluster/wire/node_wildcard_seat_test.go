@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// TestAWildcardSeedlessNodeBootstrapsAtLoopbackSeat (A1a-4): a node that founds a cluster of one
-// dials nobody, so a wildcard peer listener with no advertise address is seated at loopback on
-// its own port instead of being refused.
+// TestAWildcardSeedlessNodeBootstrapsAtLoopbackSeat: a node that founds a cluster of one dials
+// nobody, so a wildcard peer listener with no advertise address is seated at loopback on its own
+// port instead of being refused.
 func TestAWildcardSeedlessNodeBootstrapsAtLoopbackSeat(t *testing.T) {
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {

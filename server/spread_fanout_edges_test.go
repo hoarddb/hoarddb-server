@@ -39,12 +39,11 @@ func edgeScan(label string, request ScanRequest) fanOutQuery {
 	return fanOutQuery{label: label, op: transport.OpScan, request: request, ignore: []string{"bucket_id"}}
 }
 
-// TestSpreadFanOutMatchesAWholeBucketAtTheEdges is the step 3 verifier's
-// differential edge test: mixed-type and missing sort keys, null against
-// missing, odd ids, skips past the end, limit 0 and negative, windows that
-// cross many parts, filters that match one part or none, refused requests.
-// A search with a limit is left out: its set is the parts' first hits, not a
-// whole bucket's (a known difference, recorded for step 7).
+// TestSpreadFanOutMatchesAWholeBucketAtTheEdges: mixed-type and missing sort
+// keys, null against missing, odd ids, skips past the end, limit 0 and
+// negative, windows that cross many parts, filters that match one part or
+// none, refused requests. A search with a limit is left out: its set is the
+// parts' first hits, not a whole bucket's (a known difference).
 func TestSpreadFanOutMatchesAWholeBucketAtTheEdges(t *testing.T) {
 	tw := newFanOutTwins(t)
 	now := time.Now()
@@ -96,11 +95,11 @@ func TestSpreadFanOutMatchesAWholeBucketAtTheEdges(t *testing.T) {
 	tw.compareThese("edges", queries)
 }
 
-// TestDeepPageRefusalSaysWhatWasAsked is the step 3 verifier's deep page: a
-// whole bucket answers find({}, {skip: 2900, limit: 10}) under a small result
-// ceiling, while the spread collection asks every part for its first 2,910
-// and refuses. The refusal must describe the request (its skip and limit), not
-// "no limit". Answering it as a whole bucket does is a step 7 gate.
+// TestDeepPageRefusalSaysWhatWasAsked: a whole bucket answers find({}, {skip:
+// 2900, limit: 10}) under a small result ceiling, while the spread collection
+// asks every part for its first 2,910 and refuses. The refusal must describe
+// the request (its skip and limit), not "no limit". Answering it as a whole
+// bucket does is a step 7 gate.
 func TestDeepPageRefusalSaysWhatWasAsked(t *testing.T) {
 	small := func(cfg *config.Config) { cfg.Query.MaxResultBytes = 256 << 10 }
 	s := newTestServerWith(t, small)

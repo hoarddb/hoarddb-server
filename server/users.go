@@ -16,7 +16,7 @@ import (
 // directory and the -import-key check can see a sealed one.
 const UsersFileName = "users.json"
 
-// maxUsers is the supported ceiling (§9). A single document held in memory on
+// maxUsers is the supported ceiling. A single document held in memory on
 // every node and rewritten whole per mutation breaks on write amplification
 // long before it breaks on the read path, so the boundary is stated and
 // refused rather than discovered.
@@ -29,10 +29,10 @@ func UsersFilePath(dataDir string) string {
 }
 
 // validateCredentialMaterial judges credential material a client has just
-// sent (USER_CREATE, USER_ALTER): the §6.2 clamp, the salt encoding, two
-// unmasked keys of 32 bytes and no mask nonce, which only the node that masks
-// draws. The file-level validateWith runs the clamp and validateStoredKeys,
-// because a salt defect makes one account unusable and must not stop a server
+// sent (USER_CREATE, USER_ALTER): the clamp, the salt encoding, two unmasked
+// keys of 32 bytes and no mask nonce, which only the node that masks draws.
+// The file-level validateWith runs the clamp and validateStoredKeys, because
+// a salt defect makes one account unusable and must not stop a server
 // booting, saving or applying a push; warnUnusableSalts reports such accounts
 // instead.
 func validateCredentialMaterial(material CredentialMaterial) error {
@@ -74,12 +74,12 @@ func saltPrefix(salt string) string {
 	return salt[:shown] + "..."
 }
 
-// validateCredentialClamp enforces the §6.2 clamp. The client chooses the
-// work factor, so every field lands on the Argon2 verification path and must
-// be inside a window: too low is an account with no work factor, too high is a
-// memory bomb planted through the legitimate creation path. The window is the
-// client's: a credential outside it is one no client derives, so no account can
-// log in with it.
+// validateCredentialClamp enforces the clamp on the work factor. The client
+// chooses the work factor, so every field lands on the Argon2 verification path
+// and must be inside a window: too low is an account with no work factor, too
+// high is a memory bomb planted through the legitimate creation path. The
+// window is the client's: a credential outside it is one no client derives, so
+// no account can log in with it.
 func validateCredentialClamp(material CredentialMaterial) error {
 	if material.Algo != CredentialAlgo {
 		return fmt.Errorf("credentials algo %q is not supported; the only accepted value is %q", material.Algo, CredentialAlgo)

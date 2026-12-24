@@ -151,7 +151,7 @@ func engineName(word string) string {
 // adoptRecordedStores sets a catalogued bucket's declaration from its entry:
 // the recorded ids and next_store_id, never recomputed, because the bucket's
 // keys already carry them. The recorded declaration passes the same validator
-// a create does, so a reopen refuses what a create would (Q12).
+// a create does, so a reopen refuses what a create would.
 func (s *Server) adoptRecordedStores(bucket *inMemoryBucket, entry catalogEntry) *CreateBucketResponse {
 	recorded := &storeFieldSet{stores: entry.Stores, next: entry.NextStoreID}
 	return s.adoptStoreFieldSet(bucket, entry.database, entry.bucket, recorded)
@@ -399,9 +399,9 @@ func optionInt32(raw interface{}) (int32, error) {
 }
 
 // reservedStoreFieldNames may not name a store field: the directory names a
-// bucket once held (kept defensively, spec §4.5 rule 2 and §5.4), the
-// declaration body's option keywords — so alter bucket X { type: fifo } is
-// never read as a field named type (S-9) — and the document id field.
+// bucket once held (kept defensively), the declaration body's option keywords
+// — so alter bucket X { type: fifo } is never read as a field named type —
+// and the document id field.
 var reservedStoreFieldNames = []string{
 	"badger", "segments", "blobs", "indexes", "key.wrapped", "keys.wrapped",
 	"type", "indices", "acknowledge", "replication_factor", "field_types",
@@ -412,11 +412,11 @@ var reservedStoreFieldNames = []string{
 // store field under, because they were reserved after it could be declared:
 // a recorded one is kept and warned about, never refused, since refusing it
 // would leave its bucket out of the registry. field_types was reserved by
-// typed fields (build doc SA-13).
+// typed fields.
 var reservedSinceRecorded = []string{"field_types"}
 
-// maxDeclarationDepth is spec §7's limit: a bucket, a store on its documents
-// (L2), a store on those elements (L3).
+// maxDeclarationDepth is the limit: a bucket, a store on its documents (L2),
+// a store on those elements (L3).
 const maxDeclarationDepth = 3
 
 // StoreValidation is one declaration for ValidateStoreDeclarations: the
@@ -433,11 +433,10 @@ type StoreValidation struct {
 	Recorded bool
 }
 
-// ValidateStoreDeclarations is the one owner of the store-field rules (spec
-// §4.5, fable F-19): the create path, the attach path, the declare DDL and
-// the CLI's parser all call it, so no entry point can accept what another
-// refuses. Every refusal wraps ErrStoreDeclarationInvalid and says how to fix
-// it.
+// ValidateStoreDeclarations is the one owner of the store-field rules: the
+// create path, the attach path, the declare DDL and the CLI's parser all call
+// it, so no entry point can accept what another refuses. Every refusal wraps
+// ErrStoreDeclarationInvalid and says how to fix it.
 func ValidateStoreDeclarations(v StoreValidation) error {
 	if len(v.Added) == 0 {
 		return nil
@@ -455,8 +454,8 @@ func ValidateStoreDeclarations(v StoreValidation) error {
 	return v.checkLevel(v.Added, 0)
 }
 
-// checkDepth refuses the first declaration deeper than spec §7's limit, with
-// spec §10.3's message. Depth 3 is what this build serves, as the spec asks.
+// checkDepth refuses the first declaration deeper than the limit, with the
+// message. Depth 3 is what this build serves, as the spec asks.
 func (v StoreValidation) checkDepth(declared []StoreDeclaration, depth int) error {
 	for _, declaration := range declared {
 		if depth > maxDeclarationDepth {
@@ -469,7 +468,7 @@ func (v StoreValidation) checkDepth(declared []StoreDeclaration, depth int) erro
 	return nil
 }
 
-// depthMessage is spec §10.3's depth refusal with its values filled in.
+// depthMessage is the depth refusal with its values filled in.
 func depthMessage(declaration StoreDeclaration, database string, depth int) string {
 	return fmt.Sprintf("Field %q is declared %d levels deep; hoardDB nests declarations at most %d\n"+
 		"(a bucket, a store on its documents, a store on those elements).\n"+
@@ -524,7 +523,7 @@ func (v StoreValidation) checkLevel(declared []StoreDeclaration, parent int32) e
 	return nil
 }
 
-// checkName is spec §4.5 rules 1 and 2.
+// checkName is the rule for one field name.
 func (v StoreValidation) checkName(name string) error {
 	if name == "" || strings.ContainsAny(name, ".\x00") || strings.HasPrefix(name, "$") {
 		return fmt.Errorf("%w: %q cannot name a store field on bucket %q: a field name is non-empty, contains no \".\" or NUL, and does not start with \"$\". "+
@@ -547,8 +546,8 @@ func (v StoreValidation) checkName(name string) error {
 // bucket Post { Tags hashStore }). The body is additive: a name already
 // declared with the same engine is an identity and changes nothing, so a
 // replayed or redelivered declare succeeds as "already declared"; one with
-// another engine is refused (Q3). The catalog entry is read, changed and
-// written inside the bucket's own Apply, so the declaration and the bucket's
+// another engine is refused. The catalog entry is read, changed and written
+// inside the bucket's own Apply, so the declaration and the bucket's
 // applied_seq commit together — which is what lets replay's DDL gate compare
 // a logged declare with the bucket's mark — and the entry is the one read,
 // never a literal, so no field another feature adds to it is lost.
@@ -613,7 +612,7 @@ func (s *Server) DeclareStoreFieldsCtx(ctx context.Context, req DeclareStoreFiel
 	}
 	// Only once the declaration is committed does the bucket claim it. A plain
 	// bucket becomes flagged here, after its id was published: the
-	// post-publication write of spec §5.3, under bucket.mu and no db.mu.
+	// post-publication write, under bucket.mu and no db.mu.
 	s.setStoreFields(bucket, grown)
 	return &DeclareStoreFieldsResponse{Success: true, Message: fmt.Sprintf("bucket %q now declares: %s", req.Name, declaredEngines(grown))}, nil
 }

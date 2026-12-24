@@ -108,7 +108,7 @@ db.User["ada"].Purchases.peek()
 becomes `[h]oardDB [app]>`. The bucket declares its fields: `Purchases` is a
 store, so each user document gets a queue of its own. `insert` answers
 `OK  id=ada`, `get` prints `{"Name": "Ada", "_id_": "ada"}`, and `list` prints
-every document in the bucket. `push` adds an item to Ada's queue and answers
+every document in the bucket that this node holds (the quickstart runs one node, so that is all of them). `push` adds an item to Ada's queue and answers
 `OK  pushed: Purchases now holds 1 element`; `peek` reads the next one back
 without removing it: `{"Item": "coffee"}`.
 

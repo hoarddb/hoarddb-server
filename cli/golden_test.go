@@ -22,8 +22,8 @@ import (
 //
 // A golden is rewritten only when HOARDDB_UPDATE_GOLDENS=1 is set, so a plain
 // `go test` can never edit one to make itself pass. Review the diff of every
-// rewrite: a change outside the routes the build doc lists for Part 6 means a
-// print site moved that should not have.
+// rewrite: a change outside the routes you meant to change means a print site
+// moved that should not have.
 
 const (
 	goldenDir       = "testdata/golden"
@@ -270,7 +270,7 @@ func (n *normaliser) apply(transcript string) string {
 
 // extraGoldenSlugs are the goldens that are not REPL rows (the verbs'
 // summaries and exit codes), so the orphan check below knows them.
-var extraGoldenSlugs = []string{"verb-dump", "verb-restore", "piped-stdin-stops-at-failure", "piped-stdin-completes", "piped-stdin-ends-without-exit"}
+var extraGoldenSlugs = []string{"piped-stdin-stops-at-failure", "piped-stdin-completes", "piped-stdin-ends-without-exit"}
 
 // TestGoldenFilesHaveOwners fails on a golden nothing records any more: a
 // route whose row was deleted leaves a stale file that would keep passing

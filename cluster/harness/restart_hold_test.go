@@ -131,6 +131,12 @@ func TestARestartedNodeOpensEveryPairItOwnsInBoundedTime(t *testing.T) {
 	c := proofSetup(t, harness.Options{NoDetection: true})
 	id, owner, _, _ := proofID(t, c, "all")
 	proofInsert(t, c, owner, id, "kept")
+	// BUG-1135: proofSetup returns while the copies of the new RF 2 database may still seed. A node
+	// killed inside a pull comes back to that pair still seeding (one run listed "slot 6047 ... is
+	// still seeding" at 15 s, its pull of 6047 cancelled by the kill); that is the seeding of
+	// BUG-1011, not the hold this test times. Kill only once every copy is seeded.
+	c.AwaitSeedPassesCurrent(30 * time.Second)
+	c.Await("every copy of the RF 2 database seeded", 5*time.Minute, seededAll(c, 2*8192))
 	c.Kill(owner)
 	booted := time.Now()
 	c.Restart(owner)

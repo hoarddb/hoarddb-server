@@ -89,7 +89,9 @@ sides.
 **Why `Follow` is a bucket as well.** "Who follows v" is answered by the
 followers hash on v for the hot path. `Follow` is the relationship bucket for
 the read that crosses the kind: every follow whose `To` is v, as documents, with
-when it happened, served by `list` with an equality filter.
+when it happened, served by `list` with an equality filter. A bucket `list` answers only for
+the documents held by the node you are connected to, so on a cluster it shows part of the
+followers; use the `Followers` hash on the user for the whole set ([Limitations](limitations.md)).
 
 **Why `Notifications` is a LIFO, `Drafts` a heap and `Settings` a hash.**
 Notifications are read newest first, so a LIFO. `Drafts` is declared as a heap so

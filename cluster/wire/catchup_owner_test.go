@@ -229,11 +229,11 @@ func promotable(t *testing.T, promoted *atomic.Bool, mutate func(*ReplicatorConf
 	})
 }
 
-// TestAPushedRecordsResetIsFinishedBeforeTheHandoffsCatchUpRuns (BUG-0816, review F2): a pushed
-// record is judged divergent on a copy and its reset waits inside the Seeder. The epoch that
-// makes the node the owner commits and the handoff's catch-up starts. It must wait for the
-// reset: if it ran, it would find no source ahead, mark the pair current and let the pair
-// open, and the reset would then land on a serving owner.
+// TestAPushedRecordsResetIsFinishedBeforeTheHandoffsCatchUpRuns (BUG-0816): a pushed record is
+// judged divergent on a copy and its reset waits inside the Seeder. The epoch that makes the
+// node the owner commits and the handoff's catch-up starts. It must wait for the reset: if it
+// ran, it would find no source ahead, mark the pair current and let the pair open, and the
+// reset would then land on a serving owner.
 func TestAPushedRecordsResetIsFinishedBeforeTheHandoffsCatchUpRuns(t *testing.T) {
 	var promoted atomic.Bool
 	seeds := &blockingSeeds{entered: make(chan struct{}), release: make(chan struct{})}

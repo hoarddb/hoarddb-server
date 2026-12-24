@@ -9,10 +9,9 @@ import (
 	"time"
 )
 
-// peekSites are the lookup sites of spec §5.4 classes P, PL and PW (catalog-gc
-// build doc CG-10 and CG-11) that are left now that the earlier cluster
-// engine's sites went with it. Each reads copies a peek took; none holds the
-// bucket's struct.
+// peekSites are the lookup sites classes P, PL and PW that are left now that
+// the earlier cluster engine's sites went with it. Each reads copies a peek
+// took; none holds the bucket's struct.
 var peekSites = map[string]bool{
 	"blob_limit.go:Server.refuseBlobBucketPut":      true,
 	"ttl_sweeper.go:Server.logTTLIndexes":           true,
@@ -50,10 +49,10 @@ func holdsTheStruct(node ast.Node) (string, bool) {
 	return "", false
 }
 
-// TestPeekSitesDoNotHoldTheResidentStruct is CG-10's structural proof: every
-// peek site reads a bucketFacts copy, so none of them reaches the struct the
-// swap (CG-13) replaces with a record that can be recycled. A site that is
-// renamed or moved fails here too, rather than leaving the list silently.
+// TestPeekSitesDoNotHoldTheResidentStruct: every peek site reads a
+// bucketFacts copy, so none of them reaches the struct the swap replaces with
+// a record that can be recycled. A site that is renamed or moved fails here
+// too, rather than leaving the list silently.
 func TestPeekSitesDoNotHoldTheResidentStruct(t *testing.T) {
 	fileSet := token.NewFileSet()
 	found := make(map[string]bool, len(peekSites))
@@ -142,11 +141,11 @@ func TestPeekSettledWaitsOutAnAttach(t *testing.T) {
 	}
 }
 
-// TestJoinFenceReadsSettledPeeks pins the repl-path peeks (CG-11).
-// bucketStoreOpen waits out an attach and then answers on the id the attach
-// stored; bucketServed answers at once on the same id; neither reports a
-// bucket a drop closed; and the placement pass calls the first once per held
-// bucket, so it allocates nothing.
+// TestJoinFenceReadsSettledPeeks pins the repl-path peeks. bucketStoreOpen
+// waits out an attach and then answers on the id the attach stored;
+// bucketServed answers at once on the same id; neither reports a bucket a
+// drop closed; and the placement pass calls the first once per held bucket,
+// so it allocates nothing.
 func TestJoinFenceReadsSettledPeeks(t *testing.T) {
 	s := newTestServer(t)
 	createTestBucket(t, s, "app", "attached", BucketTypeHash)

@@ -62,10 +62,10 @@ func (r *recordingPlanSource) DescribeBucket(ctx context.Context, database, buck
 	return r.inner.DescribeBucket(ctx, database, bucket)
 }
 
-// TestPlanFromExistingDatabase is spec T9: against a ring server with the design
-// created, --from builds the model the equivalent model file holds, and the only
-// calls it makes are the listing and the declarations. planDatabaseSource has no
-// method that reads a document, so a document read cannot be made through it.
+// TestPlanFromExistingDatabase: against a ring server with the design created,
+// --from builds the model the equivalent model file holds, and the only calls it
+// makes are the listing and the declarations. planDatabaseSource has no method
+// that reads a document, so a document read cannot be made through it.
 func TestPlanFromExistingDatabase(t *testing.T) {
 	_, client := planFromLiveDatabase(t)
 	source := &recordingPlanSource{inner: ringPlanSource{client: client}}

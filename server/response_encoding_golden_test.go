@@ -70,12 +70,6 @@ func responseGoldenCases(t testing.TB) map[string]any {
 		"UserMutationResponse/ok":     UserMutationResponse{Success: true, Message: "m", Version: 2, Changed: []string{"roles"}},
 		"UserListResponse/one":        UserListResponse{Users: []UserInfo{user}, Version: 2, Master: "n1", MasterAddr: "h:1"},
 		"UserGetResponse/found":       UserGetResponse{Found: true, User: user, Version: 2},
-		"RestoreStartResponse/ok":     RestoreStartResponse{Success: true, SessionID: "s", Created: true, MissingIndexes: []string{"i"}},
-		"RestoreChunkResponse/ok":     RestoreChunkResponse{Success: true, Documents: 3},
-		"RestoreDoneResponse/ok":      RestoreDoneResponse{Success: true, Applied: 3, Skipped: 1, ElementsApplied: 2},
-		"DumpStartResponse/ok":        DumpStartResponse{Success: true, Message: "m"},
-		"DumpChunkResponse/ok":        DumpChunkResponse{Success: true, Data: []byte("xyz"), EOF: true, Documents: 1, Section: "stores"},
-		"DumpDoneResponse/ok":         DumpDoneResponse{Success: true, Bytes: 9, Documents: 2, Digest: "sha256:ab", Elements: 1, StoresDigest: "sha256:cd"},
 		"ErrorResponse/code":          ErrorResponse{Code: 5, Message: "m", MaxResultBytes: 10, RetainedBytes: 11},
 		"exists/true":                 map[string]bool{"exists": true},
 		"exists/false":                map[string]bool{"exists": false},
@@ -88,21 +82,19 @@ func responseGoldenCases(t testing.TB) map[string]any {
 // and writing the result. Do not regenerate it from a tree with the fix in it:
 // that would make this test compare the new encoding with itself.
 //
-// One deliberate wire change has been made by hand since: catalog-gc build
-// step CG-1 removed HealthResponse.EntryCount, so the two HealthResponse
-// entries lost the 20-byte entrycount element and 20 from their length prefix.
-// Another, peek({limit: N}): PeekResponse/found answers an items array where
-// it answered a data document (the peek-n-spec record §3). A third,
-// BUG-0493: AuthResponse/ok gained the trailing int32 element
-// password_min_length (25 bytes, here zero), so its length prefix rose by 25.
-// A fourth, BUG-0517: SearchResponse/hit gained the bool has_more (11 bytes,
-// here false) between message and index_used, so its length prefix rose by 11.
-// A fifth, pop({limit: N}): PopResponse/found answers an items array where it
-// answered a data document, the same bytes as PeekResponse/found
-// (the pop-n-spec record §4.1). A sixth, the login exchange: AuthResponse/ok lost
-// token (15 bytes), token_expires_at (26) and token_deadline (24) and gained
-// the trailing string server_final (33 bytes for "v=c2lnbmF0dXJl"), so its
-// length prefix fell from 204 to 172.
+// One deliberate wire change has been made by hand since:
+// HealthResponse.EntryCount was removed, so the two HealthResponse entries lost
+// the 20-byte entrycount element and 20 from their length prefix. Another,
+// peek({limit: N}): PeekResponse/found answers an items array where it answered a
+// data document. A third, BUG-0493: AuthResponse/ok gained the trailing int32
+// element password_min_length (25 bytes, here zero), so its length prefix rose by
+// 25. A fourth, BUG-0517: SearchResponse/hit gained the bool has_more (11 bytes,
+// here false) between message and index_used, so its length prefix rose by 11. A
+// fifth, pop({limit: N}): PopResponse/found answers an items array where it
+// answered a data document, the same bytes as PeekResponse/found. A sixth, the
+// login exchange: AuthResponse/ok lost token (15 bytes), token_expires_at (26)
+// and token_deadline (24) and gained the trailing string server_final (33 bytes
+// for "v=c2lnbmF0dXJl"), so its length prefix fell from 204 to 172.
 const goldenPath = "testdata/response_encoding_golden.json"
 
 // TestResponseEncodingUnchangedFromBUG0120Base pins the wire bytes of every

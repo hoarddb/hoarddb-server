@@ -33,7 +33,7 @@ func newSeedingView(deps seedViewDeps) *nodeSeedingView { return &nodeSeedingVie
 
 // Status returns one row for every held record that is not ready. It walks every held record
 // once, under the Reconciler's lock for the walk only, because nothing indexes the pairs that
-// are not ready (build note S4, Owner question 1).
+// are not ready.
 func (v *nodeSeedingView) Status() []SeedRow {
 	names := map[uint64]string{}
 	for _, database := range v.deps.State().Databases {

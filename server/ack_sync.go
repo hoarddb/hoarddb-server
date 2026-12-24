@@ -139,8 +139,7 @@ func (e *writeNotDurableError) answerPop(answer *transport.Frame, target string)
 }
 
 // forClaim is the failure worded for a claim whose answer holds no lease:
-// its entries wait out any lease it granted, so claiming again is safe
-// (claim-ack-spec 5.4, text 3).
+// its entries wait out any lease it granted, so claiming again is safe.
 func (e *writeNotDurableError) forClaim(target string) error {
 	return &sentencedError{cause: e, message: fmt.Sprintf("the claim on %s wrote to the bucket, but the write could not be written to disk (%v), "+
 		"so the claim is not acknowledged and any lease it granted is not in this answer. Entries it claimed return to the queue when the lease ends, "+
@@ -150,7 +149,7 @@ func (e *writeNotDurableError) forClaim(target string) error {
 
 // answerClaim is answerPop for a claim that took entries: its answer, with the
 // lease, restamped applied with a message that says the lease is not yet
-// durable (claim-ack-spec 5.4, text 4).
+// durable.
 func (e *writeNotDurableError) answerClaim(answer *transport.Frame, target string) (*transport.Frame, error) {
 	payload, err := restampedAnswer(answer.Payload, bson.D{
 		{Key: "message", Value: fmt.Sprintf("claimed from %s, but the lease could not be written to disk (%v), so it is not yet durable: "+

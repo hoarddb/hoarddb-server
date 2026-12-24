@@ -13,9 +13,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The bounds every node agrees on (claim-ack-spec §9.3). They are exported from
-// here so the server's checks and the driver-vector generator read one
-// definition and cannot drift.
+// The bounds every node agrees on. They are exported from here so the server's
+// checks and the driver-vector generator read one definition and cannot drift.
 const (
 	// MaxClaimLimit is the most entries one claim takes.
 	MaxClaimLimit = 100
@@ -38,10 +37,10 @@ const (
 )
 
 // leaseClockToleranceMs is how far a stamped time may fall below the bucket's
-// lease clock before the stamp wins over the clock (claim-ack-spec §4.8).
+// lease clock before the stamp wins over the clock.
 const leaseClockToleranceMs = 5_000
 
-// The reasons a dead entry carries (claim-ack-spec §3.4).
+// The reasons a dead entry carries.
 const (
 	DeadReasonMaxDeliveries = "max_deliveries"
 	DeadReasonCollided      = "collided"
@@ -189,8 +188,8 @@ func parseReturnCountValue(encoded []byte) (uint64, error) {
 	return returns, nil
 }
 
-// deadRecord is the BSON value of an 'x' key (claim-ack-spec §3.4). The field
-// order is the struct's, so every copy encodes the same bytes.
+// deadRecord is the BSON value of an 'x' key. The field order is the
+// struct's, so every copy encodes the same bytes.
 type deadRecord struct {
 	// Data is the stored entry: a document for fifo and lifo, {_id_, priority,
 	// value} for a heap.
@@ -257,7 +256,7 @@ func leaseTag(nameHash, incarnation uint64) uint32 {
 // composeLeaseID is [tag : 4][deadline at grant, ms : 8][nonce : 8]. It reads
 // no clock and no entropy: the deadline is derived in the apply from the
 // effective now, the nonce is stamped by the owner, and every copy of the apply
-// composes the same 20 bytes (claim-ack-spec CA-13).
+// composes the same 20 bytes.
 func composeLeaseID(nameHash, incarnation uint64, deadlineMs int64, nonce [8]byte) [leaseIDBytes]byte {
 	var lease [leaseIDBytes]byte
 	binary.BigEndian.PutUint32(lease[0:4], leaseTag(nameHash, incarnation))
@@ -288,7 +287,7 @@ func parseLeaseID(text string) ([leaseIDBytes]byte, error) {
 const LeaseIDBytes = leaseIDBytes
 
 // ParseLeaseID reads the 40 hex characters a claim returned in lease_id. The
-// server checks it in its handler (claim-ack-spec 9.3), never in a store verb.
+// server checks it in its handler, never in a store verb.
 func ParseLeaseID(text string) ([LeaseIDBytes]byte, error) {
 	return parseLeaseID(text)
 }
@@ -298,13 +297,12 @@ func LeaseIDString(lease [LeaseIDBytes]byte) string {
 	return leaseIDString(lease)
 }
 
-// effectiveNow is the time every lease decision of an apply uses (claim-ack-spec
-// §4.8). A stamp at or above the bucket's lease clock is the time. One below it by
-// no more than the tolerance is absorbed: the clock stands, so an owner clock
-// that stepped back a little cannot reopen a lease. One further below wins over
-// the clock and is reported as a step, for a paced WARN: the clock was ahead
-// and was corrected, and holding it would hold leases for as long as it was
-// ahead.
+// effectiveNow is the time every lease decision of an apply uses. A stamp at or
+// above the bucket's lease clock is the time. One below it by no more than the
+// tolerance is absorbed: the clock stands, so an owner clock that stepped back a
+// little cannot reopen a lease. One further below wins over the clock and is
+// reported as a step, for a paced WARN: the clock was ahead and was corrected, and
+// holding it would hold leases for as long as it was ahead.
 func effectiveNow(stamped int64, st *BucketState) (now int64, stepped bool) {
 	switch {
 	case st.LeaseClock == 0 || stamped >= st.LeaseClock:

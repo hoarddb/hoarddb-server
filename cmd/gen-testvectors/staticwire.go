@@ -3,10 +3,9 @@ package main
 // The server-less vectors (frame, trust and decode-static) carry payloads the
 // generator builds itself. They declare those payloads here, with the tags the
 // published vectors carry, so the rows depend on no type from server/proto.go:
-// that file goes when the legacy protocol does (D2c), and a static row must not
-// go with it. Tags, names and field order are the published bytes — changing
-// one changes every driver's decoder, so this file is part of the wire
-// contract (the vectors-ring-only-plan record, slice 1).
+// that file goes when the legacy protocol does, and a static row must not go
+// with it. Tags, names and field order are the published bytes — changing one
+// changes every driver's decoder, so this file is part of the wire contract.
 
 // wireError is an ERROR frame's payload: the fields the published rows set,
 // in the order the server has always encoded them. The ring has no TIMEOUT code

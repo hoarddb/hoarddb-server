@@ -7,9 +7,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// TestCLIReadsABracketedBareKey is typed-fields T-11: `[digits]` inside a bare
-// key in key position belongs to the key, so a path with a position needs no
-// quotes. A `[` anywhere else still opens an array.
+// TestCLIReadsABracketedBareKey: `[digits]` inside a bare key in key position
+// belongs to the key, so a path with a position needs no quotes. A `[`
+// anywhere else still opens an array.
 func TestCLIReadsABracketedBareKey(t *testing.T) {
 	tests := []struct {
 		name     string

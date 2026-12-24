@@ -11,9 +11,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Build step 12c (document placement spec §6.7, T-38): a filtered update on a
-// bucket recorded spread is refused at the client's door, with the fix in the
-// text, and nothing is logged.
+// A filtered update on a bucket recorded spread is refused at the client's
+// door, with the fix in the text, and nothing is logged.
 
 const spreadUpdateBucket = "Spread"
 const wholeUpdateBucket = "Whole"
@@ -55,10 +54,10 @@ func decodeUpdateAnswer(t *testing.T, reply *transport.Frame, what string) Updat
 	return answer
 }
 
-// TestFilteredUpdateRefusedAtDoorOnSpread is T-38, the standalone door
-// (Server.fencedDispatch): a filtered or multi update on a spread bucket is
-// refused with the fix and nothing changed (a standalone node keeps no log); the same on a whole
-// bucket, and a keyed update on a spread one, still work.
+// TestFilteredUpdateRefusedAtDoorOnSpread covers the standalone door (Server.fencedDispatch): a
+// filtered or multi update on a spread bucket is refused with the fix and nothing changed (a
+// standalone node keeps no log); the same on a whole bucket, and a keyed update on a spread one,
+// still work.
 func TestFilteredUpdateRefusedAtDoorOnSpread(t *testing.T) {
 	s := newTestServer(t)
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {

@@ -7,9 +7,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot is the join half of mixed-build
-// spec 9.3 item 4 and test 21: the text names the first release that carries the cluster's version
-// when the release table records one, and says how to find the build when it does not.
+// TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot is the join half: the text names
+// the first release that carries the cluster's version when the release table records one, and
+// says how to find the build when it does not.
 func TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot(t *testing.T) {
 	const id, addr = "n2", "n2-host:7000"
 	below := cluster.StateRange{Min: 1, Max: 1, Writes: 1}
@@ -18,7 +18,7 @@ func TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot(t *testing.
 	known := joinRangeText(joinRefusal{ID: id, Addr: addr, Build: "devel", Joiner: below, Leader: leader, Release: "1.2.0"})
 	wantKnown := "cannot join n2@n2-host:7000: node n2 runs build devel, which supports cluster versions 1 to 1, " +
 		"and this cluster runs version 2 (first released in 1.2.0). Upgrade n2 to 1.2.0 or later, " +
-		"then run 'join n2@n2-host:7000' again."
+		"then run 'join n2@n2-host:7000 --key-id <key id>' again."
 	if got := knownMessage(t, known); got != wantKnown {
 		t.Fatalf("the text is\n%s\nwant\n%s", got, wantKnown)
 	}
@@ -26,7 +26,7 @@ func TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot(t *testing.
 	unknown := joinRangeText(joinRefusal{ID: id, Addr: addr, Build: "devel", Joiner: below, Leader: leader})
 	wantUnknown := "cannot join n2@n2-host:7000: node n2 runs build devel, which supports cluster versions 1 to 1, " +
 		"and this cluster runs version 2. This build records no release for version 2: run hoarddb-server -v " +
-		"on a cluster member and start n2 on that build or later, then run 'join n2@n2-host:7000' again."
+		"on a cluster member and start n2 on that build or later, then run 'join n2@n2-host:7000 --key-id <key id>' again."
 	unknownText := knownMessage(t, unknown)
 	if unknownText != wantUnknown {
 		t.Fatalf("the text is\n%s\nwant\n%s", unknownText, wantUnknown)
@@ -36,7 +36,7 @@ func TestTheJoinRefusalNamesTheReleaseWhenKnownAndTheFallbackWhenNot(t *testing.
 	}
 
 	// A joiner more than one release newer is told the one-release-at-a-time text with the same two
-	// ways out whether or not a release is recorded (RU-2 note D7; the full text is pinned in
+	// ways out whether or not a release is recorded (the full text is pinned in
 	// TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut), never to upgrade every member to its build.
 	newer := cluster.StateRange{Min: 2, Max: 2, Writes: 2}
 	for _, released := range []string{"1.2.0", ""} {

@@ -3,8 +3,7 @@
 // This file contains the Server business logic methods and in-memory
 // data structures backing the TCP transport. The legacy gRPC service
 // layer it once held was removed when QUIC replaced gRPC entirely; QUIC
-// was later removed too in favor of TCP+TLS (see
-// the quic-removal-decision record).
+// was later removed too in favor of TCP+TLS.
 package server
 
 import (
@@ -27,16 +26,16 @@ import (
 
 // inMemoryBucket is a handle on one bucket for one operation: the bucket's
 // record, the facts copied from it, and the engine built for its type. The
-// registry holds no handle (catalog-gc spec §5.2): a bucket is its record,
-// and a handle is built when an operation needs an engine, as a read view
-// always was. A writer's handle comes from lockBucket, under the record's
-// mutex; a reader's from resolveForRead, from copies taken under db.mu.
+// registry holds no handle: a bucket is its record, and a handle is built
+// when an operation needs an engine, as a read view always was. A writer's
+// handle comes from lockBucket, under the record's mutex; a reader's from
+// resolveForRead, from copies taken under db.mu.
 type inMemoryBucket struct {
 	// rec is the bucket's record, whose mutex is the bucket's only one, and
 	// epoch the claim of the record the handle was built for. Every handle
 	// built while the record's mutex is held checks the epoch first: the
-	// record's slot is reused once its bucket is dropped (spec §5.3). A read
-	// view's rec is nil: a reader holds copies and never touches the record.
+	// record's slot is reused once its bucket is dropped. A read view's rec is
+	// nil: a reader holds copies and never touches the record.
 	rec   *bucketRec
 	epoch uint32
 
@@ -67,7 +66,7 @@ type inMemoryBucket struct {
 	// idxMgr maintains secondary indexes for this bucket's engine (nil if
 	// none declared). buildEngines sets it from the declaration, and nothing
 	// else does: a manager kept apart from the declaration is one that can go
-	// stale (catalog-gc spec N-8).
+	// stale.
 	idxMgr *store.IndexManager
 
 	// decl is the bucket's declaration — its index list and store fields —
@@ -95,7 +94,7 @@ type inMemoryDB struct {
 	table bucketTable
 	// dropped is set, with buckets emptied, when the database is dropped. A
 	// caller that fetched this struct before the drop and locks it after finds
-	// every bucket gone (spec §5.2.2, N-10). Guarded by mu.
+	// every bucket gone. Guarded by mu.
 	dropped bool
 	mu      sync.RWMutex
 }
@@ -240,16 +239,16 @@ func (s *Server) CreateDatabase(name string) (*CreateDatabaseResponse, error) {
 	return resp, err
 }
 
-// createDatabaseCtx creates an incarnation of a database (G-1, G-2): first the
-// dropped incarnations the create carries are applied, then the incarnation is
-// added to the database's live ones — unless this node knows it to be dropped,
-// when the create is a late one and nothing is created. ctx carries the apply
+// createDatabaseCtx creates an incarnation of a database: first the dropped
+// incarnations the create carries are applied, then the incarnation is added
+// to the database's live ones — unless this node knows it to be dropped, when
+// the create is a late one and nothing is created. ctx carries the apply
 // sequence, which a new marker records as the log position it was created at.
 //
 // A client's request to a node that coordinates for itself is a create of a
 // database that is not live here, in an incarnation minted here, whatever the
-// request said (G-9). A create logged before generations existed is the
-// legacy incarnation, and a no-op on a database already live.
+// request said. A create logged before generations existed is the legacy
+// incarnation, and a no-op on a database already live.
 func (s *Server) createDatabaseCtx(ctx context.Context, req CreateDatabaseRequest) (*CreateDatabaseResponse, error) {
 	name := req.Name
 	if refusal := s.databaseNameRefusal(name); refusal != nil {
@@ -360,8 +359,8 @@ func (s *Server) CreateBucket(req CreateBucketRequest) (*CreateBucketResponse, e
 
 // createBucketLocked validates the request and commits its create batch — the catalog entry with a freshly allocated id and
 // the slot recorded once, here, and the state document whose applied_seq is
-// the create floor: the apply sequence in ctx (spec §5.2.2). A name already in
-// the catalog is not created again: it is attached from its entry.
+// the create floor: the apply sequence in ctx. A name already in the catalog is not created again: it is
+// attached from its entry.
 func (s *Server) createBucketLocked(ctx context.Context, req CreateBucketRequest) (*CreateBucketResponse, error) {
 	if req.Database == "" {
 		return &CreateBucketResponse{Success: false, Message: "database name required"}, nil
@@ -584,7 +583,7 @@ func (s *Server) createBucketLocked(ctx context.Context, req CreateBucketRequest
 // the bucket in: the one the request carries when it was stamped before it was
 // logged, the legacy one for a create logged before generations existed, and
 // for a client's request to a node that coordinates for itself the one most
-// recently added to the database here, or a new one (G-5, G-9).
+// recently added to the database here, or a new one.
 func (s *Server) bucketCreateGeneration(ctx context.Context, req CreateBucketRequest) (int64, error) {
 	if generationsTrusted(ctx) {
 		if req.DatabaseGeneration == 0 {
@@ -619,12 +618,11 @@ func existingFactorPhrase(declared int32, effective int) string {
 // Empty: create. An entry of a dropped database the expander has not reached
 // (id at or below the drop's max_id): create over it, converting the old entry
 // into its reclaim record — slot, id and type taken from the old entry, never
-// from this create — in the create's own batch (spec §5.2.2, Q21); the create
-// is never refused for a pending expansion. Any other entry is catalogued but
-// not attached — its attach failed at load (a missing encryption key, say) —
-// and is attached rather than given a new id, which would orphan the
-// catalogued one and everything recorded under it. A non-nil response is a
-// failure to report.
+// from this create — in the create's own batch; the create is never refused
+// for a pending expansion. Any other entry is catalogued but not attached —
+// its attach failed at load (a missing encryption key, say) — and is attached
+// rather than given a new id, which would orphan the catalogued one and
+// everything recorded under it. A non-nil response is a failure to report.
 func (s *Server) catalogedCreate(req CreateBucketRequest) (converted *reclaimRecord, attach *catalogEntry, failure *CreateBucketResponse) {
 	entry, catalogued, err := s.readCatalogEntry(req.Database, req.Name)
 	if err != nil {
@@ -668,8 +666,8 @@ func (s *Server) publishAttachLocked(bucket *inMemoryBucket, slot uint16, id uin
 	rec := bucket.rec
 	wasAttached := rec.id.Load() != 0
 	// The slot, the type and the declarations are published before id is
-	// stored: a reader that loads a non-zero id reads them with no lock (I-1),
-	// so the store is what publishes them.
+	// stored: a reader that loads a non-zero id reads them with no lock, so the
+	// store is what publishes them.
 	bucket.slot = slot
 	rec.slot = slot
 	rec.bucketType = bucketTypeCode(bucket.bucketType)
@@ -706,9 +704,9 @@ func (s *Server) buildEngines(bucket *inMemoryBucket, kv storage.KV, slot uint16
 		owed = &bucket.owedCarry
 	}
 	// An index recorded on a path is published, so the catalog keeps it, but
-	// never maintained, planned or enforced (spec §4.9.7). The manager is set
-	// whether or not one is built, so an engine rebuilt over a declaration
-	// with no usable index keeps no manager from before.
+	// never maintained, planned or enforced. The manager is set whether or not
+	// one is built, so an engine rebuilt over a declaration with no usable index
+	// keeps no manager from before.
 	bucket.idxMgr = nil
 	if specs := usableIndexSpecs(bucket.declaredIndexes()); len(specs) > 0 {
 		// Only the hash store maintains secondary indexes today; btree buckets
@@ -869,9 +867,9 @@ func (s *Server) InsertCtx(ctx context.Context, req InsertRequest) (*InsertRespo
 		}
 	}
 	req.Data["_id_"] = key
-	// A top-level name no path can reach is refused (E-18), and then a value
-	// the bucket's declaration does not accept, except in read repair's put of
-	// a document an owner already stores (spec §5.6).
+	// A top-level name no path can reach is refused, and then a value the
+	// bucket's declaration does not accept, except in read repair's put of a
+	// document an owner already stores.
 	if !req.Admitted {
 		if err := refuseUnreachableNames(req.Data, req.Database, req.Bucket); err != nil {
 			return nil, err
@@ -1087,8 +1085,8 @@ func (s *Server) BatchInsertCtx(ctx context.Context, req BatchInsertRequest) (*B
 }
 
 // noteOverBoundBatch records, for the client's answer, a batch the store would
-// not commit whole (BUG-0467 G11). This handler still answers in band, because
-// a replica's apply and a replay read that shape (the sink's tooLarge, set by
+// not commit whole (BUG-0467). This handler still answers in band, because a
+// replica's apply and a replay read that shape (the sink's tooLarge, set by
 // noteApplyOutcome, and BATCH_PUT_OK with success false); only the answer to
 // the client is the ERROR frame BATCH_TOO_LARGE, which overBoundAnswer builds
 // from what is recorded here. The storage key the batch stopped at is an
@@ -1292,7 +1290,7 @@ func (s *Server) PushCtx(ctx context.Context, req PushRequest) (*PushResponse, e
 			return &PushResponse{Success: false, Message: failureMessage("heap push failed", err)}, nil
 		}
 	// A push on a hash or btree bucket is an insert of the document under its
-	// _id_ (spec §6.3), so it refuses an _id_ the bucket holds.
+	// _id_, so it refuses an _id_ the bucket holds.
 	case BucketTypeHash:
 		_, err := bucket.hashStore.PutBelow(applyInfoFrom(ctx, s), store.PutRequest{Key: id, Value: req.Data, Version: writeVersionFrom(ctx),
 			RefuseExisting: req.verb == verbInsert})
@@ -1424,11 +1422,11 @@ func (s *Server) PopCtx(ctx context.Context, req PopRequest) (*PopResponse, erro
 	}
 
 	// A pop first returns the leases that have ended, at the owner's stamped
-	// time; a logged pop with none skips the return step (claim-ack-spec 4.10).
+	// time; a logged pop with none skips the return step.
 	popped, err := engine.popN(applyInfoFrom(ctx, s), limit, s.popLeaseNow(ctx, req.LeaseNow), visit)
 	removed := popped.Removed
 	// A pop that found nothing but wrote (it returned or dead-lettered a lease)
-	// is not an empty pop: its answer waits for the sync (build doc B-7).
+	// is not an empty pop: its answer waits for the sync.
 	s.noteApplyOutcome(ctx, appliedWrite{database: req.Database, bucket: req.Bucket, b: bucket, op: "POP", emptyPop: err == nil && removed == 0 && !popped.Delivery.Wrote}, err)
 	if err == nil {
 		s.noteDelivery(ctx, req.Database, req.Bucket, popped.Delivery)
@@ -1568,7 +1566,7 @@ func (s *Server) Peek(req PeekRequest) (*PeekResponse, error) {
 
 // maxPopLimit is the most entries one pop removes. It is a tenth of peek's
 // cap because a pop's answer is the only copy of what it removed: an answer
-// lost after the commit loses every entry in it (pop-n-spec.md section 7).
+// lost after the commit loses every entry in it.
 const maxPopLimit = 100
 
 // requestLimit is the count a request asks for: zero or absent is one. advice

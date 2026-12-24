@@ -39,6 +39,31 @@ var legacyDataOpcodes = map[transport.Opcode]bool{
 	transport.OpDeclareStoreFields: true, transport.OpBucketInfo: true,
 }
 
+// nonDataOpcodes are the opcodes that are neither ring opcodes nor legacy data: the handshake
+// and its replies, response frames, heartbeats and observability, user and auth-config
+// management, the unimplemented bulk stream, and the earlier cluster mode's opcodes (which
+// NewHandler refuses with ErrOldClusterOpcode). TestEveryOpcodeIsClassifiedForLegacyRefusal reads
+// this list, so a new opcode is placed here or refused as legacy data.
+var nonDataOpcodes = map[transport.Opcode]bool{
+	transport.OpAuth: true, transport.OpAuthOK: true, transport.OpAuthFail: true,
+	transport.OpAuthChallenge: true, transport.OpAuthProof: true,
+	transport.OpGetResponse: true, transport.OpExistsResponse: true, transport.OpUpsertOK: true,
+	transport.OpBatchPutOK: true, transport.OpBatchOK: true, transport.OpBatchUpsertOK: true,
+	transport.OpFIFOPopResponse: true, transport.OpLIFOPopResponse: true, transport.OpBTreeResponse: true,
+	transport.OpHeapPopResponse: true, transport.OpBlobReadResponse: true, transport.OpGetFastResponse: true,
+	transport.OpPing: true, transport.OpPong: true, transport.OpError: true,
+	transport.OpHealthCheck: true, transport.OpListNodes: true,
+	transport.OpUserCreate: true, transport.OpUserAlter: true, transport.OpUserDrop: true,
+	transport.OpUserList: true, transport.OpUserGet: true, transport.OpUserGrant: true, transport.OpUserRevoke: true,
+	transport.OpAuthConfigPush: true, transport.OpAuthConfigAck: true,
+	transport.OpStreamOpen: true, transport.OpStreamData: true, transport.OpStreamEnd: true, transport.OpStreamAck: true,
+	transport.OpGossip: true, transport.OpReplPush: true, transport.OpReplAck: true,
+	transport.OpMigrateStart: true, transport.OpMigrateData: true, transport.OpMigrateDone: true,
+	transport.OpClusterPropose: true, transport.OpClusterAdd: true, transport.OpMigrate: true,
+	transport.OpClusterRemove: true, transport.OpClusterProbe: true, transport.OpClusterProbeReply: true,
+	transport.OpVersionedGet: true, transport.OpMembershipChange: true,
+}
+
 // ErrOldClusterOpcode is the answer to the eleven opcodes of the earlier cluster mode: the
 // eight its members sent one another and the three its operator sent. This build has no such
 // mode, so every node answers each of them with this one refusal, whatever the frame carries.

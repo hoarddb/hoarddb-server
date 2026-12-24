@@ -48,7 +48,7 @@ func TestFingerprintFormatUnified(t *testing.T) {
 }
 
 // TestSingleNodeUnaffected: no seeds means no pinning and no new failure mode, and a node that
-// declares no peers still starts as a cluster of one (cluster-always-on spec 7.3, step A3).
+// declares no peers still starts as a cluster of one.
 func TestSingleNodeUnaffected(t *testing.T) {
 	if _, err := startOneNodeClusterForTest(t); err != nil {
 		t.Fatalf("a one-member cluster with no seeds: %v", err)

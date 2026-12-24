@@ -13,12 +13,12 @@ import (
 // reference model that shares no code with slot.go, and a ghost of the real
 // world (what the other nodes really hold, what the range on disk really
 // holds) that the safety properties are checked against. The harness plays the
-// caller (U44, U46): it persists, executes each action and reloads after a
-// crash at any step.
+// caller: it persists, executes each action and reloads after a crash at any
+// step.
 
-// slotRef is the reference: the table of seeding §3 and §8 written as a plain
-// switch over the persisted state and a handful of facts, with its own
-// bookkeeping of what was attested.
+// slotRef is the reference: the table written as a plain switch over the
+// persisted state and a handful of facts, with its own bookkeeping of what
+// was attested.
 type slotRef struct {
 	// persisted, loaded from the record before each step
 	state SlotState
@@ -213,7 +213,7 @@ func (m *slotRef) reconcile(e Reconciled) SlotAction {
 		return SlotAction{Ignored: true}
 	}
 	// The committed epoch moved since the last view this process held: an
-	// attempt that registered a cut under the old epoch is stale (seeding §6).
+	// attempt that registered a cut under the old epoch is stale.
 	moved := m.known && m.epoch < e.Epoch
 	if !m.known || m.attEpoch != e.Epoch || !slices.Equal(m.attCopies, copies) || m.att == nil {
 		m.att, m.attEpoch, m.attCopies = map[string]cluster.Position{}, e.Epoch, copies
@@ -483,8 +483,8 @@ func (s *slotSim) exec(act SlotAction, ev SlotEvent, before SlotState) {
 	}
 }
 
-// beginAttempt mirrors U12's AttemptWritten: a fresh attempt record, allowed
-// only over an absent, seeding or ready record.
+// beginAttempt mirrors the seed machine's AttemptWritten: a fresh attempt
+// record, allowed only over an absent, seeding or ready record.
 func (s *slotSim) beginAttempt(act SlotAction, before SlotState) {
 	switch s.rec.State {
 	case SlotAbsent:
@@ -496,7 +496,7 @@ func (s *slotSim) beginAttempt(act SlotAction, before SlotState) {
 		}
 	case SlotSeeding, SlotReady:
 	default:
-		return // U12 refuses an attempt on a retired record
+		return // the seed machine refuses an attempt on a retired record
 	}
 	s.rec.State, s.rec.Phase, s.rec.Cut, s.rec.Applied, s.rec.Cursor = SlotSeeding, PhaseReset, cluster.Position{}, cluster.Position{}, nil
 	s.rangeOnDisk = slotRangePartial

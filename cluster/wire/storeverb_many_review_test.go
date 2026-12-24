@@ -21,10 +21,10 @@ func countManyDryRuns(t *testing.T) *atomic.Int64 {
 	return &runs
 }
 
-// TestAManyRefusalMakesOneDryRun: an R6 refusal is judged with one ordered dry run, which also yields
-// the fit, and its text comes from the call that judged it. A binary search over the dry run, repeated
-// by Explain, held the pair lock for about half a second on this list (900-byte id, 8 count-by
-// aggregates, 700 elements), during which every document of the slot waits (a few ms).
+// TestAManyRefusalMakesOneDryRun: a too-large refusal is judged with one ordered dry run, which also
+// yields the fit, and its text comes from the call that judged it. A binary search over the dry run,
+// repeated by Explain, held the pair lock for about half a second on this list (900-byte id, 8
+// count-by aggregates, 700 elements), during which every document of the slot waits (a few ms).
 func TestAManyRefusalMakesOneDryRun(t *testing.T) {
 	node := u30iOpen(t, t.TempDir())
 	id, elements := wideByRig(t, node, 8, 700)
@@ -39,7 +39,7 @@ func TestAManyRefusalMakesOneDryRun(t *testing.T) {
 }
 
 // TestAManyRefusalOnThePendingStateKeepsItsText: a put many refused for an aggregate on the pending state
-// (a pending put of 2^61 under another key) is answered with its R5 text. The text must come from the
+// (a pending put of 2^61 under another key) is answered with its own text. The text must come from the
 // state the write was judged on: re-judged on the committed store, where the pending put is not yet, the
 // put many passes, and the answer fell back to a generic text that names no element.
 func TestAManyRefusalOnThePendingStateKeepsItsText(t *testing.T) {

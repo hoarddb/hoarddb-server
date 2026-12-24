@@ -10,9 +10,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// TestPathGrammar is spec §11.11's grammar list: three paths parse into the
-// segments they name, and every malformed key is refused with E-14's grammar
-// variant, wrapped in ErrPathRefused.
+// TestPathGrammar is the grammar list: three paths parse into the segments
+// they name, and every malformed key is refused with E-14's grammar variant,
+// wrapped in ErrPathRefused.
 func TestPathGrammar(t *testing.T) {
 	parsed := []struct {
 		key  string
@@ -120,7 +120,7 @@ func TestBracketsAndDotsCannotBeConfused(t *testing.T) {
 }
 
 // TestUndottedKeyTakesTheOneLookupPath: a key without "." or "[" is parsed and
-// resolved with one map lookup and no allocation (spec §4.9.5).
+// resolved with one map lookup and no allocation.
 func TestUndottedKeyTakesTheOneLookupPath(t *testing.T) {
 	document := map[string]interface{}{"Age": int32(36), "Name": "Ana"}
 	var resolved interface{}
@@ -146,7 +146,7 @@ func TestUndottedKeyTakesTheOneLookupPath(t *testing.T) {
 	}
 }
 
-// resolverCase is one row of the table both resolvers run (T-12).
+// resolverCase is one row of the table both resolvers run.
 type resolverCase struct {
 	path  string
 	found bool
@@ -196,9 +196,9 @@ var resolverCases = []resolverCase{
 }
 
 // TestResolversAgree is the shared table the decoded resolver and the raw
-// resolver run (spec §4.9.6, K4): every path resolves to the same value, or is
-// absent, on both representations of one document. The raw resolver is the
-// library's Lookup over the path as the server compiles it (libraryPath).
+// resolver run: every path resolves to the same value, or is absent, on both
+// representations of one document. The raw resolver is the library's Lookup
+// over the path as the server compiles it (libraryPath).
 func TestResolversAgree(t *testing.T) {
 	raw, err := bson.Marshal(resolverDocument)
 	if err != nil {
@@ -248,7 +248,7 @@ func mustParsePath(t testing.TB, key string) fieldPath {
 }
 
 // BenchmarkPath measures a path's resolution per document. undotted must
-// equal a bare map lookup within noise, with no allocation (spec §4.9.5).
+// equal a bare map lookup within noise, with no allocation.
 func BenchmarkPath(b *testing.B) {
 	document := map[string]interface{}{
 		"Name": "Ana",

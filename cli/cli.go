@@ -1,9 +1,8 @@
 // Package cli provides the interactive command-line interface for hoardDB.
 //
-// The CLI connects to a hoardDB server over TCP+TLS (the driver listener,
-// the tcp-protocol-spec record), reads user input from a REPL
-// (Read-Eval-Print Loop), parses HQL commands, and dispatches them to the
-// appropriate handler.
+// The CLI connects to a hoardDB server over TCP+TLS (the driver listener),
+// reads user input from a REPL (Read-Eval-Print Loop), parses HQL commands,
+// and dispatches them to the appropriate handler.
 package cli
 
 import (
@@ -107,14 +106,14 @@ func WithTLS(enabled bool) CLIOption {
 	}
 }
 
-// WithInsecureTLS disables server identity verification (the driver-spec record
-// §3.2: "insecure mode a named loud option" — never a silent default). With
-// this off (the default), Connect verifies the server's certificate against
-// a persisted trust-on-first-use store and refuses a server whose key
-// changed since the last connection; with this on, Connect accepts any
-// certificate at all and prints a loud warning naming the address it just
-// trusted blindly. Intended for local development against a server whose
-// self-signed certificate is regenerated on every restart.
+// WithInsecureTLS disables server identity verification ("insecure mode a named
+// loud option" — never a silent default). With this off (the default), Connect
+// verifies the server's certificate against a persisted trust-on-first-use
+// store and refuses a server whose key changed since the last connection; with
+// this on, Connect accepts any certificate at all and prints a loud warning
+// naming the address it just trusted blindly. Intended for local development
+// against a server whose self-signed certificate is regenerated on every
+// restart.
 func WithInsecureTLS(enabled bool) CLIOption {
 	return func(c *CLI) {
 		c.insecureTLS = enabled
@@ -132,7 +131,7 @@ func WithPinnedFingerprint(fingerprint string) CLIOption {
 
 // WithNewPasswordSource configures where a user-creation password is read
 // from: a 0600 file, or stdin. Neither ever puts the password on the command
-// line, so it cannot land in shell history or ps output (spec 6.3).
+// line, so it cannot land in shell history or ps output.
 func WithNewPasswordSource(file string, stdin bool) CLIOption {
 	return func(c *CLI) {
 		c.passwordFile = file
@@ -301,8 +300,7 @@ func (c *CLI) Run() error {
 	// The session's history is the editor's own list of what this session
 	// typed: Up and Down recall it, and it goes when the session does. Nothing
 	// is read from or written to a file — a statement names buckets, users and
-	// keys, and there is no record of them left behind (owner decision,
-	// 2026-10-11).
+	// keys, and there is no record of them left behind.
 	editor := c.newEditor()
 	if interactive && c.stdoutIsTTY {
 		c.printBanner()
@@ -542,15 +540,14 @@ func (c *CLI) Connect() error {
 	return nil
 }
 
-// buildTLSConfig builds the CLI's server-verification policy
-// (the driver-spec record §3.2): by default, a persisted trust-on-first-use
-// store with an interactive prompt on a server this client has never seen
-// before, and a hard failure if a known server's key ever changes
-// (transport.ClientVerifyPeerCertFunc already enforces the mismatch case —
-// this only has to supply a real store and a real prompt). WithInsecureTLS
-// is the named, loud escape hatch; without it, the CLI is the reference
-// client other drivers copy behavior from, so it must not silently trust
-// whatever certificate is presented, which is what passing a nil
+// buildTLSConfig builds the CLI's server-verification policy: by default, a
+// persisted trust-on-first-use store with an interactive prompt on a server
+// this client has never seen before, and a hard failure if a known server's
+// key ever changes (transport.ClientVerifyPeerCertFunc already enforces the
+// mismatch case — this only has to supply a real store and a real prompt).
+// WithInsecureTLS is the named, loud escape hatch; without it, the CLI is the
+// reference client other drivers copy behavior from, so it must not silently
+// trust whatever certificate is presented, which is what passing a nil
 // knownServers store to transport.MakeClientTLSConfig means.
 func (c *CLI) buildTLSConfig() (*tls.Config, error) {
 	if c.fingerprint != "" {
@@ -632,8 +629,8 @@ func (e *endedLoginError) Error() string { return e.refusal.Error() }
 func (e *endedLoginError) Unwrap() []error { return []error{e.refusal, e.ended} }
 
 // loginFailure types a failed exchange. The Login sees the server's refusal itself, so it can end
-// (§6.1's terminal rule); the CLI keeps the refusal it saw so the caller still gets the
-// *AuthError (exit 7, the reason's advice) and not the library's text.
+// (the terminal rule); the CLI keeps the refusal it saw so the caller still gets the *AuthError
+// (exit 7, the reason's advice) and not the library's text.
 func (c *CLI) loginFailure(err error) error {
 	if errors.Is(err, ringclient.ErrLoginEnded) {
 		if c.refusal != nil {

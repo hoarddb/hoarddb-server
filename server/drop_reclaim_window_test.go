@@ -18,9 +18,9 @@ import (
 // steps reclaimed a range whose name was still linked. A reader parked between
 // its lookup and its snapshot (it holds db.mu for reading, which is also what
 // holds the drop's unlink back) then took its snapshot over an emptied range
-// and read the bucket as found with no documents: the reader rule of spec
-// §5.2.2 broken by the real reclaimer, where TestReaderAcrossADropSeesAllOrNothing
-// stands one in at the hand-off.
+// and read the bucket as found with no documents: the reader rule broken by the
+// real reclaimer, where TestReaderAcrossADropSeesAllOrNothing stands one in at the
+// hand-off.
 
 // fillWindowBucket creates database/bucket on s and puts whole documents in it.
 func fillWindowBucket(t *testing.T, s *Server, database, bucket string, whole int) {

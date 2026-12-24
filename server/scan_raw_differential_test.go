@@ -19,21 +19,20 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// The raw-byte scan differential (bson-codec-spec 7.2, build doc step 7a,
-// path "scan"). A filtered scan used to decode every visited document into a
-// map and match the map. The oracle below is that map path, copied from
-// server/scan_filter.go and server/scan.go as they stood before the move
-// (next at 8fc40221), and the tests put the oracle and the server's path
-// through the same documents and the same filters: the documents of the
-// existing tests, the v1.0 corpus, and generated documents with every BSON
-// type. They compare whether each document matches and every error, and, at
-// the page level, the documents, their order, Total and HasMore.
+// The raw-byte scan differential (path "scan"). A filtered scan used to
+// decode every visited document into a map and match the map. The oracle
+// below is that map path, copied from server/scan_filter.go and
+// server/scan.go as they stood before the move, and the tests put the oracle
+// and the server's path through the same documents and the same filters: the
+// documents of the existing tests, the v1.0 corpus, and generated documents
+// with every BSON type. They compare whether each document matches and every
+// error, and, at the page level, the documents, their order, Total and
+// HasMore.
 //
-// One difference is ruled, not a failure: where a document repeats a key on
-// the path, the map keeps the last element and the resolver finds the first
-// (spec 5.2, "On duplicate keys it returns the first match"). Every server
-// write encodes a Go map, which cannot repeat a key, so no stored document
-// does; the corpus has none. The tally counts them apart.
+// One difference is accepted, not a failure: where a document repeats a key
+// on the path, the map keeps the last element and the resolver finds the
+// first. Every server write encodes a Go map, which cannot repeat a key, so
+// no stored document does; the corpus has none. The tally counts them apart.
 
 // --- the oracle: the map matcher, as it was ---
 
@@ -261,7 +260,7 @@ func oracleScanFilteredPage(bucket *inMemoryBucket, req ScanRequest, page filter
 // type, and, unless sampled under the race detector, the v1.0 corpus. A
 // TrustStored document whose inside is malformed has no map to compare with,
 // because the map decode refuses it; those are out of this differential
-// (the resolver's own differential covers them, step 2b).
+// (the resolver's own differential covers them).
 func differentialDocuments(t *testing.T) []probeDocument {
 	t.Helper()
 	var documents []probeDocument
@@ -640,8 +639,8 @@ func compareMatchers(t *testing.T, document probeDocument, random *rand.Rand, pa
 			}
 			continue
 		}
-		// The ruled difference cannot reach a document the server stored:
-		// no corpus record repeats a key, so one that does fails here.
+		// The accepted difference cannot reach a document the server stored: no
+		// corpus record repeats a key, so one that does fails here.
 		if repeats && wantErr == nil && gotErr == nil && filterMeetsRepeatedKey(filter, document.raw) &&
 			!strings.HasPrefix(document.name, "v1 record") {
 			tally.duplicateKeyRuled++
@@ -883,7 +882,7 @@ func storedDocumentMatches(raw []byte, filter *compiledFilter) (bool, error) {
 	return filter.matchesDocument(document)
 }
 
-// --- the sorted scan (build doc step 7a, path "sorted scan") ---
+// --- the sorted scan (path "sorted scan") ---
 
 // oracleScanSortedPage is scanSortedPage as it was: pass 1 decodes each
 // visited document into a map, matches the map and takes the sort key from

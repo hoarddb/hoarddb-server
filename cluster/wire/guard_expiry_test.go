@@ -6,9 +6,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// An expired document is absent (expiry spec 3.2), and a guard on an absent document is
-// NOT_FOUND before any comparison (guarded-update spec 8), so the guard must be judged at the
-// attempt's instant, not against the stored fields of a document that has expired.
+// An expired document is absent, and a guard on an absent document is NOT_FOUND before any
+// comparison, so the guard must be judged at the attempt's instant, not against the stored
+// fields of a document that has expired.
 func TestGuardTreatsAnExpiredDocumentAsAbsent(t *testing.T) {
 	rig := newExpiryRig(t)
 	rig.apply(expiryInsert(100))

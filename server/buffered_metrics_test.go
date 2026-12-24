@@ -9,8 +9,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// TestBufferedMetricsAreNodeLevel is T18: the five buffered-durability series are registered once, each a
-// single series with no label, and the node config feeds them. Nothing is per database or per bucket.
+// TestBufferedMetricsAreNodeLevel: the five buffered-durability series are registered once, each a single
+// series with no label, and the node config feeds them. Nothing is per database or per bucket.
 func TestBufferedMetricsAreNodeLevel(t *testing.T) {
 	nodeConfig := ringNodeConfig(config.DefaultConfig())
 	counters := map[string]func(){

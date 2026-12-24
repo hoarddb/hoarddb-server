@@ -10,10 +10,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestBatchItemNamingAPartIsRefusedWhole is test 9's BATCH half (B7, rev
-// 2.1): a BATCH envelope is unscoped, so NewHandler never sees its items; the
-// per-item gate refuses an item naming a part, and the whole batch with it,
-// before any item runs, so nothing is placed outside its part.
+// TestBatchItemNamingAPartIsRefusedWhole is test 9's BATCH half: a BATCH
+// envelope is unscoped, so NewHandler never sees its items; the per-item gate
+// refuses an item naming a part, and the whole batch with it, before any item
+// runs, so nothing is placed outside its part.
 func TestBatchItemNamingAPartIsRefusedWhole(t *testing.T) {
 	n := newSpreadNode(t, map[string]interface{}{"stores": []interface{}{map[string]interface{}{"name": "Purchases", "engine": "fifoStore"}}})
 	if reply := n.send(transport.OpPut, InsertRequest{Database: "app", Bucket: "User", Key: "ada", Data: map[string]interface{}{"N": 1}}); reply.Opcode == transport.OpError {
@@ -50,16 +50,15 @@ func TestBatchItemNamingAPartIsRefusedWhole(t *testing.T) {
 	}
 }
 
-// TestRouterGateNeverDeadlocks is test 15 (B4.4), on the real gate and the
-// real fences: 32 goroutines run routed first writes (a mark under the
-// template's fence, the part's create under its fence exclusively, the write
-// under it shared), routed reads, drops (the gate exclusively, then each part's
-// fence and the template's), and background exclusive fence holds (a
-// snapshot, a take-over's open), and all finish by the deadline under -race.
-// The mark carries withRouterGateHeld and never takes the gate again, as
-// Cluster.routeSpreadWrite skips a template write that carries it; a mark
-// that takes the gate again deadlocks behind a queued drop (the reviewer's
-// rw/main.go).
+// TestRouterGateNeverDeadlocks is test 15, on the real gate and the real
+// fences: 32 goroutines run routed first writes (a mark under the template's
+// fence, the part's create under its fence exclusively, the write under it
+// shared), routed reads, drops (the gate exclusively, then each part's fence
+// and the template's), and background exclusive fence holds (a snapshot, a
+// take-over's open), and all finish by the deadline under -race. The mark
+// carries withRouterGateHeld and never takes the gate again, as
+// Cluster.routeSpreadWrite skips a template write that carries it; a mark that
+// takes the gate again deadlocks behind a queued drop.
 func TestRouterGateNeverDeadlocks(t *testing.T) {
 	s := &Server{}
 	template := placementOf("app", "User")

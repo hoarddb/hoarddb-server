@@ -9,12 +9,10 @@ import (
 	"syscall"
 )
 
-// lockStoreDirectory takes the advisory lock Badger takes on the store
-// directory inside its own open (an exclusive, non-blocking flock on the
-// directory), so a repair made before that open cannot touch a store another
-// process is running. held is true when another process has it. The returned
-// release must be called before Badger opens the directory.
-func lockStoreDirectory(dir string) (release func(), held bool, err error) {
+// lockDirectory takes an advisory exclusive, non-blocking flock on dir. held is
+// true when another process has it. The returned release closes the descriptor,
+// which drops the flock.
+func lockDirectory(dir string) (release func(), held bool, err error) {
 	dirFile, err := os.Open(dir)
 	if err != nil {
 		return nil, false, fmt.Errorf("opening %s to lock it: %w", dir, err)

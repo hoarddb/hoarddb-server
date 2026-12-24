@@ -1,19 +1,18 @@
 package harness_test
 
-// Statement-level tests of "join on a cluster that holds data" (the join-with-data build doc
-// section 6, J-0 step 2 and J-2). Every test joins through Cluster.Membership(id).Join, the statement an
-// operator enters, with Options.JoinerActivation so the joiner asks for its own activation. None goes
-// through Node.JoinRegisterOnly: that path skips gate J1 and promotes and activates by hand, so a test
-// built on it proves nothing about the statement (section 10, item 1).
+// Statement-level tests of "join on a cluster that holds data". Every test joins through
+// Cluster.Membership(id).Join, the statement an operator enters, with Options.JoinerActivation so the joiner
+// asks for its own activation. None goes through Node.JoinRegisterOnly: that path skips the join's gates and
+// promotes and activates by hand, so a test built on it proves nothing about the statement.
 //
-// Before J-2 every test here failed at the join with the J1 text ('this cluster holds database ... does
-// not seed a joining node's slots'): that failure was the red run, recorded in the J-2 commit message.
+// Without the seeding of a joining node every test here fails at the join.
 //
 // Every wait is bounded by progress (Cluster.AwaitWhileSeedingMoves), never by a fixed time, and every
 // seeding wait prints PullStatus detail through the helper's failure text. Run them on a VM disk:
-// scripts/vm-run.sh --heavy -- go test -count=1 -run 'TestAJoin|TestAFourth|TestAOneNode|TestTwoJoiners|TestAJoiner|TestASource|TestTheLeader|TestWrites' ./cluster/harness
-// tmpfs hides the retirement cost (three syncs per pair) and the dev host's disk is above the 85 percent
-// seed high-water mark, where a pull pauses and the test looks hung.
+// go test -count=1 -run
+// 'TestAJoin|TestAFourth|TestAOneNode|TestTwoJoiners|TestAJoiner|TestASource|TestTheLeader|TestWrites'
+// ./cluster/harness tmpfs hides the retirement cost (three syncs per pair) and a full disk may be above the 85
+// percent seed high-water mark, where a pull pauses and the test looks hung.
 
 import (
 	"errors"
@@ -58,7 +57,7 @@ func joinDataClusterOf(t *testing.T, size, rf int, extra func(*harness.Options))
 	}
 	// cluster.voters is 3 by default in the product: with three voters a fourth node joins without a vote.
 	// Left at the harness's own default a joiner is promoted while it seeds, which makes the voter count
-	// even and puts a node with no data into the quorum (the J-3 hazard, pinned by
+	// even and puts a node with no data into the quorum (pinned by
 	// TestAJoinerThatWouldMakeTheVotersEvenIsNotPromotedBeforeItIsActive).
 	if opts.Voters == 0 {
 		opts.Voters = 3
@@ -94,7 +93,7 @@ func joinDataClusterOf(t *testing.T, size, rf int, extra func(*harness.Options))
 }
 
 // joinStatementOn enters 'join <id>' on entry. It fails the test with the refusal text when the
-// statement is refused, which on next is the J1 text.
+// statement is refused.
 func joinStatementOn(t *testing.T, c *harness.Cluster, entry, joiner string) wire.MembershipOutcome {
 	t.Helper()
 	var out wire.MembershipOutcome
@@ -190,7 +189,7 @@ func awaitRetired(t *testing.T, c *harness.Cluster) {
 
 // TestAJoinStatementOnAClusterHoldingDataSeedsThenActivates: RF 2, three nodes plus one. After the
 // statement the joiner seeds, is activated at its own ask, and serves every document it holds.
-// [BREAK: restore a J1 check in runJoin]
+// [BREAK: refuse a join in runJoin because the cluster holds data]
 func TestAJoinStatementOnAClusterHoldingDataSeedsThenActivates(t *testing.T) {
 	c, ids := joinDataCluster(t, 2, func(o *harness.Options) { o.Late = 1 })
 	joiner := c.OpenJoiner()
@@ -265,7 +264,7 @@ func requireReadableThroughEveryMember(t *testing.T, c *harness.Cluster, ids []s
 // leader's row of the joiner turns active (the window of the activation commit) and restarted. Every
 // acknowledged write, and every preloaded document, reads back through every member.
 // [BREAK: in the primary's activation gate or the handoff, the kill is what exposes an acknowledged
-// write that only the old owner held; J-1's tests hold that guard]
+// write that only the old owner held]
 func TestWritesAcknowledgedDuringAJoinAreAllReadableAfterIt(t *testing.T) {
 	c, ids := joinDataCluster(t, 2, func(o *harness.Options) { o.Late = 1 })
 	joiner := c.OpenJoiner()
@@ -304,9 +303,10 @@ func TestAFourthNodeJoinsWithoutAVoteAndHoldsItsPairs(t *testing.T) {
 	}
 }
 
-// TestAJoinOnAClusterHoldingDataIsAcceptedAndTheLineSaysWhatItWillHold: the statement the J1 gate
-// refused. It registers the node, answers joining, and says how many pairs the joiner will hold, how
-// to follow it and that there is no cancel. [BREAK: restore a database check in Node.runJoin]
+// TestAJoinOnAClusterHoldingDataIsAcceptedAndTheLineSaysWhatItWillHold: the statement an earlier
+// gate refused. It registers the node, answers joining, and says how many pairs the joiner will
+// hold, how to follow it and that there is no cancel. [BREAK: restore a database check in
+// Node.runJoin]
 func TestAJoinOnAClusterHoldingDataIsAcceptedAndTheLineSaysWhatItWillHold(t *testing.T) {
 	c, _ := joinDataCluster(t, 2, func(o *harness.Options) {
 		o.Late = 1
@@ -379,14 +379,13 @@ func TestTheFactsOfAClusterWithManyDatabasesCountAJoinersPairs(t *testing.T) {
 	})
 }
 
-// TestAJoinerThatWouldMakeTheVotersEvenIsNotPromotedBeforeItIsActive pins a hazard that J-3 removed.
-// Before the vote rule, with cluster.voters 5 and three voters, the join promotes the node on admission (completeJoin ->
-// PromoteWithin), so while it still pulls its pairs the cluster has four voters, a majority of three,
-// and a member with no data in the quorum. Evidence from -race under CPU starvation (taskset on two
-// cores plus four spinning processes): voters [n1 n2 n3 n4] with n4 joining, the old members naming
-// n4 their leader while n4 named none, and a seed that did not finish in five minutes. The rule of
-// ruling 4: no vote on admission when it makes the count even; it votes once active.
-// [BREAK: promote in completeJoin without the parity test]
+// TestAJoinerThatWouldMakeTheVotersEvenIsNotPromotedBeforeItIsActive pins a hazard. Before the vote rule, with
+// cluster.voters 5 and three voters, the join promotes the node on admission (completeJoin -> PromoteWithin),
+// so while it still pulls its pairs the cluster has four voters, a majority of three, and a member with no data
+// in the quorum. Evidence from -race under CPU starvation (taskset on two cores plus four spinning processes):
+// voters [n1 n2 n3 n4] with n4 joining, the old members naming n4 their leader while n4 named none, and a seed
+// that did not finish in five minutes. The rule: no vote on admission when it makes the count even; it votes
+// once active. [BREAK: promote in completeJoin without the parity test]
 func TestAJoinerThatWouldMakeTheVotersEvenIsNotPromotedBeforeItIsActive(t *testing.T) {
 	var usedPct atomic.Int32
 	usedPct.Store(95)
@@ -599,9 +598,9 @@ func TestTheLeaderKilledMidJoinDoesNotStopTheJoin(t *testing.T) {
 // against a high-water mark of 85, the statement is accepted, the joiner's pulls report the
 // paused-for-disk reason, and the joiner is not active. UNMET: the plan also asks that the pause be
 // visible on any member, not only in the joiner's own 'status seeding'. The reason lives only on the
-// pulling node; showing it elsewhere needs committed state or a new wire reply, which J-2 does not
-// add, so that half is not tested and not built.
-// [BREAK: DiskUsedPct returns 0, so the pulls proceed and no pull reports the disk]
+// pulling node; showing it elsewhere needs committed state or a new wire reply, so that half is not
+// tested and not built. [BREAK: DiskUsedPct returns 0, so the pulls proceed and no pull reports the
+// disk]
 func TestAJoinerStaysJoiningWhileItsPullsAreRefusedForAFullDisk(t *testing.T) {
 	c, _ := joinDataCluster(t, 2, func(o *harness.Options) {
 		o.Late = 1

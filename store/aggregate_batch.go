@@ -43,7 +43,7 @@ type AggregateSpec struct {
 
 // AggregateError is the refusal of an element an aggregate cannot take: the path is the
 // element field that failed, Reason says why. Overflow marks a sum or value that left its
-// range (W-A2) as opposed to a field that is missing or the wrong type (W-A1).
+// range as opposed to a field that is missing or the wrong type.
 type AggregateError struct {
 	Path     string
 	Reason   string
@@ -355,7 +355,7 @@ func elementValue(element []byte, path []string) (bson.RawValue, error) {
 }
 
 // elementNumber reads a summable number: int32 and int64 exactly, a finite double. A decimal is
-// refused (spec Q2), as is anything else, and an integer past AggregateBound.
+// refused, as is anything else, and an integer past AggregateBound.
 func elementNumber(element []byte, path []string) (AggNumber, error) {
 	fieldValue, err := elementValue(element, path)
 	if err != nil {

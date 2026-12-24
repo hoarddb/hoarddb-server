@@ -19,10 +19,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// G7 of the deferred pair gate spec (section 5, invariant G-5): a deferred pair
-// reads a declaration that lives in its own slot from its own store when the routed read
-// fails or answers not found, and only that one. One node holds database g7 with three
-// buckets, Box, Crate and Bin, and four documents, each in its own pair:
+// A deferred pair reads a declaration that lives in its own slot from its own store when the
+// routed read fails or answers not found, and only that one. One node holds database g7 with
+// three buckets, Box, Crate and Bin, and four documents, each in its own pair:
 //
 //   - box: a Box document in the slot of Box's declaration;
 //   - crateHome: a Crate document in the slot of Crate's declaration;
@@ -347,17 +346,17 @@ func (f *g7Fixture) queue(doc *g7Doc) []string {
 	}
 }
 
-// TestADeferredPairReadsItsOwnDeclaration is G7. A pair deferred on a push whose declaration
-// is in its own slot is released from its own store's document and holds the push; a pair
-// whose declaration is in another pair of this node is not, though that pair's store holds
-// the document and its own replay reads it; and only a boot replay reads locally: an apply
-// that is not one (a copy's) still waits for the routed read. The local document fills no
-// cache, which every pair's apply would read.
-// [BREAK: no local read: box stays deferred; read any locally held pair's declaration, or
-// key the read on the node's deferred set: crate is released; a local read inside
-// declaredEngines.view, which every apply reads: the copy's read succeeds; fill the cache from
-// the local read: crate is released. Dropping rec.BootReplay from FillWithResult's condition is
-// caught by TestOnlyTheReplayingRecordReadsItsDeclarationLocally, not here]
+// TestADeferredPairReadsItsOwnDeclaration. A pair deferred on a push whose declaration is in
+// its own slot is released from its own store's document and holds the push; a pair whose
+// declaration is in another pair of this node is not, though that pair's store holds the
+// document and its own replay reads it; and only a boot replay reads locally: an apply that is
+// not one (a copy's) still waits for the routed read. The local document fills no cache, which
+// every pair's apply would read. [BREAK: no local read: box stays deferred; read any locally
+// held pair's declaration, or key the read on the node's deferred set: crate is released; a
+// local read inside declaredEngines.view, which every apply reads: the copy's read succeeds;
+// fill the cache from the local read: crate is released. Dropping rec.BootReplay from
+// FillWithResult's condition is caught by TestOnlyTheReplayingRecordReadsItsDeclarationLocally,
+// not here]
 func TestADeferredPairReadsItsOwnDeclaration(t *testing.T) {
 	f := newG7Fixture(t, false)
 
@@ -389,11 +388,11 @@ func TestADeferredPairReadsItsOwnDeclaration(t *testing.T) {
 	}
 }
 
-// TestADeferredPairWaitsWhenItsOwnStoreLacksTheDeclaration is G7's not-found case: the store
-// of Box's pair lacks the declaration, so the local read proves nothing. The pair stays
-// deferred, its pushes in its log and not written as empty writes, while the pair beside it
-// is released by its own declaration.
-// [BREAK: treat a local not-found as a drop: box is released without its pushes]
+// TestADeferredPairWaitsWhenItsOwnStoreLacksTheDeclaration: the store of Box's pair lacks
+// the declaration, so the local read proves nothing. The pair stays deferred, its pushes in
+// its log and not written as empty writes, while the pair beside it is released by its own
+// declaration. [BREAK: treat a local not-found as a drop: box is released without its
+// pushes]
 func TestADeferredPairWaitsWhenItsOwnStoreLacksTheDeclaration(t *testing.T) {
 	f := newG7Fixture(t, true)
 	f.unhold()
@@ -401,16 +400,15 @@ func TestADeferredPairWaitsWhenItsOwnStoreLacksTheDeclaration(t *testing.T) {
 	f.staysDeferred(f.box, 3*time.Second, "its own store lacks Box's declaration and the routed read answers not found, and a local not-found proves nothing")
 }
 
-// TestOnlyTheReplayingRecordReadsItsDeclarationLocally is G7 with two applies at once: the boot
+// TestOnlyTheReplayingRecordReadsItsDeclarationLocally, with two applies at once: the boot
 // replay of Box's pair is inside its routed declaration read, and an apply that is not a boot
 // replay (a copy's) resolves a Box record meanwhile, both through the engine source and through
 // DocumentApplier.FillWithResult with one of Box's logged pushes. Neither may read Box's
 // declaration from this node's store: what allows the read is the record's own pair and its
 // BootReplay mark, not a mark of what the node is replaying, which every other apply on the node
 // would see. The same push marked BootReplay is applied from the local declaration, so the
-// refusal is the mark's doing.
-// [BREAK: key the local read on a node-wide "pair being replayed" mark; drop rec.BootReplay
-// from FillWithResult's condition: the copy's FillWithResult succeeds]
+// refusal is the mark's doing. [BREAK: key the local read on a node-wide "pair being replayed"
+// mark; drop rec.BootReplay from FillWithResult's condition: the copy's FillWithResult succeeds]
 func TestOnlyTheReplayingRecordReadsItsDeclarationLocally(t *testing.T) {
 	f := newG7Fixture(t, false)
 	var boxName [8]byte
@@ -487,13 +485,13 @@ func (f *g7Fixture) fill(rec AppliedRecord) error {
 	return err
 }
 
-// TestADeferredPairReadsItsBucketsNameOnlyFromItsOwnPair is G7's reverse-index document
-// (Fetcher.nameInPair): with the routed reads of both documents answering not found, Bin's pair,
+// TestADeferredPairReadsItsBucketsNameOnlyFromItsOwnPair (the reverse-index document,
+// Fetcher.nameInPair): with the routed reads of both documents answering not found, Bin's pair,
 // which holds Bin's declaration and Bin's id-to-name document, is released from its own store;
 // Box's pair holds Box's declaration but not Box's name, so it stays deferred until the routed
-// name read answers again.
-// [BREAK: route every reverse-index read (drop nameInPair's local branch): bin stays deferred;
-// read the reverse-index document from this node's store whatever its slot: box is released]
+// name read answers again. [BREAK: route every reverse-index read (drop nameInPair's local
+// branch): bin stays deferred; read the reverse-index document from this node's store whatever
+// its slot: box is released]
 func TestADeferredPairReadsItsBucketsNameOnlyFromItsOwnPair(t *testing.T) {
 	f := newG7Fixture(t, false)
 	if g7ReverseSlot(t, f.binID) != f.bin.slot || g7ReverseSlot(t, f.boxID) == f.box.slot {
@@ -510,10 +508,10 @@ func TestADeferredPairReadsItsBucketsNameOnlyFromItsOwnPair(t *testing.T) {
 	f.holdsOnce(f.box)
 }
 
-// TestALocalDeclarationBelowTheRecordsVersionIsNotUsed is G7's version rule (spec section 5,
-// last item of the rule): the local document settles a record only at or above the declaration
-// version the owner wrote it under, and only for a declaration in the record's own pair.
-// [BREAK: drop the version comparison; drop the slot comparison]
+// TestALocalDeclarationBelowTheRecordsVersionIsNotUsed: the local document settles a record
+// only at or above the declaration version the owner wrote it under, and only for a
+// declaration in the record's own pair. [BREAK: drop the version comparison; drop the slot
+// comparison]
 func TestALocalDeclarationBelowTheRecordsVersionIsNotUsed(t *testing.T) {
 	f := newG7Fixture(t, false)
 	resolve := func(slot uint16, bucketID uint64, version int64) (store.FieldEngine, error) {

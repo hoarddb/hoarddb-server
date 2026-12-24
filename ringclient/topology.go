@@ -101,8 +101,8 @@ func memberOf(member cluster.Member) Member {
 }
 
 // Owner is the member that serves slot of database: the first of the first RF names of the
-// slot's ranking whose state is not down (conventions section 4). It reports false when the
-// database is not in the view, the slot is out of range or every copy is down.
+// slot's ranking whose state is not down. It reports false when the database is not in the
+// view, the slot is out of range or every copy is down.
 func (t *Topology) Owner(database string, slot uint16) (Member, bool) {
 	for _, listed := range t.Databases {
 		if listed.Name != database {

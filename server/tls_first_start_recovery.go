@@ -39,6 +39,9 @@ var firstStartKeysDirEntries = map[string]bool{
 // Nothing in such a directory can have pinned the old fingerprint. In every
 // other case the damaged files are left alone and the start is refused with
 // the exact command to run.
+//
+// One intact file with the other missing is refused the same way (refuseHalfKeyPair). Both files
+// missing is a first start, or an operator who moved them aside to get a new identity.
 func recoverUnfinishedFirstStart(dataDir string, logger *slog.Logger) error {
 	keyPath := tlsKeyCredential.path(dataDir)
 	certPath := filepath.Join(dataDir, "keys", "server.crt")
@@ -59,7 +62,10 @@ func recoverUnfinishedFirstStart(dataDir string, logger *slog.Logger) error {
 		return nil
 	})
 	if keyProblem.err == nil && certProblem.err == nil {
-		return nil
+		if keyProblem.absent == certProblem.absent {
+			return nil
+		}
+		return refuseHalfKeyPair(dataDir, keyPath, certPath, keyProblem, certProblem)
 	}
 	if keyProblem.err != nil && certProblem.err == nil && !certProblem.absent ||
 		certProblem.err != nil && keyProblem.err == nil && !keyProblem.absent {
@@ -72,7 +78,7 @@ func recoverUnfinishedFirstStart(dataDir string, logger *slog.Logger) error {
 	}
 	if len(stray) > 0 {
 		return damagedKeysError(keyPath, certPath, keyProblem, certProblem,
-			"The data directory also holds "+strings.Join(stray, ", ")+", so this node got past its first start and may have a fingerprint others pinned")
+			pastFirstStart(stray))
 	}
 	for _, path := range []string{keyPath, certPath} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -82,6 +88,26 @@ func recoverUnfinishedFirstStart(dataDir string, logger *slog.Logger) error {
 	logger.Warn("the TLS key pair was empty or unreadable and nothing else was in the data directory: the first start had not finished (a power loss or crash). A new identity is generated",
 		"key", keyPath, "cert", certPath)
 	return nil
+}
+
+// refuseHalfKeyPair refuses a start that finds one intact file of the pair and not the other,
+// unless nothing else is in the data directory: a first start that stopped between its two writes
+// leaves that, and the start that follows generates the pair again. Anywhere else a new pair would
+// replace the identity others pinned (BUG-1296).
+func refuseHalfKeyPair(dataDir, keyPath, certPath string, keyProblem, certProblem keyFileProblem) error {
+	stray, err := firstStartStrayEntries(dataDir)
+	if err != nil {
+		return err
+	}
+	if len(stray) == 0 {
+		return nil
+	}
+	return damagedKeysError(keyPath, certPath, keyProblem, certProblem, pastFirstStart(stray))
+}
+
+// pastFirstStart is the reason a refusal gives when the data directory holds stray entries.
+func pastFirstStart(stray []string) string {
+	return "The data directory also holds " + strings.Join(stray, ", ") + ", so this node got past its first start and may have a fingerprint others pinned"
 }
 
 // keyFileProblem is what is wrong with one file of the pair.

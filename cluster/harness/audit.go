@@ -131,32 +131,77 @@ func (a *Audit) entry(ctx context.Context, node *wire.Node) (*ringEntry, error) 
 
 // describes asks member, through its ring entry, to describe record's bucket and returns what
 // is wrong with the answer: "" when the bucket is there with every field the DDL acknowledged.
-func (a *Audit) describes(ctx context.Context, c *Cluster, member string, record ddlRecord) string {
+// The error is the refusal behind the problem, when there was one.
+func (a *Audit) describes(ctx context.Context, c *Cluster, member string, record ddlRecord) (string, error) {
 	node, nodeUp := c.nodeIfRunning(member)
 	if !nodeUp {
-		return fmt.Sprintf("node %s is not running", member)
+		return fmt.Sprintf("node %s is not running", member), nil
 	}
 	handler, err := wire.NewRingHandler(node, auditNext, auditAllowAll{})
 	if err != nil {
-		return fmt.Sprintf("opening the ring handler of %s: %v", member, err)
+		return fmt.Sprintf("opening the ring handler of %s: %v", member, err), nil
 	}
 	payload, err := wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminDescribeBucket, Database: a.opts.DB, Bucket: record.bucket})
 	if err != nil {
-		return fmt.Sprintf("encoding describe bucket: %v", err)
+		return fmt.Sprintf("encoding describe bucket: %v", err), nil
 	}
 	frame, err := handler(ctx, transport.NewFrameWithID(transport.OpRingAdmin, [16]byte{0xAD, 0x01}, payload))
 	if err != nil {
-		return fmt.Sprintf("describing through %s: %v", member, err)
+		return fmt.Sprintf("describing through %s: %v", member, err), err
 	}
 	if frame.Opcode != transport.OpRingReply {
-		return fmt.Sprintf("describing through %s was refused: %v", member, ringRefusalOf(frame, "describe bucket"))
+		refusal := ringRefusalOf(frame, "describe bucket")
+		return fmt.Sprintf("describing through %s was refused: %v", member, refusal), refusal
 	}
 	header, err := wire.DecodeRingAdminReply(frame.Payload)
 	if err != nil {
-		return fmt.Sprintf("decoding the describe reply of %s: %v", member, err)
+		return fmt.Sprintf("decoding the describe reply of %s: %v", member, err), nil
 	}
 	if record.addedField != "" && !slices.ContainsFunc(header.Fields, func(field wire.RingAdminReplyField) bool { return field.Name == record.addedField }) {
-		return fmt.Sprintf("described through %s without the field %q the alter acknowledged", member, record.addedField)
+		return fmt.Sprintf("described through %s without the field %q the alter acknowledged", member, record.addedField), nil
+	}
+	return "", nil
+}
+
+// freed lists the system bucket through member and returns what is left of record's dropped
+// bucket: "" when neither its declaration (keyed by the name) nor its reverse-index document
+// (keyed by the id, naming the bucket) is there. A drop that stops between its two deletes leaves
+// the second, and with it the id, which nothing then frees (BUG-1133). The error is the refusal
+// behind the problem, when there was one.
+func (a *Audit) freed(ctx context.Context, c *Cluster, member string, record ddlRecord) (string, error) {
+	node, nodeUp := c.nodeIfRunning(member)
+	if !nodeUp {
+		return fmt.Sprintf("node %s is not running", member), nil
+	}
+	listed, err := node.List(ctx, a.opts.DB, "_buckets", nil, 0)
+	if err != nil {
+		return fmt.Sprintf("listing _buckets through %s: %v", member, err), err
+	}
+	documents := make([]bson.Raw, 0, len(listed))
+	for _, entry := range listed {
+		documents = append(documents, bson.Raw(entry.Body))
+	}
+	return leftOfDrop(member, record.bucket, documents), nil
+}
+
+// leftOfDrop judges the _buckets documents member lists for the dropped bucket: "" when neither
+// its declaration nor its dropping reverse-index document is among them.
+func leftOfDrop(member, bucket string, documents []bson.Raw) string {
+	for _, document := range documents {
+		if name, isDeclaration := document.Lookup("_id_").StringValueOK(); isDeclaration {
+			if name == bucket {
+				return fmt.Sprintf("%s still lists the declaration of the dropped bucket", member)
+			}
+			continue
+		}
+		// Only a dropping document is the drop's: the drop marks it before it bumps. An active one
+		// naming the bucket is the orphan of a create interrupted between its two inserts and
+		// retried under a new id, which no declaration ever held (BUG-1143).
+		name, _ := document.Lookup("name").StringValueOK()
+		state, _ := document.Lookup("state").StringValueOK()
+		if name == bucket && state == machine.StateDropping {
+			return fmt.Sprintf("%s still lists the reverse-index document of the dropped bucket, so its id is not freed", member)
+		}
 	}
 	return ""
 }

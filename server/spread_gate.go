@@ -7,13 +7,12 @@ import (
 	"sync/atomic"
 )
 
-// The router gate (document placement spread MVP note, section 2.3): one
-// sync.RWMutex per spread template at the template's router, in a map shaped
-// like Server.fences, which holds an entry only while a routed operation of
-// the template holds or awaits it. A routed operation (a keyed write or read,
-// a bulk write, a BATCH item) takes it shared, once; a drop of the collection
-// takes it exclusively (step 4), so a drop orders against every routed
-// operation of its collection at this router.
+// The router gate: one sync.RWMutex per spread template at the template's
+// router, in a map shaped like Server.fences, which holds an entry only while
+// a routed operation of the template holds or awaits it. A routed operation (a
+// keyed write or read, a bulk write, a BATCH item) takes it shared, once; a
+// drop of the collection takes it exclusively (step 4), so a drop orders
+// against every routed operation of its collection at this router.
 //
 // Lock order: gate(T) before any fence. The argument, which
 // TestRouterGateNeverDeadlocks runs:
@@ -23,15 +22,15 @@ import (
 //     Cluster.serveForwardedEntry, neither of which holds a fence; the fence
 //     is taken later, in applyOwned's fenceAsSettledOwner), the read router
 //     (serveRead's owner branch, serveForwardedEntry's forwarded read, the
-//     one-member read door: readers take no fence, spec §5.2.2), and the
-//     one-member write door in Server.dispatchInFence, before its fence is
-//     taken. So no goroutine that holds a fence ever waits on a gate.
+//     one-member read door: readers take no fence), and the one-member write
+//     door in Server.dispatchInFence, before its fence is taken. So no
+//     goroutine that holds a fence ever waits on a gate.
 //  2. It is never re-entered. The router's own writes to the template (the
 //     born-set marks, and the template's drop in step 4) carry
 //     withRouterGateHeld in their context, and the router skips a template
 //     write that carries it, so they reach the template's fence without
 //     taking the gate again. A re-entered shared hold would deadlock behind a
-//     queued exclusive one (the reviewer's rw/main.go).
+//     queued exclusive one.
 //  3. Under the gate, fences are taken one at a time and released before the
 //     next: the template's for a mark, a part's for its create, write or drop,
 //     here or on the part's owner. A part belongs to one template, and a part
@@ -142,8 +141,7 @@ type batchGatesCtxKey struct{}
 
 // batchGateHeld reports whether ctx belongs to a BATCH that holds key's gate:
 // the routed item takes no gate of its own, since a second shared hold behind
-// a queued exclusive one would wait for the first (section 2.3, never
-// re-entered).
+// a queued exclusive one would wait for the first (never re-entered).
 func batchGateHeld(ctx context.Context, key placementKey) bool {
 	held, ok := ctx.Value(batchGatesCtxKey{}).([]placementKey)
 	if !ok {

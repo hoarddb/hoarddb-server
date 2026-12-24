@@ -8,10 +8,10 @@ import (
 )
 
 // RestartSeed writes a fresh attempt for a pair that is seeding: a new seed_id, phase reset,
-// a zero cut and an empty cursor, in one committed record change (seeding section 7). The
-// pull calls it when the source sent SEED_RESTART or a chunk sequence broke; the old
-// attempt's later events find a new seed machine and change nothing. A pair that is not
-// seeding is left alone. It takes the pair lock itself, so the caller must not hold it.
+// a zero cut and an empty cursor, in one committed record change. The pull calls it when the
+// source sent SEED_RESTART or a chunk sequence broke; the old attempt's later events find a
+// new seed machine and change nothing. A pair that is not seeding is left alone. It takes
+// the pair lock itself, so the caller must not hold it.
 func (r *Reconciler) RestartSeed(slot uint16, dbID uint64) error {
 	if err := r.needLoaded("RestartSeed"); err != nil {
 		return err

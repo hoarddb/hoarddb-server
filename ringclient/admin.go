@@ -68,18 +68,10 @@ func (c *Client) CreateDatabaseWithDurability(ctx context.Context, name string, 
 	return DatabaseInfo{ID: reply.DatabaseID, RF: reply.RF, Storage: reply.Storage}, nil
 }
 
-// MemoryStorageRefusal is the sentence a create with storage "memory" is refused with, here and on
-// the server; the CLI shows it too.
-func MemoryStorageRefusal(database string) string { return cluster.MemoryStorageRefusal(database) }
-
-// CreateDatabaseWithStorage creates database name with the storage word "disk"; "" means disk.
-// "memory" is refused with *Error INVALID_ARGUMENT before anything is sent, because the in-memory
-// store is not built. rf is as CreateDatabase's. The returned Storage is the word the server answers,
+// CreateDatabaseWithStorage creates database name with the storage word "disk" or "memory"; "" means disk.
+// A memory database keeps its documents in the node's memory and loses them on restart; its buckets stay. rf is as CreateDatabase's. The returned Storage is the word the server answers,
 // which is the one the database keeps.
 func (c *Client) CreateDatabaseWithStorage(ctx context.Context, name string, rf int32, storage string) (DatabaseInfo, error) {
-	if storage == wire.AdminStorageMemory {
-		return DatabaseInfo{}, &Error{Code: cluster.CodeInvalidArgument, Message: MemoryStorageRefusal(name)}
-	}
 	request := wire.RingAdminRequest{Cmd: wire.AdminCreateDatabase, Name: name, Storage: storage}
 	if rf != 0 {
 		request.RF = &rf
@@ -318,6 +310,10 @@ func (c *Client) DescribeNode(ctx context.Context) (NodeDescription, error) {
 		Voters: node.Voters, Epoch: node.Epoch, Leader: node.Leader, DefaultRF: node.DefaultRF, Serving: node.Serving,
 		StateRange: node.StateRange, RefusedPeers: node.RefusedPeers, ClusterVersion: node.ClusterVersion, KeyID: node.KeyID, ClusterIdentity: node.ClusterIdentity,
 		PasswordKey: node.PasswordKey}
+	if node.CatchUp != nil {
+		catchUp := *node.CatchUp
+		out.CatchUp = &catchUp
+	}
 	if host := node.Host; host != nil {
 		out.Host = &HostDescription{CPUs: host.CPUs, HostCPUs: host.HostCPUs, MemUsed: host.MemUsed, MemTotal: host.MemTotal, MemSource: host.MemSource}
 		if host.Load != nil {
@@ -457,19 +453,24 @@ func (c *Client) membership(ctx context.Context, request wire.RingAdminRequest) 
 //   - alter_database is sent once: it changes the replication factor, and a repeat after an
 //     unknown outcome could answer "already at N" or a refusal that hides the first result,
 //     so the caller sees the first refusal and decides.
+//   - dump_keepalive and dump_close repeat: a touch only moves the idle clock, and a close of a
+//     session already closed changes nothing. dump_open is sent once: a retry would open a second
+//     session whose first pins wait for the idle drop.
 //   - Everything else is sent once and the refusal is the caller's: alter_bucket and
 //     drop_bucket until their idempotence is stated (drop of a recreated name drops the new
 //     bucket), the membership verbs (join, promote, leave, remove_node, replace_node) because
 //     they change who the cluster is, and seeding_retry and seeding_forget because they act on
 //     a node's pull state, and the user commands (create, alter, drop, grant, revoke) because a resend
 //     of an account change needs its own decision about the drop sequence they carry (users.go), and finalize
-//     because its outcome after a lost reply is read from the cluster version (upgrade_status is a read and repeats). An unknown command is never assumed safe.
+//     because its outcome after a lost reply is read from the cluster version (upgrade_status is a read and repeats), and alter_cluster
+//     because a resend after another operator's flip would undo it. An unknown command is never assumed safe.
 func adminRepeats(cmd string) bool {
 	switch cmd {
 	case wire.AdminCreateDatabase, wire.AdminCreateBucket,
 		wire.AdminDescribeBucket, wire.AdminShowBuckets, wire.AdminShowDatabases,
 		wire.AdminDescribeDatabase, wire.AdminDescribeNode, wire.AdminSeedingStatus, wire.AdminUpgradeStatus,
-		wire.AdminShowUsers, wire.AdminDescribeUser:
+		wire.AdminShowUsers, wire.AdminDescribeUser,
+		wire.AdminDumpKeepalive, wire.AdminDumpClose:
 		return true
 	}
 	return false

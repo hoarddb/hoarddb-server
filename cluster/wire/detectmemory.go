@@ -11,8 +11,8 @@ import (
 // decisions are once per failure run: a report is returned once and a down proposal once,
 // and the detector cannot know whether either took effect. A leader change, a deposed
 // leader that was handed the report, or a proposal lost to STATE_MOVED therefore lost the
-// decision for good (membership section 5, D1). The ledger keeps the decision until the
-// run ends, so the supervisor can make it again to whoever leads now.
+// decision for good. The ledger keeps the decision until the run ends, so the supervisor
+// can make it again to whoever leads now.
 //
 // Cost: two sets of node ids, one entry per member that is failing right now.
 type failureLedger struct {

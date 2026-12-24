@@ -24,9 +24,9 @@ type InsertRequest struct {
 	verb writeVerb
 	// Admitted is set only by read repair's own put (Cluster.repairKey): it
 	// re-puts a document an owner already stores, so the handler does not
-	// refuse it for a top-level name no path can reach (E-18), which a legacy
-	// document may hold (typed-fields spec §5.6). The client door refuses a
-	// request that sets it (E-12); replication and replay keep it.
+	// refuse it for a top-level name no path can reach, which a legacy document
+	// may hold. The client door refuses a request that sets it; replication and
+	// replay keep it.
 	Admitted bool `bson:"admitted,omitempty" json:"admitted,omitempty"`
 	// RepairBound is node-internal, as DeleteRequest.RepairBound is: only a
 	// consistent get's put repair sets it, one above the highest version the
@@ -55,16 +55,16 @@ type RepairReadPosition struct {
 }
 
 // Every data mutation's response carries CopiesConfirmed and
-// ReplicationFactor (spec §19.3.11).
+// ReplicationFactor.
 //
 // A write concern waits for the copies of the bucket that are in sync, not for
-// its stored factor (owner decision D-2), so `all` on a bucket whose replicas
-// are out succeeds against fewer copies. The number in the response is what
-// makes that honest: CopiesConfirmed is how many nodes hold the write when it
-// is answered — the owner and every replica it was routed to that has
-// acknowledged it — and ReplicationFactor is the bucket's stored factor. A
-// client that wants the old meaning of `all` compares the two. There is no
-// single write response type, so the pair is declared on each shape and
+// its stored factor, so `all` on a bucket whose replicas are out succeeds
+// against fewer copies. The number in the response is what makes that honest:
+// CopiesConfirmed is how many nodes hold the write when it is answered — the
+// owner and every replica it was routed to that has acknowledged it — and
+// ReplicationFactor is the bucket's stored factor. A client that wants the old
+// meaning of `all` compares the two. There is no single write response type,
+// so the pair is declared on each shape and
 // server/write_path.go:stampWriteOutcome fills them in one place, on the
 // owner. On a single node, or for DDL, neither is set, and omitempty keeps
 // both off the wire.
@@ -146,7 +146,7 @@ type PopRequest struct {
 	Limit         int    `bson:"limit,omitempty" json:"limit,omitempty"`
 	ResultCeiling int64  `bson:"result_ceiling,omitempty" json:"-"`
 	// LeaseNow is the owner's stamped time for the return step of expired
-	// leases (claim-ack-spec 5.1). A client's value is ignored.
+	// leases. A client's value is ignored.
 	LeaseNow int64 `bson:"lease_now,omitempty" json:"-"`
 }
 
@@ -164,7 +164,7 @@ type PopResponse struct {
 	WriteOutcome      string     `bson:"write_outcome,omitempty" json:"write_outcome,omitempty"`
 	// Pending and Dead count the bucket's claimed and dead entries after the
 	// pop, from the state the apply holds. Each is absent at zero, so a bucket
-	// that never claimed answers byte for byte as before (claim-ack-spec 8.1).
+	// that never claimed answers byte for byte as before.
 	Pending int64 `bson:"pending,omitempty" json:"pending,omitempty"`
 	Dead    int64 `bson:"dead,omitempty" json:"dead,omitempty"`
 }
@@ -193,8 +193,8 @@ type PeekResponse struct {
 	Message string     `bson:"message" json:"message,omitempty"`
 	// Pending and Dead count the bucket's claimed and dead entries, which a peek
 	// does not show; Expired says the soonest lease has ended by this node's
-	// clock, so the next claim or pop returns it first (claim-ack-spec 8.1,
-	// 8.2). Each is absent when zero or false.
+	// clock, so the next claim or pop returns it first. Each is absent when zero
+	// or false.
 	Pending int64 `bson:"pending,omitempty" json:"pending,omitempty"`
 	Dead    int64 `bson:"dead,omitempty" json:"dead,omitempty"`
 	Expired bool  `bson:"expired,omitempty" json:"expired,omitempty"`
@@ -206,20 +206,19 @@ type AuthRequest struct {
 	Password string `json:"password"`
 	// ProtocolVersion is the ALPN major the client believes it is speaking,
 	// sent as an assertion so a mismatched pair yields a named failure at
-	// AUTH rather than a decode failure later (tcp-protocol-spec.md 3.1).
-	// Zero means the client did not send it.
+	// AUTH rather than a decode failure later. Zero means the client did not send
+	// it.
 	ProtocolVersion uint32 `json:"protocol_version" bson:"protocol_version"`
 	// Capabilities lists features the client understands. Unknown strings
 	// are ignored, never an error. "pipeline_window=<n>" was never
-	// implemented and is struck (query-pipelining spec, OC-4): it has no
-	// effect and must not be sent.
+	// implemented and is struck: it has no effect and must not be sent.
 	Capabilities []string `json:"capabilities" bson:"capabilities"`
 	// Client is a driver name/version string, for logs and support.
 	Client string `json:"client" bson:"client"`
 	// Mechanism names the login exchange, "scram-argon2id"; a frame
 	// carrying it is client-first, and Message is the client-first message.
-	// Username and Password stay only for the node identity on the internode
-	// listener.
+	// Username and Password stay in the frame only so a password AUTH from an
+	// earlier client decodes and is refused by name.
 	Mechanism string `json:"mechanism,omitempty" bson:"mechanism,omitempty"`
 	Message   string `json:"message,omitempty" bson:"message,omitempty"`
 }
@@ -246,7 +245,7 @@ type AuthResponse struct {
 	ProtocolVersion uint32 `json:"protocol_version" bson:"protocol_version"`
 	// ServerVersion is the server build version.
 	ServerVersion string `json:"server_version" bson:"server_version"`
-	// Capabilities is what this server advertises (tcp-protocol-spec.md 3.1).
+	// Capabilities is what this server advertises.
 	Capabilities []string `json:"capabilities" bson:"capabilities"`
 	// PasswordMinLength is this server's password_min_length
 	// (HOARDDB_PASSWORD_MIN_LENGTH). The server never receives a new user's
@@ -298,10 +297,9 @@ type HealthResponse struct {
 	// shows it. An older server does not send it.
 	Encryption *HealthEncryption `bson:"encryption,omitempty" json:"encryption,omitempty"`
 	// Membership says whether a cluster node has been added: "confirmed", or
-	// "not added yet" while its member list comes only from its seed settings
-	// (join-freeze spec §5.4). Empty on a standalone server and from an older
-	// one. Served while the node refuses everything else, so a script or a
-	// test can wait on it.
+	// "not added yet" while its member list comes only from its seed settings.
+	// Empty on a standalone server and from an older one. Served while the node
+	// refuses everything else, so a script or a test can wait on it.
 	Membership string `bson:"membership,omitempty" json:"membership,omitempty"`
 	// MembershipDetail says why, when Membership is MembershipRefused: the
 	// peer that will not exchange membership with this node, and its reason.
@@ -314,9 +312,8 @@ type HealthResponse struct {
 	// reason the node is unhealthy: the node itself may be fine. Empty when
 	// there are none and from an older server.
 	Duplicates []string `bson:"duplicates,omitempty" json:"duplicates,omitempty"`
-	// PasswordKey is a ring cluster member's password key status (ring user store spec 5.2):
-	// held, fetching, none_yet or witness. Empty on a node that is not a cluster member and from
-	// an older server.
+	// PasswordKey is a ring cluster member's password key status: held, fetching, none_yet or
+	// witness. Empty on a node that is not a cluster member and from an older server.
 	PasswordKey string `bson:"password_key,omitempty" json:"password_key,omitempty"`
 	// MembershipFacts is the cluster's membership as the operator needs it: voter
 	// count and liveness, and the declared and actual copy sets. Empty on a
@@ -386,28 +383,28 @@ const (
 )
 
 // HealthEncryption is what the CLI's encryption verb prints. It names modes,
-// key ids and file names, never key bytes (spec §6.5).
+// key ids and file names, never key bytes.
 type HealthEncryption struct {
 	// Mode is encryption.mode: off, on or require. Keystore is
 	// encryption.keystore: off, keyfile, command or systemd-creds.
 	Mode     string `bson:"mode" json:"mode"`
 	Keystore string `bson:"keystore" json:"keystore"`
 	// Sealed is the structural check's result, computed once after the store
-	// opened, not the configured mode (spec §5.3). Problem says why it is
-	// false when the check could not confirm a store that should be sealed,
-	// and is empty for a plaintext node.
+	// opened, not the configured mode. Problem says why it is false when the
+	// check could not confirm a store that should be sealed, and is empty for a
+	// plaintext node.
 	Sealed  bool   `bson:"sealed" json:"sealed"`
 	Problem string `bson:"problem,omitempty" json:"problem,omitempty"`
 	// KEKKid and NodeMasterKid are key ids, empty when the keystore is off.
 	KEKKid        string `bson:"kek_kid,omitempty" json:"kek_kid,omitempty"`
 	NodeMasterKid string `bson:"node_master_kid,omitempty" json:"node_master_kid,omitempty"`
-	// NotSealed lists what this node writes in the clear whatever the mode
-	// (spec §1.2), so the verb cannot overstate what sealed means.
+	// NotSealed lists what this node writes in the clear whatever the mode, so
+	// the verb cannot overstate what sealed means.
 	NotSealed []string `bson:"not_sealed,omitempty" json:"not_sealed,omitempty"`
 }
 
 // HealthMemtable is status's view of the memtable the node store was opened
-// at (memtable-host-scaled-design.md §5.3).
+// at.
 type HealthMemtable struct {
 	// MB is the size applied at this start.
 	MB int `bson:"mb" json:"mb"`
@@ -493,7 +490,7 @@ type NodeListResponse struct {
 	// cluster of one member.
 	Standalone bool `bson:"standalone,omitempty" json:"standalone,omitempty"`
 	// SchemaChanges is whether this node's view pauses schema changes while a
-	// node joins, and why; nil on a standalone server (join-freeze spec §7.2).
+	// node joins, and why; nil on a standalone server.
 	SchemaChanges *SchemaChangesReport `bson:"schema_changes,omitempty" json:"schema_changes,omitempty"`
 	// MembershipHistory is, when asked, the member set of each membership
 	// epoch the answering node remembers, oldest first: at most the last 64.
@@ -577,9 +574,8 @@ type CreateDatabaseRequest struct {
 	// Generation is the incarnation this create makes, minted by the node the
 	// client reached before the create is logged, and DroppedGenerations every
 	// incarnation of the name that node knows to be dropped, which a receiver
-	// applies first (the replication-database-ddl-design record G-1, G-2).
-	// Internode only: a client's values are overwritten (G-9). Absent on an
-	// entry logged before generations existed. The bson tags are not optional:
+	// applies first. Internode only: a client's values are overwritten. Absent on
+	// an entry logged before generations existed. The bson tags are not optional:
 	// the codec refuses a uint64 above MaxInt64, so the fields are int64.
 	Generation         int64   `bson:"generation,omitempty" json:"-"`
 	DroppedGenerations []int64 `bson:"dropped_generations,omitempty" json:"-"`
@@ -618,15 +614,14 @@ type CreateBucketRequest struct {
 	Options    map[string]interface{} `json:"options,omitempty"`
 	Encrypted  bool                   `json:"encrypted,omitempty"`
 	// Term is the membership epoch the create was logged under, the bucket's
-	// first term (replication spec §20.8.1, A-9.1). The bucket's owner sets it
-	// before the append, so its own apply, every replica's and every replay
-	// read the same number. Internode only: a client's value is overwritten. A
-	// create logged before the field gives term 0.
+	// first term. The bucket's owner sets it before the append, so its own apply,
+	// every replica's and every replay read the same number. Internode only: a
+	// client's value is overwritten. A create logged before the field gives term
+	// 0.
 	Term uint64 `bson:"term,omitempty" json:"-"`
-	// Incarnation is the bucket's identity across its copies (replication
-	// dispatch 10, R8-A), minted by the owner in the same stamp as Term.
-	// Internode only: a client's value is overwritten. A create logged before
-	// the field gives 0.
+	// Incarnation is the bucket's identity across its copies, minted by the owner
+	// in the same stamp as Term. Internode only: a client's value is overwritten.
+	// A create logged before the field gives 0.
 	Incarnation uint64 `bson:"incarnation,omitempty" json:"-"`
 
 	// ReplicationFactor is how many copies of this bucket the cluster keeps.
@@ -642,18 +637,17 @@ type CreateBucketRequest struct {
 	// DatabaseGeneration is the incarnation of the database the bucket is
 	// created in, stamped by the node the client reached, with
 	// DroppedGenerations, the incarnations of the database that node knows to
-	// be dropped, which the owner applies before it creates anything
-	// (SA-DG-14; G-5, G-6). Internode only: a client's values are overwritten
-	// (G-9). Absent on a create logged before generations existed, which is
-	// read as the database's legacy generation.
+	// be dropped, which the owner applies before it creates anything. Internode
+	// only: a client's values are overwritten. Absent on a create logged before
+	// generations existed, which is read as the database's legacy generation.
 	DatabaseGeneration int64   `bson:"db_gen,omitempty" json:"-"`
 	DroppedGenerations []int64 `bson:"dropped_generations,omitempty" json:"-"`
 
 	// Part and PartOf mark the create of a part of a spread collection: the
 	// part number, and the incarnation of the template the part belongs to.
 	// Internode only: the router builds the create, and a client frame that
-	// names a part or sets either is refused before it is routed (B7). A part
-	// is recorded whole.
+	// names a part or sets either is refused before it is routed. A part is
+	// recorded whole.
 	Part   int32  `bson:"part,omitempty" json:"-"`
 	PartOf uint64 `bson:"part_of,omitempty" json:"-"`
 }
@@ -668,15 +662,14 @@ type CreateBucketResponse struct {
 	Placement string `bson:"placement,omitempty" json:"placement,omitempty"`
 }
 
-// AlterBucketRequest changes a bucket's replication factor
-// (bucket-replication-rev8-spec §3.2). A client sends Database, Name and
-// ReplicationFactor. The bucket's owner stamps the other three before the
-// entry is logged, replacing anything a client sent under their names, so
-// that every member decides from the entry alone: PreviousFactor is the
-// bucket's effective factor before the change, Epoch the membership epoch the
-// owner decided it owned the bucket in, and Generation the database
-// generation of the bucket's incarnation. There is no Type: a store-type
-// conversion is an opcode of its own.
+// AlterBucketRequest changes a bucket's replication factor. A client sends
+// Database, Name and ReplicationFactor. The bucket's owner stamps the other
+// three before the entry is logged, replacing anything a client sent under
+// their names, so that every member decides from the entry alone:
+// PreviousFactor is the bucket's effective factor before the change, Epoch
+// the membership epoch the owner decided it owned the bucket in, and
+// Generation the database generation of the bucket's incarnation. There is no
+// Type: a store-type conversion is an opcode of its own.
 type AlterBucketRequest struct {
 	Database          string `bson:"database" json:"database"`
 	Name              string `bson:"name" json:"name"`
@@ -686,9 +679,9 @@ type AlterBucketRequest struct {
 	Generation        int64  `bson:"generation" json:"-"`
 }
 
-// AlterBucketResponse answers an alter (spec §4.2). Pending names the members
-// an increase newly places, which will copy the bucket; Releasing the members
-// a decrease un-places, whose copies will be deleted.
+// AlterBucketResponse answers an alter. Pending names the members an increase
+// newly places, which will copy the bucket; Releasing the members a decrease
+// un-places, whose copies will be deleted.
 type AlterBucketResponse struct {
 	Success           bool     `bson:"success" json:"success"`
 	Message           string   `bson:"message" json:"message"`
@@ -726,11 +719,10 @@ type SearchResponse struct {
 }
 
 // ScanRequest asks for one bounded page of a bucket's documents, in the
-// store's natural order (spec the scan-find-all-spec record 4.2), after
-// applying an optional server-side filter. Skip and Limit page over that
-// order; Limit 0 means the server default. Sort and Projection are optional:
-// Sort maps field names to 1 (ascending) or -1 (descending); Projection maps
-// field names to 1 (include) or 0 (exclude).
+// store's natural order, after applying an optional server-side filter. Skip
+// and Limit page over that order; Limit 0 means the server default. Sort and
+// Projection are optional: Sort maps field names to 1 (ascending) or -1
+// (descending); Projection maps field names to 1 (include) or 0 (exclude).
 type ScanRequest struct {
 	Database   string                 `bson:"database" json:"database"`
 	Bucket     string                 `bson:"bucket" json:"bucket"`
@@ -743,7 +735,7 @@ type ScanRequest struct {
 	// the scan behaves as it always has. Present, the scan is served only if
 	// the name still resolves to that bucket; a drop and re-create in between
 	// makes it a different bucket, and a different bucket's rows are not a
-	// continuation (shared-storage spec §3.1, T-25).
+	// continuation.
 	ExpectBucketID int64 `bson:"expect_bucket_id,omitempty" json:"expect_bucket_id,omitempty"`
 }
 
@@ -774,7 +766,7 @@ type ScanResponse struct {
 // of AuthRequest: the same wire keys over BSON, kept in step so a driver
 // that marshals one and the server that unmarshals the other agrees on
 // every field, including the capability negotiation added for the TCP
-// driver listener (tcp-protocol-spec.md 3.1).
+// driver listener.
 type LoginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -802,10 +794,9 @@ type LoginResponse struct {
 
 // ErrorResponse is the payload carried by an OpError frame. MaxResultBytes
 // and RetainedBytes are present only with RESULT_TOO_LARGE from a query's
-// accounting (query-pipelining spec W-3): the node's ceiling, and the encoded
-// bytes the query held when it stopped, a lower bound on what it needed. They
-// are optional and additive, so a driver that does not know them still reads
-// code and message.
+// accounting: the node's ceiling, and the encoded bytes the query held when
+// it stopped, a lower bound on what it needed. They are optional and
+// additive, so a driver that does not know them still reads code and message.
 type ErrorResponse struct {
 	Code           int    `bson:"code"    json:"code"`
 	Message        string `bson:"message" json:"message"`
@@ -817,19 +808,18 @@ type ErrorResponse struct {
 	// an $inc) or "unknown" (it may be stored). A standalone node leaves it
 	// empty where its store failed the apply, which a client reads as unknown.
 	// It is never set on a read or on DDL. CopiesConfirmed and
-	// ReplicationFactor are set with "applied" (spec §19.3.11).
+	// ReplicationFactor are set with "applied".
 	WriteOutcome      string `bson:"write_outcome,omitempty" json:"write_outcome,omitempty"`
 	CopiesConfirmed   int    `bson:"copies_confirmed,omitempty" json:"copies_confirmed,omitempty"`
 	ReplicationFactor int    `bson:"replication_factor,omitempty" json:"replication_factor,omitempty"`
 	// ConstraintRefusal marks an INVALID_ARGUMENT that is a document-level
-	// refusal deterministic on every copy — a path refusal (typed-fields spec
-	// E-14 to E-16) — rather than a malformed request. Replay reads the
-	// encoded frame, not the Go error, so the mark travels in the frame
-	// (build doc SA-4): replay counts the entry rejected, not skipped.
+	// refusal deterministic on every copy — a path refusal — rather than a
+	// malformed request. Replay reads the encoded frame, not the Go error, so the
+	// mark travels in the frame: replay counts the entry rejected, not skipped.
 	ConstraintRefusal bool `bson:"constraint_refusal,omitempty" json:"constraint_refusal,omitempty"`
 	// Results is, on a refused bulk write, one entry per request position:
 	// the position the refusal names carries its code and every other
-	// position is not_applied (build doc BD-5).
+	// position is not_applied.
 	Results []WriteResult `bson:"results,omitempty" json:"results,omitempty"`
 }
 
@@ -913,9 +903,8 @@ type BucketInfo struct {
 	Inherited         bool `bson:"inherited,omitempty" json:"inherited,omitempty"`
 	// Outside says this node's copy is outside the bucket's replica set since
 	// a membership change: it is kept until every member of the set holds what
-	// it holds, and then released (replication spec §20.8.7). Read
-	// from the node's placement marks, so a listing stays O(buckets in the
-	// database). The CLI prints it as "leaving".
+	// it holds, and then released. Read from the node's placement marks, so a
+	// listing stays O(buckets in the database). The CLI prints it as "leaving".
 	Outside bool `bson:"outside,omitempty" json:"outside,omitempty"`
 	// Pending and Dead count a queue's or heap's claimed and dead entries, so
 	// an operator finds the buckets that hold dead entries in one listing. They
@@ -925,10 +914,10 @@ type BucketInfo struct {
 	Dead    int64 `bson:"dead,omitempty" json:"dead,omitempty"`
 
 	// InSync, State, NotInSync and PendingCopies are the bucket's owner's
-	// view of its copies (replication spec §12.1). They are filled on the
-	// owner's row only, from what the owner holds in memory, with no request
-	// to another member; a node that is not the owner says State
-	// "owner-elsewhere" and nothing else. An older server sends none of them.
+	// view of its copies. They are filled on the owner's row only, from what the
+	// owner holds in memory, with no request to another member; a node that is
+	// not the owner says State "owner-elsewhere" and nothing else. An older
+	// server sends none of them.
 	//
 	// InSync is 1 plus the bucket's addressees whose stream from the owner is
 	// not stalled. State is one of the State* constants. NotInSync names the
@@ -1010,7 +999,7 @@ type ListBucketsResponse struct {
 	Buckets  []BucketInfo `json:"buckets"`
 	Message  string       `json:"message,omitempty"`
 	// Encrypted is the node's state, "yes" or "no", the same for every bucket
-	// in the list (spec §5.3). An older server sends none.
+	// in the list. An older server sends none.
 	Encrypted string `bson:"encrypted,omitempty" json:"encrypted,omitempty"`
 }
 
@@ -1019,9 +1008,9 @@ type DeleteDatabaseRequest struct {
 	Name string `json:"name"`
 
 	// Generations are the incarnations this drop removes: those live on the
-	// node the client reached, or those a node learned and logs again (G-3,
-	// G-12). Internode only, overwritten when a client sends them (G-9);
-	// absent on a drop logged before generations existed.
+	// node the client reached, or those a node learned and logs again. Internode
+	// only, overwritten when a client sends them; absent on a drop logged before
+	// generations existed.
 	Generations []int64 `bson:"generations,omitempty" json:"-"`
 }
 
@@ -1042,11 +1031,11 @@ type DeleteBucketRequest struct {
 	// reads it (server/drop_delivery.go).
 	PreviousFactor int32 `bson:"previous_factor,omitempty" json:"previous_factor,omitempty"`
 
-	// Incarnation is the incarnation the drop removes (replication dispatch
-	// 10, R8-C), stamped by the owner from its own copy before the drop is
-	// logged. A member applies the drop to a copy of exactly that incarnation
-	// and to nothing else. Internode only: a client's value is overwritten. A
-	// drop logged before the field names 0, which matches only a copy of 0.
+	// Incarnation is the incarnation the drop removes, stamped by the owner from
+	// its own copy before the drop is logged. A member applies the drop to a copy
+	// of exactly that incarnation and to nothing else. Internode only: a client's
+	// value is overwritten. A drop logged before the field names 0, which matches
+	// only a copy of 0.
 	Incarnation uint64 `bson:"incarnation,omitempty" json:"-"`
 }
 
@@ -1119,8 +1108,8 @@ type UpdateRequest struct {
 	// Admitted is set only by the router of a spread bucket on its own write
 	// of the template's born set (spread_route.go): that document is the
 	// router's, not the collection's, so the bucket's typed-field declaration
-	// does not judge it. The client door refuses a request that sets it
-	// (E-12); replication and replay keep it, so every copy applies it alike.
+	// does not judge it. The client door refuses a request that sets it;
+	// replication and replay keep it, so every copy applies it alike.
 	Admitted bool `bson:"admitted,omitempty" json:"admitted,omitempty"`
 }
 
@@ -1133,13 +1122,13 @@ type UpdateResponse struct {
 	ReplicationFactor int                    `bson:"replication_factor,omitempty" json:"replication_factor,omitempty"`
 	WriteOutcome      string                 `bson:"write_outcome,omitempty" json:"write_outcome,omitempty"`
 	// DocOmitted is set only on an update answered inside a BATCH whose reply
-	// budget was full: the update is applied, and its document was left out
-	// (batch-request spec §4.5). Read the document if it is needed.
+	// budget was full: the update is applied, and its document was left out. Read
+	// the document if it is needed.
 	DocOmitted bool `bson:"doc_omitted,omitempty" json:"doc_omitted,omitempty"`
 }
 
 // BatchItem is one item of a BATCH request: the opcode and payload of the
-// request the item would send on its own (batch-request spec §3.2).
+// request the item would send on its own.
 type BatchItem struct {
 	Opcode  int32    `bson:"opcode" json:"opcode"`
 	Payload bson.Raw `bson:"payload" json:"payload"`
@@ -1251,18 +1240,18 @@ type BucketStatsResponse struct {
 	// summed over every document, and counted per call.
 	Stores []StoreStats `json:"stores,omitempty"`
 	// Encrypted is the node's state, "yes" or "no": every bucket shares the
-	// node's store (spec §5.3). An older server sends none.
+	// node's store. An older server sends none.
 	Encrypted string `bson:"encrypted,omitempty" json:"encrypted,omitempty"`
 	// Fields are the bucket's declared typed fields, absent when it declares
 	// none, and FieldTypes its mode: strict, warn or off, absent for a bucket
-	// that declares neither (typed-fields spec §8.3). The tags are explicit:
-	// untagged, FieldTypes would travel as "fieldtypes".
+	// that declares neither. The tags are explicit: untagged, FieldTypes would
+	// travel as "fieldtypes".
 	Fields     []FieldInfo `bson:"fields,omitempty" json:"fields,omitempty"`
 	FieldTypes string      `bson:"field_types,omitempty" json:"field_types,omitempty"`
 	// WritesRefused says why every write to the bucket is refused while reads
 	// are served: its recorded typed-field declaration was written by a newer
-	// hoardDB, or fails this version's checks (typed-fields spec §8.4). Absent
-	// for a bucket that takes writes.
+	// hoardDB, or fails this version's checks. Absent for a bucket that takes
+	// writes.
 	WritesRefused string `bson:"writes_refused,omitempty" json:"writes_refused,omitempty"`
 	// ReplicationFactor is the number of copies the answering node believes
 	// the bucket has, and Inherited says it is the node's own default and not
@@ -1281,8 +1270,7 @@ type BucketStatsResponse struct {
 	// describe is answered by the owner, so they are the owner's: State is
 	// owner-unreachable when the owner could not be asked and the answer is
 	// this node's own, and taking-over while the owner has not finished taking
-	// the bucket over (replication spec §12.2). Nodes are the replica set's
-	// node ids, owner first.
+	// the bucket over. Nodes are the replica set's node ids, owner first.
 	InSync        int           `bson:"in_sync,omitempty" json:"in_sync,omitempty"`
 	State         string        `bson:"state,omitempty" json:"state,omitempty"`
 	Nodes         []string      `bson:"nodes,omitempty" json:"nodes,omitempty"`
@@ -1315,9 +1303,9 @@ type PingResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
-// Wire types for user management (spec 6.1). The creation path never carries
-// a plaintext password: the client derives Credential locally and the server
-// only ever stores the peppered value.
+// Wire types for user management. The creation path never carries a plaintext
+// password: the client derives Credential locally and the server only ever
+// stores the peppered value.
 
 // UserRole is the wire form of one {role, db} grant.
 type UserRole struct {
@@ -1339,8 +1327,8 @@ type UserCredential struct {
 
 // UserCreateRequest creates a user. It carries no plaintext password.
 type UserCreateRequest struct {
-	// RequestID is a UUIDv4 the master dedups on for a bounded window
-	// (spec 6.1) so a retried frame cannot double-apply.
+	// RequestID is a UUIDv4 the master dedups on for a bounded window so a
+	// retried frame cannot double-apply.
 	RequestID  string         `bson:"request_id"`
 	Username   string         `bson:"username"`
 	Credential UserCredential `bson:"credentials"`
@@ -1352,10 +1340,10 @@ type UserCreateRequest struct {
 // UserAlterRequest replaces a user's role set and enabled flag, and optionally
 // changes the password. Version is the config version the client last saw; a
 // mismatch refuses the alter so a concurrent grant is not silently dropped by
-// the replacement (spec 6.1). Roles, Enabled and Credentials are all
+// the replacement. Roles, Enabled and Credentials are all
 // optional-with-presence: absent means unchanged, and an explicitly empty
 // Roles replaces the set with nothing. That distinction is what stops a
-// credentials-only alter from silently stripping every grant (spec 12.4).
+// credentials-only alter from silently stripping every grant.
 type UserAlterRequest struct {
 	RequestID   string          `bson:"request_id"`
 	Username    string          `bson:"username"`
@@ -1365,7 +1353,7 @@ type UserAlterRequest struct {
 	Credentials *UserCredential `bson:"credentials,omitempty"`
 }
 
-// UserDropRequest removes a user. The last-admin guard applies (spec 4.7).
+// UserDropRequest removes a user. The last-admin guard applies.
 type UserDropRequest struct {
 	RequestID string `bson:"request_id"`
 	Username  string `bson:"username"`
@@ -1416,7 +1404,7 @@ type UserMutationResponse struct {
 	// comes from a server that does not know the field, so the client refuses
 	// to call it success rather than let a rolling upgrade silently no-op.
 	// A server that does not know the field cannot name it, which is what
-	// makes this sound where the version comparison was not (spec 6.1 item 3).
+	// makes this sound where the version comparison was not.
 	Changed []string `bson:"changed,omitempty" json:"changed,omitempty"`
 }
 
@@ -1461,7 +1449,7 @@ type MigrateResponse struct {
 	Error   string `bson:"error,omitempty"`
 	// DroppedIncarnation is set on a refusal because the copy the asker would
 	// hand over is of an incarnation this node dropped: the asker drops its
-	// copy of exactly that incarnation (R8-C).
+	// copy of exactly that incarnation.
 	DroppedIncarnation uint64 `bson:"dropped_incarnation,omitempty"`
 	// HandOffTaken is set on a refusal of a peer's ask by the bucket's owner
 	// when it recorded the ask as a removed node's hand-off (noteHandedOff):
@@ -1552,7 +1540,7 @@ type Peer struct {
 }
 
 // MembershipRecord is one epoch of a node's membership history, as a gossip
-// answer carries it to a node that is behind (step 9.4).
+// answer carries it to a node that is behind.
 type MembershipRecord struct {
 	Epoch   uint64 `bson:"epoch" json:"epoch"`
 	Members []Peer `bson:"members" json:"members"`

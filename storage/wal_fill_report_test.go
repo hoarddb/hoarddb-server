@@ -46,15 +46,15 @@ func (m dirSpaceModel) free(string) (uint64, error) {
 }
 
 // TestWALPreallocPartialFillIsDeleted: ext4 keeps the blocks a failed
-// fallocate managed to allocate (NR-1). A fill whose allocator got a third of
-// the segment and then ran out deletes wal_spare.tmp before the failure is
+// fallocate managed to allocate. A fill whose allocator got a third of the
+// segment and then ran out deletes wal_spare.tmp before the failure is
 // reported, so the free space is what it was before the fill, and the spare is
 // idle. The filler tries again after its retry interval, and only then: a
 // second attempt happens once the interval has passed, and that one fills the
 // spare. A process that dies after the partial allocation leaves the
 // wal_spare.tmp to the next open, whose B1 deletes it. Break by: leaving the
 // file on the failure path; deleting it only on the next retry; a filler that
-// never retries after a failure (S7 verifier FIX-1).
+// never retries after a failure.
 func TestWALPreallocPartialFillIsDeleted(t *testing.T) {
 	const size = 3 << 20
 	partialAllocator := func(f *os.File, segment int64) error {
@@ -199,9 +199,9 @@ func captureLog(t *testing.T) *lockedBuffer {
 
 // TestWALFillFailureWarnsOnceThenHourly: a fill that keeps failing is one WARN,
 // then at most one an hour with the count of failures since the last, not one
-// every 10 s for as long as the disk is full (spec §4.3, S7 verifier ADV-2);
-// the first fill that succeeds after a failure logs one INFO. Break by: a WARN
-// per failure; no count; no INFO on success, or one per success.
+// every 10 s for as long as the disk is full; the first fill that succeeds
+// after a failure logs one INFO. Break by: a WARN per failure; no count; no
+// INFO on success, or one per success.
 func TestWALFillFailureWarnsOnceThenHourly(t *testing.T) {
 	logged := captureLog(t)
 	clock := newWALTestClock()
@@ -274,14 +274,14 @@ func TestWALFillFailureWarnsOnceThenHourly(t *testing.T) {
 	}
 }
 
-// TestWALStatsSnapshot: the counters behind the node's WAL metrics (spec §8)
-// move as the log works: each group commit is a flush, in the bucket of its
-// duration (0.5 ms to 1 s, doubling, cumulative as Prometheus reads them);
-// each rotation counts; a rotation that waited for the fill in flight counts
-// as a wait with its time; fills count their zeros and their time; a failed
-// fill counts as a failure; the spare's readiness and the mode are reported.
-// A log that does not preallocate fills nothing. Break by: any counter not
-// moved where its event happens, or buckets that are not cumulative.
+// TestWALStatsSnapshot: the counters behind the node's WAL metrics move as
+// the log works: each group commit is a flush, in the bucket of its duration
+// (0.5 ms to 1 s, doubling, cumulative as Prometheus reads them); each
+// rotation counts; a rotation that waited for the fill in flight counts as a
+// wait with its time; fills count their zeros and their time; a failed fill
+// counts as a failure; the spare's readiness and the mode are reported. A log
+// that does not preallocate fills nothing. Break by: any counter not moved
+// where its event happens, or buckets that are not cumulative.
 func TestWALStatsSnapshot(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
 		w := openBirthWAL(t, t.TempDir(), nil)
@@ -330,7 +330,7 @@ func TestWALStatsSnapshot(t *testing.T) {
 		if !stats.Preallocated || stats.SpareReady {
 			t.Fatalf("with the filler held mid-fill: Preallocated %v, SpareReady %v; want true, false", stats.Preallocated, stats.SpareReady)
 		}
-		if want := uint64(spareTestSegment - walFileHeaderLen); stats.ZeroFillBytes < want || stats.ZeroFillTime <= 0 {
+		if want := uint64(spareTestSegment - WALSegmentHeaderLen); stats.ZeroFillBytes < want || stats.ZeroFillTime <= 0 {
 			t.Fatalf("after the open's fill: ZeroFillBytes %d (want at least %d), ZeroFillTime %v", stats.ZeroFillBytes, want, stats.ZeroFillTime)
 		}
 

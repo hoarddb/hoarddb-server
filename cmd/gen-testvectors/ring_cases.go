@@ -25,23 +25,23 @@ import (
 const ringGroup = "ring"
 
 // strictDecodersOnly starts the notes of a refusal row that a lenient decoder does not share. A runner reads it as a
-// tag (handbook testing.md section 1.1): the server's own decoder refuses the row; the Go driver's reply decoders skip an unknown
-// top-level member and hold the row back; Node.js and Python have no ring decoder yet and run no ring row.
+// tag: the server's own decoder refuses the row; the Go driver's reply decoders skip an unknown top-level
+// member and hold the row back; Node.js and Python have no ring decoder yet and run no ring row.
 const strictDecodersOnly = "Applies to strict decoders only (the server's decoder; Go is lenient since A10; Node and Python have no ring decoder yet)."
 
 // ringJSONLimit is the largest payload that also gets an Extended JSON rendering: a topology
 // table is 16 to 33 KiB of binary, and its base64 would only repeat the hex.
 const ringJSONLimit = 2048
 
-// ringReplyFields are the wire names of RING_REPLY (entry-ring-client-wire.md section 2).
+// ringReplyFields are the wire names of RING_REPLY.
 var ringReplyFields = []string{"write_outcome", "copies_confirmed", "served_by", "position", "id", "found", "elements", "keys", "priorities", "scores", "scanned", "skipped", "entries",
 	"lease", "count", "more", "cursor", "deduped", "reason", "guard_field", "document", "document_truncated", "epoch", "state_seq", "outcome", "answers", "expanded", "expand_filtered", "served_from", "aggregate"}
 
 var ringFieldTable = map[string][]string{
-	"list":  {"database", "bucket", "filter", "fields", "limit", "cursor", "epoch", "local", "expand"},
+	"list":  {"database", "bucket", "filter", "fields", "limit", "cursor", "epoch", "local", "expand", "snapshot"},
 	"count": {"database", "bucket", "filter"},
-	"admin": {"cmd", "database", "name", "bucket", "rf", "fields", "aggregates", "add", "drop", "slot", "anyway", "limit", "cursor", "confirm", "expect_bucket_id", "node_id", "data_addr", "witness", "accept_loss",
-		"expect_seq", "expect_drop_seq", "roles", "credential", "enabled", "role", "db", "key_id", "to", "durability"},
+	"admin": {"cmd", "database", "name", "bucket", "rf", "storage", "fields", "aggregates", "add", "drop", "expire_field", "expire_paths", "drop_expire", "slot", "anyway", "limit", "cursor", "confirm", "expect_bucket_id", "node_id", "data_addr", "witness", "accept_loss",
+		"expect_seq", "expect_drop_seq", "roles", "credential", "enabled", "role", "db", "key_id", "to", "durability", "databases", "snapshot", "set"},
 	"topology":       {"epoch", "state_seq"},
 	"topology reply": {"epoch", "state_seq", "unchanged", "members", "witnesses", "voters", "table", "databases[].name", "databases[].id", "databases[].rf"},
 	"admin reply": {"cmd", "database_id", "rf", "bucket_id", "state", "decl_version", "schema_version_seen", "fields[].id", "fields[].name",
@@ -321,6 +321,12 @@ func ringVectors() ([]vector, error) {
 	b.stopVectors(encID)
 	// The admin rows of write_outcome, after the rows above, so no earlier request id moves.
 	b.adminOutcomeVectors()
+	// alter_cluster and describe_node with stale_reads, after every row the corpus already has.
+	b.alterClusterVectors()
+	// describe_node on a member that waits for a down member, after every row above.
+	b.waitDescribeVectors()
+	// The online dump's session and reads, after every row the corpus already has.
+	b.dumpVectors(stamp, encID)
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -474,7 +480,7 @@ func (b *ringBuilder) batchVectors(stamp func(wire.RingReply) wire.RingReply, in
 		ringDoc("outcome", "ok", "answers", []bson.D{{{Key: "error", Value: b.must(wire.EncodeRingError(refused))}}}))
 }
 
-// guardVectors are the guarded update (F7): an update that carries an if and a return in the
+// guardVectors are the guarded update: an update that carries an if and a return in the
 // trailer, answered applied with the document, and the same guard refused with not_applied.
 func (b *ringBuilder) guardVectors(stamp func(wire.RingReply) wire.RingReply, encID []byte) {
 	prologue := wire.RingPrologue{Epoch: 4, StateSeq: 9, DeadlineMs: 5000}
@@ -494,8 +500,8 @@ func (b *ringBuilder) guardVectors(stamp func(wire.RingReply) wire.RingReply, en
 			Document: ringDoc("_id_", "ada", "Name", "cancelled")}))))
 }
 
-// keyedStoreVectors are the store reads and the multi-element pop added by U85: a keyed read
-// of one element, a page and a peek that carry keys, a pop of several, and the peek cap.
+// keyedStoreVectors are the store reads and the multi-element pop: a keyed read of one
+// element, a page and a peek that carry keys, a pop of several, and the peek cap.
 func (b *ringBuilder) keyedStoreVectors(stamp func(wire.RingReply) wire.RingReply, encID []byte) {
 	header := wire.RingRead{BucketID: 0x1f4a2c9b7de30015, DeclVersion: 1, SchemaVersionSeen: 1, EncID: encID, FieldID: 4}
 	prologue := wire.RingPrologue{Epoch: 4, StateSeq: 9, DeadlineMs: 5000}
@@ -667,9 +673,9 @@ func (b *ringBuilder) replyVectors(stamp func(wire.RingReply) wire.RingReply) {
 	}
 }
 
-// projectionVectors are the field projection added by U87: the fields member of a list and
-// read class 0x89 get_fields. They are generated last so the request ids of the vectors
-// before them do not move.
+// projectionVectors are the field projection: the fields member of a list and read class
+// 0x89 get_fields. They are generated last so the request ids of the vectors before them
+// do not move.
 func (b *ringBuilder) projectionVectors(stamp func(wire.RingReply) wire.RingReply, encID, body []byte) {
 	fields := ringFieldTable["list"]
 	entries := hc.AppendEntry(nil, hc.ListEntry{Slot: 5737, EncID: encID, Body: body})
@@ -703,8 +709,8 @@ func (b *ringBuilder) projectionVectors(stamp func(wire.RingReply) wire.RingRepl
 	b.refusal("ring keyed refused: get_fields with a trailing byte", "Nothing follows the last name.", transport.OpRingKeyed, "request", nil, padded(getFieldsRequest))
 }
 
-// seedingVectors are the three seeding commands (admin-wire section 8): a status page, the two
-// actions, and the refusals a driver must be able to tell apart.
+// seedingVectors are the three seeding commands: a status page, the two actions, and the
+// refusals a driver must be able to tell apart.
 func (b *ringBuilder) seedingVectors(fields, replyFields []string) {
 	slot := int32(2638)
 	status := b.must(wire.EncodeRingAdmin(wire.RingAdminRequest{Cmd: wire.AdminSeedingStatus, Database: "app", Limit: ptrInt32(2)}))

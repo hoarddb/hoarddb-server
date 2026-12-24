@@ -136,7 +136,7 @@ func catalogGCSizes() []int {
 	return sizes
 }
 
-// BenchmarkGCCPUPerOp's load: spec 2.1's 400,000 inserts over 64 hot buckets.
+// BenchmarkGCCPUPerOp's load: the 400,000 inserts over 64 hot buckets.
 const (
 	catalogGCOpCount    = 400_000
 	catalogGCHotBuckets = 64
@@ -152,7 +152,7 @@ func readHeapBytes() uint64 {
 
 // readCollectorCounts returns the heap objects the collector traces and the
 // scannable heap bytes it reads. HeapObjects alone would count pointer-free
-// objects too, so both are read (spec 8, review M-6).
+// objects too, so both are read.
 func readCollectorCounts() (objects, scannableBytes uint64) {
 	samples := []metrics.Sample{{Name: "/gc/heap/objects:objects"}, {Name: "/gc/scan/heap:bytes"}}
 	metrics.Read(samples)
@@ -280,8 +280,7 @@ func measureOnce(b *testing.B, key string, measure func() map[string]float64) {
 // delta, the resident bytes per bucket rule 11 asks for.
 //
 // Nothing here asserts a number: a time asserted by go test fails on a loaded
-// host and teaches people to ignore it (catalog GC spec 8). Record the numbers
-// with the host and its load beside them.
+// host and teaches people to ignore it. Record the numbers with the host and its load beside them.
 //
 //	go test -run XXX -bench 'BenchmarkCatalogGCMark' -benchtime=1x ./server/
 //	HOARDDB_CATALOG_1M=1 go test -run XXX -bench 'BenchmarkCatalogGCMark/plain/N=1000000' -benchtime=1x -timeout 30m ./server/

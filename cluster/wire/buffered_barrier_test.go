@@ -31,10 +31,10 @@ func (l *syncLog) SyncThrough(seq uint64) error {
 	return nil
 }
 
-// TestAPositionAnswerAndASeedCutWaitForTheLogToCoverAnAnsweredWrite is T15: what a node tells a peer, a
-// position or a seed cut, rests on applied state that may hold a write acknowledged before its fsync. The
-// answer is given after the log is made durable through that write, and a failure to do so is the
-// answer's error: the asker sees silence and keeps its hold.
+// TestAPositionAnswerAndASeedCutWaitForTheLogToCoverAnAnsweredWrite: what a node tells a peer, a position
+// or a seed cut, rests on applied state that may hold a write acknowledged before its fsync. The answer
+// is given after the log is made durable through that write, and a failure to do so is the answer's
+// error: the asker sees silence and keeps its hold.
 func TestAPositionAnswerAndASeedCutWaitForTheLogToCoverAnAnsweredWrite(t *testing.T) {
 	g := newGateNode(t)
 	g.release()

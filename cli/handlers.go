@@ -45,7 +45,7 @@ type CommandHandler struct {
 	wc string
 
 	// passwordFile and passwordStdin are the non-interactive password sources
-	// for user creation (spec 6.3). Empty/false means prompt with no echo.
+	// for user creation. Empty/false means prompt with no echo.
 	passwordFile  string
 	passwordStdin bool
 
@@ -196,18 +196,15 @@ func (h *CommandHandler) send(op transport.Opcode, req, dst interface{}) error {
 }
 
 // noteFewerCopies says, on the commentary stream, when a data write's answer
-// reports fewer copies than a majority of the bucket's factor (spec §19.7):
-// `majority` and `all` succeed against the copies that are in sync, and the
-// number is the only sign that one was not. A majority is not noted, because
-// the owner answers a majority write the moment a majority holds it, so a
-// healthy cluster answers "2 of 3" on nearly every write with the third copy
-// milliseconds behind (BUG-0691). The cost: with one of three out, a write
-// still reads "2 of 3" and is silent; `status` shows the member. Any answer that carries both numbers is a data
-// write's; nothing else carries them. A bare number left a developer with no
-// cause and nowhere to look (BUG-0601), so the note names the two places the
-// cause is - `status` and the node logs - and names the common causes briefly:
-// a replica still connecting just after 'create bucket' is normal, a node down
-// or over its disk high-water mark is not.
+// reports fewer copies than a majority of the bucket's factor: `majority` and `all` succeed against the copies
+// that are in sync, and the number is the only sign that one was not. A majority is not noted, because the
+// owner answers a majority write the moment a majority holds it, so a healthy cluster answers "2 of 3" on
+// nearly every write with the third copy milliseconds behind (BUG-0691). The cost: with one of three out, a
+// write still reads "2 of 3" and is silent; `status` shows the member. Any answer that carries both numbers is
+// a data write's; nothing else carries them. A bare number left a developer with no cause and nowhere to look
+// (BUG-0601), so the note names the two places the cause is - `status` and the node logs - and names the common
+// causes briefly: a replica still connecting just after 'create bucket' is normal, a node down or over its disk
+// high-water mark is not.
 func (h *CommandHandler) noteFewerCopies(payload []byte) {
 	if len(payload) == 0 {
 		return
@@ -300,10 +297,6 @@ func (h *CommandHandler) Handle(cmd *Cmd) error {
 		return h.handleUser(cmd)
 	case "admin":
 		return h.handleAdmin(cmd)
-	case "dump":
-		return h.handleDump(cmd.Args)
-	case "restore":
-		return h.handleRestore(cmd.Args)
 	default:
 		return usagef("unknown command type: %s", cmd.Type)
 	}
@@ -940,8 +933,8 @@ func membershipDigest(sortedIDs []string) string {
 
 // printSchemaChanges prints, below the node table, whether the answering
 // node's view pauses schema changes while a node joins, and the refusal's
-// paragraph when it does (join-freeze spec §7.2). A standalone server sends
-// nothing, and nothing is printed.
+// paragraph when it does. A standalone server sends nothing, and nothing is
+// printed.
 func (h *CommandHandler) printSchemaChanges(report *server.SchemaChangesReport) {
 	switch {
 	case report == nil:
@@ -1257,11 +1250,12 @@ Example:
   the refusals above, so a bucket that will need unique or filtered updates should be created whole.
   Every other store type is whole and takes no placement.
 
-  Placement is fixed when the bucket is created. To change it, recreate the bucket:
-    dump --out ./dump-User app User
+  Placement is fixed when the bucket is created. To change it, recreate the bucket
+  (the two hoarddb commands run from your shell):
+    hoarddb dump --db app --bucket User --out User.hoarddump
     drop bucket User in app
     create bucket User in app { placement: whole, Name string, Email string unique }
-    restore --dir ./dump-User
+    hoarddb restore User.hoarddump
   A dump does not carry blob payloads or blob store contents; copy those out first. A restore into an
   existing bucket restores documents, not placement.`,
 
@@ -1458,7 +1452,7 @@ Examples:
 
 		"config": `Configuration (environment variables):
   HOARDDB_TCP_LISTEN          Driver (client) listen address (default: 127.0.0.1:7433)
-  HOARDDB_LISTEN              Internode listen address (default: 127.0.0.1:4433)
+  HOARDDB_LISTEN              Cluster peer address (default: 127.0.0.1:4433)
   HOARDDB_DATA_DIR            Data directory (default: ./data; /data in the Docker image)
   HOARDDB_NODE_ID             Node identifier
   (copies)                    Copies are set per database: create database <name> { replication_factor: N }
@@ -1797,9 +1791,9 @@ func planFind(args []string) (findPlan, error) {
 	return plan, nil
 }
 
-// scanTruncationLine is the spec 3.3 next-page hint, printed only when more
-// matches exist past the page. skip is the page's starting offset and shown is
-// how many documents this page carried.
+// scanTruncationLine is the next-page hint, printed only when more matches
+// exist past the page. skip is the page's starting offset and shown is how
+// many documents this page carried.
 func scanTruncationLine(shown int, total int64, skip int, hasMore bool) string {
 	if !hasMore {
 		return ""
@@ -2435,9 +2429,8 @@ func (h *CommandHandler) handleCount(dbName, bucketName string, args []string) e
 	if resp.Message != "" {
 		return &RefusedError{Message: resp.Message}
 	}
-	// The dead hint is len()'s alone, and only when the number is 0
-	// (claim-ack-spec §8.1): a bucket with live entries is not an operator's
-	// dead-letter incident.
+	// The dead hint is len()'s alone, and only when the number is 0: a bucket
+	// with live entries is not an operator's dead-letter incident.
 	var dead int64
 	if resp.Count == 0 {
 		dead = resp.Dead
@@ -2961,7 +2954,7 @@ func (h *CommandHandler) handleCreateBucket(cmd *Cmd) error {
 		return nil
 	}
 	// A hash bucket's line names the placement the server recorded; every other
-	// type keeps the line it always had (document placement spec §3.3 item 5).
+	// type keeps the line it always had.
 	kind := terminalSafe(string(bucketType))
 	if resp.Placement != "" {
 		kind += ", " + terminalSafe(resp.Placement)
@@ -3097,7 +3090,7 @@ func parseBucketSchema(cmd *Cmd, dbName string) (bucketSchema, error) {
 			return bucketSchema{}, err
 		}
 		// The server's own validator, called before anything is sent, so the
-		// CLI refuses exactly what the server refuses (spec §4.5, T-11).
+		// CLI refuses exactly what the server refuses.
 		if err := server.ValidateStoreDeclarations(server.StoreValidation{
 			Database: dbName, Bucket: cmd.Name, BucketType: bucketType, Added: declaration.stores,
 		}); err != nil {
@@ -3113,7 +3106,7 @@ func parseBucketSchema(cmd *Cmd, dbName string) (bucketSchema, error) {
 // values, and the options that still travel to the server in the opaque map.
 //
 // It is a struct rather than a fifth return value because a growing tuple is
-// the shape root AGENTS.md slop rule 7 is about.
+// hard to read at every call site.
 type bucketSchema struct {
 	Type    server.BucketType
 	Options map[string]interface{}

@@ -182,15 +182,13 @@ func ParseCommand(line string) (*Cmd, error) {
 	case "define":
 		// define bucket was renamed to create bucket. This arm stays a loud,
 		// named error rather than falling through to "unknown command: define":
-		// the docs are unreleased, so there is no compatibility promise, but a
-		// rename that answers silence is how AGENTS.md rule 10 gets broken.
+		// the docs are unreleased, so there is no compatibility promise, but a rename
+		// must never be answered by silence.
 		return nil, fmt.Errorf("define was renamed: use 'create bucket <name> { type: hash }'\n(run 'help' for the full command list)")
 	case "connect":
 		return parseConnect(words)
-	case "dump":
-		return &Cmd{Type: "dump", Args: words[1:]}, nil
-	case "restore":
-		return &Cmd{Type: "restore", Args: words[1:]}, nil
+	case "dump", "restore":
+		return nil, fmt.Errorf("%s is not a statement of this session: run 'hoarddb %s --help' from your shell, which works against the ring", keyword, keyword)
 	default:
 		// Try bucket method: db.<bucket>.<method>(args)
 		if strings.Contains(line, ".") {
@@ -394,7 +392,7 @@ func parseCreateBucket(words []string) (*Cmd, error) {
 // parseCreateUser handles: create user <name> roles [role@db, ...]. Passwords
 // are never part of the command line: the CLI prompts twice, or reads
 // --password-file/--password-stdin, so a credential never lands in shell
-// history or process arguments (spec 6.3).
+// history or process arguments.
 func parseCreateUser(words []string) (*Cmd, error) {
 	if len(words) < 3 {
 		return nil, fmt.Errorf("usage: create user <name> [roles [role@db, ...]]")
@@ -613,7 +611,7 @@ func parseGrant(words []string) (*Cmd, error) {
 }
 
 // parseRoleSpec splits a role specification into {role, db}. A bare role
-// means every database, matching spec 3.1's db: "*".
+// means every database, matching the db: "*".
 func parseRoleSpec(spec string) (roleSpec, error) {
 	role, db, found := strings.Cut(spec, "@")
 	if !found {
@@ -810,8 +808,7 @@ func parseBucketMethod(line string) (*Cmd, error) {
 
 	// A bracket after the bucket name is a document's store field:
 	// db.Post["p1"].Comments.push(...). It is read before the last-dot split,
-	// and a dotted name with no bracket keeps its meaning — one flat bucket
-	// (nested buckets S-6; spec §13.6).
+	// and a dotted name with no bracket keeps its meaning — one flat bucket.
 	if bracket := strings.IndexByte(methodPart, '['); bracket > 0 {
 		args, err := parseArgs(argsPart)
 		if err != nil {

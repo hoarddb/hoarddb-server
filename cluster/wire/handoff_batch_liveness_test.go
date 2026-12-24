@@ -8,12 +8,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestAHungPeerDoesNotStarveThePairsThatNeverNeedIt is review R1 (adopted from the reviewer's
-// probe): five members, RF 3, 100 databases, A restart-holds 20 pairs per database, 10 whose copies
-// include B and 10 whose copies do not, and B hangs every batch. B's hung calls held every sender
-// slot and every worker for the whole budget, so the batches to C, D and E were never sent: 23 of
-// the 1000 pairs that never need B opened after one Tick and 58 after four.
-// [BREAK: share one sender semaphore between the peers, or make workers wait on B's batch]
+// TestAHungPeerDoesNotStarveThePairsThatNeverNeedIt: five members, RF 3, 100 databases, A
+// restart-holds 20 pairs per database, 10 whose copies include B and 10 whose copies do not, and B
+// hangs every batch. B's hung calls held every sender slot and every worker for the whole budget,
+// so the batches to C, D and E were never sent: 23 of the 1000 pairs that never need B opened after
+// one Tick and 58 after four. [BREAK: share one sender semaphore between the peers, or make workers
+// wait on B's batch]
 func TestAHungPeerDoesNotStarveThePairsThatNeverNeedIt(t *testing.T) {
 	members := u33Active("A", "B", "C", "D", "E")
 	var dbs []int64

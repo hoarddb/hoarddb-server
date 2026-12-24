@@ -15,12 +15,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// This file is the codec of the seven user commands of RING_ADMIN (entry-ring-admin-wire.md
-// section 10, ring-user-store.md 4.3). Like the rest of the admin wire a body is accepted only
-// in its one canonical layout; the documents are written and read member by member here, not
-// through a struct, because whether a member is present carries meaning (an alter's credential,
-// enabled and roles; a fence) and a struct cannot tell absent from zero. A request never carries
-// a password: the client derives an Argon2id credential and sends the salt and the two SCRAM keys made from it.
+// This file is the codec of the seven user commands of RING_ADMIN. Like the rest of the admin wire a body is
+// accepted only in its one canonical layout; the documents are written and read member by member here, not
+// through a struct, because whether a member is present carries meaning (an alter's credential, enabled and
+// roles; a fence) and a struct cannot tell absent from zero. A request never carries a password: the client
+// derives an Argon2id credential and sends the salt and the two SCRAM keys made from it.
 
 // The cmd values of the user commands.
 const (
@@ -113,8 +112,7 @@ type RingUserGrant struct {
 }
 
 // RingCredentialAlgo is the algorithm word of a credential on the admin wire: SCRAM with Argon2id as
-// the derivation (the challenge-response login spec). The credential carries StoredKey and ServerKey, never the
-// Argon2id output they come from.
+// the derivation. The credential carries StoredKey and ServerKey, never the Argon2id output they come from.
 const RingCredentialAlgo = "scram-argon2id"
 
 // stagedCredentialAlgo is the word the admin wire used before it carried the two keys; it came with
@@ -138,7 +136,7 @@ type RingUserCredential struct {
 }
 
 // RingUserRequest is the member set of a user command. Which members a command takes, and which
-// it requires, is section 10.1's table; a member a command does not take must be zero.
+// it requires, is the table; a member a command does not take must be zero.
 type RingUserRequest struct {
 	// Name is the account, 1 to 1021 bytes of printable UTF-8. Every command but show_users takes it.
 	Name string

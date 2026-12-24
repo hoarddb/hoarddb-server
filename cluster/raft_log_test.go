@@ -44,10 +44,10 @@ func TestLastCommandIndexSkipsConfigurationEntries(t *testing.T) {
 	}
 }
 
-// TestLastCommandIndexRefusesAHoleInTheLog (pi S-3): a missing entry between the first and
-// the last index is a damaged or partially compacted log; answering 0 would open the seed
-// driver's gate at once, which is the window it exists to close, so the open fails and the
-// message names the log and the fix. [BREAK: return (0, nil) on ErrLogNotFound]
+// TestLastCommandIndexRefusesAHoleInTheLog: a missing entry between the first and the last
+// index is a damaged or partially compacted log; answering 0 would open the seed driver's
+// gate at once, which is the window it exists to close, so the open fails and the message
+// names the log and the fix. [BREAK: return (0, nil) on ErrLogNotFound]
 func TestLastCommandIndexRefusesAHoleInTheLog(t *testing.T) {
 	store := testLogStore(t,
 		&hraft.Log{Index: 1, Term: 1, Type: hraft.LogCommand, Data: []byte{1}},

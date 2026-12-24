@@ -2,8 +2,8 @@ package store
 
 import "strings"
 
-// IndexSpec describes one secondary index of a bucket (spec §3.3). It is
-// what the catalog records and what the index manager is built from.
+// IndexSpec describes one secondary index of a bucket. It is what the catalog
+// records and what the index manager is built from.
 //
 // Unique is a constraint the write path enforces, not a kind of index: a
 // unique index's entries are laid out and read exactly like any other's,
@@ -12,7 +12,7 @@ type IndexSpec struct {
 	// ID is written into every entry of the index. It is stable for the life
 	// of the index and never reused within the bucket; for an index declared
 	// before this build it is the index's position in the catalog list, which
-	// is what its entries already carry (RD-4).
+	// is what its entries already carry.
 	ID uint16
 	// Name defaults to DefaultIndexName(Fields) and may be overridden.
 	Name string
@@ -25,8 +25,8 @@ type IndexSpec struct {
 	// State is IndexReady for almost every index; see IndexState.
 	State IndexState
 	// Version is 0 for an index declared before this build — its entries
-	// follow the old rules until the upgrade rebuild (RD-6) — and
-	// IndexSpecVersion for one this build wrote.
+	// follow the old rules until the upgrade rebuild — and IndexSpecVersion for
+	// one this build wrote.
 	Version uint8
 	// Recorded is the catalog's bytes for an index this binary cannot read
 	// (State IndexUnreadable): written back unchanged, never interpreted.
@@ -69,7 +69,7 @@ const IndexSpecVersion uint8 = 2
 
 // DefaultIndexName is an index's name when the declaration gives none: each
 // field followed by "_1", joined by "_" — "Email_1",
-// "CustomerID_1_CreatedAt_1" (spec §5.1).
+// "CustomerID_1_CreatedAt_1".
 func DefaultIndexName(fields []IndexKeyPart) string {
 	parts := make([]string, 0, len(fields))
 	for _, part := range fields {

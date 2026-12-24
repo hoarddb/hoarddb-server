@@ -9,8 +9,8 @@ import (
 // overwrite a file the advisor did not write.
 const planMarker = "<!-- hoarddb-plan v1 -->"
 
-// renderMarkdown writes the plan: marker, then the seven parts in spec section
-// 14 order, then the two commands the developer runs next.
+// renderMarkdown writes the plan: marker, then the seven parts in order, then
+// the two commands the developer runs next.
 func renderMarkdown(plan Plan) string {
 	var out strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }
@@ -203,7 +203,7 @@ func renderKind(out *strings.Builder, kind PlanKind) {
 	fmt.Fprintln(out)
 }
 
-// renderJSON writes the seven parts as one object, keys in the spec order.
+// renderJSON writes the seven parts as one object, keys in the plan's order.
 func renderJSON(plan Plan) ([]byte, error) {
 	doc := struct {
 		Inputs     []string        `json:"inputs"`

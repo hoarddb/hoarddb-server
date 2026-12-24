@@ -435,9 +435,9 @@ type u83BehindLiveness struct{ u83Liveness }
 
 func (u83BehindLiveness) Behind() bool { return true }
 
-// TestU83ABehindNodeIsNotReportedAsLeaseLapsed (pi re-review, F12's status surface): a node
-// that saw a later epoch refuses requests with an epoch text, and describe_node says so
-// whatever its lease says. [GUARD: report lease_lapsed]
+// TestU83ABehindNodeIsNotReportedAsLeaseLapsed: a node that saw a later epoch refuses
+// requests with an epoch text, and describe_node says so whatever its lease says. [GUARD:
+// report lease_lapsed]
 func TestU83ABehindNodeIsNotReportedAsLeaseLapsed(t *testing.T) {
 	state := u83State(cluster.MemberActive, "node-a", "node-b", "node-c", "node-d")
 	for _, lease := range []bool{true, false} {

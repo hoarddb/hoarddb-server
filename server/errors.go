@@ -17,13 +17,13 @@ import (
 
 // Error responses, and why they are shaped this way.
 //
-// Two rules from AGENTS.md meet here. Rule 3: an error tells the developer what
-// to do about it, not just that something failed. And the transport's own rule:
-// a handler that returns a Go error has its stream reset, so the client sees a
-// torn connection instead of a reason. An operation that failed for an ordinary
-// reason — the disk filled up, a peer was unreachable, a request was malformed —
-// must therefore come back as an error *frame* with a message in it, and a nil
-// error, so the session survives and the caller can act.
+// Two rules meet here. Rule 3: an error tells the developer what to do about it,
+// not just that something failed. And the transport's own rule: a handler that
+// returns a Go error has its stream reset, so the client sees a torn connection
+// instead of a reason. An operation that failed for an ordinary reason — the
+// disk filled up, a peer was unreachable, a request was malformed — must
+// therefore come back as an error *frame* with a message in it, and a nil error,
+// so the session survives and the caller can act.
 
 // ErrBucketNotFound is the sentinel under every "no such bucket" error. The
 // message it is wrapped with names the database, the bucket and the commands
@@ -47,23 +47,22 @@ var ErrDatabaseAlreadyExists = errors.New("database already exists")
 // and a redelivery take that path.
 var ErrBucketAlreadyExists = errors.New("bucket already exists with another store type")
 
-// ErrPermissionDenied is under every refusal by the authorization gate and by
-// the internode listener. It reaches the wire as PERMISSION_DENIED, so a client
+// ErrPermissionDenied is under every refusal by the authorization gate. It reaches the wire as PERMISSION_DENIED, so a client
 // that retries on INTERNAL does not retry a refusal for ever.
 var ErrPermissionDenied = errors.New("permission denied")
 
 // ErrFieldType is under every refusal of a document for one of its fields
-// that the bucket's rules refuse: a top-level name no path can reach (E-18)
-// and, with declared types, a value of the wrong type. It reaches the wire as
+// that the bucket's rules refuse: a top-level name no path can reach and,
+// with declared types, a value of the wrong type. It reaches the wire as
 // FIELD_TYPE, its own code because an application branches on it, and it is a
 // constraint's answer: every copy and every replay refuses alike.
 var ErrFieldType = errors.New("a field of the document is refused")
 
 // ErrDeclarationUnusable is under the refusal of a write to a bucket whose
 // recorded typed-field declaration this binary cannot enforce: written by a
-// newer hoardDB, or refused by this version's checks (typed-fields spec §8.4).
-// Reads are served. It reaches the wire as UNSUPPORTED_VERSION
-// (build doc SA-16); replay counts it skipped, because an operator must act.
+// newer hoardDB, or refused by this version's checks. Reads are served. It
+// reaches the wire as UNSUPPORTED_VERSION; replay counts it skipped, because
+// an operator must act.
 var ErrDeclarationUnusable = errors.New("the bucket's typed-field declaration cannot be enforced")
 
 // ErrOpcodeNotImplemented is under the refusal of a frame for an opcode this
@@ -74,8 +73,8 @@ var ErrDeclarationUnusable = errors.New("the bucket's typed-field declaration ca
 // never retries (BUG-0735).
 var ErrOpcodeNotImplemented = errors.New("this build does not implement the opcode")
 
-// ErrAdmittedSetByClient is E-12: a client request carrying the internal
-// admitted flag, which only read repair's own put may set.
+// ErrAdmittedSetByClient: a client request carrying the internal admitted
+// flag, which only read repair's own put may set.
 var ErrAdmittedSetByClient = errors.New("admitted set by a client")
 
 // ErrRepairBoundSetByClient is a client delete carrying the internal
@@ -89,14 +88,13 @@ var ErrRepairBoundSetByClient = errors.New("repair_bound set by a client")
 var ErrStoreDeclarationInvalid = errors.New("invalid store-field declaration")
 
 // ErrFieldDeclarationInvalid is under every refusal of a typed-field
-// declaration (typed-fields spec E-9): a bad name, type word, shape, limit or
-// unique. It is the request's fault, so it reaches the wire as
-// ErrInvalidArgument.
+// declaration: a bad name, type word, shape, limit or unique. It is the
+// request's fault, so it reaches the wire as ErrInvalidArgument.
 var ErrFieldDeclarationInvalid = errors.New("invalid typed-field declaration")
 
 // ErrFilteredUpdateOnSpread is under the refusal of an update matching a
-// filter on a spread bucket (document placement spec §6.7). It is the
-// request's fault, so it reaches the wire as ErrInvalidArgument.
+// filter on a spread bucket. It is the request's fault, so it reaches the
+// wire as ErrInvalidArgument.
 var ErrFilteredUpdateOnSpread = errors.New("filtered update on a spread bucket")
 
 // ErrPeekLimit is under every refusal of a peek's limit: negative, or above
@@ -128,8 +126,8 @@ var ErrExistsRefused = errors.New("exists refused")
 // documented substitution.
 var ErrEmptyDocumentID = errors.New("a document's _id_ must be a non-empty string")
 
-// The field-store refusals (nested buckets, spec §10.3). Each is wrapped by a
-// message that lists what the bucket does declare.
+// The field-store refusals (nested buckets). Each is wrapped by a message
+// that lists what the bucket does declare.
 var (
 	// ErrFieldNotDeclared is a field the bucket does not declare.
 	ErrFieldNotDeclared = errors.New("store field not declared")
@@ -187,8 +185,8 @@ func (e *sentencedError) Error() string { return e.message }
 
 func (e *sentencedError) Unwrap() error { return e.cause }
 
-// The outcomes an error for a write carries (spec §19.3.11, §20.12.3). A
-// client reads them to know whether a retry is safe.
+// The outcomes an error for a write carries. A client reads them to know
+// whether a retry is safe.
 const (
 	// outcomeNotApplied: nothing was stored anywhere. Retrying is safe.
 	outcomeNotApplied = "not_applied"
@@ -297,15 +295,16 @@ func errorFrame(req *transport.Frame, err error) *transport.Frame {
 	}
 	// A refused result's message is the typed error's own text: explainError
 	// renders the whole wrap chain, and a btree walk's error arrives wrapped in
-	// IterateDocuments' "iterating key %q:", which W-2's message must not carry.
+	// IterateDocuments' "iterating key %q:", which the result-too-large message
+	// must not carry.
 	var tooLarge *resultTooLargeError
 	if errors.As(err, &tooLarge) {
 		errResp.Message = tooLarge.Error()
 		errResp.MaxResultBytes = tooLarge.ceiling
 		errResp.RetainedBytes = tooLarge.retained
 	}
-	// A duplicate's message is its own sentence (spec §4.6), not the store's
-	// wrap chain around it: the same refusal reads the same from every path.
+	// A duplicate's message is its own sentence, not the store's wrap chain
+	// around it: the same refusal reads the same from every path.
 	var duplicate *store.DuplicateKeyError
 	if errors.As(err, &duplicate) {
 		errResp.Message = duplicate.Error()
@@ -355,9 +354,7 @@ func codeFor(err error) transport.ErrorCode {
 		return refusal.code
 	case errors.As(err, &batch):
 		return batch.code
-	case errors.As(err, &nameTooLong), errors.Is(err, errCreateInputRefused), errors.Is(err, ErrRestoreReservedName),
-		errors.Is(err, ErrRestoreFormatVersion), errors.Is(err, ErrRestorePathEscapesRoot), errors.Is(err, ErrRestoreStoreTypeMismatch),
-		errors.Is(err, ErrRestoreDropBlobDataLoss), errors.Is(err, ErrRestoreNoActiveSession):
+	case errors.As(err, &nameTooLong), errors.Is(err, errCreateInputRefused):
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrBucketNotFound), errors.Is(err, ErrDatabaseNotFound):
 		return transport.ErrNotFound
@@ -375,24 +372,16 @@ func codeFor(err error) transport.ErrorCode {
 		errors.Is(err, ErrSaltReused), errors.Is(err, ErrTooManyUsers), errors.Is(err, ErrLastAdmin):
 		return transport.ErrInvalidArgument
 	case errors.Is(err, ErrForwardLost),
-		errors.Is(err, ErrRestoreInsufficientDiskSpace),
-		errors.Is(err, ErrRestoreBucketBeingDumped), errors.Is(err, ErrRestoreBucketConflict),
 		errors.Is(err, errBatchChainStopped), errors.Is(err, errBatchShuttingDown), errors.Is(err, errReplayingLog),
 		errors.Is(err, ErrSpreadMarkShort), errors.Is(err, ErrSpreadPartLost), errors.Is(err, ErrSpreadDropping), errors.Is(err, ErrSpreadRecreated):
 		return transport.ErrUnavailable
 	case errors.Is(err, ErrLegacyOpcodeOnRingNode), errors.Is(err, ErrOldClusterOpcode):
 		return transport.ErrInvalidArgument
-	case errors.Is(err, ErrDumpRequiresRoot), errors.Is(err, ErrDeadRestoreOnly):
+	case errors.Is(err, ErrDeadRestoreOnly):
 		return transport.ErrPermissionDenied
-	case errors.Is(err, ErrDumpAlreadyRunning):
-		return transport.ErrConflict
-	case errors.Is(err, ErrDumpNoActiveSession), errors.Is(err, ErrDumpDocumentTooLarge), errors.Is(err, ErrDumpNeedsNewerClient), errors.Is(err, ErrBlobTooLarge), errors.Is(err, ErrBlobEmpty), errors.Is(err, ErrDocumentTooLarge), errors.Is(err, ErrDocumentTooDeep), errors.Is(err, ErrMalformedPayload), errors.Is(err, ErrUpdateOperand), errors.Is(err, ErrPeekLimit), errors.Is(err, ErrFilteredUpdateOnSpread), errors.Is(err, ErrPopLimit), errors.Is(err, ErrClaimLimit), errors.Is(err, ErrLeaseOption), errors.Is(err, ErrClaimEntryTooLarge), errors.Is(err, ErrDeadOption), errors.Is(err, ErrExistsRefused), errors.Is(err, ErrWrongBucketType), errors.Is(err, ErrUnknownWriteConcern), errors.Is(err, ErrPathRefused), errors.Is(err, ErrAdmittedSetByClient), errors.Is(err, ErrRepairBoundSetByClient), errors.Is(err, ErrEmptyDocumentID),
+	case errors.Is(err, ErrBlobTooLarge), errors.Is(err, ErrBlobEmpty), errors.Is(err, ErrDocumentTooLarge), errors.Is(err, ErrDocumentTooDeep), errors.Is(err, ErrMalformedPayload), errors.Is(err, ErrUpdateOperand), errors.Is(err, ErrPeekLimit), errors.Is(err, ErrFilteredUpdateOnSpread), errors.Is(err, ErrPopLimit), errors.Is(err, ErrClaimLimit), errors.Is(err, ErrLeaseOption), errors.Is(err, ErrClaimEntryTooLarge), errors.Is(err, ErrDeadOption), errors.Is(err, ErrExistsRefused), errors.Is(err, ErrWrongBucketType), errors.Is(err, ErrUnknownWriteConcern), errors.Is(err, ErrPathRefused), errors.Is(err, ErrAdmittedSetByClient), errors.Is(err, ErrRepairBoundSetByClient), errors.Is(err, ErrEmptyDocumentID),
 		errors.Is(err, ErrFilterRefused), errors.Is(err, ErrNotSupportedOnSpread):
 		return transport.ErrInvalidArgument
-	case errors.Is(err, ErrDumpPinCeilingExceeded):
-		return transport.ErrUnavailable
-	case errors.Is(err, ErrDumpDigestMismatch):
-		return transport.ErrConflict
 	case errors.Is(err, ErrResultTooLarge):
 		return transport.ErrResultTooLarge
 	case errors.Is(err, errBatchOverBound):
@@ -597,10 +586,10 @@ func OverBoundBatchMessage(bytesBound, entriesBound int64, entryCountReached boo
 }
 
 // overBoundAnswer turns the in-band BATCH_PUT_OK refusal of a batch over the
-// store's bound into the ERROR frame a client is answered with (BUG-0467 G11):
-// the handler's in-band shape is for a replica's apply and a replay, which read
-// it. frame is the client's request and reply the handler's answer to it; any
-// other reply is returned as it is.
+// store's bound into the ERROR frame a client is answered with (BUG-0467): the
+// handler's in-band shape is for a replica's apply and a replay, which read it.
+// frame is the client's request and reply the handler's answer to it; any other
+// reply is returned as it is.
 func overBoundAnswer(frame, reply *transport.Frame, applied *applyOutcome) *transport.Frame {
 	if !isOverBoundReply(transport.Opcode(reply.Opcode), applied) {
 		return reply

@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -114,12 +115,13 @@ func TestTheRaftChannelClosesAnAdmittedConnectionThatGoesQuiet(t *testing.T) {
 	}
 	defer func() { _ = served.Close() }() // as the library does, so the layer's Close does not wait for it
 	// A peer that keeps talking keeps its connection past several idle periods.
+	request := raftRequestFrom(t, stepTwoBRaftHello().NodeID)
 	for range 4 {
 		time.Sleep(150 * time.Millisecond)
-		if _, err := peer.Write([]byte("x")); err != nil {
+		if _, err := peer.Write(request); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := served.Read(make([]byte, 1)); err != nil {
+		if _, err := io.ReadFull(served, make([]byte, len(request))); err != nil {
 			t.Fatalf("a peer that kept sending lost its connection: %v", err)
 		}
 	}

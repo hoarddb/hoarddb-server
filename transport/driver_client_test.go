@@ -44,8 +44,8 @@ func TestDriverClientRejectsAMismatchedRequestID(t *testing.T) {
 
 // TestDriverClientAcceptsAConnectionRefusalWithAZeroRequestID keeps the rule
 // from swallowing the one legitimate mismatch: a connection-level refusal
-// carries an all-zero id (section 1.2 of the driver spec) and must reach
-// the caller as a frame, not as an id error.
+// carries an all-zero id and must reach the caller as a frame, not as an id
+// error.
 func TestDriverClientAcceptsAConnectionRefusalWithAZeroRequestID(t *testing.T) {
 	var zeroID [RequestIDLen]byte
 	handler := func(ctx context.Context, frame *Frame) (*Frame, error) {

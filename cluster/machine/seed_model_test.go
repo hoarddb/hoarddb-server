@@ -14,9 +14,9 @@ import (
 )
 
 // The reference model and the harness around SeedRecord. The harness plays the
-// caller of the machine (U45): it executes each outcome against a toy pair
-// store, and an oracle replays the source's log in position order onto a plain
-// map. Nothing here shares code with seed.go.
+// caller of the machine: it executes each outcome against a toy pair store,
+// and an oracle replays the source's log in position order onto a plain map.
+// Nothing here shares code with seed.go.
 
 // seedStore is one pair's range: keys "h/<doc>" (header, "00" is the delete
 // tombstone), "f/<doc>/Name", "c/<doc>" and "s/<doc>/<n>" (a fifo store) and
@@ -64,8 +64,8 @@ func (st *seedStore) del(k string, touch seedTouch) {
 	}
 }
 
-// apply is one replicated batch (conv §11): a pure function of the store and
-// the op, so every copy reaches the same state from the same order.
+// apply is one replicated batch: a pure function of the store and the op, so
+// every copy reaches the same state from the same order.
 func (st *seedStore) apply(op seedOp, touch seedTouch) {
 	switch op.kind {
 	case seedOpInsert:

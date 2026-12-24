@@ -203,7 +203,7 @@ func TestU50TheReplyIsStrict(t *testing.T) {
 }
 
 // TestU50TheReplyReportsItsMeasuredSize logs the size of the reply for 1 and 3 members and
-// bounds it to the figures of conventions section 4: 2 bytes a slot per member at most.
+// bounds it to the figures: 2 bytes a slot per member at most.
 func TestU50TheReplyReportsItsMeasuredSize(t *testing.T) {
 	for _, n := range []int{1, 3} {
 		reply := u50Reply(n)

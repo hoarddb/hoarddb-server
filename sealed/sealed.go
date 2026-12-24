@@ -17,9 +17,9 @@ const (
 	// Purpose byte values
 	PurposeUsers      = 0x01
 	PurposeNodeMaster = 0x02
-	// PurposeStoreKey seals the node store's data key, keys/store.wrapped
-	// (spec rev 4 §2.3). Under the per-bucket layout 0x03 sealed a bucket's
-	// data key; the byte is unchanged, so a store wrapped then still opens.
+	// PurposeStoreKey seals the node store's data key, keys/store.wrapped. Under
+	// the per-bucket layout 0x03 sealed a bucket's data key; the byte is
+	// unchanged, so a store wrapped then still opens.
 	PurposeStoreKey = 0x03
 	PurposeWALEntry = 0x04
 	// PurposeSegmentEntry is reserved: never reuse it; its artifact was removed
@@ -40,11 +40,11 @@ const (
 	//
 	// PurposeTLSKey seals keys/server.key under the node master when encryption at rest is on.
 	PurposeTLSKey = 0x0B
-	// PurposeClusterPepper seals auth.cluster.pepper, the ring cluster's password key (ring user
-	// store spec 5.4), under the node master like the file above.
+	// PurposeClusterPepper seals auth.cluster.pepper, the ring cluster's password key, under the
+	// node master like the file above.
 	PurposeClusterPepper = 0x0C
 	// PurposeClusterAnchor seals cluster.anchor.key, the private half of the cluster's anchor on
-	// the node that founded the cluster (replication admission spec 4.14), like the files above.
+	// the node that founded the cluster, like the files above.
 	PurposeClusterAnchor = 0x0D
 
 	// FileHeader format constants for sealed append-only files
@@ -55,9 +55,9 @@ const (
 )
 
 // Seal encrypts plaintext under a derived key, returning an envelope blob.
-// purpose, parent, and identity define the key hierarchy per §2.5; Seal
-// appends "/" + gen to identity itself, so a caller passes it without the
-// generation. gen must not be 0.
+// purpose, parent, and identity define the key hierarchy; Seal appends "/" +
+// gen to identity itself, so a caller passes it without the generation. gen
+// must not be 0.
 func Seal(purpose byte, parent []byte, identity string, gen uint64, plaintext []byte) ([]byte, error) {
 	nonce := make([]byte, FileNonceLen)
 	if _, err := rand.Read(nonce); err != nil {
@@ -109,9 +109,8 @@ func seal(req envelopeRequest, nonce []byte) ([]byte, error) {
 	binary.BigEndian.PutUint64(header[14:22], req.gen)
 	copy(header[22:34], nonce)
 
-	// The AAD is the whole header, byte for byte (spec §2.3). The ciphertext
-	// is sealed into its own slice because an AEAD's dst may not overlap its
-	// additional data.
+	// The AAD is the whole header, byte for byte. The ciphertext is sealed into
+	// its own slice because an AEAD's dst may not overlap its additional data.
 	ciphertext := gcm.Seal(nil, nonce, req.plaintext, header)
 	return append(header, ciphertext...), nil
 }

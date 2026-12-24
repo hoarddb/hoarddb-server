@@ -5,7 +5,7 @@ import "testing"
 // TestPeekAndPopMessagesUnchanged pins the exact usage messages of peek and
 // pop, captured on the tree before the lease verbs generalised the option
 // reader. The reader is shared, and a multi-key verb's wording must not leak
-// into the one-key verbs (claim-ack-spec 12; build doc step 18).
+// into the one-key verbs.
 func TestPeekAndPopMessagesUnchanged(t *testing.T) {
 	cases := []struct {
 		verb, where string

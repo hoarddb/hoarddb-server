@@ -26,11 +26,11 @@ type ExpiryRemover interface {
 	RemoveElement(ctx context.Context, entry storage.ExpiryEntry) (skipped bool, err error)
 }
 
-// ExpirySweeper is the node's expiry pass (expiry spec 3.3): one Seek of the node-local expiry
-// queue per pass, a walk while at is at or before the owner's clock, bounded by the caller's
-// budget. It keeps one cursor and nothing per bucket, per slot or per pair. The clock decides
-// only WHICH entries are proposed; every removal is one replicated write whose outcome depends
-// on no clock, and whose precondition is judged again under the pair lock.
+// ExpirySweeper is the node's expiry pass: one Seek of the node-local expiry queue per pass, a
+// walk while at is at or before the owner's clock, bounded by the caller's budget. It keeps
+// one cursor and nothing per bucket, per slot or per pair. The clock decides only WHICH
+// entries are proposed; every removal is one replicated write whose outcome depends on no
+// clock, and whose precondition is judged again under the pair lock.
 type ExpirySweeper struct {
 	kv      storage.KV
 	remover ExpiryRemover
@@ -42,7 +42,7 @@ type ExpirySweeper struct {
 	// declared gives the expiry declaration in force for an entry's bucket, so verification can tell
 	// an entry the declaration still expires from one it no longer does (drop expire, set expire at
 	// another field); nil or false makes a live item wait.
-	declared func(entry storage.ExpiryEntry) (cluster.AdmittedExpire, bool)
+	declared ExpiryTableReader
 	// afterVerify is a test hook run between the first verification of a stale entry and the
 	// locked one that precedes its drop.
 	afterVerify func()
@@ -58,9 +58,24 @@ type ExpirySweeper struct {
 	removedDocuments, removedElements, orphans atomic.Uint64
 }
 
+// verifyLook says which of the sweep's two looks at an entry is being taken.
+type verifyLook int
+
+const (
+	// lookOutside is the first look, made with no lock held: it may read the ring.
+	lookOutside verifyLook = iota
+	// lookInSection is the look before a drop, made under the entry's pair lock. It must take neither
+	// the Handoff's lock nor a pair's, so it judges by what the node already has in memory (BUG-1333).
+	lookInSection
+)
+
+// ExpiryTableReader gives the expiry declaration in force for an entry's bucket, false when it cannot
+// say. At lookInSection it does no I/O and takes no pair lock and not the Handoff's.
+type ExpiryTableReader func(entry storage.ExpiryEntry, look verifyLook) (cluster.AdmittedExpire, bool)
+
 // WithExpiryTable gives the sweeper the expiry declaration in force for an entry's bucket. An item
 // is removed only when the declaration still expires it and its own time is the entry's.
-func (s *ExpirySweeper) WithExpiryTable(declared func(entry storage.ExpiryEntry) (cluster.AdmittedExpire, bool)) *ExpirySweeper {
+func (s *ExpirySweeper) WithExpiryTable(declared ExpiryTableReader) *ExpirySweeper {
 	s.declared = declared
 	return s
 }
@@ -97,7 +112,16 @@ type ExpiryPassResult struct {
 	Dropped int
 	// Skipped is the entries left for later: a copy's, a leased element's, a refused removal.
 	Skipped int
+
+	// unreadable is the buckets whose declaration the pass could not read. A declaration does not
+	// depend on the entry, and a failed read costs up to schemaFetchWait, so one failure per bucket
+	// per pass is paid and the bucket's other due entries wait without asking again. Not exported:
+	// it is one pass's scratch, never a per-bucket record.
+	unreadable map[bucketKey]struct{}
 }
+
+// bucketKey names a bucket for the pass's memo.
+type bucketKey struct{ db, bucket uint64 }
 
 // Pass examines at most budget entries due at the owner's clock and acts on each as the spec's
 // step 2 to 4 say. It never holds a lock across a removal. A failed removal is returned after the
@@ -187,7 +211,7 @@ const (
 
 // verify reads the stored data an entry names and decides, from one snapshot, what to do. It
 // writes nothing.
-func (s *ExpirySweeper) verify(entry storage.ExpiryEntry) (action, error) {
+func (s *ExpirySweeper) verify(entry storage.ExpiryEntry, look verifyLook, pass *ExpiryPassResult) (action, error) {
 	snapshot := s.kv.NewSnapshot()
 	defer snapshot.Discard()
 	ref := storage.BucketRef{Slot: entry.Slot, DatabaseID: entry.DBID, BucketID: entry.BucketID}
@@ -201,10 +225,22 @@ func (s *ExpirySweeper) verify(entry storage.ExpiryEntry) (action, error) {
 	}
 	var table cluster.AdmittedExpire
 	known := false
+	bucket := bucketKey{db: entry.DBID, bucket: entry.BucketID}
+	if _, failed := pass.unreadable[bucket]; failed {
+		return actionWait, nil
+	}
 	if s.declared != nil {
-		table, known = s.declared(entry)
+		table, known = s.declared(entry, look)
 	}
 	if !known {
+		// Only a read that failed is remembered: the look under the lock makes none, and the bucket's
+		// other entries can still be judged by one.
+		if s.declared != nil && look == lookOutside {
+			if pass.unreadable == nil {
+				pass.unreadable = make(map[bucketKey]struct{})
+			}
+			pass.unreadable[bucket] = struct{}{}
+		}
 		return actionWait, nil
 	}
 	if entry.Kind == storage.ExpiryKindDocument {
@@ -261,7 +297,7 @@ func (s *ExpirySweeper) verify(entry storage.ExpiryEntry) (action, error) {
 // settle acts on one due entry: it verifies the entry against the stored data, drops it when it
 // is stale, and otherwise asks the remover. Nothing is deleted on the strength of the entry alone.
 func (s *ExpirySweeper) settle(ctx context.Context, key []byte, entry storage.ExpiryEntry, pass *ExpiryPassResult) error {
-	decided, err := s.verify(entry)
+	decided, err := s.verify(entry, lookOutside, pass)
 	if err != nil {
 		return err
 	}
@@ -302,11 +338,13 @@ func (s *ExpirySweeper) remove(ctx context.Context, entry storage.ExpiryEntry, s
 
 // drop deletes one stale entry, after verifying it again under the pair lock: a delete followed
 // by a re-insert of the same id at the same time sets the very same key for a live document, and a
-// drop that trusted the first look would delete that document's only entry.
+// drop that trusted the first look would delete that document's only entry. When a schema change since
+// the first look leaves no current declaration in memory, the entry stays for the next pass, whose
+// first look reads the declaration outside the lock.
 func (s *ExpirySweeper) drop(key []byte, entry storage.ExpiryEntry, pass *ExpiryPassResult) error {
 	var dropErr error
 	run := func() {
-		decided, err := s.verify(entry)
+		decided, err := s.verify(entry, lookInSection, pass)
 		if err != nil {
 			dropErr = err
 			return

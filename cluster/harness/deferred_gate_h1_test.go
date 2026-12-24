@@ -23,9 +23,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// H1 of the deferred pair gate spec (section 7): the deciding experiment of the
-// gate's main risk (section 5). Three nodes hold an RF=2 database; a fourth joins and pulls
-// every pair it will hold, and is not activated yet. Then two buckets are created:
+// The deciding experiment of the gate's main risk. Three nodes hold an RF=2 database; a
+// fourth joins and pulls every pair it will hold, and is not activated yet. Then two buckets
+// are created:
 //
 //   - "moved": its declaration document lives in a slot that the joiner will own once it is
 //     activated. The joiner pulled that slot before the bucket existed and a joiner is in no
@@ -33,13 +33,13 @@ import (
 //   - "calm": its declaration lives in a slot that stays with an old node.
 //
 // Each bucket gets a document in a slot that moves to the joiner (for "moved", the
-// declaration's own slot: the derived case of section 5) and one in a slot that stays. Pushes
-// are acknowledged, the three old nodes are stopped and their stores copied, more pushes are
-// acknowledged, the three are stopped again and their stores put back to the copies with the
-// logs kept. They restart with the replays held, so every pair with a push above its copy is
-// deferred, and while they are deferred the joiner is activated: the slots move. Then the
-// gated run lets the replays go and watches who is released and who serves; the ungated
-// control keeps them held and watches what target the joiner's handoff publishes.
+// declaration's own slot) and one in a slot that stays. Pushes are acknowledged, the three
+// old nodes are stopped and their stores copied, more pushes are acknowledged, the three are
+// stopped again and their stores put back to the copies with the logs kept. They restart with
+// the replays held, so every pair with a push above its copy is deferred, and while they are
+// deferred the joiner is activated: the slots move. Then the gated run lets the replays go
+// and watches who is released and who serves; the ungated control keeps them held and watches
+// what target the joiner's handoff publishes.
 
 const (
 	h1DB       = "h1"
@@ -614,11 +614,10 @@ func h1Observe(t *testing.T) time.Duration {
 	return observe
 }
 
-// TestDeferredPairsAreReleasedAndServeAfterAMembershipChange is H1 with the gate: its pass
-// criteria are the spec's. Every tracked pair is released and serves within the window, every
-// acknowledged push is on every copy exactly once, and no copy was reset. A pair still deferred
-// or held at the end of the window is the standstill of the spec's section 5, and the log above
-// the failure is the timeline of who waited for whom.
+// TestDeferredPairsAreReleasedAndServeAfterAMembershipChange is H1 with the gate: every tracked
+// pair is released and serves within the window, every acknowledged push is on every copy
+// exactly once, and no copy was reset. A pair still deferred or held at the end of the window
+// is a standstill, and the log above the failure is the timeline of who waited for whom.
 func TestDeferredPairsAreReleasedAndServeAfterAMembershipChange(t *testing.T) {
 	if os.Getenv("HOARDDB_HARNESS_H1") == "" {
 		t.Skip("the deciding experiment of the deferred-pair gate (2 to 12 minutes); set HOARDDB_HARNESS_H1=1")
@@ -629,11 +628,11 @@ func TestDeferredPairsAreReleasedAndServeAfterAMembershipChange(t *testing.T) {
 	r.judge(observe)
 }
 
-// TestDeferredPairsAfterPlainKillsAreReleasedAndServe is H1's variant with no rolled-back store
-// (store-vouched-cut-build.md, S4a): the old nodes are killed as a kill -9 leaves their stores,
-// the vouched cut discards the second round's unsynced commits at the restart, and that is what
-// defers the pairs. It asserts what H1 with the gate asserts. When the cut discarded nothing or
-// no pair is deferred, the run fails as not reached.
+// TestDeferredPairsAfterPlainKillsAreReleasedAndServe is H1's variant with no rolled-back
+// store: the old nodes are killed as a kill -9 leaves their stores, the vouched cut discards
+// the second round's unsynced commits at the restart, and that is what defers the pairs. It
+// asserts what H1 with the gate asserts. When the cut discarded nothing or no pair is deferred,
+// the run fails as not reached.
 func TestDeferredPairsAfterPlainKillsAreReleasedAndServe(t *testing.T) {
 	if os.Getenv("HOARDDB_HARNESS_H1") == "" {
 		t.Skip("H1 with the stores a kill -9 leaves (2 to 12 minutes); set HOARDDB_HARNESS_H1=1")

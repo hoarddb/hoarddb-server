@@ -11,9 +11,8 @@ import (
 )
 
 // This file holds catalogTable, the pointer-free registry of one database's
-// buckets (the catalog-gc-spec record section 5.2). bucketTable wraps it,
-// and a bucket is its record: no struct, engine or name string per bucket
-// lives on the heap between operations.
+// buckets. bucketTable wraps it, and a bucket is its record: no struct, engine
+// or name string per bucket lives on the heap between operations.
 //
 // Why it looks the way it does: the Go collector traces every pointer-bearing
 // object on every cycle, so the registry holds records with no
@@ -30,7 +29,8 @@ import (
 // Sizes and limits. See the spec for the measurements behind them.
 const (
 	// maxCatalogNameBytes is the longest name the table stores: nameLen is a
-	// uint16. CG-2 refuses names far below this before they reach the table.
+	// uint16. The name limit refuses names far below this before they reach the
+	// table.
 	maxCatalogNameBytes = 1<<16 - 1
 
 	firstRecordChunk    = 8    // records in chunk 0; chunk n holds firstRecordChunk<<n until the cap
@@ -42,10 +42,10 @@ const (
 	// A name reference is arena chunk number << 16 | offset. A name is at most
 	// 65,535 bytes, so even a chunk made just for one fits 16 offset bits.
 	//
-	// Arena chunks stop doubling at 16 KiB, not the spec's 1 MiB: a claim that
-	// opens a 1 MiB chunk on top of a record chunk breaks the bound the spec
-	// itself sets (one record chunk plus 64 KB per claim, TestCatalogTableClaimAllocatesBounded).
-	// 16 KiB x 65,536 chunks is 1 GiB of names, 4x the 255-byte limit at 10^6.
+	// Arena chunks stop doubling at 16 KiB, not 1 MiB: a claim that opens a 1 MiB chunk on top of
+	// a record chunk breaks the bound of a claim (one record chunk plus 64 KB per claim,
+	// TestCatalogTableClaimAllocatesBounded). 16 KiB x 65,536 chunks is 1 GiB of names, 4x the
+	// 255-byte limit at 10^6.
 	arenaOffsetBits  = 16
 	maxArenaChunks   = 1 << (32 - arenaOffsetBits)
 	maxArenaChunkLen = 16 << 10
@@ -107,7 +107,7 @@ var errCatalogRecordNotInChain = errors.New("catalog record is not in its index 
 type bucketRec struct {
 	mu sync.RWMutex
 	// id is 0 until the create commits, then written once, last, after the
-	// fields it publishes (query-pipelining spec I-1).
+	// fields it publishes.
 	id         atomic.Uint64
 	generation atomic.Int64
 	// term and lineageFlags are the lineage cache of server/lineage.go.
@@ -124,7 +124,7 @@ type bucketRec struct {
 	// typesID is the bucket's typed-field declaration in the server's
 	// interned set (fieldTypeSet), 0 for none. Buckets that declare the same
 	// fields share one id, so a typed-only bucket costs these four bytes and
-	// no declaration of its own. Stored before id is, like slot (I-1).
+	// no declaration of its own. Stored before id is, like slot.
 	typesID atomic.Uint32
 	// nameRef locates the name in the arena; next chains records that share an
 	// index entry while linked and is the free-list link while free (record
@@ -397,10 +397,10 @@ func (t *catalogTable) resetRecord(rec *bucketRec, nameRef uint32, nameLen int, 
 
 // unlink is phase one of a drop: the name stops finding the record, and
 // nothing else changes. The slot stays allocated so that a create arriving
-// before the drop has closed the record cannot recycle it (spec section 5.3).
-// An error means the record's chain does not reach it, and nothing was changed:
-// the record stays linked rather than being dropped behind the index's back.
-// The caller holds the table's lock for writing.
+// before the drop has closed the record cannot recycle it. An error means the
+// record's chain does not reach it, and nothing was changed: the record stays
+// linked rather than being dropped behind the index's back. The caller holds
+// the table's lock for writing.
 func (t *catalogTable) unlink(rec *bucketRec) error {
 	if rec.state != recLinked {
 		return fmt.Errorf("unlinking record %d, which is not linked: %w", rec.self, errCatalogRecordState)
@@ -869,8 +869,8 @@ func (t *catalogTable) recordsStep(cursor int) (held []heldRecord, next int, don
 // scanStep returns the names of the linked records in chunk number cursor and
 // the cursor to pass next, or done when cursor is past the last chunk. A walk
 // is one call per chunk, each under the table's read lock, with the callback
-// outside it (spec section 5.4, the scan contract). Records never move, so a
-// name present for the whole walk is returned exactly once.
+// outside it (the scan contract). Records never move, so a name present for
+// the whole walk is returned exactly once.
 func (t *catalogTable) scanStep(cursor int) (names []string, next int, done bool) {
 	for cursor < len(t.chunks) && t.chunks[cursor] == nil {
 		cursor++

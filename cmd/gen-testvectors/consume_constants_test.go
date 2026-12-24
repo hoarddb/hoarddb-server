@@ -12,10 +12,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// TestConstantsFileComesFromTheServersConstants (claim-ack-spec 13.4, build doc
-// B-9): the server-side numbers in consume-constants.json equal the store's
-// exported constants, and the generator names each of those constants where it
-// builds the file, so a number typed in by hand would be noticed.
+// TestConstantsFileComesFromTheServersConstants: the server-side numbers in
+// consume-constants.json equal the store's exported constants, and the
+// generator names each of those constants where it builds the file, so a number
+// typed in by hand would be noticed.
 func TestConstantsFileComesFromTheServersConstants(t *testing.T) {
 	encoded, err := encodeConsumeConstants()
 	if err != nil {

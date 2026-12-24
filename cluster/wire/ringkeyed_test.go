@@ -102,7 +102,7 @@ func TestU65KeyedWorkedExampleIsPrologueThenFormats1Body(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// conventions Formats 1: the 75-byte body; the client prologue before it.
+	// The 75-byte body; the client prologue before it.
 	body := "01" +
 		"0000000000000029" + "0000000000000007" + "0000000000000007" + "00000000000000000000000000000000" +
 		"5070310000" + "00000008" + "0203000000703100" + "0001" + "0002" + "00000009" + "020400000041646100"
@@ -430,8 +430,8 @@ func TestU65KeyedPayloadPastTheFrameCeilingIsRefusedUnread(t *testing.T) {
 	u65AssertRefused(t, err, "frame")
 }
 
-// nearestRead is the request of the build note's worked example: cosine, k 5, field Vector,
-// the vectors (1, 0) as little-endian float32 pairs.
+// nearestRead is the request of the worked example: cosine, k 5, field Vector, the vectors
+// (1, 0) as little-endian float32 pairs.
 func nearestRead() RingRead {
 	return RingRead{Class: RingClassNearest, BucketID: 0x1f4a2c9b7de30015, DeclVersion: 1, SchemaVersionSeen: 1,
 		EncID: u65EncID, FieldID: 4,

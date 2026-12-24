@@ -11,17 +11,17 @@ import (
 )
 
 // vouchedFileName is the ring store's sync marker, in the store directory so it moves with
-// the store's files (store-vouched-cut-spec.md §3.2). Badger ignores names it does not know.
+// the store's files. Badger ignores names it does not know.
 const vouchedFileName = "VOUCHED"
 
-// The marker file, format 2 (slice S-3, BUG-0860 option (c)): two slots, each one filesystem
-// block, written in place. A slot's 40 bytes, big-endian: the magic, the format, the slot's
-// sequence, the vouched version, the log floor, and the CRC-32C of those 36 bytes; the rest of
-// the block is zeros. The slots are at offsets 0 and 4096, so they never share a 4 KiB block
-// nor a 512-byte sector, and a slot's bytes fit in its first sector. The file is created whole,
-// both slots holding real bytes, and its size never changes after that. Format 1 was one
-// 32-byte record replaced by rename, which cost two fsyncs, a rename and a directory fsync per
-// advance (7.6 ms quiet, 40 ms and more on a loaded VM; the diagnosis of 2026-11-19).
+// The marker file, format 2 (BUG-0860): two slots, each one filesystem block, written in
+// place. A slot's 40 bytes, big-endian: the magic, the format, the slot's sequence, the
+// vouched version, the log floor, and the CRC-32C of those 36 bytes; the rest of the block is
+// zeros. The slots are at offsets 0 and 4096, so they never share a 4 KiB block nor a 512-byte
+// sector, and a slot's bytes fit in its first sector. The file is created whole, both slots
+// holding real bytes, and its size never changes after that. Format 1 was one 32-byte record
+// replaced by rename, which cost two fsyncs, a rename and a directory fsync per advance (7.6
+// ms quiet, 40 ms and more on a loaded VM).
 const (
 	vouchedMagic       = "hdbvouch"
 	vouchedFormat      = 2
@@ -48,7 +48,7 @@ var (
 
 // vouchedMarker is what the marker holds: the highest Badger commit version a reported sync
 // made durable, and the log floor, a sequence of the node's own log at or below every record
-// the boot replay may still owe (§3.6). The floor is never 0.
+// the boot replay may still owe. The floor is never 0.
 type vouchedMarker struct{ version, floor uint64 }
 
 // vouchedSlot is one slot: a marker and the slot's sequence, which grows by one per advance.
@@ -102,8 +102,7 @@ func (e *VouchedMarkerDamagedError) Error() string {
 // VouchedMarkerFormatError refuses to open a ring store whose sync marker is whole and of a
 // format this release does not read. Nothing was changed. No other build was released, so the
 // text names the format it found and the one it reads and no build; the start exits 70 as for a
-// ring directory of another format (review R-5), and the advice
-// for the node is the ring node's to add.
+// ring directory of another format, and the advice for the node is the ring node's to add.
 type VouchedMarkerFormatError struct {
 	Path   string // the marker file
 	Format uint32 // the format the marker carries
@@ -160,15 +159,14 @@ func readVouchedFile(dir string) (file vouchedFile, found bool, err error) {
 	return file, true, nil
 }
 
-// decodeVouchedFile applies the read rule (review R-2 items 3 and 15, R2 item 17). A whole
-// format-1 record is another build's. Any other size than two slots is damage, never extended or
-// truncated. A slot is whole when its magic and its checksum match, and a whole slot of another
-// format is another build's. No whole slot is damage: one advance writes one slot, so no crash of
-// this build tears both. With one whole slot the open uses it: the other was being written when
-// the process or the power stopped, and vouches nothing (I-6), or the disk damaged it, which reads
-// the same; the open warns (warnOneWholeSlot) and the result names what the other slot is. With two, the higher sequence wins;
-// equal sequences, or a newer slot that vouches less than the older one, are damage, since no
-// advance writes either. A whole slot whose floor is 0 is damage: no build writes one.
+// decodeVouchedFile applies the read rule. A whole format-1 record is another build's. Any other size than two
+// slots is damage, never extended or truncated. A slot is whole when its magic and its checksum match, and a
+// whole slot of another format is another build's. No whole slot is damage: one advance writes one slot, so no
+// crash of this build tears both. With one whole slot the open uses it: the other was being written when the
+// process or the power stopped, and vouches nothing, or the disk damaged it, which reads the same; the open
+// warns (warnOneWholeSlot) and the result names what the other slot is. With two, the higher sequence wins;
+// equal sequences, or a newer slot that vouches less than the older one, are damage, since no advance writes
+// either. A whole slot whose floor is 0 is damage: no build writes one.
 func decodeVouchedFile(path string, raw []byte) (vouchedFile, error) {
 	damaged := func(damage string) (vouchedFile, error) {
 		return vouchedFile{}, &VouchedMarkerDamagedError{Path: path, Damage: damage}
@@ -239,8 +237,8 @@ func decodeVouchedFile(path string, raw []byte) (vouchedFile, error) {
 
 // writeVouchedMarker creates the marker file of the store in dir holding m, whole, by
 // WriteFileDurably (a temporary file, its fsync, the rename, the directory's fsync), so the file
-// and its directory entry are durable before the caller goes on (review R-2 item 2). Only a first
-// start creates it; every later advance writes a slot in place (BadgerKV.advanceMarker).
+// and its directory entry are durable before the caller goes on. Only a first start creates it;
+// every later advance writes a slot in place (BadgerKV.advanceMarker).
 func writeVouchedMarker(dir string, m vouchedMarker) error {
 	if err := WriteFileDurably(filepath.Join(dir, vouchedFileName), newVouchedFileBytes(m)); err != nil {
 		return fmt.Errorf("creating the store's sync marker (version %d, log floor %d): %w", m.version, m.floor, err)

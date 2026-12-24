@@ -11,11 +11,10 @@ import (
 	"time"
 )
 
-// The query-pipelining benchmarks (spec §8, BM-3..BM-6). Each is run on the
-// commit before its step and on the step's commit, on one host and one
-// configuration, and the two figures are compared with each other only: a
-// single node acknowledges without fsync, so none of these is set against
-// another engine's numbers.
+// The query-pipelining benchmarks. Each is run on the commit before its step
+// and on the step's commit, on one host and one configuration, and the two
+// figures are compared with each other only: a single node acknowledges
+// without fsync, so none of these is set against another engine's numbers.
 //
 // They use only symbols that exist before the step they measure, so the same
 // file runs on both commits.
@@ -40,10 +39,10 @@ func seedBenchBucket(b *testing.B, s *Server, database, bucket string, count int
 	}
 }
 
-// BenchmarkHotBucketReadScaling is BM-3: point reads of one bucket from every
-// P at GOMAXPROCS 1, 4, 8 and 16. Before QP-4 every read takes the bucket's
-// RWMutex read side, whose counter is one cache line every reader writes; the
-// figure is ns per read across all readers.
+// BenchmarkHotBucketReadScaling: point reads of one bucket from every P at
+// GOMAXPROCS 1, 4, 8 and 16. Without the read snapshot every read takes the
+// bucket's RWMutex read side, whose counter is one cache line every reader
+// writes; the figure is ns per read across all readers.
 func BenchmarkHotBucketReadScaling(b *testing.B) {
 	const docCount = 1000
 	for _, procs := range []int{1, 4, 8, 16} {
@@ -78,12 +77,12 @@ func BenchmarkHotBucketReadScaling(b *testing.B) {
 	}
 }
 
-// BenchmarkReadsDuviewMultiUpdate is BM-4: point reads of a bucket while a
+// BenchmarkReadsDuviewMultiUpdate: point reads of a bucket while a
 // multi-document update rewrites all 10,000 of its documents in a loop. It
-// reports the read latency's p50 and p99, and — the residual QP-4 does not
-// remove (QF-8) — the latency of opening the node store's snapshot, which is
-// what resolveForReadIn does under db.mu, sampled beside each read while the
-// updates' commits are in flight.
+// reports the read latency's p50 and p99, and — the cost the read snapshot
+// does not remove — the latency of opening the node store's snapshot, which
+// is what resolveForReadIn does under db.mu, sampled beside each read while
+// the updates' commits are in flight.
 func BenchmarkReadsDuviewMultiUpdate(b *testing.B) {
 	const docCount = 10000
 	s := newBenchServer(b)
@@ -154,13 +153,13 @@ func BenchmarkReadsDuviewMultiUpdate(b *testing.B) {
 	b.ReportMetric(float64(updates.Load()), "multi-updates")
 }
 
-// BenchmarkSortedPaging is BM-6 (spec §8, QF-13): the two-pass sort's cost on
-// the workload server/scan_sorted_paging_test.go calls the commonest paging
-// workload there is. A hash bucket of 20,000 documents of about 1 KiB, each
-// with a CreatedAt number in an order unrelated to its key, sorted
-// {CreatedAt: 1} with limit 100, at skip 0 and 5,000, unfiltered and with one
-// filter that every document matches. The acceptance band is the spec's:
-// after ns/op ≤ 1.21 × before and after B/op ≤ before, at every point.
+// BenchmarkSortedPaging: the two-pass sort's cost on the workload
+// server/scan_sorted_paging_test.go calls the commonest paging workload there
+// is. A hash bucket of 20,000 documents of about 1 KiB, each with a CreatedAt
+// number in an order unrelated to its key, sorted {CreatedAt: 1} with limit
+// 100, at skip 0 and 5,000, unfiltered and with one filter that every
+// document matches. The acceptance band is the spec's: after ns/op ≤ 1.21 ×
+// before and after B/op ≤ before, at every point.
 func BenchmarkSortedPaging(b *testing.B) {
 	const docCount = 20000
 	s := newBenchServer(b)

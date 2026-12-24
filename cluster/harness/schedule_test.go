@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
+	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
 // TestTheSameSeedBuildsTheSameSchedule: a seed is the whole schedule and every client's
@@ -275,12 +276,22 @@ func TestAShortScheduleOfFixedSeedsLeavesTheLedgerClean(t *testing.T) {
 	}
 }
 
+// withLogPass turns the automatic log-retention pass on with a small window and cap on small segments, so
+// the seeded schedules and the fault matrix run with the pass (BUG-0829). Every other option is kept.
+func withLogPass(opts harness.Options) harness.Options {
+	opts.RetentionCheck = 200 * time.Millisecond
+	opts.LogSegmentBytes = 4096
+	opts.LogPolicy = &wire.LogPolicy{Window: 2 * time.Second, MaxBytes: 32 << 10}
+	return opts
+}
+
 // scheduleClusterOptions is the cluster every seeded schedule runs on. JoinerActivation is on
 // because a server's member that was committed down asks the leader to activate it once its pairs
 // are ready; without it nothing returns a restarted member to active until the runner's own wait,
-// and a restart-ddl step's alter could never be acknowledged in its window (BUG-1023).
+// and a restart-ddl step's alter could never be acknowledged in its window (BUG-1023). The log pass is
+// on too, as a server's is (BUG-0829).
 func scheduleClusterOptions() harness.Options {
-	return harness.Options{Timings: harness.P1, JoinerActivation: true}
+	return withLogPass(harness.Options{Timings: harness.P1, JoinerActivation: true})
 }
 
 // runSeededSchedule builds one fault schedule for seed, runs it against a fresh cluster and
@@ -417,9 +428,9 @@ func TestAWideSeedReplaysFromTheLog(t *testing.T) {
 	}
 }
 
-// TestAScheduleWithStopsReplaysFromItsLog (H9): a schedule built with clean stops prints stops=1 in
-// its header, and the log alone rebuilds it, plain and wide. One without stops draws no stop step
-// and prints no stops=1, so every existing seed replays as it did.
+// TestAScheduleWithStopsReplaysFromItsLog: a schedule built with clean stops prints stops=1 in its
+// header, and the log alone rebuilds it, plain and wide. One without stops draws no stop step and
+// prints no stops=1, so every existing seed replays as it did.
 func TestAScheduleWithStopsReplaysFromItsLog(t *testing.T) {
 	for name, build := range map[string]func(seed int64) harness.Schedule{
 		"plain": func(seed int64) harness.Schedule { return harness.NewStopSchedule(seed, 3, 2, 24, harness.P1) },

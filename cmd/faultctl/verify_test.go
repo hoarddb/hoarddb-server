@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -329,5 +330,100 @@ func TestVerifyBoundsARowOfSTOPPINGByTheDrain(t *testing.T) {
 	}
 	if found := verdictFor(refusals("c", 5, 1100*time.Millisecond), 8*time.Second); found.OK {
 		t.Error("4.4 s of LEASE_LAPSED must fail under the 3 s bound whatever the drain")
+	}
+}
+
+// runVerifyWith writes the golden run plus rows as the acks CSV of a run and returns what
+// faultctl verify says about it with the extra flags.
+func runVerifyWith(t *testing.T, rows []attempt, flags ...string) (string, error) {
+	t.Helper()
+	acksPath := filepath.Join(t.TempDir(), "acks.csv")
+	acksFile, err := os.Create(acksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAttempts(acksFile, append(mustLoad(t, "acks_ok.csv"), rows...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := acksFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	err = runVerify(append([]string{"--acks", acksPath, "--obs", "testdata/obs_ok.csv"}, flags...), &out)
+	return out.String(), err
+}
+
+// faultctl verify judges a run of separate server processes, possibly on other hosts, from two
+// CSVs: nothing in them says how slow those hosts were, so its refusal bound is the fixed 3 s
+// on every host and is not scaled by anything measured where verify or the client ran
+// (BUG-1132; the harness ledger scales its own slack from the kernel's record of the one
+// process its cluster runs in).
+// Break: scale the default of --max-refused-ms, or change it from 3000.
+func TestVerifyDefaultBoundIsThreeSecondsOnEveryHost(t *testing.T) {
+	if out, err := runVerifyWith(t, refusals("c", 3, 1450*time.Millisecond)); err != nil {
+		t.Fatalf("a row of refusals of 2.9 s is inside the default bound, got %v\n%s", err, out)
+	}
+	out, err := runVerifyWith(t, refusals("c", 3, 1550*time.Millisecond))
+	if err == nil || !strings.Contains(out, "client c was refused every request in a row for longer than 3s") {
+		t.Fatalf("a row of refusals of 3.1 s must fail the default bound naming 3s, got %v\n%s", err, out)
+	}
+}
+
+// The bound's 0.9 s past a drain is the same fixed figure: 5 s of STOPPING passes under a
+// 4.2 s drain (bound 5.1 s) and fails under a 4 s one (4.9 s).
+// Break: scale the 0.9 s, or drop it.
+func TestVerifyDrainSlackIsNineHundredMillisecondsOnEveryHost(t *testing.T) {
+	stopping := refusals("c", 3, 2500*time.Millisecond)
+	for index := range stopping {
+		stopping[index].ErrCode = "STOPPING"
+	}
+	if out, err := runVerifyWith(t, stopping, "--stop-drain-ms", "4200"); err != nil {
+		t.Fatalf("5 s of STOPPING under a 4.2 s drain is inside drain + 0.9 s, got %v\n%s", err, out)
+	}
+	if out, err := runVerifyWith(t, stopping, "--stop-drain-ms", "4000"); err == nil {
+		t.Fatalf("5 s of STOPPING under a 4 s drain is past drain + 0.9 s and must fail, got\n%s", out)
+	}
+}
+
+// The second fix let a run carry a host factor measured by a probe where the client ran
+// (--host-slowness). That figure said nothing about the server processes and was unpinned at
+// both ends of its range, so the flag is gone: asking for it is an error, not a silent no-op.
+// Break: keep, or bring back, the --host-slowness flag.
+func TestVerifyTakesNoHostSlowness(t *testing.T) {
+	_, err := runVerifyWith(t, nil, "--host-slowness", "2")
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+		t.Fatalf("--host-slowness 2 gave %v, want faultctl verify to refuse a flag it does not have", err)
+	}
+}
+
+// scripts/ringfault/verify.sh runs faultctl verify against servers at the product's Raft timers
+// (400/400/300), so it passes the bound those timers need rather than faultctl's fixed 3 s: the
+// 2.1 s stop bound plus an election with one split vote, 5 x 400 + 150 = 2150 ms, so 4250 ms. A
+// row of 4.2 s passes under the script's flag and one of 4.3 s fails (BUG-1145). Break: drop
+// the script's --max-refused-ms, or set it under 4200.
+func TestRingfaultVerifyScriptPassesTheProductTimersBound(t *testing.T) {
+	script, err := os.ReadFile("../../../scripts/ringfault/verify.sh")
+	if os.IsNotExist(err) {
+		// The public export carries the module but not the repository's scripts/ tree.
+		t.Skip("scripts/ringfault/verify.sh is not in this tree (the publish export)")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := ""
+	if found := regexp.MustCompile(`(?m)^max_refused_ms=([0-9]+)$`).FindStringSubmatch(string(script)); found != nil {
+		bound = found[1]
+	}
+	if bound == "" {
+		t.Fatalf("scripts/ringfault/verify.sh sets no max_refused_ms for faultctl verify; the 3 s default is under the product timers' 4.25 s window")
+	}
+	if !strings.Contains(string(script), `--max-refused-ms "$max_refused_ms"`) {
+		t.Fatalf("scripts/ringfault/verify.sh sets max_refused_ms but does not pass it to faultctl verify")
+	}
+	if out, err := runVerifyWith(t, refusals("c", 3, 2100*time.Millisecond), "--max-refused-ms", bound); err != nil {
+		t.Fatalf("a row of refusals of 4.2 s is inside the product timers' window, got %v\n%s", err, out)
+	}
+	if out, err := runVerifyWith(t, refusals("c", 3, 2150*time.Millisecond), "--max-refused-ms", bound); err == nil {
+		t.Fatalf("a row of refusals of 4.3 s is past the product timers' window and must fail\n%s", out)
 	}
 }

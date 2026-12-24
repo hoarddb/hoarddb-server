@@ -6,9 +6,9 @@ import (
 )
 
 // TestTheRaftTimingsTheServerSetsAreTheLibraries: each of the three timers reaches the Raft
-// config on its own, and an option left unset keeps the node's own 200 ms heartbeat and election
-// and 100 ms lease. A node whose operator sets nothing therefore behaves as it always has; a
-// setting the server passes is the library's. [BREAK: return the node's own lease in
+// config on its own, and an option left unset takes config.DefaultClusterConfig's 400 ms heartbeat
+// and election and 300 ms lease (raft-timings spec rung C, BUG-1127), so the documented default is the one
+// a node runs; a setting the server passes is the library's. [BREAK: return the default lease in
 // (*ClusterOptions).raftTimings whatever RaftLease holds]
 func TestTheRaftTimingsTheServerSetsAreTheLibraries(t *testing.T) {
 	for _, tc := range []struct {
@@ -16,9 +16,9 @@ func TestTheRaftTimingsTheServerSetsAreTheLibraries(t *testing.T) {
 		options                    ClusterOptions
 		heartbeat, election, lease time.Duration
 	}{
-		{"nothing set takes the node's own", ClusterOptions{}, 200 * time.Millisecond, 200 * time.Millisecond, 100 * time.Millisecond},
+		{"nothing set takes the documented defaults", ClusterOptions{}, 400 * time.Millisecond, 400 * time.Millisecond, 300 * time.Millisecond},
 		{"each setting is its own timer", ClusterOptions{RaftHeartbeat: 3 * time.Second, RaftElection: 4 * time.Second, RaftLease: 1500 * time.Millisecond}, 3 * time.Second, 4 * time.Second, 1500 * time.Millisecond},
-		{"one setting leaves the others", ClusterOptions{RaftElection: 400 * time.Millisecond}, 200 * time.Millisecond, 400 * time.Millisecond, 100 * time.Millisecond},
+		{"one setting leaves the others", ClusterOptions{RaftElection: 500 * time.Millisecond}, 400 * time.Millisecond, 500 * time.Millisecond, 300 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			heartbeat, election, lease := tc.options.raftTimings()

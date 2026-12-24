@@ -25,9 +25,8 @@ import (
 // With encryption at rest on, each is sealed under the node master, whose key is not in the data
 // directory, so a copy of the directory alone does not hold them in a usable form.
 
-// Purpose bytes the credential envelopes carry (at-rest-encryption spec §2.3).
-// They are spelled out here, not taken from the sealed package, so the test
-// pins the on-disk value.
+// Purpose bytes the credential envelopes carry. They are spelled out here, not
+// taken from the sealed package, so the test pins the on-disk value.
 const (
 	tlsKeyPurposeByte = 0x0B
 )
@@ -104,7 +103,7 @@ func assertCredentialFilesSealed(t *testing.T, dataDir string, secrets credentia
 
 // clusterSeal composes seal with enableClusterForTest: a sealed service on this
 // tree is a cluster member's, not the cluster-off node the mode is being ported
-// away from (cluster-always-on spec 7.3).
+// away from.
 func clusterSeal(t *testing.T, seal func(*config.Config)) func(*config.Config) {
 	t.Helper()
 	return func(cfg *config.Config) {

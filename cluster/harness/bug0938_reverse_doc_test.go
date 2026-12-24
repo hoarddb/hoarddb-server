@@ -114,10 +114,10 @@ func bigEndian(raw []byte) uint64 { return binary.BigEndian.Uint64(raw) }
 // bucket whose declaration lives on another member. A stand-in acknowledges writes to the bucket
 // during the window; after the activation the new owner cannot resolve the bucket id, so every
 // catch-up of its pairs was refused and the slots stayed held. The name document and the
-// declaration are the source of truth (owner, 2026-11-24): the surviving member must rebuild the
-// reverse document, the pairs must be released, and every acknowledged write must read back.
-// The victim is pinned to own the reverse document (bug0938Pin), so the test fails every run
-// before the fix, not one run in three.
+// declaration are the source of truth: the surviving member must rebuild the reverse document,
+// the pairs must be released, and every acknowledged write must read back. The victim is pinned
+// to own the reverse document (bug0938Pin), so the test fails every run before the fix, not one
+// run in three.
 func TestReplaceAtRF1RebuildsALostReverseDocument(t *testing.T) { bug0938Run(t) }
 
 func bug0938Run(t *testing.T) { bug0938RunPlan(t, false) }

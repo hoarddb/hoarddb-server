@@ -6,16 +6,16 @@ import (
 )
 
 // The raw resolver the server read stored bytes with before the library's
-// Document.Lookup replaced it (bson-codec-spec 5.2, build doc step 7a). It
-// has no caller in the server any more; it stays here as the oracle of the
-// resolver differential (bson_resolver_differential_test.go) and of the
-// step 7a differentials, which compare the new readers with the old ones.
+// Document.Lookup replaced it. It has no caller in the server any more; it
+// stays here as the oracle of the resolver differential
+// (bson_resolver_differential_test.go) and of the reader differentials, which
+// compare the new readers with the old ones.
 
 // resolveRawPath is the raw resolver, for readers that hold only stored bytes
 // (the search residual and the sort size estimate). It walks bsoncore itself:
 // the library's own multi-key lookup walks an array by a name segment, so
 // Lines.0.Sku would mean Lines[0].Sku, and it errors instead of answering
-// "absent" when a non-document is on the way (spec §4.9.6, K4).
+// "absent" when a non-document is on the way.
 func resolveRawPath(doc bson.Raw, p fieldPath) (bson.RawValue, bool) {
 	if p.segs == nil {
 		value, found := rawMember(bsoncore.Document(doc), p.text)

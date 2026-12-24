@@ -152,7 +152,7 @@ func TestNaNAndInfAreRefusedByTheEncoder(t *testing.T) {
 	}
 }
 
-// TestCrossTypeKeysAreDistinct is spec T-23(a), encoder half.
+// TestCrossTypeKeysAreDistinct: one key per type and value.
 func TestCrossTypeKeysAreDistinct(t *testing.T) {
 	keys := map[string]interface{}{"int64(1)": int64(1), `"1"`: "1", "true": true}
 	seen := map[string]string{}
@@ -224,8 +224,8 @@ func TestEncodedComponentLenMatchesThePrefix(t *testing.T) {
 }
 
 // TestObjectIDIsATag: an ObjectID is its own `_id_` type, tag 0x70 followed by
-// its twelve raw bytes (conventions §5). Encoded as binary it would share the
-// 0x60 range with a user's binary id and route to another slot.
+// its twelve raw bytes. Encoded as binary it would share the 0x60 range with a
+// user's binary id and route to another slot.
 func TestObjectIDIsATag(t *testing.T) {
 	oid := primitive.ObjectID{0x65, 0x4a, 0x1f, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x00}
 	encoded := mustEncode(t, oid)
@@ -340,8 +340,8 @@ func vectorValue(t *testing.T, vector keyVector) interface{} {
 }
 
 // TestFrozenKeyVectors pins the encoding byte for byte. The vectors were
-// computed once from the spec's formula by a separate program, not by this
-// encoder, and there is no -update flag.
+// computed once from the formula by a separate program, not by this encoder,
+// and there is no -update flag.
 func TestFrozenKeyVectors(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "index-key-vectors.json"))
 	if err != nil {

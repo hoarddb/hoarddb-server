@@ -7,9 +7,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The receiver's rule (replication spec §20.8.3, R-7; build doc step 10b.2).
-// A bucket entry that arrives on a stream, other than a create or a drop, is
-// judged against the copy it would change:
+// The receiver's rule. A bucket entry that arrives on a stream, other than a
+// create or a drop, is judged against the copy it would change:
 //
 //	the copy is marked outside       refused, awaiting_handoff: it is never
 //	                                 applied to again, but for an alter's
@@ -26,12 +25,12 @@ import (
 // fourth needs the copy's position, which only its state document holds, so
 // the store decides it in the batch that would carry the effect
 // (store.ApplyInfo.CheckLineage). It is sound because the take-over opens a
-// term at every change of owner (step 10b.5): a new owner never writes in its
-// copy's old term from a sequence of its own log, which a position of the old
-// owner's log would hide. Every comparison is within one incarnation:
-// an entry for a copy of another incarnation never reaches this rule
-// (dispatch 10a's divergence). Cost: one read of the marks and one atomic
-// read of the term per entry; nothing per bucket.
+// term at every change of owner: a new owner never writes in its copy's old
+// term from a sequence of its own log, which a position of the old owner's
+// log would hide. Every comparison is within one incarnation: an entry for a
+// copy of another incarnation never reaches this rule (a divergence). Cost:
+// one read of the marks and one atomic read of the term per entry; nothing
+// per bucket.
 
 type entryTermCtxKey struct{}
 

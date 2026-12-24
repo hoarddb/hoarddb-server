@@ -62,6 +62,13 @@ func TestServerMessagesNameParsableCommands(t *testing.T) {
 			if err == nil || strings.HasPrefix(err.Error(), "usage:") {
 				continue
 			}
+			// A shell verb with no prompt statement (dump, restore) is checked
+			// against the binary's own verb table instead.
+			if shell := shellCommand.FindStringSubmatch(match[1]); shell != nil {
+				if _, isVerb := verbRunners[strings.Fields(shell[1])[0]]; isVerb {
+					continue
+				}
+			}
 			t.Errorf("%s tells the operator to run %q, which the CLI rejects: %v", filepath.Base(path), match[1], err)
 		}
 	}

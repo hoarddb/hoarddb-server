@@ -2,6 +2,7 @@ package wire
 
 import (
 	"testing"
+	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
@@ -52,5 +53,38 @@ func TestACatchUpInFlightCountsAsCatchingUp(t *testing.T) {
 	node.rep.mu.Unlock()
 	if got := node.rep.Stats().CatchingUp; got != 0 {
 		t.Fatalf("the catch-up ended; the gauge reports %d catching up, want 0", got)
+	}
+}
+
+// TestStatsReportsTheOldestCatchUp: of two flights aged 5 s and 90 s the gauge is the older.
+func TestStatsReportsTheOldestCatchUp(t *testing.T) {
+	node := newU32Node(t, "copy", nil)
+	now := time.Now()
+	node.rep.mu.Lock()
+	node.rep.catching[pairKey{u32Slot, u32DB}] = &catchUpFlight{asCopy: true, startedAt: now.Add(-5 * time.Second)}
+	node.rep.catching[pairKey{u32Slot + 1, u32DB}] = &catchUpFlight{asCopy: true, startedAt: now.Add(-90 * time.Second)}
+	node.rep.mu.Unlock()
+	got := node.rep.Stats().WorstCatchUpSeconds
+	if got < 90 || got > 95 {
+		t.Fatalf("the oldest catch-up is 90 s old; the gauge reports %v s", got)
+	}
+}
+
+// TestWorstCatchUpClearsWhenTheFlightEnds: an ended catch-up must not leave the gauge up, or an
+// alert on it fires forever.
+func TestWorstCatchUpClearsWhenTheFlightEnds(t *testing.T) {
+	node := newU32Node(t, "copy", nil)
+	key := pairKey{u32Slot, u32DB}
+	node.rep.mu.Lock()
+	node.rep.catching[key] = &catchUpFlight{asCopy: true, startedAt: time.Now().Add(-30 * time.Second)}
+	node.rep.mu.Unlock()
+	if got := node.rep.Stats().WorstCatchUpSeconds; got < 30 {
+		t.Fatalf("a 30 s old catch-up runs; the gauge reports %v s", got)
+	}
+	node.rep.mu.Lock()
+	delete(node.rep.catching, key)
+	node.rep.mu.Unlock()
+	if got := node.rep.Stats().WorstCatchUpSeconds; got != 0 {
+		t.Fatalf("the catch-up ended; the gauge reports %v s, want 0", got)
 	}
 }

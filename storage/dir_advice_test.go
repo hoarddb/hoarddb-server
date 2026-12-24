@@ -8,7 +8,7 @@ import (
 
 // bannedForAMember is what no refusal of a ring node's directory may tell the operator: a cluster
 // member put on an empty directory keeps its id and forgets its Raft term and log, which can lose
-// committed cluster state (store-vouched-cut review R3-2).
+// committed cluster state.
 var bannedForAMember = []string{"re-seed", "reseed", "remove-node", "empty its data directory", "leave it empty", "start the node with no data"}
 
 func requireNoEmptyingAdvice(t *testing.T, text string) {

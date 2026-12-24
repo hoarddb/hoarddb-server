@@ -17,7 +17,7 @@ import (
 
 // The BSON corpus is clients/testdata/bson-vectors/v1.json: bytes the server's
 // own encoder wrote, which the in-tree codecs of the Python and C++ drivers
-// are checked against byte for byte (the driver-python-spec record OQ-3).
+// are checked against byte for byte.
 const committedBSONCorpusPath = "../../../clients/testdata/bson-vectors/v1.json"
 
 // committedBSONCorpus reads the committed file: a failure in the private
@@ -145,7 +145,7 @@ func TestBSONEncodeVectorsRoundTrip(t *testing.T) {
 		}
 	}
 	if seen < 100 {
-		t.Errorf("only %d encode vectors; the corpus must cover every type of driver-python-spec section 7.2 and every edge of 7.1", seen)
+		t.Errorf("only %d encode vectors; the corpus must cover every BSON type and every edge", seen)
 	}
 }
 
@@ -201,7 +201,7 @@ func TestBSONRejectVectorsReplay(t *testing.T) {
 			t.Errorf("vector %q: server_decoder = %q in the file, observed %q", vector.Name, vector.ServerDecoder, observed)
 		}
 		if vector.Refusal != "ProtocolError" {
-			t.Errorf("vector %q: refusal class %q, want ProtocolError (driver-python-spec section 7.2)", vector.Name, vector.Refusal)
+			t.Errorf("vector %q: refusal class %q, want ProtocolError", vector.Name, vector.Refusal)
 		}
 		if vector.Reason == "" {
 			t.Errorf("vector %q: no reason", vector.Name)
@@ -311,8 +311,8 @@ func TestBSONSizeVectors(t *testing.T) {
 	}
 }
 
-// TestBSONCorpusCoversTheSpec names what driver-python-spec sections 7.1 and
-// 7.2 require; deleting a case from the generator fails here.
+// TestBSONCorpusCoversTheSpec names what a driver's decoder must meet;
+// deleting a case from the generator fails here.
 func TestBSONCorpusCoversTheSpec(t *testing.T) {
 	corpus := mustParseCorpus(t, freshBSONCorpus(t, "abc123"))
 	have := map[string]bool{}

@@ -498,11 +498,11 @@ func TestChangedServerKeyErrorIsTyped(t *testing.T) {
 }
 
 // TestCanonicalServerAddressRefusesNonASCIIAndEmptyPorts is a differential
-// sweep over the two families the first review missed. Every rune outside
-// ASCII whose Unicode lower case is ASCII (U+0130, U+212A) would canonicalise
-// to a different, ASCII, host if case folding ran before the ASCII check; each
-// must be refused, in any position of a name. And an empty port after "]:"
-// must be refused exactly as "db:" is, for every bracketed form.
+// sweep over two families of addresses. Every rune outside ASCII whose Unicode
+// lower case is ASCII (U+0130, U+212A) would canonicalise to a different,
+// ASCII, host if case folding ran before the ASCII check; each must be
+// refused, in any position of a name. And an empty port after "]:" must be
+// refused exactly as "db:" is, for every bracketed form.
 func TestCanonicalServerAddressRefusesNonASCIIAndEmptyPorts(t *testing.T) {
 	folding := 0
 	for r := rune(0x80); r <= unicode.MaxRune; r++ {

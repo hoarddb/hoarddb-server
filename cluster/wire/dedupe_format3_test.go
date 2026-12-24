@@ -17,8 +17,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Storage-format slice A, unit F2: the dedupe entry's value is format 0x03 with canonical
-// varints, the 36-byte key is unchanged and exact, the result bound survives.
+// The dedupe entry's value is format 0x03 with canonical varints, the 36-byte key is
+// unchanged and exact, the result bound survives.
 
 func TestDedupeValueIsFormatThreeAndTheKeyIsExact(t *testing.T) {
 	rig := newU31Rig(t, 8192)
@@ -72,7 +72,7 @@ func TestDedupeValueIsFormatThreeAndTheKeyIsExact(t *testing.T) {
 }
 
 // dedupeGolden is the 19-byte value of ordinal 5,000,000, epoch 42, seq 3,000,000,
-// fingerprint 0x0102030405060708 and no result (spec §2.1's typical early-life entry).
+// fingerprint 0x0102030405060708 and no result (the typical early-life entry).
 var dedupeGolden = []byte{
 	0x03,
 	0xC0, 0x96, 0xB1, 0x02, // ordinal 5,000,000
@@ -203,9 +203,8 @@ func TestAResultOver65535BytesIsStillRefused(t *testing.T) {
 	}
 }
 
-// TestADamagedOrOldEntryIsNeverReadAsNoEntry is F2's data-safety proof: a lookup that hits
-// bytes it cannot decode returns the error, never nil, because a silent miss would apply a
-// retried pop twice.
+// TestADamagedOrOldEntryIsNeverReadAsNoEntry: a lookup that hits bytes it cannot decode
+// returns the error, never nil, because a silent miss would apply a retried pop twice.
 func TestADamagedOrOldEntryIsNeverReadAsNoEntry(t *testing.T) {
 	badger, err := storage.OpenBadgerKV(t.TempDir(), storage.BadgerTuning{MemTableMB: 32}, nil)
 	if err != nil {
@@ -230,10 +229,10 @@ func TestADamagedOrOldEntryIsNeverReadAsNoEntry(t *testing.T) {
 	}
 }
 
-// TestAFormatTwoDedupeEntryIsReportedDamagedAndLeftInPlace is R4 over the format-1
-// fixture's Badger half (its entries are format 0x02): the sweeper names each entry with
-// the spec's text and deletes nothing. The Badger half is opened directly because the
-// fixture's log holds version-1 records, which F4's open refuses before any sweep.
+// TestAFormatTwoDedupeEntryIsReportedDamagedAndLeftInPlace: over the format-1 fixture's
+// Badger half (its entries are format 0x02): the sweeper names each entry with the text
+// and deletes nothing. The Badger half is opened directly because the fixture's log
+// holds version-1 records, which the node's open refuses before any sweep.
 func TestAFormatTwoDedupeEntryIsReportedDamagedAndLeftInPlace(t *testing.T) {
 	dir := copyRingFixture(t)
 	mustWrite(t, filepath.Join(dir, ringFormatFile), ringFormatLine)

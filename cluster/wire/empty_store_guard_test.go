@@ -15,8 +15,8 @@ import (
 // with nothing vouched and opens. When the rest of the ring directory shows the node has run
 // before, it is not a first start: ring/badger was moved aside or deleted, and starting on an
 // empty store would serve as empty, as ready, every pair this node holds by a seed (seeded data
-// never passes through the log), and later every write the log no longer holds. Review R-1: the
-// first step of the old reseed advice ("move ring/badger aside") led there, and nothing refused it.
+// never passes through the log), and later every write the log no longer holds. The first step of
+// the old reseed advice ("move ring/badger aside") led there, and nothing refused it.
 
 // TestAnEmptyRingStoreAfterAnEarlierLifeIsRefused: [GUARD on a cluster member, a store first start
 // is refused when the node's Raft holds state or its log holds records, before the store writes
@@ -42,7 +42,7 @@ func TestAnEmptyRingStoreAfterAnEarlierLifeIsRefused(t *testing.T) {
 			[]string{"its log holds records through sequence "}},
 	}
 	t.Run("the marker kept and every data file deleted", func(t *testing.T) {
-		// Review R2 F-5: an operator who deletes inside the directory instead of moving it.
+		// An operator who deletes inside the directory instead of moving it.
 		dir := ranRingDir(t)
 		store := filepath.Join(dir, "badger")
 		deleteAllButTheMarker(t, store)
@@ -65,9 +65,9 @@ func TestAnEmptyRingStoreAfterAnEarlierLifeIsRefused(t *testing.T) {
 // whose store is gone and whose log holds every write from sequence 1 rebuilds the store by the
 // boot replay and starts, and one whose log begins later is refused, saying the writes before it
 // are in neither; red when a single node is refused like a member, or opens over a cut log]. Nothing
-// seeds or truncates a single node in this build, so its log is the record of every write (owner
-// ruling 2026-11-19 on review R2 F-3). Retention must never truncate a log while the store's marker
-// vouches version 0, or a store rebuilt this way would miss what the log no longer holds (BUG-0829).
+// seeds or truncates a single node in this build unless a log policy is set (BUG-0829), so its log is the
+// record of every write. Retention must never truncate a log while the store's marker vouches version 0, or a
+// store rebuilt this way would miss what the log no longer holds (BUG-0829).
 func TestASingleNodeRebuildsAnEmptyStoreFromAWholeLog(t *testing.T) {
 	rebuilt := []struct {
 		name string

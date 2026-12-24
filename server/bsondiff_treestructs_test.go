@@ -8,8 +8,7 @@ import (
 
 // treeStructRows is every wire and storage struct of this package: the
 // struct targets of the API inventory's marshal and unmarshal sites (item 3)
-// and every struct type here that carries a bson tag (bson-codec-spec 9.1
-// rows 1 and 2, build doc step 6a).
+// and every struct type here that carries a bson tag.
 var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "server.AlterBucketRequest", Zero: AlterBucketRequest{}},
 	{Name: "server.AlterBucketResponse", Zero: AlterBucketResponse{}},
@@ -64,15 +63,8 @@ var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "server.DeleteRequest", Zero: DeleteRequest{}},
 	{Name: "server.DeleteResponse", Zero: DeleteResponse{}},
 	{Name: "server.DistinctRequest", Zero: DistinctRequest{}},
-	{Name: "server.DumpBucketManifest", Zero: DumpBucketManifest{}},
-	{Name: "server.DumpChunkRequest", Zero: DumpChunkRequest{}},
-	{Name: "server.DumpChunkResponse", Zero: DumpChunkResponse{}},
-	{Name: "server.DumpDoneRequest", Zero: DumpDoneRequest{}},
-	{Name: "server.DumpDoneResponse", Zero: DumpDoneResponse{}},
-	{Name: "server.DumpIndexSpec", Zero: DumpIndexSpec{}},
-	{Name: "server.DumpStartRequest", Zero: DumpStartRequest{}},
-	{Name: "server.DumpStartResponse", Zero: DumpStartResponse{}},
-	{Name: "server.DumpStore", Zero: DumpStore{}},
+	{Name: "server.PartIndexSpec", Zero: PartIndexSpec{}},
+	{Name: "server.PartStore", Zero: PartStore{}},
 	{Name: "server.ErrorResponse", Zero: ErrorResponse{}},
 	{Name: "server.ExpireCondition", Zero: ExpireCondition{}},
 	{Name: "server.FieldDeclaration", Zero: FieldDeclaration{}},
@@ -120,12 +112,6 @@ var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "server.RepairReadPosition", Zero: RepairReadPosition{}},
 	{Name: "server.ReplEntry", Zero: ReplEntry{}},
 	{Name: "server.ReplResponse", Zero: ReplResponse{}},
-	{Name: "server.RestoreChunkRequest", Zero: RestoreChunkRequest{}},
-	{Name: "server.RestoreChunkResponse", Zero: RestoreChunkResponse{}},
-	{Name: "server.RestoreDoneRequest", Zero: RestoreDoneRequest{}},
-	{Name: "server.RestoreDoneResponse", Zero: RestoreDoneResponse{}},
-	{Name: "server.RestoreStartRequest", Zero: RestoreStartRequest{}},
-	{Name: "server.RestoreStartResponse", Zero: RestoreStartResponse{}},
 	{Name: "server.ScanRequest", Zero: ScanRequest{}},
 	{Name: "server.ScanResponse", Zero: ScanResponse{}},
 	{Name: "server.SchemaChangesReport", Zero: SchemaChangesReport{}},
@@ -160,12 +146,7 @@ var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "server.databaseMarker", Zero: databaseMarker{}},
 	{Name: "server.divergenceRecord", Zero: divergenceRecord{}},
 	{Name: "server.dropRecord", Zero: dropRecord{}},
-	{Name: "server.dumpDeadRecord", Zero: dumpDeadRecord{}},
-	{Name: "server.dumpElementRecord", Zero: dumpElementRecord{}},
-	{Name: "server.dumpHeapKey", Zero: dumpHeapKey{}},
-	{Name: "server.dumpPathStep", Zero: dumpPathStep{}},
 	{Name: "server.frameMeta", Zero: frameMeta{}},
-	{Name: "server.heapDumpDocument", Zero: heapDumpDocument{}},
 	{Name: "server.materializeRecord", Zero: materializeRecord{}},
 	{Name: "server.memberListDatabasesRequest", Zero: memberListDatabasesRequest{}},
 	{Name: "server.orphanCursor", Zero: orphanCursor{}},
@@ -175,11 +156,10 @@ var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "server.positionRecord", Zero: positionRecord{}},
 	{Name: "server.reclaimRecord", Zero: reclaimRecord{}},
 	{Name: "server.replicationState", Zero: replicationState{}},
-	{Name: "server.restoredElement", Zero: restoredElement{}},
 	{Name: "server.tombstoneRecord", Zero: tombstoneRecord{}},
 	{Name: "server.walEpochRegistry", Zero: walEpochRegistry{}},
 	{Name: "server.walEpochRegistryEntry", Zero: walEpochRegistryEntry{}},
-	// Reached only through interface{} sites, so the step 6a tap names them.
+	// Reached only through interface{} sites, so the tap names them.
 	{Name: "server.BTreeRangeResponse", Zero: BTreeRangeResponse{}},
 	{Name: "server.BlobReadResponse", Zero: BlobReadResponse{}},
 	{Name: "server.DistinctResponse", Zero: DistinctResponse{}},
@@ -189,7 +169,7 @@ var treeStructRows = []bsonoracle.TreeStruct{
 	{Name: "server.PingResponse", Zero: PingResponse{}},
 	{Name: "server.UserListRequest", Zero: UserListRequest{}},
 	{Name: "server.catalogField", Zero: catalogField{}},
-	// Anonymous shapes decoded in place (inventory item 3).
+	// Anonymous shapes decoded in place.
 	{Name: "server/dispatch.go:refuseClientAdmitted", Zero: struct {
 		Admitted bool `bson:"admitted"`
 	}{}},

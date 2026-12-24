@@ -114,14 +114,14 @@ func TestLoadTakesTheTokenBeforeTheSnapshot(t *testing.T) {
 	reader := &Reader{cfg: ReaderConfig{KV: hooked, DocCache: cache}}
 	req, admitted := loadFixtureRequest(t)
 
-	first, found, err := reader.load(req, admitted)
+	first, found, err := reader.load(req, admitted, nil)
 	if err != nil || !found {
 		t.Fatalf("the first load answered found=%v err=%v", found, err)
 	}
 	if got := loadedInt(t, first, "V"); got != 1 {
 		t.Fatalf("the first load read V=%d, want the version its snapshot held, 1", got)
 	}
-	second, found, err := reader.load(req, admitted)
+	second, found, err := reader.load(req, admitted, nil)
 	if err != nil || !found {
 		t.Fatalf("the second load answered found=%v err=%v", found, err)
 	}
@@ -139,10 +139,10 @@ func TestHitReturnsNoCachedBytes(t *testing.T) {
 	reader := &Reader{cfg: ReaderConfig{KV: badger, DocCache: cache}}
 	req, admitted := loadFixtureRequest(t)
 
-	if _, found, err := reader.load(req, admitted); err != nil || !found {
+	if _, found, err := reader.load(req, admitted, nil); err != nil || !found {
 		t.Fatalf("the filling load answered found=%v err=%v", found, err)
 	}
-	hit, found, err := reader.load(req, admitted)
+	hit, found, err := reader.load(req, admitted, nil)
 	if err != nil || !found {
 		t.Fatalf("the hit answered found=%v err=%v", found, err)
 	}
@@ -153,7 +153,7 @@ func TestHitReturnsNoCachedBytes(t *testing.T) {
 	for i := range hit.EncID {
 		hit.EncID[i] = 0xFF
 	}
-	again, found, err := reader.load(req, admitted)
+	again, found, err := reader.load(req, admitted, nil)
 	if err != nil || !found {
 		t.Fatalf("the load after the overwrite answered found=%v err=%v", found, err)
 	}
@@ -190,7 +190,7 @@ func TestProjectedMissOfOversizeDocumentWalksAsToday(t *testing.T) {
 			req, admitted := loadFixtureRequest(t, 2)
 			headerKey := store.DocumentPrefix(req.Slot, req.DBID, req.BucketID, req.EncID)
 			plain := &Reader{cfg: ReaderConfig{KV: faulty}}
-			want, found, err := plain.load(req, admitted)
+			want, found, err := plain.load(req, admitted, nil)
 			if err != nil || !found {
 				t.Fatalf("the cache-off read answered found=%v err=%v", found, err)
 			}
@@ -200,7 +200,7 @@ func TestProjectedMissOfOversizeDocumentWalksAsToday(t *testing.T) {
 			if c.failRead != 0 {
 				faulty.FailNextReadOf(failKey)
 			}
-			got, found, err := cached.load(req, admitted)
+			got, found, err := cached.load(req, admitted, nil)
 			if err != nil || !found {
 				t.Fatalf("the cached read answered found=%v err=%v: collecting for the cache failed a read the cache-off path answers", found, err)
 			}

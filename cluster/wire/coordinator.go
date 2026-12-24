@@ -12,8 +12,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Sender orders one write. The owner's *Writer is one; the forwarding path of a later
-// unit is another.
+// Sender orders one write. The owner's *Writer is one; a forwarding path is another.
 type Sender interface {
 	// Write orders req and returns the owner's answer, or a *cluster.Error refusal.
 	Write(ctx context.Context, req WriteRequest) (WriteAnswer, error)
@@ -27,9 +26,9 @@ type CoordinatorConfig struct {
 	Mint func() (string, error)
 }
 
-// Coordinator is the node or driver that first receives an insert (decisions §1). It
-// is the only place an _id_ is minted, and it mints before the placement key is
-// computed, so the slot is known and the owner only orders.
+// Coordinator is the node or driver that first receives an insert. It is the only
+// place an _id_ is minted, and it mints before the placement key is computed, so the
+// slot is known and the owner only orders.
 type Coordinator struct {
 	cfg CoordinatorConfig
 }
@@ -101,11 +100,10 @@ type InsertAnswer struct {
 // there is none and the request carries a RequestID, the id is cluster.DeriveID of
 // (RequestID, OpIndex): a retry with the same request id gets the same id, hence the
 // same slot and pair, and the pair's dedupe entry answers it with the recorded
-// position and the same id (queries §1, conventions §18; this derivation amends
-// their "mint at the coordinator" so that the retry stays dedupable). With no
-// RequestID (a bare wire client, which has no dedupe) the id is drawn fresh from
-// Mint, a retry draws another, and a second document results: the non-dedupable
-// case of build G10. A failed mint is MINT_FAILED and nothing is written.
+// position and the same id, so the retry stays dedupable. With no RequestID (a bare
+// wire client, which has no dedupe) the id is drawn fresh from Mint, a retry draws
+// another, and a second document results: the one non-dedupable case. A failed mint
+// is MINT_FAILED and nothing is written.
 func (c *Coordinator) Insert(ctx context.Context, req InsertRequest) (InsertAnswer, error) {
 	op := req.Template
 	id, minted := req.ID, false

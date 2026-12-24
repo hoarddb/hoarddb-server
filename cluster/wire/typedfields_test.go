@@ -53,7 +53,7 @@ func writeTyped(t *testing.T, world *expandWorld, field string, value any) error
 
 // TestAWriteOfTheWrongScalarTypeIsRefused: [BUG-0280 a declared scalar type is checked on the
 // ring's write door, the handler every client reaches; each row is one declared word and one
-// value, and the accepted rows are the widening and null rules of typed-fields-spec 3.3 and 4.2].
+// value, and the accepted rows are the widening and null rules].
 func TestAWriteOfTheWrongScalarTypeIsRefused(t *testing.T) {
 	world, _ := typedFieldsWorld(t)
 	id := [16]byte{1, 2, 3}
@@ -110,9 +110,9 @@ func TestAWriteOfTheWrongScalarTypeIsRefused(t *testing.T) {
 	}
 }
 
-// TestTheTypeRefusalNamesTheFieldTheTypesAndTheFix: [BUG-0280 rule 3: the text names the field,
-// the declared type, the type received and the exact statement that changes the declaration,
-// and it never echoes the value].
+// TestTheTypeRefusalNamesTheFieldTheTypesAndTheFix: [BUG-0280: the text names the field, the
+// declared type, the type received and the exact statement that changes the declaration, and it
+// never echoes the value].
 func TestTheTypeRefusalNamesTheFieldTheTypesAndTheFix(t *testing.T) {
 	world, _ := typedFieldsWorld(t)
 	text := refusalText(t, writeTyped(t, world, "Age", "secret-text"), cluster.CodeFieldType)

@@ -64,16 +64,16 @@ func idleAnswers(t *testing.T) map[string]string {
 	return encoded
 }
 
-// clearReplicationView removes the owner's view of a row's copies (bucket
-// replication spec §12.1), which belongs to replication and not to a queue's
-// claims, as the test already removes the factor.
+// clearReplicationView removes the owner's view of a row's copies, which
+// belongs to replication and not to a queue's claims, as the test already
+// removes the factor.
 func clearReplicationView(row *BucketInfo) {
 	row.InSync, row.State, row.NotInSync, row.PendingCopies = 0, "", nil, nil
 }
 
 // idleAnswersOnTheBase are those answers' bytes as the base commit (before any
 // pending, dead or expired member existed) encoded them. A bucket that never
-// claimed must keep encoding byte for byte the same (claim-ack-spec 8.4, CA-34).
+// claimed must keep encoding byte for byte the same.
 var idleAnswersOnTheBase = map[string]string{
 	"idle-fifo/count":     "2200000012636f756e74000200000000000000026d65737361676500010000000000",
 	"idle-fifo/empty pop": "2900000008666f756e640000026d657373616765000f000000717565756520697320656d7074790000",

@@ -44,7 +44,7 @@ func newU39Real(t *testing.T) *u39Real {
 	return &u39Real{t: t, rig: rig, crashError: errors.New("the process died")}
 }
 
-// Write is the Sender: the real Writer. It also holds the order invariant of conv 21: a
+// Write is the Sender: the real Writer. It also holds the order invariant: a
 // declaration is never written for an id whose reverse index does not exist.
 func (r *u39Real) Write(ctx context.Context, req WriteRequest) (WriteAnswer, error) {
 	r.mu.Lock()
@@ -315,7 +315,7 @@ func TestRealWriterThreeCollisionsCreateNothing(t *testing.T) {
 // TestRealWriterLosingTheDeclarationRaceKeepsOneBucket: another create of the same name
 // lands its declaration between this create's claim and its declaration insert. The same
 // table answers with the winner's id; a different table is BUCKET_EXISTS; either way the
-// name has one declaration and the loser deletes its claim (U76).
+// name has one declaration and the loser deletes its claim.
 func TestRealWriterLosingTheDeclarationRaceKeepsOneBucket(t *testing.T) {
 	for _, sameTable := range []bool{true, false} {
 		real := newU39Real(t)
@@ -345,7 +345,7 @@ func TestRealWriterLosingTheDeclarationRaceKeepsOneBucket(t *testing.T) {
 			t.Fatalf("declaration id = %x, want the winner's a1", got)
 		}
 		if owner, found := real.reverse(0xB2); found {
-			t.Fatalf("the loser's claim = %q, want it reclaimed (U76)", owner)
+			t.Fatalf("the loser's claim = %q, want it reclaimed", owner)
 		}
 	}
 }

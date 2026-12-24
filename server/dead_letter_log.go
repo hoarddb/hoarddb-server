@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// deadLetterLogCap is how many distinct buckets one window names
-// (claim-ack-spec 11.2). A fixed array bounds the collector at O(10) memory
-// whatever the number of buckets.
+// deadLetterLogCap is how many distinct buckets one window names. A fixed
+// array bounds the collector at O(10) memory whatever the number of buckets.
 const deadLetterLogCap = 10
 
 // deadLetterLogInterval is the length of one window of the paced dead-letter

@@ -87,8 +87,8 @@ func seedABC(t *testing.T, s *Server, indices ...interface{}) {
 	}
 }
 
-// TestCompoundPrefixQueryUsesTheIndex (spec §10): a query on a prefix of a
-// compound index's fields uses it, and answers what find answers.
+// TestCompoundPrefixQueryUsesTheIndex: a query on a prefix of a compound
+// index's fields uses it, and answers what find answers.
 func TestCompoundPrefixQueryUsesTheIndex(t *testing.T) {
 	s := newTestServer(t)
 	seedABC(t, s, map[string]interface{}{"fields": []interface{}{"A", "B", "C"}})
@@ -107,9 +107,9 @@ func TestCompoundPrefixQueryUsesTheIndex(t *testing.T) {
 	}
 }
 
-// TestCompoundNonPrefixQueryIsRefusedOrScans (spec §10; S-8, recommendation
-// taken: scan): a query that is not a prefix never uses the index; it is
-// answered by a scan that says so, and the answer equals find's.
+// TestCompoundNonPrefixQueryIsRefusedOrScans (recommendation taken: scan): a
+// query that is not a prefix never uses the index; it is answered by a scan
+// that says so, and the answer equals find's.
 func TestCompoundNonPrefixQueryIsRefusedOrScans(t *testing.T) {
 	s := newTestServer(t)
 	seedABC(t, s, map[string]interface{}{"fields": []interface{}{"A", "B", "C"}})
@@ -201,9 +201,9 @@ func plantEntry(t *testing.T, s *Server, bucket *inMemoryBucket, indexID uint16,
 	}
 }
 
-// TestResidualFilterReAppliesCoveredPredicates (spec §10; guard 3): an entry
-// for a value the document no longer carries is not an answer. Every
-// predicate is re-applied to the document, the ones the index covers too.
+// TestResidualFilterReAppliesCoveredPredicates (guard 3): an entry for a
+// value the document no longer carries is not an answer. Every predicate is
+// re-applied to the document, the ones the index covers too.
 func TestResidualFilterReAppliesCoveredPredicates(t *testing.T) {
 	s := newTestServer(t)
 	createUniqueBucket(t, s, "app", "users", "Email")
@@ -231,10 +231,10 @@ func TestStaleEntryIsNeverServed(t *testing.T) {
 	}
 }
 
-// TestOrphanIndexEntryIsCountedAndLoggedOnce (spec §10, §6.5): an entry whose
-// document does not resolve is skipped — never repaired on the read path —
-// counted every time, and logged once per bucket per start, naming the index
-// and the document key.
+// TestOrphanIndexEntryIsCountedAndLoggedOnce: an entry whose document does
+// not resolve is skipped — never repaired on the read path — counted every
+// time, and logged once per bucket per start, naming the index and the
+// document key.
 func TestOrphanIndexEntryIsCountedAndLoggedOnce(t *testing.T) {
 	s := newTestServer(t)
 	logger, captured := newLogCapture()
@@ -280,9 +280,9 @@ func (f failingSnapshot) Get(key []byte) ([]byte, error) {
 	return f.KVSnapshot.Get(key)
 }
 
-// TestSearchReturnsAStoreReadError (C-20): a document the store fails to read
-// was skipped as if it did not exist, and the search answered fewer results
-// with no error. The error is returned.
+// TestSearchReturnsAStoreReadError: a document the store fails to read was
+// skipped as if it did not exist, and the search answered fewer results with
+// no error. The error is returned.
 func TestSearchReturnsAStoreReadError(t *testing.T) {
 	marker := &atomic.Pointer[string]{}
 	s := newKVFaultServer(t.TempDir(), failingReads{KV: kvfault.New(), marker: marker})
@@ -296,9 +296,9 @@ func TestSearchReturnsAStoreReadError(t *testing.T) {
 	}
 }
 
-// TestSearchResponseNamesTheIndexUsed (spec §10): a prefix query names
-// the compound index that served it; a non-prefix query, and a query on a
-// field no index covers, name the full scan.
+// TestSearchResponseNamesTheIndexUsed: a prefix query names the compound
+// index that served it; a non-prefix query, and a query on a field no index
+// covers, name the full scan.
 func TestSearchResponseNamesTheIndexUsed(t *testing.T) {
 	s := newTestServer(t)
 	seedABC(t, s, map[string]interface{}{"fields": []interface{}{"A", "B", "C"}})
@@ -309,9 +309,9 @@ func TestSearchResponseNamesTheIndexUsed(t *testing.T) {
 	}
 }
 
-// TestFindResponseNamesNoIndex (RD-9): find has no index path in 1.0, so it
-// always says it scanned — the true answer, and the one that tells a developer
-// why find is slower than search.
+// TestFindResponseNamesNoIndex: find has no index path in 1.0, so it always
+// says it scanned — the true answer, and the one that tells a developer why
+// find is slower than search.
 func TestFindResponseNamesNoIndex(t *testing.T) {
 	s := newTestServer(t)
 	seedABC(t, s, map[string]interface{}{"fields": []interface{}{"A", "B", "C"}})

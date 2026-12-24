@@ -331,7 +331,7 @@ func TestBlobRegistryDurableBeforeFirstUse(t *testing.T) {
 }
 
 // missingRegistryRefusal asserts err is the refusal for a recorded registry
-// that is gone, worded as spec §4.2.1 g requires.
+// that is gone, word for word.
 func missingRegistryRefusal(t *testing.T, node *blobRegistryTestNode, source sealed.BlobKeySource, err error) {
 	t.Helper()
 	if source != nil {

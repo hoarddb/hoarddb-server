@@ -25,10 +25,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// The root task (ring user store spec 6.5, step M2b.1): a cluster member started with a root
-// password creates the cluster's first administrator through the cluster, once, whatever the order
-// of starts; a node of a cluster that has users ignores the password with a warning; a witness
-// never runs the task.
+// The root task: a cluster member started with a root password creates the cluster's first
+// administrator through the cluster, once, whatever the order of starts; a node of a cluster that
+// has users ignores the password with a warning; a witness never runs the task.
 
 const (
 	rootTestPassword = "root-password-1"
@@ -64,10 +63,10 @@ func TestTheRootPasswordBootstrapsOnlyAnEmptyCluster(t *testing.T) {
 	}
 }
 
-// TestARootPasswordOnANodeOfAClusterWithUsersIsIgnoredWithAWarning (spec 6.2): restarted with
-// another root password, the node warns in its log and to its operator and changes nothing: the
-// old password still logs in, the new one does not. Break: let the task propose whenever its own
-// request is not remembered; red.
+// TestARootPasswordOnANodeOfAClusterWithUsersIsIgnoredWithAWarning: restarted with another root
+// password, the node warns in its log and to its operator and changes nothing: the old password
+// still logs in, the new one does not. Break: let the task propose whenever its own request is
+// not remembered; red.
 func TestARootPasswordOnANodeOfAClusterWithUsersIsIgnoredWithAWarning(t *testing.T) {
 	tr := newTrio(t, []string{"node-a"}, nil)
 	tr.start(rootTestPassword, "node-a")
@@ -88,11 +87,10 @@ func TestARootPasswordOnANodeOfAClusterWithUsersIsIgnoredWithAWarning(t *testing
 	}
 }
 
-// TestTwoNodesWithARootPasswordCreateOneAdministrator (spec 5.2, 6.5): both data nodes are given a
-// root password; the first creates the administrator, the second, once joined, sees the cluster's
-// users and warns, never makes a password key of its own, and fetches the cluster's. Break: let
-// the task generate a pepper before this node is a committed member; red (node-b logs a key it
-// created).
+// TestTwoNodesWithARootPasswordCreateOneAdministrator: both data nodes are given a root password;
+// the first creates the administrator, the second, once joined, sees the cluster's users and
+// warns, never makes a password key of its own, and fetches the cluster's. Break: let the task
+// generate a pepper before this node is a committed member; red (node-b logs a key it created).
 func TestTwoNodesWithARootPasswordCreateOneAdministrator(t *testing.T) {
 	tr := newTrio(t, []string{"node-a", "node-b"}, nil)
 	tr.start(rootTestPassword, "node-a")
@@ -112,9 +110,9 @@ func TestTwoNodesWithARootPasswordCreateOneAdministrator(t *testing.T) {
 	}
 }
 
-// TestTwoRootTasksRacingCreateOneAdministrator (spec 6.5 race): two root tasks proposing at once
-// on one cluster end with one administrator; the loser warns and stops. Break: retry a refused
-// bootstrap with a fresh proposal instead of reading the table; red (the loser never stops).
+// TestTwoRootTasksRacingCreateOneAdministrator: two root tasks proposing at once on one cluster
+// end with one administrator; the loser warns and stops. Break: retry a refused bootstrap with a
+// fresh proposal instead of reading the table; red (the loser never stops).
 func TestTwoRootTasksRacingCreateOneAdministrator(t *testing.T) {
 	tr := newTrio(t, []string{"node-a"}, nil)
 	tr.start("", "node-a")
@@ -147,8 +145,8 @@ func TestTwoRootTasksRacingCreateOneAdministrator(t *testing.T) {
 	awaitText(t, tr.nodes["node-a"].operator, notUsedWarning, time.Second)
 }
 
-// TestAWitnessRunsNoRootTaskAndWarns (F16, spec 6.2): a witness given a root password warns at
-// start, runs no root task and makes no password key. Break: arm the task on a witness; red.
+// TestAWitnessRunsNoRootTaskAndWarns: a witness given a root password warns at start, runs no
+// root task and makes no password key. Break: arm the task on a witness; red.
 func TestAWitnessRunsNoRootTaskAndWarns(t *testing.T) {
 	tr := newTrio(t, []string{"node-a", "node-w"}, func(id string, cfg *config.Config) { cfg.Cluster.Witness = id == "node-w" })
 	tr.start(rootTestPassword, "node-a")
@@ -249,8 +247,8 @@ func runFakeRootTask(t *testing.T, node *fakeRootNode, timeout time.Duration) (l
 	return logBuf.String(), opBuf.String(), ended
 }
 
-// TestALostBootstrapReplyIsReportedAsSuccess (B14): the bootstrap commits but its reply is lost;
-// the task finds its request among the cluster's applied ones and reports the administrator it
+// TestALostBootstrapReplyIsReportedAsSuccess: the bootstrap commits but its reply is lost; the
+// task finds its request among the cluster's applied ones and reports the administrator it
 // created, never the "not used" warning. Break: treat a non-empty table as someone else's; red.
 func TestALostBootstrapReplyIsReportedAsSuccess(t *testing.T) {
 	node := &fakeRootNode{ready: true, propose: func(f *fakeRootNode, body []byte) (cluster.Result, error) {
@@ -272,9 +270,9 @@ func TestALostBootstrapReplyIsReportedAsSuccess(t *testing.T) {
 	}
 }
 
-// TestTheRootTaskNeverProposesOnAClusterWithUsersOrAKey (spec 5.2, 6.5): a table with a row, or a
-// state that names a key, ends the task with the warning before any pepper or proposal. Break:
-// skip the table check; red.
+// TestTheRootTaskNeverProposesOnAClusterWithUsersOrAKey: a table with a row, or a state that
+// names a key, ends the task with the warning before any pepper or proposal. Break: skip the
+// table check; red.
 func TestTheRootTaskNeverProposesOnAClusterWithUsersOrAKey(t *testing.T) {
 	for name, view := range map[string]cluster.UserView{
 		"a user": {Users: []cluster.UserRow{{Name: "ops", CreatedSeq: 3, ChangedSeq: 3}}, PepperKID: "0a1b2c3d", StateSeq: 4},
@@ -308,8 +306,8 @@ func TestTheRootTaskNeverProposesOnAClusterWithUsersOrAKey(t *testing.T) {
 	}
 }
 
-// TestTheRootTaskWaitsForALeaderAndItsOwnMembership (spec 6.5): until the node sees a leader and
-// its own committed row it neither makes a pepper nor proposes; once it does, it creates the
+// TestTheRootTaskWaitsForALeaderAndItsOwnMembership: until the node sees a leader and its own
+// committed row it neither makes a pepper nor proposes; once it does, it creates the
 // administrator. Break: skip the readiness wait; red.
 func TestTheRootTaskWaitsForALeaderAndItsOwnMembership(t *testing.T) {
 	node := &fakeRootNode{propose: func(f *fakeRootNode, body []byte) (cluster.Result, error) {
@@ -351,11 +349,11 @@ func TestTheRootTaskEndsWhenTheNodeCloses(t *testing.T) {
 	}
 }
 
-// TestARealBootstrapLogsNoPasswordHashOrPepper (spec 9, the secrecy rule): after a real bootstrap
-// on three members (one creates, two join with the password set and are told it was not used), no
-// node's log, operator output or health report (which carries password_key), and no file under any node's ring directory, holds the root
-// password, its client hash, the pepper or the derived key in any spelling. Break: log the
-// credential in the success line; red.
+// TestARealBootstrapLogsNoPasswordHashOrPepper (the secrecy rule): after a real bootstrap on three members (one
+// creates, two join with the password set and are told it was not used), no node's log, operator output or
+// health report (which carries password_key), and no file under any node's ring directory, holds the root
+// password, its client hash, the pepper or the derived key in any spelling. Break: log the credential in the
+// success line; red.
 func TestARealBootstrapLogsNoPasswordHashOrPepper(t *testing.T) {
 	ids := []string{"node-a", "node-b", "node-c"}
 	tr := newTrio(t, ids, nil)
@@ -460,9 +458,9 @@ func (a *auditOrder) awaitInstalled(ctx context.Context, _ int64) error {
 	return ctx.Err()
 }
 
-// TestTheRootTaskAuditsTheBootstrapWhenItsCommitIsKnown (M2a review F7): the administrator's
-// creation is audited as soon as the commit is known, before (and whether or not) this node has
-// installed it. Break: audit after the install wait; red.
+// TestTheRootTaskAuditsTheBootstrapWhenItsCommitIsKnown: the administrator's creation is
+// audited as soon as the commit is known, before (and whether or not) this node has installed
+// it. Break: audit after the install wait; red.
 func TestTheRootTaskAuditsTheBootstrapWhenItsCommitIsKnown(t *testing.T) {
 	node := &fakeRootNode{ready: true, propose: func(f *fakeRootNode, body []byte) (cluster.Result, error) {
 		f.applied(body, 4)

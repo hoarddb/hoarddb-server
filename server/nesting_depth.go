@@ -14,8 +14,8 @@ import (
 //
 // A document a client sends may nest at most maxDocumentDepth levels: the
 // document itself is level 1, and each embedded document or array inside it
-// adds one. It is the drivers' bound (driver specification, section 7), and the
-// BSON corpus (clients/testdata/bson-vectors/v1.json) fixes the count:
+// adds one. It is the drivers' bound (driver specification), and the BSON
+// corpus (clients/testdata/bson-vectors/v1.json) fixes the count:
 // document/nested-depth-100 and array/nested-depth-100 are accepted,
 // reject/depth-101-* refused.
 //
@@ -27,8 +27,6 @@ import (
 //     handlers (validateRequest);
 //   - every entry of a peer's replicated push, and every entry WAL replay
 //     applies, since neither passes NewHandler;
-//   - every record of a restore chunk, before it is decoded (restoreChunk),
-//     and every document a restore decodes from a dump (decodeRestoreDocument);
 //   - the result of an update that can move a value deeper than its request
 //     carries it ($rename, a path of several segments, a push), since that
 //     result is stored and every later read decodes it (updateGuard);
@@ -42,10 +40,10 @@ import (
 //     copy is written (readMigrateStream, storedDocumentOf): a member's answer
 //     is held to the check a client's request gets.
 //
-// Each of these boundaries makes its bytes a bson.Document there (build step
-// 7b). The server's own depth scan, which these checks once were, is gone
-// (build step 9): Validate words every refusal, and updateMayDeepen asks it
-// whether an update request is past a depth instead of measuring one.
+// Each of these boundaries makes its bytes a bson.Document there. The server's
+// own depth scan, which these checks once were, is gone: Validate words every
+// refusal, and updateMayDeepen asks it whether an update request is past a
+// depth instead of measuring one.
 //
 // A stored document is not measured again when it is read, indexed or
 // repaired: every way a document is stored, a copy pulled from another member
@@ -129,11 +127,11 @@ func recordDepthLimit(kind depthRecordKind, storeType BucketType) int {
 }
 
 // validateAt makes raw, bytes from outside this node's own store, a
-// bson.Document checked at depthLimit (spec 5.2). Limits.Size stays 0: the
-// size check is on a stored document's own bytes (checkDocument), and a
-// payload may legitimately be larger. A refusal is ErrDocumentTooDeep for a
-// level past depthLimit, and otherwise Validate's own error, which names the
-// byte it stopped at, under errMalformedBSON.
+// bson.Document checked at depthLimit. Limits.Size stays 0: the size check is
+// on a stored document's own bytes (checkDocument), and a payload may
+// legitimately be larger. A refusal is ErrDocumentTooDeep for a level past
+// depthLimit, and otherwise Validate's own error, which names the byte it
+// stopped at, under errMalformedBSON.
 func validateAt(raw []byte, depthLimit int) (bson.Document, error) {
 	document, err := bson.Validate(raw, bson.Limits{Depth: depthLimit})
 	if err == nil {

@@ -21,12 +21,11 @@ import (
 
 // The BSON corpus: clients/testdata/bson-vectors/v1.json. Bytes the server's
 // own BSON package wrote (the package every wire frame goes through), for the
-// in-tree codecs of the Python and C++ drivers to be held to byte for byte
-// (the driver-python-spec record section 7.1, OQ-3; the driver-spec record
-// section 4.1). Nothing here is hand-written bytes except the reject inputs,
-// which are malformed on purpose and whose outcome the server's decoder is
-// asked about. The file is data, licensed Apache-2.0 under clients/; this
-// generator imports server code and stays in the server's tree.
+// in-tree codecs of the Python and C++ drivers to be held to byte for byte. Nothing
+// here is hand-written bytes except the reject inputs, which are malformed on
+// purpose and whose outcome the server's decoder is asked about. The file is data,
+// licensed Apache-2.0 under clients/; this generator imports server code and stays
+// in the server's tree.
 //
 //	go run ./cmd/gen-testvectors -bson-out ../clients/testdata/bson-vectors
 //	go run ./cmd/gen-testvectors -bson-check ../clients/testdata/bson-vectors/v1.json
@@ -38,8 +37,8 @@ const bsonCorpusFormat = "hoarddb-bson-vectors/1"
 // bsonCorpusFileName is the one file -bson-out writes.
 const bsonCorpusFileName = "v1.json"
 
-// bsonCorpusMaxDepth is the nesting limit of driver-python-spec section 7.2
-// (the root document has depth 1; each embedded document or array adds 1).
+// bsonCorpusMaxDepth is the nesting limit (the root document has depth 1;
+// each embedded document or array adds 1).
 const bsonCorpusMaxDepth = 100
 
 // frameBodyMax and requestHeaderBytes give the largest payload a frame holds:

@@ -39,8 +39,8 @@ type Style struct {
 	BG string
 }
 
-// themeFile is the on-disk YAML shape (spec §2.1). KnownFields(true) makes a
-// typo an error instead of a silently-ignored key.
+// themeFile is the on-disk YAML shape. KnownFields(true) makes a typo an
+// error instead of a silently-ignored key.
 type themeFile struct {
 	Version          int                  `yaml:"version"`
 	Name             string               `yaml:"name"`
@@ -142,8 +142,8 @@ func hoarddbDir() (string, error) {
 
 // resolveTheme loads the theme per the precedence chain: built-in default →
 // ~/.hoarddb/theme.yml → $HOARDDB_THEME → --theme. It also decides whether
-// colour is emitted at all (spec §2.3) and queries the terminal background
-// for the dark/light variant when colour is on (spec §2.4).
+// colour is emitted at all and queries the terminal background for the
+// dark/light variant when colour is on.
 //
 // A broken theme file never stops the REPL: it prints one warning naming the
 // file, the offending key and the fallback, then runs the default theme.
@@ -525,10 +525,10 @@ func xterm256RGB(i int) (uint64, uint64, uint64, error) {
 	return 0, 0, 0, fmt.Errorf("not an xterm-256 index: %d", i)
 }
 
-// colourAllowed implements the colour policy (spec §2.3): escapes only when
-// stdout is a TTY, NO_COLOR is unset or empty, and TERM is set and not dumb. The TTY
-// test is on stdout, not on the stdin interactive() predicate, because a
-// piped session still prints the prompt to the writer.
+// colourAllowed implements the colour policy: escapes only when stdout is a TTY,
+// NO_COLOR is unset or empty, and TERM is set and not dumb. The TTY test is on
+// stdout, not on the stdin interactive() predicate, because a piped session still
+// prints the prompt to the writer.
 func colourAllowed(themeFlag string, stdoutIsTTY bool) bool {
 	if _, ok := os.LookupEnv("NO_COLOR"); ok && os.Getenv("NO_COLOR") != "" {
 		return false
@@ -542,11 +542,11 @@ func colourAllowed(themeFlag string, stdoutIsTTY bool) bool {
 	return themeFlag != "plain" && os.Getenv("HOARDDB_THEME") != "plain"
 }
 
-// queryBackground runs the OSC 11 query (spec §2.4): write "ESC ] 11 ; ? BEL"
-// to the terminal, read the reply with a 50 ms budget, and return "dark",
-// "light" or "". It runs once per session. A terminal that does not answer —
-// old tmux, some ssh paths — yields "no reply", and HOARDDB_BACKGROUND pins
-// the answer for those terminals.
+// queryBackground runs the OSC 11 query: write "ESC ] 11 ; ? BEL" to the
+// terminal, read the reply with a 50 ms budget, and return "dark", "light" or
+// "". It runs once per session. A terminal that does not answer — old tmux,
+// some ssh paths — yields "no reply", and HOARDDB_BACKGROUND pins the answer
+// for those terminals.
 //
 // The reply arrives on stdin and readLineRaw reads stdin one byte at a time,
 // so anything left unread lands in the first line the user types. The query

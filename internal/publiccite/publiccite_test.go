@@ -1,11 +1,11 @@
 // Package publiccite guards the published tree against citations of paths that
-// only the private repository carries.
+// only the development repository carries.
 //
 // Only this module is published, and its user docs arrive one directory higher
-// than in the private repository. A comment that cites a spec path sends a
-// public reader to a file that does not exist, and a message that prints a
-// user-docs path prints one that is wrong in the published layout. The guard reads every Go file with the Go
-// scanner, so it judges comments and string literals separately.
+// than in the development repository. A comment that cites a spec path sends a public reader to a file that
+// does not exist, and a message that prints a user-docs path prints one that is wrong in the published
+// layout. The guard reads every Go file with the Go scanner, so it judges comments and string literals
+// separately.
 package publiccite
 
 import (

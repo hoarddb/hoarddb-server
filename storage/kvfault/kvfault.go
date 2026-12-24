@@ -1,8 +1,7 @@
 // Package kvfault is an in-memory storage.KV for tests that need to lose
 // power. Badger cannot show what a power loss does to a committed-but-unsynced
 // batch — a committed batch cannot be un-committed and there is no filesystem
-// interface to wrap — so the shared-storage spec's T-26(c) runs its power-loss
-// arm here instead.
+// interface to wrap — so the reclaimer's power-loss test runs here instead.
 //
 // It is a non-test package so the server's tests can import it. Production
 // code must never import it.
@@ -408,6 +407,15 @@ type SyncFault struct {
 // WrapSyncFault returns inner behind a sync fault that is not armed.
 func WrapSyncFault(inner storage.KV) *SyncFault {
 	return &SyncFault{KV: inner}
+}
+
+// CommitVersion forwards to the wrapped store when it reports one (storage.VersionReporter), and
+// is 0 when it does not, which gives a dump snapshot no write budget, as the bare store would.
+func (f *SyncFault) CommitVersion() uint64 {
+	if reporter, ok := f.KV.(storage.VersionReporter); ok {
+		return reporter.CommitVersion()
+	}
+	return 0
 }
 
 // FailNextSync arms a one-shot fault: the next Commit(true) commits its batch unsynced and

@@ -11,12 +11,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestAFrameFromALaterEpochStopsTheReceiverServingUntilTheLeaderConfirms: conventions
-// section 7 says a frame naming a later epoch marks the receiver behind and it stops serving
-// at once, before the FSM applies the change. A frame from a member names an epoch the
-// cluster has not reached, which is a forgery or a bug, and the receiver must not stay
-// silent for it: the leader's next lease grant says the cluster is not ahead, and the mark
-// ends. [GUARD: skip the mark; skip the confirmation]
+// TestAFrameFromALaterEpochStopsTheReceiverServingUntilTheLeaderConfirms: a frame naming a
+// later epoch marks the receiver behind, and it stops serving at once, before the FSM
+// applies the change. A frame from a member names an epoch the cluster has not reached,
+// which is a forgery or a bug, and the receiver must not stay silent for it: the leader's
+// next lease grant says the cluster is not ahead, and the mark ends. [GUARD: skip the mark;
+// skip the confirmation]
 func TestAFrameFromALaterEpochStopsTheReceiverServingUntilTheLeaderConfirms(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
@@ -58,10 +58,10 @@ func TestAFrameFromALaterEpochStopsTheReceiverServingUntilTheLeaderConfirms(t *t
 	})
 }
 
-// TestALeaderLostWithTheFailingMemberStillGetsTheMemberDeclaredDown: D1. Five voters. A
-// member and the leader are lost together, so the reports that the observers made to the
-// leader died with it. The new leader has seen none of them, and the detector returns each
-// report once per run; the supervisor must say them again or the member is never marked down.
+// TestALeaderLostWithTheFailingMemberStillGetsTheMemberDeclaredDown. Five voters. A member
+// and the leader are lost together, so the reports that the observers made to the leader died
+// with it. The new leader has seen none of them, and the detector returns each report once
+// per run; the supervisor must say them again or the member is never marked down.
 func TestALeaderLostWithTheFailingMemberStillGetsTheMemberDeclaredDown(t *testing.T) {
 	c := harness.NewCluster(t, 5, harness.Options{FastDetection: true})
 	leaderID := c.AwaitLeader(10 * time.Second)

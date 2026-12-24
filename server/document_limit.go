@@ -85,9 +85,9 @@ type documentShape struct {
 
 // refuseInsertFrame measures a put's or a B+tree insert's document against
 // the document limit. A large put into a blob bucket this node holds is
-// refused as a blob-bucket put instead (build doc BD-7), and a put whose
-// bucket this node cannot resolve is not held to the document limit; it
-// reports the deferred type limit for the owner to apply (BUG-0582).
+// refused as a blob-bucket put instead, and a put whose bucket this node
+// cannot resolve is not held to the document limit; it reports the deferred
+// type limit for the owner to apply (BUG-0582).
 func (s *Server) refuseInsertFrame(opcode transport.Opcode, payload []byte) (deferred bool, err error) {
 	var insert insertFields
 	insert.read(payload)
@@ -279,8 +279,8 @@ func newUpdateGuard(req UpdateRequest) *updateGuard {
 // check refuses a document whose update result is over the limit and larger
 // than the stored document, or nested past the bound. stored is the document's
 // encoding before the update. The limit bounds what enters: a document left
-// over a lowered limit can still be trimmed in steps (cluster-settings spec
-// §9.6, T-23), so a result no larger than what is stored is accepted.
+// over a lowered limit can still be trimmed in steps, so a result no larger
+// than what is stored is accepted.
 func (g *updateGuard) check(key string, stored []byte, updated map[string]interface{}) error {
 	if g.deepens {
 		if err := refuseDeepUpdateResult(key, updated); err != nil {

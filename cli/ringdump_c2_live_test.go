@@ -9,13 +9,14 @@ import (
 	"time"
 )
 
-// These are C2's live acceptance tests: they read what the server logged about the dump's own
-// connections. The server writes one "client connect" record per connection (server/dispatch.go),
-// with the name the client sends at AUTH: "ringclient" today, "hoarddb-go" after C2. That is the
-// only observation that tells the two clients apart, because the wire is otherwise the same.
+// These are the live acceptance tests of the dump on the hoarddb-go driver: they read what the server logged
+// about the dump's own connections. The server writes one "client connect" record per connection
+// (server/dispatch.go), with the name the client sends at AUTH: "ringclient" from the older client,
+// "hoarddb-go" from the driver. That is the only observation that tells the two clients apart, because the wire
+// is otherwise the same.
 //
-// They start a server and a three-member cluster, so they run on a test VM:
-//   scripts/vm-run.sh --heavy -- go test -race -count=1 -run 'TestTheDumpReadsThroughTheGoDriver|TestTheDumpLogsInAsTheDriverOncePerMember' ./cli
+// They start a server and a three-member cluster, so run them apart: go test -race -count=1 -run
+// 'TestTheDumpReadsThroughTheGoDriver|TestTheDumpLogsInAsTheDriverOncePerMember' ./cli
 
 // driverClientName is the name the hoarddb-go driver sends in its AUTH request
 // (ring/client.go:clientName); ringclient sends "ringclient" (ringclient/client.go:clientName).

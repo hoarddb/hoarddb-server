@@ -149,7 +149,7 @@ func TestPlanUserPageQuotesTheRealOutput(t *testing.T) {
 	}
 }
 
-// TestPlanSingleJSONDumpIsADump (M2): one file named users.json whose lines are
+// TestPlanSingleJSONDumpIsADump: one file named users.json whose lines are
 // documents is a JSON Lines dump, not a broken model.
 func TestPlanSingleJSONDumpIsADump(t *testing.T) {
 	dir := t.TempDir()
@@ -163,7 +163,7 @@ func TestPlanSingleJSONDumpIsADump(t *testing.T) {
 	}
 }
 
-// TestPlanHelpIsNotARefusal (M3): -h and --help print the usage with the flags and exit 0.
+// TestPlanHelpIsNotARefusal: -h and --help print the usage with the flags and exit 0.
 func TestPlanHelpIsNotARefusal(t *testing.T) {
 	for _, flagName := range []string{"-h", "--help"} {
 		code, stdout, stderr := runPlanForTest(t, "", false, flagName)
@@ -187,7 +187,7 @@ func TestPlanMaxBucketsHelpNamesItsThreeLimits(t *testing.T) {
 	}
 }
 
-// TestHoarddbHelpListsPlan (M3): the top-level -h names the verb with an example.
+// TestHoarddbHelpListsPlan: the top-level -h names the verb with an example.
 func TestHoarddbHelpListsPlan(t *testing.T) {
 	var out bytes.Buffer
 	fs := flag.NewFlagSet("hoarddb", flag.ContinueOnError)
@@ -198,7 +198,7 @@ func TestHoarddbHelpListsPlan(t *testing.T) {
 	}
 }
 
-// TestPlanJSONRefusalForEveryJSONSpelling (m1).
+// TestPlanJSONRefusalForEveryJSONSpelling.
 func TestPlanJSONRefusalForEveryJSONSpelling(t *testing.T) {
 	for _, spelling := range []string{"--json", "--json=true", "-json"} {
 		_, stdout, _ := runPlanForTest(t, "", false, spelling, "--sample", "x", "no-such-file.bson")
@@ -208,7 +208,7 @@ func TestPlanJSONRefusalForEveryJSONSpelling(t *testing.T) {
 	}
 }
 
-// TestPlanSaveAnswersDoesNotOverwriteAForeignFile (m3).
+// TestPlanSaveAnswersDoesNotOverwriteAForeignFile.
 func TestPlanSaveAnswersDoesNotOverwriteAForeignFile(t *testing.T) {
 	foreign := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(foreign, []byte("keep me\n"), 0o644); err != nil {

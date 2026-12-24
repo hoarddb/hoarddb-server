@@ -10,14 +10,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// routeBulk splits a BATCH_PUT or BATCH_UPSERT by part (section 2.1 step 3):
-// one write per part, sent to the part's owner, each atomic in its part (N3),
-// the parts in order of first appearance. The answer gives every position in
-// request order; when any part was refused it is an error answer whose
-// write_outcome is not_applied, with each position's own outcome in results.
-// A BATCH_PUT that repeats an _id_ is refused whole, before anything is
-// marked, created or sent: a repeat is in one part, and the part alone would
-// refuse only its own sub-batch.
+// routeBulk splits a BATCH_PUT or BATCH_UPSERT by part: one write per part,
+// sent to the part's owner, each atomic in its part, the parts in order of
+// first appearance. The answer gives every position in request order; when
+// any part was refused it is an error answer whose write_outcome is
+// not_applied, with each position's own outcome in results. A BATCH_PUT that
+// repeats an _id_ is refused whole, before anything is marked, created or
+// sent: a repeat is in one part, and the part alone would refuse only its own
+// sub-batch.
 func (r *spreadRouter) routeBulk(ctx context.Context, entry ReplEntry, wc WriteConcernLevel, born bornSet) (ReplResponse, error) {
 	op := transport.Opcode(entry.Op)
 	if op == transport.OpBatchPut {

@@ -21,8 +21,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The admission spec's S1 tests (replication-admission-spec section 9): what a dead member may do,
-// and how a down or dead member comes back.
+// What a dead member may do, and how a down or dead member comes back.
 
 // deadSoon is P0 with a three-second dead_ms, so a member that stays down is committed dead within
 // the test's patience.
@@ -40,12 +39,12 @@ func handlerRan(err error) bool {
 	return err == nil || errors.As(err, &refused)
 }
 
-// TestADeadMemberIsRefusedAtTheHandshakeNotOnlyDialledAround: [admission spec S1: a member that a
-// partition kept away past dead_ms is committed dead while its process runs on, so it comes back
-// presenting the incarnation its row holds and the incarnation check passes it. The members stopped
-// dialling it when it went dead; here it dials them. A new control connection it opens to a live
-// member, on its own pinned key, is closed at the handshake. The same connection was served while
-// the member was active]. Red while admission looks the row up and never reads its state.
+// TestADeadMemberIsRefusedAtTheHandshakeNotOnlyDialledAround: [a member that a partition kept away
+// past dead_ms is committed dead while its process runs on, so it comes back presenting the
+// incarnation its row holds and the incarnation check passes it. The members stopped dialling it
+// when it went dead; here it dials them. A new control connection it opens to a live member, on its
+// own pinned key, is closed at the handshake. The same connection was served while the member was
+// active]. Red while admission looks the row up and never reads its state.
 func TestADeadMemberIsRefusedAtTheHandshakeNotOnlyDialledAround(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Timings: deadSoon()})
 	leader := c.AwaitLeader(10 * time.Second)
@@ -81,11 +80,11 @@ func TestADeadMemberIsRefusedAtTheHandshakeNotOnlyDialledAround(t *testing.T) {
 	}
 }
 
-// TestARepairOfADownMemberIsAllowedBeforeDead: [admission spec S1 delta, section 4.10: replace-node
-// is accepted as soon as the member is committed down; the operator does not wait dead_ms (ten
-// minutes) for dead. A member whose ring directory was lost is committed down, replaced at once,
-// and is active again under a newer incarnation]. Guard-only: the behaviour ships
-// (cluster/wire:Node.replaceOnLeader). BREAK: take MemberDown out of the states it accepts.
+// TestARepairOfADownMemberIsAllowedBeforeDead: [replace-node is accepted as soon as the member is
+// committed down; the operator does not wait dead_ms (ten minutes) for dead. A member whose ring
+// directory was lost is committed down, replaced at once, and is active again under a newer
+// incarnation]. Guard-only: the behaviour ships (cluster/wire:Node.replaceOnLeader). BREAK: take
+// MemberDown out of the states it accepts.
 func TestARepairOfADownMemberIsAllowedBeforeDead(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, JoinerActivation: true})
 	victim := followerOf(t, c)
@@ -120,13 +119,13 @@ func deadOwnedID(t *testing.T, c *harness.Cluster, database, node string) string
 	return ""
 }
 
-// TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp: [admission spec S1 delta, section 4.7 (the
-// BUG-0858 shape): a member cut off from the others takes one write at concern one inside its lease,
-// which no other copy ever receives, and is committed dead. It is re-admitted the way the refusal
-// says: its ring directory is moved aside, it starts on an empty one and replace-node gives it its
-// identity back. It then holds the documents the survivors hold, pulled from them, and the record
-// only it held is on no member and in no read]. Guard-only: the behaviour ships. BREAK: start the
-// node again on the ring directory it had (the statement must then refuse it, or the record returns).
+// TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp: [BUG-0858: a member cut off from the others
+// takes one write at concern one inside its lease, which no other copy ever receives, and is
+// committed dead. It is re-admitted the way the refusal says: its ring directory is moved aside, it
+// starts on an empty one and replace-node gives it its identity back. It then holds the documents the
+// survivors hold, pulled from them, and the record only it held is on no member and in no read].
+// Guard-only: the behaviour ships. BREAK: start the node again on the ring directory it had (the
+// statement must then refuse it, or the record returns).
 func TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp(t *testing.T) {
 	const database = "back"
 	c := harness.NewCluster(t, 3, harness.Options{Timings: deadSoon(), JoinerActivation: true, WCTimeout: 5 * time.Second})
@@ -141,7 +140,7 @@ func TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp(t *testing.T) {
 	}
 
 	// The write must land inside the cut-off member's lease, before its last majority round is
-	// older than the quorum bound (three heartbeats). A loaded host can let that bound pass between
+	// older than the quorum bound (five heartbeats). A loaded host can let that bound pass between
 	// the partition and the insert, and the member then refuses until the partition ends, so a
 	// refusal of that kind starts the cut over from a healed cluster with fresh rounds; any other
 	// refusal fails the test.
@@ -203,16 +202,15 @@ func TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp(t *testing.T) {
 	})
 }
 
-// TestADeadVoterThatRunsStillLetsTheClusterElect: [admission review finding F1: a
-// member committed dead stays a voter in the Raft configuration (nothing demotes it before a
-// countersigned removal), so the leader counts its acknowledgements. Here n2 is partitioned past
-// dead_ms, restarted on its own directory, and healed: its row is dead, its process runs, and it
-// acknowledges entries from the leader. An entry then commits on the leader and n2 only, and the
-// leader stops. The two nodes left must be able to elect a leader; if a dead row's Raft
-// connections are refused, n2 (whose log is ahead) cannot win and n3 (whose log is behind) cannot
-// either, with two of three processes up, and no replace-node can commit to repair it.]
-// Red while Raft.AdmitPeer refuses a dead row on the Raft channel; green when it judges a dead row
-// only on the channels that need state.
+// TestADeadVoterThatRunsStillLetsTheClusterElect: [a member committed dead stays a voter in the
+// Raft configuration (nothing demotes it before a countersigned removal), so the leader counts its
+// acknowledgements. Here n2 is partitioned past dead_ms, restarted on its own directory, and
+// healed: its row is dead, its process runs, and it acknowledges entries from the leader. An entry
+// then commits on the leader and n2 only, and the leader stops. The two nodes left must be able to
+// elect a leader; if a dead row's Raft connections are refused, n2 (whose log is ahead) cannot win
+// and n3 (whose log is behind) cannot either, with two of three processes up, and no replace-node
+// can commit to repair it.] Red while Raft.AdmitPeer refuses a dead row on the Raft channel; green
+// when it judges a dead row only on the channels that need state.
 func TestADeadVoterThatRunsStillLetsTheClusterElect(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Timings: deadSoon()})
 	leader := c.AwaitLeader(10 * time.Second)
@@ -277,9 +275,9 @@ func TestAReplaceIsHeldToTheKeyIDTheOperatorGave(t *testing.T) {
 	refused("without --key-id", "", "needs --key-id", "start-up line", "Nothing was changed")
 	wrong := c.KeyID(c.AwaitLeader(10 * time.Second))
 	refused("under another node's key id", wrong, wrong, c.KeyID(victim), "sent nothing")
-	// S4-f: the replace's identity dial is held to the named key, and nothing after it compares the
-	// key: with the hold removed this replace is not refused at all. (The node's own trust cannot show
-	// what the replace sent: the leader's probe of a down member pushes it the ledger anyway.)
+	// The replace's identity dial is held to the named key, and nothing after it compares the key:
+	// with the hold removed this replace is not refused at all. (The node's own trust cannot show what
+	// the replace sent: the leader's probe of a down member pushes it the ledger anyway.)
 	if _, err := c.Membership(c.AwaitLeader(10*time.Second)).ReplaceNode(replaceCtx(t), victim, c.Addr(victim), c.KeyID(victim), false); err != nil {
 		t.Fatalf("a replace under the node's own key id: %v", err)
 	}

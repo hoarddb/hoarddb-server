@@ -8,8 +8,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/machine"
 )
 
-// declFieldAggregates is the bucket's maintained aggregates (aggregate spec 2.2). Absent
-// means none, so a declaration written before aggregates existed decodes unchanged.
+// declFieldAggregates is the bucket's maintained aggregates. Absent means none, so a
+// declaration written before aggregates existed decodes unchanged.
 const declFieldAggregates = machine.SystemOptionalAggregates
 
 // aggregateTableFormat is the first byte of the field 12 table.

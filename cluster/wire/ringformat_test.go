@@ -79,8 +79,8 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-// wantRingFormatRefusal is the whole R3 text for a single node: the directory, the one format
-// this release reads, what the open found, that nothing was touched, and the fix.
+// wantRingFormatRefusal is the whole refusal text for a single node: the directory, the one
+// format this release reads, what the open found, that nothing was touched, and the fix.
 func wantRingFormatRefusal(dir, found string) string {
 	return "the ring data directory " + dir + " is not in " + readsPhrase() + " (" + found + "). Nothing in the directory was read, changed or deleted. " +
 		singleNodeEmptyRingAdviceFor(dir)
@@ -319,21 +319,19 @@ func mustWrite(t *testing.T, path, contents string) {
 	}
 }
 
-// TestAVersionOneRecordStopsReplayLoudly is the fixture's second case (F4, R1): a FORMAT
-// written by hand says 2 over a directory whose log holds version-1 records, so the marker
-// passes and the first record stops the open with R1's text; nothing is applied, and the
-// Badger half holds exactly the keys it held.
-// The replay's refusal names the version it found and the one this release reads, names no other
-// build, and ends in the single node's advice (store-vouched-cut review R-1, R-5). A member's open fails at its peer
-// listener before the replay with this test's empty cluster options, so the member's text is
-// TestAReplayRefusalGetsTheAdviceForWhatTheNodeIs's.
+// TestAVersionOneRecordStopsReplayLoudly is the fixture's second case: a FORMAT written by hand says 2 over a
+// directory whose log holds version-1 records, so the marker passes and the first record stops the open with
+// the other-version text; nothing is applied, and the Badger half holds exactly the keys it held. The replay's
+// refusal names the version it found and the one this release reads, names no other build, and ends in the
+// single node's advice. A member's open fails at its peer listener before the replay with this test's empty
+// cluster options, so the member's text is TestAReplayRefusalGetsTheAdviceForWhatTheNodeIs's.
 func TestAVersionOneRecordStopsReplayLoudly(t *testing.T) {
 	const member = false
 	dir := copyRingFixture(t)
 	mustWrite(t, filepath.Join(dir, ringFormatFile), ringFormatLine)
 	// The fixture's store predates the sync marker, and a store with data files and no marker is
-	// refused before the log is read (S-4). A marker vouching every version lets the open reach
-	// the replay this test is about, and the cut then discards nothing.
+	// refused before the log is read. A marker vouching every version lets the open reach the
+	// replay this test is about, and the cut then discards nothing.
 	writeVouchingMarker(t, filepath.Join(dir, "badger"), math.MaxUint64>>1)
 	before := badgerKeyDigest(t, filepath.Join(dir, "badger"))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -381,7 +379,7 @@ func badgerKeyDigest(t *testing.T, dir string) string {
 }
 
 // A file where badger/ or wal/ should be is still a store the marker never described: the
-// refusal is R3, not a listing error.
+// refusal is the format one, not a listing error.
 func TestAFileNamedBadgerOrWalIsRefusedAsFormatOne(t *testing.T) {
 	for _, name := range []string{"badger", "wal"} {
 		t.Run(name, func(t *testing.T) {

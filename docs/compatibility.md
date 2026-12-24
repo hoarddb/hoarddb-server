@@ -43,8 +43,10 @@ A client and a server speak the same protocol **major** or they do not talk.
 - **Inside a major, change is additive only.** New operations, new optional
   fields and new capability names can appear. A client ignores fields it does
   not know, and a server ignores capability names it does not know. A server
-  that is asked for an operation it does not have answers `unsupported opcode`
-  and the opcode's number, never silence.
+  that is asked for an operation it does not have answers `UNSUPPORTED_VERSION`,
+  naming the opcode, the node's build (`hoarddb-server -v` prints it) and the fix
+  (upgrade this node to a build that implements the opcode, then retry), never
+  silence.
 - **A breaking change gets a new major.** It is never a silent reinterpretation
   of `hoarddb/1`. Only major `1` exists. The rule for the day a major `2` does: the server will
   keep serving the previous major for at least one release after the new one ships, and will warn
@@ -67,8 +69,7 @@ understand, instead of guessing:
   first started. A data directory started with encryption on is refused by a
   server configured without it, and the reverse; see
   [Configuration](configuration.md#encryption-at-rest).
-- **Sealed credential files.** On a node with encryption at rest, the cluster
-  token, the password key and the TLS private key are sealed under the node key.
+- **Sealed credential files.** On a node with encryption at rest, the password key and the TLS private key are sealed under the node key.
   A node that finds them in plaintext seals them in place at its next start, and
   that is one-way. A sealed file belongs to its node;
   do not copy the file to a new node. See
@@ -93,8 +94,13 @@ data directory before you upgrade, and go back by restoring that copy on every n
 
 ## Upgrading
 
-hoardDB upgrades **one release at a time, in place**: 1.3 to 1.4, then 1.4 to 1.5. A lone node is a
-cluster of one and follows the same steps. The rules:
+hoardDB upgrades **one release at a time, in place**: 1.3 to 1.4, then 1.4 to 1.5. The rules:
+
+- **A 1.3 node that ran without a cluster cannot be upgraded in place.** A 1.3 node started without
+  `HOARDDB_CLUSTER_ENABLED=true` ran that way, so this is every 1.3 node started with no settings. 1.4
+  refuses its data directory at start and changes nothing in it. Move the data with a dump and a restore
+  ([Move a node that ran without a cluster](backup-restore.md#move-a-node-that-ran-without-a-cluster)).
+  To tell which kind you have, look in the data directory: a cluster member's holds `auth.cluster.pepper`.
 
 - **One release at a time.** Each release reads the data directory of the release before it, and the
   directory of an older one is refused. A node on 1.4 opens a 1.3 directory; it does not open a 1.2
@@ -128,19 +134,23 @@ if it fails. Each release's notes say what was run for it.
 
 ### Upgrade a single node (1.3 to 1.4)
 
-1. **Copy the data directory.** `dump` is not a substitute: it leaves out blob payloads and user accounts.
-   A copy of the directory keeps every byte.
-2. **Stop writes, wait one minute, stop the node.**
+These steps are for a cluster of one: a node whose data directory holds `auth.cluster.pepper`. A 1.3 node
+without that file moves by [a dump and a restore](backup-restore.md#move-a-node-that-ran-without-a-cluster).
+
+1. **Stop writes, wait one minute, stop the node.**
+2. **Copy the data directory.** `dump` is not a substitute: it leaves out user accounts, and queue
+   messages under a lease. A copy of the directory keeps every byte.
 3. **Install the 1.4 build and start the node on the same directory.** Check `hoarddb-server -v`:
    `state_range=7-8` means the build runs the version your 1.3 node runs and the next one.
 4. **Check `status`.** It prints `Cluster version: 7 (1.3)`: the node runs 1.4, and the features of 1.4
    that need version 8 stay off.
-5. **When you are sure, `finalize to 8`.** A single node is both the cluster and its only member, so
+5. **When you are sure, run `finalize to 8`.** `hoarddb dump` works as before until you do, without a
+   snapshot ([What version 8 turns on](cluster-upgrade.md#what-version-8-turns-on)). A single node is both the cluster and its only member, so
    `status upgrade` reads `1 of 1 members can run version 8. Run 'finalize to 8'.`
 
 ### Upgrade a cluster, one node at a time
 
-1. **Copy every node's data directory** (step 1 above, on every node).
+1. **Copy every node's data directory**, each while its node is stopped.
 2. **Upgrade a member:** stop it, install the new build, start it on the same directory, and run `status`
    on it until its `Catch-up:` line shows `0 pairs behind` ([Restarting a member under
    writes](#restarting-a-member-under-writes)). Then the next member. The cluster keeps its version, and
@@ -159,14 +169,14 @@ Cluster version: 7 (1.3). Newest version a member can run: 8.
 4. **Run `finalize to 8`** as a user who holds the root role. It cannot be undone, and it needs every
    member to answer: a member that is down, or still on 1.3, stops it with a line that names the member
    and the fix ([Upgrade a cluster and turn on a new version](cluster-upgrade.md)).
-5. **After the finalize, `status` prints `Cluster version: 8`.** The directories move to ring format
+5. **After the finalize, `status` prints `Cluster version: 8 (1.4)`.** The directories move to ring format
    16 as each node applies it. You may now start 1.5, one member at a time, from step 2 with 1.5's build.
 
 ### Back out before the finalize
 
 If the cluster is still at version 7, you can undo the upgrade one node at a time: stop the node, start the
 1.3 build on the same directory, and wait for `0 pairs behind` before the next one. If `status` prints
-`Cluster version: 8`, the finalize already ran, and the way back is the copy from step 1 restored on every node.
+`Cluster version: 8 (1.4)`, the finalize already ran, and the way back is the copy from step 1 restored on every node.
 
 ### Why upgrade one node at a time
 
@@ -196,8 +206,10 @@ A setting that needs a restart is applied one member at a time
 ([Configuration](configuration.md#write-ahead-log-segments)), and that
 is a rolling restart: the members that stay up take the writes while one is away. A
 write acknowledged with fewer copies than asked while a member is down is held by
-one copy, and it is lost if that copy stops answering before another copy has
-caught up with it. So wait before you stop the next member:
+one copy. If the member with that copy goes down before another copy has caught up
+with it, the slots it took writes for alone are refused until it is back, and the
+refusal names it. If it stays down for 10 minutes the slots open without it, and
+such a write is lost. So wait before you stop the next member:
 
 1. Stop the member, start it again, and let it rejoin.
 2. Run `status` on the member you just restarted, and run it again until it
@@ -216,11 +228,27 @@ caught up with it. So wait before you stop the next member:
 
 A pair is one slot of one database, the unit a member copies. The line counts
 how many of this node's pairs are behind their owners, how many pairs it owns
-are held until it has caught up, and how many are still being copied to it;
-`status seeding` lists the last group. Stopping another member is safe only
-when the member you restarted reads 0: a write acknowledged with one copy while
-its other copy was down lives on the restarted member alone until catch-up
-has run.
+are held until it has caught up, how many wait for a member that is down, and how
+many are still being copied to it; `status seeding` lists the last group. Stopping
+another member is safe only when the member you restarted reads 0: a write
+acknowledged with one copy while the restarted member was away lives on one other
+member alone until catch-up has run.
+
+If you did stop the next member too soon, the line names it and the time left:
+
+```
+Catch-up: 1357 pairs this node owns wait for n1, which is down: they open when n1 is back, or without it in 8m40s. Stopping another node now can lose writes acknowledged with one copy; wait until this reads 0 pairs behind (run 'status' again)
+```
+
+Start that member again: the slots open once it has answered, with every write it
+holds. [Restart a node](replication.md#restart-a-node) shows the refusal a client
+gets meanwhile. More than those slots can be refused: when one of them holds a
+bucket's declaration, a node that does not have the declaration in memory refuses
+every document of that bucket until the slot opens.
+
+While a cluster still runs at version 7, in the middle of an upgrade from 1.3, slots
+do not wait: they open without the member that is down, and a write only it held is
+lost. Waiting for `0 pairs behind` is the only protection there.
 
 ## Drivers
 
@@ -230,18 +258,21 @@ built and tested with, as its `go.mod` pins them:
 
 | Server release | `hoarddb-go` | `hoarddb-wire` | `hoarddb-bson` |
 | --- | --- | --- | --- |
-| 1.4 | v0.4.0 | v0.5.0 | v0.8.8 |
+| 1.4 | v0.6.0 | v0.7.0 | v0.8.13 |
 | 1.3 | v0.2.2 | v0.3.1 | v0.8.8 |
 
 Use the `hoarddb-go` of your server's row; a combination the table does not list has not been tested.
 `hoarddb-go` before v0.1.2 cannot read the error frames that say whether a write took effect, so do not
-use it against these releases. There is no Node.js or Python
-driver for the ring yet; to write one, start from the handbook in `clients/handbook/` of the
-repository.
+use it against these releases. The Go driver is published at v0.6.0, the version this release pins.
+The Node.js and Python libraries are pre-release in their own repositories,
+[hoarddb-node](https://github.com/hoarddb/hoarddb-node) and
+[hoarddb-python](https://github.com/hoarddb/hoarddb-python), and are not on npm or PyPI. To write
+another, start from the handbook in the `handbook/` directory of
+[hoarddb-go](https://github.com/hoarddb/hoarddb-go).
 
 ## Supported platforms
 
-The server and the CLI are released for four platforms:
+The server and the CLI are built and tested for four platforms:
 
 | Operating system | Architecture |
 | --- | --- |
@@ -249,13 +280,11 @@ The server and the CLI are released for four platforms:
 | macOS | amd64, arm64 |
 
 Windows is supported through WSL2, using the Linux binaries. The server and the
-CLI do not compile for native Windows, so there is no `.exe` to build. The macOS
-binaries are not code-signed; [Installation](installation.md#supported-platforms)
-shows how to allow the first run.
+CLI do not compile for native Windows, so there is no `.exe` to build.
 
-FreeBSD 15.x on amd64 builds from source and runs. It is outside the released
-table, so no binary ships for it, and its only release check is the compile gate
-`scripts/build-matrix.sh` runs for `freebsd/amd64`. Four things differ there. The
+FreeBSD 15.x on amd64 builds from source and runs. It is outside that table,
+and its only check is the compile gate `scripts/build-matrix.sh` runs for
+`freebsd/amd64`. Four things differ there. The
 interactive session has no line
 editing and no pager, a password typed at a prompt is echoed, and `-password`
 with no value is refused (set `HOARDDB_ROOT_PASSWORD` or pass
@@ -267,12 +296,11 @@ the leftover table and says to move it out by hand.
 
 What "supported" means, precisely: the platform build produces each file and
 checks that it is the architecture its name says (see [Installation](installation.md)).
-A platform outside the table above may compile, but only the four in it are
-released. FreeBSD builds from source, runs and is compile-gated, and is not
-supported.
+A platform outside the table above may compile, but
+only the four in it are supported. FreeBSD builds from source, runs and is
+compile-gated, and is not supported.
 
-Building from source needs the Go version named in `go.mod` (Go 1.26.9
-at the time of writing).
+Building from source needs Go at the version `go.mod` names (the `go` line).
 
 ## How a feature is retired
 

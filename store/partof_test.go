@@ -6,10 +6,10 @@ import (
 )
 
 // TestPartOfIsStableAndUniform pins the part a document goes to: the top
-// log2(K) bits of xxhash64 over the encoded id (document placement spread MVP
-// note, B11). The vector is the permanent one: a change re-parts every
-// document of every spread collection. Hashing the raw bytes instead of the
-// encoded form gives the "raw" column and fails the vector.
+// log2(K) bits of xxhash64 over the encoded id. The vector is the permanent
+// one: a change re-parts every document of every spread collection. Hashing
+// the raw bytes instead of the encoded form gives the "raw" column and fails
+// the vector.
 func TestPartOfIsStableAndUniform(t *testing.T) {
 	vector := []struct {
 		id   interface{}

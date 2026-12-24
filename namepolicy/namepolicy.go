@@ -34,6 +34,8 @@ const (
 	RuleStorageDir
 	// RuleTooLong is a name over MaxBytes.
 	RuleTooLong
+	// RuleWildcard is the name "*", which a grant reads as every database.
+	RuleWildcard
 	// RuleUnsafe is a name with a NUL, an absolute path, a separator, "." or "..".
 	RuleUnsafe
 )
@@ -90,6 +92,9 @@ func CheckDatabase(name string, storage []StorageDir) *Violation {
 	}
 	if IsReservedDatabase(name) {
 		return &Violation{Rule: RuleReserved, Kind: "database", Name: name}
+	}
+	if name == "*" {
+		return &Violation{Rule: RuleWildcard, Kind: "database", Name: name}
 	}
 	for _, dir := range storage {
 		if name == dir.Name {

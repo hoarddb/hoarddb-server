@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The paced dead-letter line (claim-ack build step 20, spec 11.2).
+// The paced dead-letter line (claim-ack build step 20).
 
 // deadLetterOnANode drives one entry of bucket through its deliveries on a
 // single node, so the claim after them dead-letters it.
@@ -155,8 +155,8 @@ func TestDeadLetterLogNamesAtMostTheCapAndCountsTheRest(t *testing.T) {
 	}
 }
 
-// TestNoTimerOrGoroutinePerBucket (CA-34 pin): a thousand buckets with claims
-// add no goroutine, timer or channel; the collector is one struct.
+// TestNoTimerOrGoroutinePerBucket: a thousand buckets with claims add no
+// goroutine, timer or channel; the collector is one struct.
 func TestNoTimerOrGoroutinePerBucket(t *testing.T) {
 	s := newTestServer(t)
 	withLeaseClock(s)

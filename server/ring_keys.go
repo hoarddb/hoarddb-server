@@ -18,9 +18,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The ring node's at-rest keys (ring encryption at rest spec §5.1): two files in <ring>/keys,
-// each wrapped under the node master with the existing envelope. Their identities differ from
-// the legacy store's and log's, so a ring key file never opens as a legacy one or the reverse.
+// The ring node's at-rest keys: two files in <ring>/keys, each wrapped under the node master
+// with the existing envelope. Their identities differ from the legacy store's and log's, so a
+// ring key file never opens as a legacy one or the reverse.
 const (
 	ringKeysDirName       = "keys"
 	ringStoreKeyFileName  = "store.wrapped"
@@ -60,11 +60,11 @@ var (
 	beforeRingKeyLink func(finalPath string)
 )
 
-// loadRingAtRest is the read-only half of the ring's keys (spec §5.3, §5.4): it runs in the
-// server before wire.OpenNode, refuses a ring directory whose evidence disagrees with the mode
-// (R-3, R-4, R-5, R-9), and unwraps <ring>/keys/store.wrapped and <ring>/keys/wal.wrapped when
-// they exist (R-8 when one does not open). It creates nothing, so a refusal leaves the ring
-// directory as it was. It returns nil for a node whose mode does not seal.
+// loadRingAtRest is the read-only half of the ring's keys: it runs in the server before
+// wire.OpenNode, refuses a ring directory whose evidence disagrees with the mode, and unwraps
+// <ring>/keys/store.wrapped and <ring>/keys/wal.wrapped when they exist (refusing one that
+// does not open). It creates nothing, so a refusal leaves the ring directory as it was. It
+// returns nil for a node whose mode does not seal.
 func loadRingAtRest(cfg *config.Config, nm *NodeMaster) (*ringAtRest, error) {
 	dataDir := cfg.Storage.DataDir
 	ringDir := filepath.Join(dataDir, ringDirName)
@@ -86,8 +86,8 @@ func loadRingAtRest(cfg *config.Config, nm *NodeMaster) (*ringAtRest, error) {
 		return nil, ringKeysMissingError(ringDir, missing, ringAdviser(cfg))
 	}
 	// require's structural check reads ring/badger's files before Badger opens it: opening
-	// rotates the logs, which would destroy the evidence and is itself a write (spec §5.7,
-	// BUG-0612's reason for the earlier store).
+	// rotates the logs, which would destroy the evidence and is itself a write (BUG-0612's
+	// reason for the earlier store).
 	if mode == "require" && evidence.storeExists {
 		storeDir := filepath.Join(ringDir, ringStoreDirName)
 		if problems := storeStructureProblems(storeDir); len(problems) > 0 {
@@ -148,7 +148,7 @@ func readRingEvidence(ringDir string) (ringEvidence, error) {
 	storeDir := filepath.Join(ringDir, ringStoreDirName)
 	// Any data file, not MANIFEST alone: a store whose MANIFEST is gone but whose tables remain
 	// is a store, and read as none it would get a key created beside it before the store's guard
-	// refuses it (integration review F-1).
+	// refuses it.
 	if evidence.storeExists, err = storage.StoreHasDataFiles(storeDir); err != nil {
 		return ringEvidence{}, err
 	}
@@ -165,11 +165,11 @@ func readRingEvidence(ringDir string) (ringEvidence, error) {
 	return evidence, nil
 }
 
-// ringRegistrySealed answers three ways where storeIsSealed answers two (review F-2): the ring
-// store's KEYREGISTRY is sealed, is not sealed (or is absent), or cannot be read, which is an
-// error naming the file, the cause and the fix. Only Badger's key mismatch means sealed; a
-// registry that opens with an empty key means not sealed; any other failure means this start
-// cannot tell, and a start that cannot tell must not guess "not encrypted".
+// ringRegistrySealed answers three ways where storeIsSealed answers two: the ring store's
+// KEYREGISTRY is sealed, is not sealed (or is absent), or cannot be read, which is an error
+// naming the file, the cause and the fix. Only Badger's key mismatch means sealed; a registry
+// that opens with an empty key means not sealed; any other failure means this start cannot
+// tell, and a start that cannot tell must not guess "not encrypted".
 func ringRegistrySealed(ringDir, storeDir string) (bool, error) {
 	registryPath := filepath.Join(storeDir, badger.KeyRegistryFileName)
 	registryFile, err := os.Open(registryPath)
@@ -268,7 +268,7 @@ func ringFileExists(path string) (bool, error) {
 }
 
 // sealedFound names the evidence that the ring was sealed: either key file, a sealed key
-// registry, a sealed segment (the four R-3 and R-7 look for).
+// registry, a sealed segment.
 func (e ringEvidence) sealedFound() []string {
 	var found []string
 	if e.storeKeyFile {
@@ -283,9 +283,9 @@ func (e ringEvidence) sealedFound() []string {
 	return append(found, e.sealedSegments...)
 }
 
-// plaintextFound names the evidence that the ring was written in the clear (R-4, R-9): a store
-// whose key registry is not sealed, with no key file beside it or with one (R-9), and every
-// plain segment, whether or not wal.wrapped exists.
+// plaintextFound names the evidence that the ring was written in the clear: a store whose key
+// registry is not sealed, with no key file beside it or with one, and every plain segment,
+// whether or not wal.wrapped exists.
 func (e ringEvidence) plaintextFound() []string {
 	var found []string
 	switch {
@@ -300,7 +300,7 @@ func (e ringEvidence) plaintextFound() []string {
 	return found
 }
 
-// missingKeyFiles names every ring key file that is gone beside the data it sealed (R-5).
+// missingKeyFiles names every ring key file that is gone beside the data it sealed.
 func (e ringEvidence) missingKeyFiles(ringDir string) []string {
 	var missing []string
 	if e.registrySealed && !e.storeKeyFile {
@@ -312,9 +312,9 @@ func (e ringEvidence) missingKeyFiles(ringDir string) []string {
 	return missing
 }
 
-// ringSealedModeOffError is R-3: a sealed ring started with encryption off. A cluster member is
-// never told to move its ring aside (wire.ClusterMemberRingAdvice): on a node that is alone,
-// the ring holds its data.
+// ringSealedModeOffError: a sealed ring started with encryption off. A cluster member is never
+// told to move its ring aside (wire.ClusterMemberRingAdvice): on a node that is alone, the ring
+// holds its data.
 func ringSealedModeOffError(dataDir, mode string, found []string, advise func(ringDir string) string) error {
 	ringDir := filepath.Join(dataDir, ringDirName)
 	return fmt.Errorf("the ring store at %s is encrypted (found: %s), but encryption.mode is %q. A node's "+
@@ -324,8 +324,8 @@ func ringSealedModeOffError(dataDir, mode string, found []string, advise func(ri
 		ringDir, strings.Join(found, ", "), mode, advise(ringDir))
 }
 
-// ringPlaintextModeOnError is R-4 (and R-9 by its evidence): a plaintext ring started with
-// encryption on or require. A cluster member is not told to move its ring aside.
+// ringPlaintextModeOnError is the refusal of plaintext ring started with encryption on or
+// require. A cluster member is not told to move its ring aside.
 func ringPlaintextModeOnError(dataDir, mode string, found []string, advise func(ringDir string) string) error {
 	ringDir := filepath.Join(dataDir, ringDirName)
 	return fmt.Errorf("the ring store at %s is not encrypted (found: %s), but encryption.mode is %q. A node's "+
@@ -334,8 +334,8 @@ func ringPlaintextModeOnError(dataDir, mode string, found []string, advise func(
 		ringDir, strings.Join(found, ", "), mode, advise(ringDir))
 }
 
-// ringKeysMissingError is R-5: sealed ring data whose key files are gone, every missing file in
-// one text. A cluster member is not told to start with an empty ring.
+// ringKeysMissingError: sealed ring data whose key files are gone, every missing file in one
+// text. A cluster member is not told to start with an empty ring.
 func ringKeysMissingError(ringDir string, missing []string, advise func(ringDir string) string) error {
 	verb := "is"
 	if len(missing) > 1 {
@@ -359,7 +359,7 @@ func readRingKeyFile(path string) ([]byte, error) {
 	return wrapped, nil
 }
 
-// ringKeyUnwrapError is R-8: a ring key file the node master does not open, refused in the load.
+// ringKeyUnwrapError: a ring key file the node master does not open, refused in the load.
 func ringKeyUnwrapError(path string, nm *NodeMaster, cause error) error {
 	return fmt.Errorf("unwrapping the ring key %s under node master kid %s: %w. The node master opens but the "+
 		"ring key does not, so the file is damaged or belongs to another data directory. Restore ring/keys/ from a "+
@@ -395,8 +395,8 @@ func (k *ringAtRest) StoreKey(storeDir string) ([]byte, error) {
 	}
 	if !created {
 		// Another process linked its key first and writes under it: use that key, never
-		// replace it (spec §5.3). That process holds Badger's lock, so this one is refused
-		// right after with Badger's in-use error.
+		// replace it. That process holds Badger's lock, so this one is refused right after
+		// with Badger's in-use error.
 		path := filepath.Join(ringDir, ringKeysDirName, ringStoreKeyFileName)
 		winner, err := readRingKeyFile(path)
 		if err != nil {
@@ -446,8 +446,8 @@ func (k *ringAtRest) LogKeys(logDir string) (storage.WALKeySource, error) {
 // temporary name and sync keys/. It reports false, with nothing replaced, when another
 // process created the file first. A failure here is an I/O failure; the ring directory may
 // hold a keys/ directory or a temporary file afterwards. A leftover temporary file is ignored,
-// not swept (review F-4): it is never read as a key and never counts as evidence, and a sweep
-// could delete the temporary file of a second process about to link it.
+// not swept: it is never read as a key and never counts as evidence, and a sweep could delete
+// the temporary file of a second process about to link it.
 func createRingKeyFile(ringDir, name string, contents []byte) (bool, error) {
 	keysDir := filepath.Join(ringDir, ringKeysDirName)
 	if err := os.MkdirAll(keysDir, 0o700); err != nil {

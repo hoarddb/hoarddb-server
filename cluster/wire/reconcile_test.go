@@ -106,7 +106,7 @@ func threeNodesNoDatabase(t *testing.T) cluster.ClusterState {
 }
 
 // joiningNodes is threeNodes with n2 replaced, so n2 is joining: the member whose absent
-// in-target pairs the reconciler seeds (an active member gets the interim, seeding S0).
+// in-target pairs the reconciler seeds (an active member gets the interim).
 func joiningNodes(t *testing.T) cluster.ClusterState {
 	t.Helper()
 	st := threeNodes(t)
@@ -197,6 +197,9 @@ type rig struct {
 	sink  *recordingSink
 	pairs *cluster.PairSet
 	state cluster.ClusterState
+	// version is the committed cluster version the reconciler reads: this build's level unless a
+	// test sets it before the pass it is about.
+	version uint8
 }
 
 func newRig(t *testing.T, kv *storage.BadgerKV, st cluster.ClusterState, self string, current bool) *rig {
@@ -208,11 +211,12 @@ func newRig(t *testing.T, kv *storage.BadgerKV, st cluster.ClusterState, self st
 // a test can fail a commit.
 func newRigOn(t *testing.T, kv *storage.BadgerKV, store Store, st cluster.ClusterState, self string, current bool) *rig {
 	t.Helper()
-	g := &rig{kv: kv, sink: &recordingSink{}, pairs: &cluster.PairSet{}, state: st}
+	g := &rig{kv: kv, sink: &recordingSink{}, pairs: &cluster.PairSet{}, state: st, version: cluster.StateLevel}
 	g.rec = NewReconciler(Config{
 		NodeID: self, Store: store, Clock: &reconClock{at: time.Unix(1_700_000_000, 0)},
 		State: stateFn(func() cluster.ClusterState { return g.state }), Sink: g.sink, Pairs: g.pairs,
 		Current: func(uint16, uint64) bool { return current }, WindowBytes: 1 << 20,
+		ClusterVersion: func() uint8 { return g.version },
 	})
 	return g
 }
@@ -298,7 +302,7 @@ func retiredRecord() SeedRecord {
 	return rec
 }
 
-// --- the nine tests of the U44 row ----------------------------------------
+// --- the reconciler's table ----------------------------------------
 
 // TestSeedRecordResumesAtItsCutOnDisk kills a seeding node and restarts it on
 // the same store: the resumed attempt keeps the seed id, the cut and the cursor
@@ -330,7 +334,7 @@ func TestSeedRecordResumesAtItsCutOnDisk(t *testing.T) {
 	}
 }
 
-// TestReconciliationTable runs seeding §3's table, one subtest per line.
+// TestReconciliationTable runs the table, one subtest per line.
 func TestReconciliationTable(t *testing.T) {
 	base := threeNodes(t)
 	slots := findSlots(t, base)
@@ -354,8 +358,8 @@ func TestReconciliationTable(t *testing.T) {
 		{name: "absent, not in target: nothing", slot: slots.outside, do: machine.SlotDoNothing},
 		{name: "absent, in target, joining: seeding reset, queued", slot: joiningSlots.copyOnly, joining: true, do: machine.SlotQueueSeed,
 			state: machine.SeedSeeding, phase: machine.PhaseReset},
-		// Seeding S0's interim (plan §0.3): until the committed bits exist, an active member
-		// writes an absent in-target pair ready empty instead of seeding it.
+		// The interim: until the committed bits exist, an active member writes an absent
+		// in-target pair ready empty instead of seeding it.
 		{name: "absent, in target, not joining: ready empty, the interim", slot: slots.copyOnly, do: machine.SlotReportBit,
 			state: machine.SeedReady, phase: machine.PhaseNone},
 		{name: "absent, in target, not joining, another member holds the bit: seeding reset, queued", slot: slots.copyOnly, otherBit: true,
@@ -369,10 +373,9 @@ func TestReconciliationTable(t *testing.T) {
 			prep: func(t *testing.T, kv *storage.BadgerKV, slot uint16) {
 				putRecord(t, kv, slot, seedingRecord(machine.PhaseSnapshot, cluster.Position{Epoch: e + 5, Seq: 5}, "k"))
 			}},
-		// SPEC-GAP: seeding section 3 says a seeding record from an older epoch or
-		// cut restarts; conv section 12 contract 3 and slot.go resume a cut from
-		// an equal or earlier epoch. The code follows conv section 12, and this row
-		// records that. cluster/machine is not edited.
+		// A seeding record from an older epoch or cut is not restarted: slot.go
+		// resumes a cut from an equal or earlier epoch. This row records that.
+		// cluster/machine is not edited.
 		{name: "seeding, older cut epoch: resumes (SPEC-GAP)", slot: slots.copyOnly, do: machine.SlotResumeSeed, state: machine.SeedSeeding, phase: machine.PhaseSnapshot,
 			prep: func(t *testing.T, kv *storage.BadgerKV, slot uint16) {
 				putRecord(t, kv, slot, seedingRecord(machine.PhaseSnapshot, cluster.Position{Epoch: e - 1, Seq: 5}, "k"))
@@ -470,8 +473,7 @@ func TestReconciliationTable(t *testing.T) {
 // crash can never leave a resumable cut over a deleted range nor a pair with no
 // record over a range that still holds keys (BUG-0817), and a pass that is asked
 // again asks again. (The design's name ends "UntilDeleted", which the interim arm
-// now makes true; the database DDL plan's D4b executor replaces it with retiring.)
-// [guard: remove the record in the row]
+// now makes true.) [guard: remove the record in the row]
 func TestASeedingPairThatLeftTheTargetKeepsItsRecordAtDispatch(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -580,7 +582,7 @@ func targetSlots(st cluster.ClusterState, self string, unranked ...string) []uin
 }
 
 // heldSlots lists the slots the boot left a record for: a seeding attempt on a joiner, the
-// interim on an active member (seeding S0); either is the pass's evidence of the target set.
+// interim on an active member; either is the pass's evidence of the target set.
 func heldSlots(g *rig) []uint16 {
 	var out []uint16
 	for slot := 0; slot < storage.SlotCount; slot++ {
@@ -593,7 +595,7 @@ func heldSlots(g *rig) []uint16 {
 
 // TestAJoiningIdentityIsNeverRanked: n3 and n2 are both joining. n1's target
 // sets ignore both, and each joiner's placing set holds itself and not the
-// other joiner (seeding §9, several joins before any completes).
+// other joiner (several joins before any completes).
 func TestAJoiningIdentityIsNeverRanked(t *testing.T) {
 	st := threeNodes(t)
 	setState(t, &st, "n2", "down")
@@ -780,10 +782,10 @@ func alterRF(t *testing.T, st *cluster.ClusterState, rf int32) {
 }
 
 // TestAnRFChangeInsideOneEpochIsReconciled: an RF change bumps state_seq and
-// not the epoch (conv §7), so the machine sees the same epoch with another
-// target set. The reconciler must still run the table: RF 2 to 1 retires the
-// copy that left the set and drops a partial seed, and RF 1 to 2 queues the
-// copy that entered it.
+// not the epoch, so the machine sees the same epoch with another target set.
+// The reconciler must still run the table: RF 2 to 1 retires the copy that
+// left the set and drops a partial seed, and RF 1 to 2 queues the copy that
+// entered it.
 func TestAnRFChangeInsideOneEpochIsReconciled(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -843,8 +845,8 @@ func TestAnRFChangeInsideOneEpochIsReconciled(t *testing.T) {
 		if err := g.rec.OnStateSeq(t.Context(), st); err != nil {
 			t.Fatal(err)
 		}
-		// Seeding S0: on an active member the entering copy is ready empty (the interim) and
-		// is repaired as any lagging ready copy is (plan §0.3); a joiner would be queued.
+		// On an active member the entering copy is ready empty (the interim) and is repaired
+		// as any lagging ready copy is; a joiner would be queued.
 		if acts := g.sink.of(slots.copyOnly); len(acts) != 1 || acts[0].Do != machine.SlotReportBit {
 			t.Fatalf("after RF 1 to 2 the entering copy got %+v, want only the report of its bit: the interim is written, not seeded", acts)
 		}
@@ -1189,10 +1191,9 @@ func TestSerialisedAdvancesAndReconcilesNeverDisagree(t *testing.T) {
 	}
 }
 
-// TestAConcurrentEventDuringAPassIsNotLost is the verifier's probe: a pass is
-// stalled in its commit while a lifecycle event restarts a pair the pass does
-// not rewrite. The pass must not install its older picture over the event's
-// result.
+// TestAConcurrentEventDuringAPassIsNotLost: a pass is stalled in its commit
+// while a lifecycle event restarts a pair the pass does not rewrite. The pass
+// must not install its older picture over the event's result.
 func TestAConcurrentEventDuringAPassIsNotLost(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -1312,11 +1313,11 @@ func TestTheOrdinalSurvivesARestart(t *testing.T) {
 	}
 }
 
-// TestACrashAtAnyStepNeverServesADeletedRange walks the verifier's sequence
-// (advance, RF 2 to 1, retire, gate, delete, delete done, RETIRE committed) and,
-// after each step, crashes (reopens the store from what was committed) and boots
-// with RF raised back to 2. A write after the retire is refused, and the node
-// never serves a pair whose data was deleted: a returned retired slot gates.
+// TestACrashAtAnyStepNeverServesADeletedRange walks the sequence (advance, RF 2
+// to 1, retire, gate, delete, delete done, RETIRE committed) and, after each
+// step, crashes (reopens the store from what was committed) and boots with RF
+// raised back to 2. A write after the retire is refused, and the node never
+// serves a pair whose data was deleted: a returned retired slot gates.
 func TestACrashAtAnyStepNeverServesADeletedRange(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -1502,11 +1503,10 @@ func (b *failingBatch) Commit(sync bool) error {
 // sink orders for SlotDeleteRangeAndForget). A crash or a failed commit at any
 // point leaves the whole seed (nothing dropped), or a voided attempt that a boot
 // starts over from a range reset, or, once the range is empty, no record, which
-// a boot on an active member writes the interim for (seeding S0, plan §0.3:
-// ready empty at 0:0 with no cursor). It never leaves a resumable cut over a
-// deleted range, and since BUG-0817 never a pair with no record, or a ready
-// one, over keys the delete has not removed.
-// [guard: delete the range before the record is voided]
+// a boot on an active member writes the interim for (ready empty at 0:0 with no
+// cursor). It never leaves a resumable cut over a deleted range, and since
+// BUG-0817 never a pair with no record, or a ready one, over keys the delete has
+// not removed. [guard: delete the range before the record is voided]
 func TestACrashAroundAPartialDropNeverResumesADeletedRange(t *testing.T) {
 	st := threeNodes(t)
 	slots := findSlots(t, st)
@@ -1971,8 +1971,8 @@ func assertServes(t *testing.T, g *rig, st cluster.ClusterState, slot uint16, wa
 
 // TestAQueuedSeedBecomesReady: queued, pulled, synced: the record is ready,
 // serves and counts as a copy. This is the path every slot the reconciler
-// queues takes; on an active member the boot writes the interim (seeding S0),
-// so the queue here is the horizon row's restart, which the interim answers.
+// queues takes; on an active member the boot writes the interim, so the queue
+// here is the horizon row's restart, which the interim answers.
 func TestAQueuedSeedBecomesReady(t *testing.T) {
 	st := threeNodes(t)
 	slot := findSlots(t, st).copyOnly
@@ -2026,8 +2026,8 @@ func TestAStaleSeedCompletionIsIgnored(t *testing.T) {
 	t.Cleanup(func() { _ = kv.Close() })
 	g := newRig(t, kv, st, testSelf, true)
 	g.boot(t)
-	// An active member's boot writes the interim (seeding S0); the attempt starts from the
-	// horizon row's restart.
+	// An active member's boot writes the interim; the attempt starts from the horizon
+	// row's restart.
 	if act, err := g.rec.Feed(slot, reconDB, machine.LogBelowHorizon{}); err != nil || act.Do != machine.SlotRestartSeed {
 		t.Fatalf("setup: %+v, %v", act, err)
 	}
@@ -2147,7 +2147,7 @@ func TestAFailedCommitLeavesMemoryAndDiskOnTheOldState(t *testing.T) {
 		op    func(t *testing.T, g *rig) error
 		after func(t *testing.T, g *rig) // checked after the retry
 	}{
-		{name: "write the interim", boot: shrunk, // an active member's entering copy (seeding S0)
+		{name: "write the interim", boot: shrunk, // an active member's entering copy
 			op:    func(t *testing.T, g *rig) error { return g.rec.OnStateSeq(t.Context(), st) },
 			after: func(t *testing.T, g *rig) { wantState(t, g, slot, machine.SeedReady) }},
 		{name: "retire a ready copy", boot: st, put: ptr(readyRecord(cluster.Position{Epoch: e, Seq: 7})),
@@ -2256,10 +2256,10 @@ func wantState(t *testing.T, g *rig, slot uint16, want uint8) {
 	}
 }
 
-// TestAFailedReadyCommitCannotBeFollowedByAWrite is the verifier's probe: the
-// sync that would make a seed ready fails, then a write arrives. The pair is
-// still seeding in memory and on disk, so the write is refused and no ready
-// record lands over the half-seeded range.
+// TestAFailedReadyCommitCannotBeFollowedByAWrite: the sync that would make a
+// seed ready fails, then a write arrives. The pair is still seeding in memory
+// and on disk, so the write is refused and no ready record lands over the
+// half-seeded range.
 func TestAFailedReadyCommitCannotBeFollowedByAWrite(t *testing.T) {
 	st := threeNodes(t)
 	slot := findSlots(t, st).copyOnly

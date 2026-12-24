@@ -59,9 +59,9 @@ func TestBlobDirHoldsPayloads(t *testing.T) {
 	}
 }
 
-// TestBlobDirReservesItsOwnName is §4(a): the reserved name follows the
-// configured directory, at both places a database name is accepted, and the
-// refusal names the path the operator configured.
+// TestBlobDirReservesItsOwnName: the reserved name follows the configured
+// directory, at both places a database name is accepted, and the refusal
+// names the path the operator configured.
 func TestBlobDirReservesItsOwnName(t *testing.T) {
 	blobDir := filepath.Join(t.TempDir(), "big-blobs")
 	s := newBlobDirService(t, t.TempDir(), blobDir)

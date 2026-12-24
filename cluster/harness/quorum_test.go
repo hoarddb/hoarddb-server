@@ -53,8 +53,10 @@ func quorumIDs(t *testing.T, c *harness.Cluster, count int) (ids []string, copie
 
 // TestAMinorityOwnerAnswersNoQuorumNotApplied: 5 voters, RF 3. The owner and one copy are
 // cut off from the other three. The owner's lease is still valid for up to step_down_ms,
-// but it can no longer see a majority, so within the quorum bound it answers NO_QUORUM
-// and never `applied`; the failover and the ledger are the next test.
+// but it can no longer see a majority, so once the quorum bound has passed (500 ms at the
+// defaults) it answers NO_QUORUM and no longer `applied`. Until then it may answer `applied`,
+// and the majority side does not have that write; the failover and the ledger are the next
+// test.
 func TestAMinorityOwnerAnswersNoQuorumNotApplied(t *testing.T) {
 	c := quorumSetup(t)
 	ids, copies := quorumIDs(t, c, 60)
@@ -67,7 +69,7 @@ func TestAMinorityOwnerAnswersNoQuorumNotApplied(t *testing.T) {
 		}
 		acked[id] = true
 		// The third copy may trail by a frame; a ledger id must be on it before the cut, or
-		// losing the other two would lose it (SPEC-GAP U57-15, within contract).
+		// losing the other two would lose it.
 		c.Await("the third copy to hold "+id, 20*time.Second, func() bool {
 			_, found, err := c.Node(copies[2]).LocalDocument(proofCtx(t), proofDB, proofBucket, id)
 			return err == nil && found
@@ -104,7 +106,7 @@ func TestAMinorityOwnerAnswersNoQuorumNotApplied(t *testing.T) {
 const quorumFailoverBudget = 15 * time.Second
 
 // quorumInsertLedger inserts three ids at owner and waits until the third copy holds each,
-// so that losing the owner and the first copy loses none of them (SPEC-GAP U57-15).
+// so that losing the owner and the first copy loses none of them.
 func quorumInsertLedger(t *testing.T, c *harness.Cluster, owner, thirdCopy string, ids []string) {
 	t.Helper()
 	for _, id := range ids {
@@ -139,7 +141,7 @@ func quorumAwaitServed(t *testing.T, c *harness.Cluster, via string, ids []strin
 // TestAfterAMinorityPartitionTheMajoritySideServesTheLedger: the majority marks the owner
 // and its copy down, the third copy becomes owner and serves every acknowledged write.
 // The two commits are separate epochs; the new owner's pair opens on the one surviving
-// copy instead of holding for answers that cannot come (BUG-0742, SPEC-GAP U57-17).
+// copy instead of holding for answers that cannot come (BUG-0742).
 func TestAfterAMinorityPartitionTheMajoritySideServesTheLedger(t *testing.T) {
 	c := quorumSetup(t)
 	ids, copies := quorumIDs(t, c, 6)
@@ -181,10 +183,10 @@ func TestAPlainDoubleKillOpensTheBarrierToo(t *testing.T) {
 }
 
 // TestAnRF2PairWhoseCopiesAreBothGoneOpensEmptyNotHeld: RF 2, five voters. Both copies of a
-// pair are lost. While they are only down the slot has no owner (conventions section 4: a
-// node outside the copy set never owns); when they are declared dead (a tiny dead_ms) the
-// next-ranked nodes take the copy set and the new owner, outside the old copy set, has
-// nobody to ask. The documented loss (U57-15) is NOT_FOUND, not a hold.
+// pair are lost. While they are only down the slot has no owner (a node outside the copy
+// set never owns); when they are declared dead (a tiny dead_ms) the next-ranked nodes take
+// the copy set and the new owner, outside the old copy set, has nobody to ask. The
+// documented loss is NOT_FOUND, not a hold.
 func TestAnRF2PairWhoseCopiesAreBothGoneOpensEmptyNotHeld(t *testing.T) {
 	c := harness.NewCluster(t, 5, harness.Options{FastDetection: true})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
@@ -351,7 +353,7 @@ func TestTheDownCopiesGoingDeadChangesTheBarrierNotTheOwnership(t *testing.T) {
 // the restart cannot outlast the bound, and the default detector is kept slow enough that the
 // quick restart is not itself committed down.
 // Before the fix the restarted owner served at once: Acquire marked the unflagged pair
-// replayed and stop-proved (SPEC-GAP U57-19).
+// replayed and stop-proved.
 func TestANodeRestartingMidHandoffDoesNotServeBeforeItsTarget(t *testing.T) {
 	c := quorumSetup(t)
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
@@ -405,11 +407,12 @@ func TestANodeRestartingMidHandoffDoesNotServeBeforeItsTarget(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// The refusal is the hold's, not a node that is merely not serving yet.
-	for _, want := range []string{"restarted", "Retry"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the read held by the restart said %q, want it to contain %q", err, want)
-		}
+	// The refusal is the restart hold's, not a node that is merely not serving yet. Inside the
+	// bound the first thing a restarted owner refuses is the declaration lookup (DECL_UNAVAILABLE,
+	// which also says it restarted), before the pair's own barrier is reached; either is a held
+	// answer and neither is a served read, which is what this test guards.
+	if !saysRestartedAndRetry(err) {
+		t.Fatalf("the read held by the restart said %q, want it to say it restarted and to ask for a retry", err)
 	}
 	// A write to a held pair parks in the hold (BUG-0988); one whose deadline passes first is
 	// refused with the cause, not the internal flags.
@@ -419,13 +422,19 @@ func TestANodeRestartingMidHandoffDoesNotServeBeforeItsTarget(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the restarted new owner %s ordered a write %s after boot, before the %s lease bound", newOwner, time.Since(booted), bound)
 	}
-	for _, want := range []string{"restarted", "Retry"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the write held by the restart said %q, want it to contain %q", err, want)
-		}
+	if !saysRestartedAndRetry(err) {
+		t.Fatalf("the write held by the restart said %q, want it to say it restarted and to ask for a retry", err)
 	}
 	if strings.Contains(err.Error(), "held true") {
 		t.Fatalf("the write refusal prints internal flags: %q", err)
 	}
 	quorumAwaitServed(t, c, newOwner, ids, booted)
+}
+
+// saysRestartedAndRetry reports whether a held answer names the restart and asks for the request
+// again, in the wording of the pair's hold ("Retry") or of the declaration hold ("Send the
+// request again").
+func saysRestartedAndRetry(err error) bool {
+	text := err.Error()
+	return strings.Contains(text, "restarted") && (strings.Contains(text, "Retry") || strings.Contains(text, "Send the request again"))
 }

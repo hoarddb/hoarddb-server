@@ -17,10 +17,10 @@ import (
 // the ed25519 fingerprints it was started with, which are all a node knows before it has applied
 // any cluster state. A connection is accepted only when the other side presents a certificate
 // whose key is one of those, in either direction (mutual TLS), because the HDPX handshake carries
-// no secret and an internode port open to a network must not take a stranger's frames
-// (SPEC-GAP U57-3). Which member a key belongs to is decided after the handshake, by the node's
-// admission (cluster.Raft.AdmitPeer). The one dial that verifies no key is ClientConfigAny, for a
-// node the cluster does not know yet.
+// no secret and an internode port open to a network must not take a stranger's frames. Which
+// member a key belongs to is decided after the handshake, by the node's admission
+// (cluster.Raft.AdmitPeer). The one dial that verifies no key is ClientConfigAny, for a node the
+// cluster does not know yet.
 type Trust struct {
 	server *tls.Config
 	pins   *transport.FingerprintSet
@@ -138,7 +138,13 @@ func (t *Trust) Listener(ln net.Listener) net.Listener {
 	conf := t.server.Clone()
 	conf.ClientAuth = tls.RequireAnyClientCert
 	conf.VerifyPeerCertificate = t.verifyClient
-	return tls.NewListener(ln, conf)
+	// VerifyPeerCertificate is not called on a resumed session, so a key accepted once while
+	// the node was receptive could resume after it stopped accepting unknown keys. Peer
+	// connections are long-lived, so session resumption buys nothing here.
+	conf.SessionTicketsDisabled = true
+	// Counting only: a failed handshake raises the internode series; nothing is verified or
+	// returned differently.
+	return transport.CountInternodeHandshakes(tls.NewListener(ln, conf))
 }
 
 func (t *Trust) verifyClient(rawCerts [][]byte, _ [][]*x509.Certificate) error {

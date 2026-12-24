@@ -11,7 +11,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The HQL batch statement (batch-request spec §8.3):
+// The HQL batch statement:
 //
 //	batch {
 //	  db.User_7["7"].Posts.put("p-1001", {text: "hello"});
@@ -243,7 +243,7 @@ func (h *CommandHandler) batchRequestOf(dbName string, cmd *Cmd) (transport.Opco
 	return 0, nil, usagef("%q is not a field-store verb a batch carries: push, put, delete, get, len (or length, count) and peek", cmd.Method)
 }
 
-// batchTally counts a batch's answers by §4.1's table.
+// batchTally counts a batch's answers by the table.
 type batchTally struct {
 	succeeded, notApplied, applied, unknown, failed, readFailed int
 }

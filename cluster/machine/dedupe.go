@@ -3,8 +3,8 @@ package machine
 import "github.com/hoarddb/hoarddb-server/cluster"
 
 // DedupeKey names one client operation: the request id the coordinator minted and the
-// operation's index inside its batch (conventions §18). A batch carries at most
-// 255 operations, so the index fits one byte.
+// operation's index inside its batch. A batch carries at most 255 operations, so the
+// index fits one byte.
 type DedupeKey struct {
 	RequestID [16]byte
 	OpIndex   uint8
@@ -120,8 +120,8 @@ func windowSweepOf(ev WindowEvent) (SweepBatch, bool) {
 	return sw, ok
 }
 
-// windowRows is the whole decision table (build doc §4.11 as ruled by the
-// coordinator: a cumulative ordinal, no epoch in the liveness test).
+// windowRows is the whole decision table (a cumulative ordinal, no epoch in
+// the liveness test).
 var windowRows = []windowRow{
 	{"write/oversize", // a result that cannot be replayed is refused, never truncated or lost
 		func(_ *Window, ev WindowEvent, cfg WindowConfig) bool {
@@ -231,8 +231,8 @@ func (w *Window) Apply(ev WindowEvent, cfg WindowConfig) WindowDecision {
 }
 
 // BatchOpCount is the 255-operation cap: opIndex is one byte, so n > 255 is
-// refused INVALID_ARGUMENT (conventions §18) before an index could wrap and
-// two operations could share one entry. A negative n is refused as well.
+// refused INVALID_ARGUMENT before an index could wrap and two operations
+// could share one entry. A negative n is refused as well.
 func BatchOpCount(n int) (uint8, bool) {
 	if n < 0 || n > 255 {
 		return 0, false

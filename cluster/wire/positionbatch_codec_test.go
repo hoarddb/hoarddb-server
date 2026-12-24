@@ -12,8 +12,8 @@ import (
 )
 
 // TestPositionBatchLayoutsAreTheRegistryBytes pins POSITION_BATCH_QUERY (0x2F) and
-// POSITION_BATCH_REPLY (0x30) to the bytes conventions 6.1 gives them (BUG-0973): the query is
-// HANDOFF_REQ's bitmap, the reply [count:2] then count x [slot:2][state:1][appliedPos:16].
+// POSITION_BATCH_REPLY (0x30) to their registered bytes (BUG-0973): the query is HANDOFF_REQ's
+// bitmap, the reply [count:2] then count x [slot:2][state:1][appliedPos:16].
 func TestPositionBatchLayoutsAreTheRegistryBytes(t *testing.T) {
 	query, err := EncodePositionBatchQuery(PositionBatchQuery{Bitmap: []byte{0x05, 0x80}}) // slots 0, 2, 15
 	if err != nil {
@@ -183,11 +183,11 @@ func TestMatchPositionBatchRefusesAPartialAnswer(t *testing.T) {
 
 // TestABuildFromBeforeThePositionBatchIsRefused: a node of an earlier build of this line does not
 // serve POSITION_BATCH_QUERY, so a restarted node of this build would keep its pairs held against
-// it. The two must refuse each other at the handshake instead (owner 2026-11-28: a mixed-version
-// cluster refuses), which the state-level range does only when the batch came with its own level
+// it. The two must refuse each other at the handshake instead (a mixed-version cluster refuses),
+// which the state-level range does only when the batch came with its own level
 // (cluster.LevelPositionBatch): a build at the level below it must not overlap this one. The range
-// is derived from the constants, so a re-bump of the batch keeps the test true.
-// [BREAK: give the batch no level of its own (leave cluster.StateLevel at the level before it)]
+// is derived from the constants, so a re-bump of the batch keeps the test true. [BREAK: give the
+// batch no level of its own (leave cluster.StateLevel at the level before it)]
 func TestABuildFromBeforeThePositionBatchIsRefused(t *testing.T) {
 	if cluster.StateLevel < cluster.LevelPositionBatch {
 		t.Fatalf("this build is level %d, below the level %d that brought the position batch", cluster.StateLevel, cluster.LevelPositionBatch)
@@ -199,11 +199,10 @@ func TestABuildFromBeforeThePositionBatchIsRefused(t *testing.T) {
 	}
 }
 
-// TestBatchEntryForFailsClosed is review F3: the consumers of a batch reply (the Tick's askBatch and
-// the coalescer) read a slot's entry through batchEntryFor, which refuses a reply too short for the
-// slot or whose entry names another slot, instead of indexing on the trust that matchPositionBatch
-// ran first.
-// [BREAK: return entries[index] without checking its length and its slot]
+// TestBatchEntryForFailsClosed: the consumers of a batch reply (the Tick's askBatch and the
+// coalescer) read a slot's entry through batchEntryFor, which refuses a reply too short for the slot
+// or whose entry names another slot, instead of indexing on the trust that matchPositionBatch ran
+// first. [BREAK: return entries[index] without checking its length and its slot]
 func TestBatchEntryForFailsClosed(t *testing.T) {
 	asked := []uint16{3, 8, 11}
 	full := []PositionBatchEntry{{Slot: 3, State: 2}, {Slot: 8, State: 3}, {Slot: 11, State: 2}}

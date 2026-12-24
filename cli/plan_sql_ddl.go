@@ -8,7 +8,7 @@ import (
 )
 
 // sqlStatementCap is the longest statement the reader keeps tokens for; a
-// longer one is passed over and counted as not understood (spec section 2).
+// longer one is passed over and counted as not understood.
 const sqlStatementCap = 1 << 20
 
 // sqlColumn is one column as the schema declares it.

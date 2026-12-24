@@ -16,19 +16,17 @@ import (
 	vendorbson "go.mongodb.org/mongo-driver/bson"
 
 	"github.com/hoarddb/hoarddb-server/internal/bsonoracle"
-	"github.com/hoarddb/hoarddb-server/store"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 // The library's Validate is the check at every site that holds a client's
 // bytes. Until build step 9 it was held to accept exactly what the server's
 // depth scan accepted at the site's limit AND what the vendor's decode into
-// bson.D accepts (bson-codec-spec 6.2, ruling O16); step 9 removed the scan.
-// These tests keep the half that needs no scan, at every limit the sites use,
-// over the corpora, the probe classes, depth ladders and a byte-mutation sweep:
-// Validate accepts only what the vendor decodes, refuses what the vendor
-// decodes only for depth or the old-binary rule the scan added, and counts
-// levels exactly (the ladders).
+// bson.D accepts; step 9 removed the scan. These tests keep the half that needs
+// no scan, at every limit the sites use, over the corpora, the probe classes,
+// depth ladders and a byte-mutation sweep: Validate accepts only what the
+// vendor decodes, refuses what the vendor decodes only for depth or the
+// old-binary rule the scan added, and counts levels exactly (the ladders).
 
 // --- byte builders: written here, from bytes, with no codec ---
 
@@ -150,9 +148,9 @@ func (answers siteAnswers) refusedByOldBinaryRule() bool {
 	return errors.As(answers.libraryErr, &validationError) && strings.Contains(validationError.Reason, "old binary")
 }
 
-// agrees is the half of the validity oracle (spec 6.2) that remains: the
-// library accepts only what the vendor decodes, and refuses what the vendor
-// decodes only for depth or by the old-binary rule.
+// agrees is the half of the validity oracle that remains: the library accepts
+// only what the vendor decodes, and refuses what the vendor decodes only for
+// depth or by the old-binary rule.
 func (answers siteAnswers) agrees() bool {
 	if answers.library {
 		return answers.vendor
@@ -167,11 +165,11 @@ type limitSite struct {
 	limit int
 }
 
-// limitSites lists every limit the server's sites check at (build doc step 7b
-// table): the request limits, every row of recordDepthLimit a node with no
-// cluster reaches, the restore element rows, and the bare bound, so a row changed in
-// nesting_depth.go changes this table with it. Every row calls the site's own
-// function; a literal row would cover a limit no site checks.
+// limitSites lists every limit the server's sites check at: the request limits,
+// every row of recordDepthLimit a node with no cluster reaches, the restore element
+// rows, and the bare bound, so a row changed in nesting_depth.go changes this table
+// with it. Every row calls the site's own function; a literal row would cover a
+// limit no site checks.
 func limitSites() []limitSite {
 	sites := []limitSite{
 		{"maxDocumentDepth", maxDocumentDepth},
@@ -179,8 +177,6 @@ func limitSites() []limitSite {
 		{"requestDepthLimit(OpBlobWrite)", requestDepthLimit(transport.OpBlobWrite)},
 		{"requestDepthLimit(OpBatchPut)", requestDepthLimit(transport.OpBatchPut)},
 		{"requestDepthLimit(OpDeclareStoreFields)", requestDepthLimit(transport.OpDeclareStoreFields)},
-		{"storeElementRecordDepthLimit(FieldHash)", storeElementRecordDepthLimit(store.FieldHash)},
-		{"storeElementRecordDepthLimit(FieldBlob)", storeElementRecordDepthLimit(store.FieldBlob)},
 	}
 	kinds := map[string]depthRecordKind{"stored": recordStored, "dumped": recordDumped, "dead": recordDead}
 	types := []BucketType{BucketTypeHash, BucketTypeBTree, BucketTypeFIFO, BucketTypeLIFO, BucketTypeHeap, BucketTypeBlob}
@@ -261,8 +257,8 @@ func v1CorpusInputs(t *testing.T) []namedInput {
 	return inputs
 }
 
-// probeInputs are the spec 6.2 probe classes, each at the root and one level
-// down, and every refusal class of the depth scan Validate replaced.
+// probeInputs are the probe classes, each at the root and one level down, and
+// every refusal class of the depth scan Validate replaced.
 func probeInputs() []namedInput {
 	var inputs []namedInput
 	add := func(name string, raw []byte) { inputs = append(inputs, namedInput{name, raw}) }
@@ -456,20 +452,19 @@ func TestValidateMatchesVendorDecodeAtEverySite(t *testing.T) {
 
 // TestDepthSiteTableCoversEveryLimit pins the function-derived rows to exactly
 // the limits the differential runs at: a site that drifts to another limit, or
-// a new fourth limit, turns this red. The build doc's step 2a table has a
-// fourth row, 103, for an answer from another member of the earlier cluster
-// mode; no node with no cluster checks at it, and it goes with that mode.
+// a new fourth limit, turns this red. A fourth limit, 103, was for an answer
+// from another member of the earlier cluster mode; no node checks at it now.
 func TestDepthSiteTableCoversEveryLimit(t *testing.T) {
 	groups := limitSiteGroups(limitSites())
 	want := []int{100, 101, 102}
 	for _, limit := range want {
 		if len(groups[limit]) == 0 {
-			t.Errorf("no site is checked at limit %d; the build doc's step 2a table says 100, 101 and 102", limit)
+			t.Errorf("no site is checked at limit %d; want 100, 101 and 102", limit)
 		}
 	}
 	for limit, sites := range groups {
 		if !slices.Contains(want, limit) {
-			t.Errorf("sites %v are checked at limit %d, outside the differential's 100 to 102; a site that drifted to another limit, or a new limit, changes the corpus and the build doc's step 2a table with it", sites, limit)
+			t.Errorf("sites %v are checked at limit %d, outside the differential's 100 to 102; a site that drifted to another limit, or a new limit, changes the corpus with it", sites, limit)
 		}
 	}
 }

@@ -33,10 +33,10 @@ func everyStoredKey(t *testing.T, db *badger.DB) [][]byte {
 	return keys
 }
 
-// TestBandIsDerivedFromBadger is spec T-28(c). badgerPrefix is unexported, so
-// the band cannot be read from Badger at compile time; this test proves the
-// literal it is derived from is still the prefix Badger reserves, and fails on
-// a Badger upgrade that changes it instead of letting the band drift.
+// TestBandIsDerivedFromBadger: badgerPrefix is unexported, so the band cannot
+// be read from Badger at compile time; this test proves the literal it is
+// derived from is still the prefix Badger reserves, and fails on a Badger
+// upgrade that changes it instead of letting the band drift.
 func TestBandIsDerivedFromBadger(t *testing.T) {
 	// The store opens with the node's options plus a namespace offset, which
 	// only enables BanNamespace below; see clause (2).
@@ -64,13 +64,13 @@ func TestBandIsDerivedFromBadger(t *testing.T) {
 		t.Errorf("setting %q returned %v, want badger.ErrInvalidKey: the band's literal is not what Badger reserves", badgerReservedPrefix+"x", err)
 	}
 
-	// (2) Every key Badger writes for itself lies inside the band. The spec's
-	// source of such a key, the "!badger!txn" marker of a committed multi-key
-	// transaction, never reaches an iterator on v4.9.6: memTable.Put writes
-	// the marker (bitFinTxn) to the WAL and returns before the skiplist. So
-	// the clause also bans a namespace, which writes "!badger!banned…" into
-	// the LSM, where InternalAccess can see it; without a visible internal key
-	// the clause could not fail.
+	// (2) Every key Badger writes for itself lies inside the band. The source of
+	// such a key, the "!badger!txn" marker of a committed multi-key transaction,
+	// never reaches an iterator on v4.9.6: memTable.Put writes the marker
+	// (bitFinTxn) to the WAL and returns before the skiplist. So the clause also
+	// bans a namespace, which writes "!badger!banned…" into the LSM, where
+	// InternalAccess can see it; without a visible internal key the clause could
+	// not fail.
 	written := map[string]bool{"user-a-000": true, "user-b-000": true, "user-c-000": true}
 	// Clause (1)'s key, if a changed literal let Badger accept it.
 	clauseOneKey := badgerReservedPrefix + "x"
@@ -220,7 +220,7 @@ func namespacesInBlock(t *testing.T, marker string) map[string]int64 {
 	return namespaces
 }
 
-// TestNodeRecordNamespacesAreDistinct (T-74): the namespaces under
+// TestNodeRecordNamespacesAreDistinct: the namespaces under
 // [NodeRecordSlot][0] share one key space, so two equal bytes would make one
 // record kind overwrite another's on disk. NSReplication is 0x0C and frozen:
 // it is the byte every node that has replicated already carries.
@@ -241,15 +241,14 @@ func TestNodeRecordNamespacesAreDistinct(t *testing.T) {
 		t.Fatalf("NSReplication is not declared among the node-record namespaces %v", namespaces)
 	}
 	if replication != 0x0C {
-		t.Errorf("NSReplication = %#02x, want 0x0C (spec §19.3.8)", replication)
+		t.Errorf("NSReplication = %#02x, want 0x0C", replication)
 	}
 }
 
-// TestBucketNamespacesAreDistinct (claim-ack-spec §3.1): the namespaces inside
-// one bucket's range share a key space, so two equal bytes would make one
-// record kind overwrite another's. NSDelivery is 0x0D, and 0x08 to 0x0C stay out
-// of the bucket block: the node-record block and the gap note's local summaries
-// claim them.
+// TestBucketNamespacesAreDistinct: the namespaces inside one bucket's range
+// share a key space, so two equal bytes would make one record kind overwrite
+// another's. NSDelivery is 0x0D, and 0x08 to 0x0C stay out of the bucket block:
+// the node-record block and the gap note's local summaries claim them.
 func TestBucketNamespacesAreDistinct(t *testing.T) {
 	namespaces := bucketNamespaces(t)
 	if len(namespaces) < 8 {

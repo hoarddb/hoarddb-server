@@ -753,7 +753,7 @@ func (m *ringMatcher) parseFields(pos int, push func(Arg)) (int, bool) {
 // does not import hoardDB/cluster, so the sentence is written here and must be kept the same.
 const ringStorageKindText = "storage %q is not a kind. Use storage: disk"
 
-// ringDurabilityModeText is R8's sentence for a durability word that is no mode.
+// ringDurabilityModeText is the sentence for a durability word that is no mode.
 const ringDurabilityModeText = "durability %q is not a mode. Use durability: durable or durability: buffered"
 
 // parseDatabaseOptions reads { key: value, ... } at token pos: replication_factor: <n>,

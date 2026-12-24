@@ -15,8 +15,8 @@ import (
 // ring handler every client reaches (ringCheckDocument and writeUpdate) and the in-process
 // Node API (documentOp). The owner and the replicas apply what the door passed, as they do for
 // an undeclared field name, which is also refused at the door; the catalog and the wire are
-// unchanged. The rules are typed-fields-spec 3.1, 3.3 and 4.1 to 4.3, less what this build does
-// not record: no 'required', no parameterized object or array, and no per-bucket mode.
+// unchanged. This build does not record everything a type may say: no 'required', no
+// parameterized object or array, and no per-bucket mode.
 
 // maxExactDouble is 2^53, the largest magnitude below which every integer is a double exactly.
 const maxExactDouble = int64(1) << 53
@@ -92,8 +92,8 @@ func isUUIDBinary(typed []byte) bool {
 	return bsontype.Type(typed[0]) == bsontype.Binary && binary.LittleEndian.Uint32(typed[1:5]) == 16 && typed[5] == 0x04
 }
 
-// receivedWord names a value's BSON type in the words of typed-fields-spec 6.2. A value is
-// never echoed, only its type.
+// receivedWord names a value's BSON type in the words. A value is never echoed, only its
+// type.
 func receivedWord(kind bsontype.Type, typed []byte) string {
 	switch kind {
 	case bsontype.String:

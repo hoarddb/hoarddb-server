@@ -13,7 +13,7 @@ import (
 
 // Pepper HKDF parameters. These two strings are frozen once a credential has
 // been stored: changing either re-derives every pepper and stops every stored
-// password verifying (spec 6.2.1).
+// password verifying.
 const (
 	pepperHKDFSalt = "hoarddb-auth-pepper-v1"
 	pepperInfoBase = "auth-pepper-v1:"
@@ -40,16 +40,16 @@ func newPepperKey(keyBytes []byte) PepperKey {
 
 // Keyring holds the current pepper key and any older one a stored credential still
 // names. Every stored password is written under the current key; a reader selects by the
-// credential's kid, and there is no try-every-key fallback (spec 3.4 requirement 6).
+// credential's kid, and there is no try-every-key fallback.
 //
 // Pruning is lazy: Current and KeyByID drop a previous key no credential names on
 // read, so there is no ticker and no goroutine. The mutex is required because
 // pruning mutates the ring while concurrent readers use it.
 //
 // A key named by a stored credential survives pruning however old it is:
-// dropping it is a user who can never authenticate again (spec 6.2.1). keyInUse reports
-// how many credentials name a kid; a nil callback is treated as "unknown", which keeps
-// every key rather than guessing a key is unused.
+// dropping it is a user who can never authenticate again. keyInUse reports how many
+// credentials name a kid; a nil callback is treated as "unknown", which keeps every key
+// rather than guessing a key is unused.
 type Keyring struct {
 	mu       sync.Mutex
 	entries  []PepperKey
@@ -140,9 +140,9 @@ func (k *Keyring) pruneLocked() int {
 }
 
 // PepperForKey derives the per-kid password pepper from a pepper key's
-// bytes (spec 6.2.1). The key never leaves the process and the derived
-// pepper is never persisted: it exists so a stolen credential record is inert
-// without the key material. The parameters are frozen once records exist.
+// bytes. The key never leaves the process and the derived pepper is never
+// persisted: it exists so a stolen credential record is inert without the key
+// material. The parameters are frozen once records exist.
 func PepperForKey(key PepperKey, deploymentID string) []byte {
 	reader := hkdf.New(sha256.New, key.Bytes,
 		[]byte(pepperHKDFSalt), []byte(pepperInfoBase+deploymentID))

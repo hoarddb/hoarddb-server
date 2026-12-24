@@ -9,15 +9,15 @@ import (
 )
 
 // The library's Compare and CompareLiteral stand in for compareSortKeys over
-// sortKeyOf at the sort's sites (bson-codec-spec 6.3, build doc step 3c). The
-// oracle here is the server's own order applied to the package's decode of the
-// same bytes: sortKeyOf(decodeNative(bytes)). It is the pair
-// (sortKeyOf, compareSortKeys) in this package. The decode uses the package's
-// own BSON import (sort_native_decode_test.go), the type sortKeyOf consumes on
-// each tree: the vendor's before the step 6 swap, the library's after. Before
-// the swap that decode is the vendor oracle; after it, the ordering oracle is
-// the server's rank table and compareSortKeys, and the value decode is covered
-// by the codec differentials.
+// sortKeyOf at the sort's sites. The oracle here is the server's own order
+// applied to the package's decode of the same bytes:
+// sortKeyOf(decodeNative(bytes)). It is the pair (sortKeyOf, compareSortKeys)
+// in this package. The decode uses the package's own BSON import
+// (sort_native_decode_test.go), the type sortKeyOf consumes on each tree: the
+// vendor's before the step 6 swap, the library's after. Before the swap that
+// decode is the vendor oracle; after it, the ordering oracle is the server's
+// rank table and compareSortKeys, and the value decode is covered by the codec
+// differentials.
 //
 // Only the sign is compared: compareSortKeys returns a negative, zero or
 // positive int, and the library returns -1, 0 or 1.
@@ -157,7 +157,7 @@ func sortValues() []sortValue {
 }
 
 // classRepresentatives is one value of each of the 8 classes, in the rank
-// order of spec 6.3.
+// order.
 var classRepresentatives = []string{
 	"int32 7", "string a", "date 1", "true", "document with a member", "array with an element", "symbol 1", "null",
 }
@@ -229,7 +229,7 @@ func pairNamed(tb testing.TB, pairs []sortPair, name string) sortPair {
 // pair of the value list: the sign of Compare on the two Views against the
 // sign of compareSortKeys on the two vendor-decoded values' sort keys. The
 // list holds a value of each of the 8 classes, so every ordered pair of
-// classes is among the pairs, and the within-class rows of the build doc.
+// classes is among the pairs, and so are the within-class rows.
 func TestComparatorMatchesCompareSortKeysOnEveryClassPair(t *testing.T) {
 	pairs := readSortPairs(t)
 	disagreements := 0
@@ -259,11 +259,11 @@ func TestComparatorMatchesCompareSortKeysOnEveryClassPair(t *testing.T) {
 				want = 1
 			}
 			if got := bson.Compare(left.view, right.view); got != want {
-				t.Errorf("class %d (%s) against class %d (%s): Compare = %d, spec 6.3 rank order says %d",
+				t.Errorf("class %d (%s) against class %d (%s): Compare = %d, the rank order says %d",
 					leftClass+1, leftName, rightClass+1, rightName, got, want)
 			}
 			if serverSign := signOf(compareSortKeys(left.key, right.key)); serverSign != want {
-				t.Errorf("class %d (%s) against class %d (%s): compareSortKeys = %d, spec 6.3 rank order says %d",
+				t.Errorf("class %d (%s) against class %d (%s): compareSortKeys = %d, the rank order says %d",
 					leftClass+1, leftName, rightClass+1, rightName, serverSign, want)
 			}
 		}
@@ -378,10 +378,10 @@ func TestComparatorExplicitRows(t *testing.T) {
 	}
 }
 
-// TestComparatorTiesEveryDecimal128 pins ruling O9: all Decimal128 values tie,
-// whatever number they hold, and Decimal128 sits in the "other" class (rank 7,
-// type byte 0x13): above every number, below null, above a timestamp, below
-// MaxKey. The server's order does the same, and the test compares the two.
+// TestComparatorTiesEveryDecimal128: all Decimal128 values tie, whatever
+// number they hold, and Decimal128 sits in the "other" class (rank 7, type
+// byte 0x13): above every number, below null, above a timestamp, below MaxKey.
+// The server's order does the same, and the test compares the two.
 func TestComparatorTiesEveryDecimal128(t *testing.T) {
 	pairs := readSortPairs(t)
 	var decimals []sortPair

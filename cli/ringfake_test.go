@@ -20,6 +20,9 @@ type u52Fake struct {
 	order     []string // "db.bucket" in creation order
 	failures  map[string]error
 	calls     []string
+	// returnDocuments makes Update answer with the document after and Delete with the document before,
+	// as a statement with return: "after" or "before" gets from the owner.
+	returnDocuments bool
 	// dropConfirms records each DropBucket as "db.bucket confirm=<what was sent>".
 	dropConfirms []string
 	// node is what DescribeNode answers; the zero value is a healthy one-node cluster.
@@ -259,8 +262,7 @@ func (f *u52Fake) bucketOf(database, name string) (*u52Bucket, error) {
 		return bucket, nil
 	}
 	return nil, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf(
-		"bucket %q not found in database %q: the declaration fetch returned no document under that name in %s._buckets. "+
-			"Run 'show buckets in %s' to list what exists, or 'create bucket %s { <Field> string }' to create it", name, database, database, database, name)}
+		"no bucket named %q in database %q. Run 'show buckets in %s' to list what exists, or 'create bucket %s { <Field> string }' to create it", name, database, database, name)}
 }
 
 func (f *u52Fake) DescribeBucket(_ context.Context, database, name string) (ring.BucketInfo, error) {
@@ -275,11 +277,14 @@ func (f *u52Fake) DescribeBucket(_ context.Context, database, name string) (ring
 }
 
 func (f *u52Fake) ShowBuckets(_ context.Context, database string, page ring.PageRequest) (ring.BucketPage, error) {
-	if err := f.fail("ShowBuckets"); err != nil {
-		return ring.BucketPage{}, err
-	}
+	f.calls = append(f.calls, "ShowBuckets")
+	// The server looks the database up before it reads any owner, so a missing one is
+	// NOT_FOUND even while an owner is down.
 	if _, ok := f.databases[database]; !ok {
 		return ring.BucketPage{}, &ring.Error{Code: ringwire.CodeNotFound, Message: fmt.Sprintf("database %q not found. Run 'create database %s'", database, database)}
+	}
+	if err := f.failures["ShowBuckets"]; err != nil {
+		return ring.BucketPage{}, err
 	}
 	var all []ring.BucketSummary
 	for _, key := range f.order {
@@ -374,8 +379,8 @@ func (f *u52Fake) DescribeDatabase(ctx context.Context, database string, page ri
 }
 
 // AlterDatabase mirrors the server's raise: a factor in force is a no-op, a lower factor is refused
-// with the sentence of the build doc, and a raise leaves every slot copy to be pulled (0 ready of
-// 16384). The reply carries the factor before it, so the CLI can word 'was'.
+// with its fixed sentence, and a raise leaves every slot copy to be pulled (0 ready of 16384). The
+// reply carries the factor before it, so the CLI can word 'was'.
 func (f *u52Fake) AlterDatabase(_ context.Context, database string, rf int32) (ring.DatabaseAlter, error) {
 	if err := f.fail("AlterDatabase"); err != nil {
 		return ring.DatabaseAlter{}, err
@@ -475,6 +480,9 @@ func (h *u52Handle) Update(_ context.Context, id string, change ring.Update, opt
 	for _, name := range change.Unset {
 		delete(doc, name)
 	}
+	if h.fake.returnDocuments {
+		return ring.WriteResult{Outcome: "applied", Copies: 1, Document: h.render(bucket, id)}, nil
+	}
 	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
 }
 
@@ -490,6 +498,10 @@ func (h *u52Handle) Delete(_ context.Context, id string, options ...ring.CallOpt
 	if refused, err := h.refuse(id, options); err != nil || refused.NotApplied {
 		return refused, err
 	}
+	var before bson.Raw
+	if h.fake.returnDocuments {
+		before = h.render(bucket, id)
+	}
 	delete(bucket.docs, id)
 	for i, existing := range bucket.ids {
 		if existing == id {
@@ -497,7 +509,7 @@ func (h *u52Handle) Delete(_ context.Context, id string, options ...ring.CallOpt
 			break
 		}
 	}
-	return ring.WriteResult{Outcome: "applied", Copies: 1}, nil
+	return ring.WriteResult{Outcome: "applied", Copies: 1, Document: before}, nil
 }
 
 // refuse answers what a guard on "refuse-me" gets: nothing written, and the current

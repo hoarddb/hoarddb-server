@@ -7,15 +7,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// TestNonRulePrefixIsRefused is the prefix bloom spec's T7, the proof of I-4's second half: a
-// prefix that no rule names as a whole prefix never filters. The constructors return plain
-// bounds for it, and a walk of those moves no counter; and when the store is handed such a
-// prefix all the same (the field forced, as a caller could if it were exported), Badger
-// refuses it, counts the refusal, and the walk returns what the plain bounds return. A store
-// opened without rules refuses every prefix.
-// Against: dropping the whole-length check, in Badger (a document prefix followed by one byte
-// of a field id is then hashed whole, no filter holds that hash, and the fields are lost) or
-// in DocumentIterOptions.
+// TestNonRulePrefixIsRefused: a prefix that no rule names as a whole prefix never filters.
+// The constructors return plain bounds for it, and a walk of those moves no counter; and when
+// the store is handed such a prefix all the same (the field forced, as a caller could if it
+// were exported), Badger refuses it, counts the refusal, and the walk returns what the plain
+// bounds return. A store opened without rules refuses every prefix. Against: dropping the
+// whole-length check, in Badger (a document prefix followed by one byte of a field id is then
+// hashed whole, no filter holds that hash, and the fields are lost) or in
+// DocumentIterOptions.
 func TestNonRulePrefixIsRefused(t *testing.T) {
 	store := openBloomStore(t, storage.OpenBadgerKVNoCompaction)
 	id := []byte{storage.TagString, 'm', 0x00, 0x00}

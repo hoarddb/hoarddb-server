@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// failSpareHeader fails the off mode's 24-byte birth while full is set.
+// failSpareHeader fails the off mode's birth, which writes a header, while full is set.
 func failSpareHeader(full *atomic.Bool) func(sys *walSyscalls) {
 	return func(sys *walSyscalls) {
 		real := sys.writeAt

@@ -251,9 +251,8 @@ func TestAPopNWhoseSyncFailsAnswersEveryElement(t *testing.T) {
 // TestFieldPopTooLargeForOneBatchSpeaksOfPops: a store-field pop whose deletes
 // are over the largest batch the store commits was answered with the batch
 // put's advice, "Send fewer documents per batch ... load the file with the
-// hoardDB ingest command", which is no use to a pop (pop-n D2 verification,
-// open item d). It now says what a pop can do, as the bucket pop does: pop
-// fewer at a time. Nothing is removed.
+// hoardDB ingest command", which is no use to a pop. It now says what a pop
+// can do, as the bucket pop does: pop fewer at a time. Nothing is removed.
 func TestFieldPopTooLargeForOneBatchSpeaksOfPops(t *testing.T) {
 	s := newTestServerFloorMemtable(t)
 	seedPeekPost(t, s)

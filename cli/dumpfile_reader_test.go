@@ -79,9 +79,9 @@ func readDumpUntilError(t *testing.T, fileBytes []byte) error {
 	}
 }
 
-// TestReaderRefusesAHugeLengthWithoutAllocating pins the bound of section 3.1: a record
-// length is refused before any buffer is allocated for it, so a damaged length prefix
-// cannot make the reader reserve two gigabytes.
+// TestReaderRefusesAHugeLengthWithoutAllocating pins the bound: a record length is
+// refused before any buffer is allocated for it, so a damaged length prefix cannot make
+// the reader reserve two gigabytes.
 func TestReaderRefusesAHugeLengthWithoutAllocating(t *testing.T) {
 	source := append([]byte(dumpMagic), 0xff, 0xff, 0xff, 0x7f, 0x00, 0x00, 0x00, 0x00)
 	reader := newDumpReader(bytes.NewReader(source))

@@ -80,8 +80,8 @@ func corruptReason(t *testing.T, err error) *BlobCorruptError {
 	return corrupt
 }
 
-// TestBlobFileOverheadMatchesTheFormula pins 24 + size + 28·n (spec §4.2.1 b,
-// j) at the figures the spec publishes, and the chunk count at each boundary.
+// TestBlobFileOverheadMatchesTheFormula pins 24 + size + 28·n (j) at the
+// figures the spec publishes, and the chunk count at each boundary.
 func TestBlobFileOverheadMatchesTheFormula(t *testing.T) {
 	overheads := []struct {
 		size         int64
@@ -118,9 +118,8 @@ func TestBlobFileOverheadMatchesTheFormula(t *testing.T) {
 	}
 }
 
-// TestBlobSealRefusesZeroBytesAndWritesNothing is spec §4.2.1 c's writer rule:
-// sealing zero bytes would produce a header with no tag, which nothing
-// authenticates.
+// TestBlobSealRefusesZeroBytesAndWritesNothing is the writer rule: sealing
+// zero bytes would produce a header with no tag, which nothing authenticates.
 func TestBlobSealRefusesZeroBytesAndWritesNothing(t *testing.T) {
 	for _, content := range [][]byte{nil, {}} {
 		var written bytes.Buffer
@@ -134,10 +133,10 @@ func TestBlobSealRefusesZeroBytesAndWritesNothing(t *testing.T) {
 	}
 }
 
-// TestBlobOpenTreatsSizeZeroAsCorruption is spec §4.2.1 c's reader rule, and
-// step 1 of §4.2.1 d: a file-backed record of size 0 is corruption whatever
-// the file holds — here a bare, well-formed header, which is the file a reader
-// that inferred the count from the length would open as an empty blob.
+// TestBlobOpenTreatsSizeZeroAsCorruption is the reader rule, and step 1: a
+// file-backed record of size 0 is corruption whatever the file holds — here a
+// bare, well-formed header, which is the file a reader that inferred the count
+// from the length would open as an empty blob.
 func TestBlobOpenTreatsSizeZeroAsCorruption(t *testing.T) {
 	bareHeader := MarshalFileHeader(&FileHeader{Magic: Magic, Version: FileVersion, Purpose: PurposeBlobChunk, EpochID: 1})
 	for _, size := range []int64{0, -1} {
@@ -333,10 +332,10 @@ func TestBlobTruncationCoordinatedWithAForgedSizeRefused(t *testing.T) {
 	}
 }
 
-// TestBlobFileTruncatedToTheBareHeaderRefused is the review's B1 attack: a
-// payload cut back to its 24-byte header has no chunk, so a reader that
-// inferred the count from the length would evaluate no AEAD and return an
-// empty blob under a header nobody authenticated.
+// TestBlobFileTruncatedToTheBareHeaderRefused: a payload cut back to its
+// 24-byte header has no chunk, so a reader that inferred the count from the
+// length would evaluate no AEAD and return an empty blob under a header
+// nobody authenticated.
 func TestBlobFileTruncatedToTheBareHeaderRefused(t *testing.T) {
 	keys := newBlobTestKeySource()
 	file := sealBlobTestFile(t, keys, blobTestPayloadName, blobTestContent(threeChunkSize))
@@ -484,9 +483,9 @@ func TestBlobHeaderValidatedByTheCodecItself(t *testing.T) {
 	}
 }
 
-// TestBlobPlaintextFileOnASealedNodeRefused is spec §4.2.1 e on a sealed node:
-// a payload that is not a sealed file is corruption, and its bytes are never
-// returned as content.
+// TestBlobPlaintextFileOnASealedNodeRefused, on a sealed node: a payload that
+// is not a sealed file is corruption, and its bytes are never returned as
+// content.
 func TestBlobPlaintextFileOnASealedNodeRefused(t *testing.T) {
 	keys := newBlobTestKeySource()
 	const size = threeChunkSize
@@ -581,11 +580,11 @@ func TestBlobSealsOfTheSameContentDiffer(t *testing.T) {
 	}
 }
 
-// TestBlobSealRefusesPastTheLimitBeforeWritingAnything asserts spec §2.2's
-// bound for a blob file key. The largest blob a frame carries is 512 chunks
-// against a limit of 2^31, so the refusal is reachable only with the limit
-// lowered; the count is known up front, so the refusal comes before the first
-// byte and there is no partial file to remove.
+// TestBlobSealRefusesPastTheLimitBeforeWritingAnything asserts the bound for
+// a blob file key. The largest blob a frame carries is 512 chunks against a
+// limit of 2^31, so the refusal is reachable only with the limit lowered; the
+// count is known up front, so the refusal comes before the first byte and
+// there is no partial file to remove.
 func TestBlobSealRefusesPastTheLimitBeforeWritingAnything(t *testing.T) {
 	if blobSealLimit != 1<<31 {
 		t.Fatalf("the seal limit is %d, want 2^31", blobSealLimit)
@@ -634,7 +633,7 @@ func (pattern *patternReader) Read(buffer []byte) (int, error) {
 // The expected values were NOT produced by this package: they are the output
 // of testdata/blob-seal-vector.py (testdata/blob-seal-vector.txt), which
 // derives the key and seals with the Python `cryptography` package from the
-// spec's description alone. So this test fails if the header's layout, the
+// description alone. So this test fails if the header's layout, the
 // derivation's info string, the index's base or width, the count, the byte
 // order of either, or the position of nonce and tag ever move — every one of
 // which round-trips cleanly inside this package. The vector is frozen:
@@ -704,10 +703,9 @@ func TestBlobFrozenVectorMatchesAnIndependentImplementation(t *testing.T) {
 	}
 }
 
-// TestBlobFailureKindsAreDistinguishable is spec §4.2.1 h at the codec: a
-// missing epoch and a damaged payload are told apart in code, not by matching
-// text, and each carries the fields the layer above completes its message
-// from.
+// TestBlobFailureKindsAreDistinguishable, at the codec: a missing epoch and a
+// damaged payload are told apart in code, not by matching text, and each
+// carries the fields the layer above completes its message from.
 func TestBlobFailureKindsAreDistinguishable(t *testing.T) {
 	keys := newBlobTestKeySource()
 	file := sealBlobTestFile(t, keys, blobTestPayloadName, blobTestContent(threeChunkSize))

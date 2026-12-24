@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// TestCredentialClampEdgesDoNotFollowTheHost stays after A3: validateCredentialMaterial also guards the
-// replicated user table (ring_users_replicated.go), so its edges are not part of the deleted users.json path.
+// TestCredentialClampEdgesDoNotFollowTheHost: validateCredentialMaterial guards the replicated user table
+// (ring_users_replicated.go), so its edges matter there.
 func TestCredentialClampEdgesDoNotFollowTheHost(t *testing.T) {
 	const parallelismCeiling = 16
 	cases := []struct {

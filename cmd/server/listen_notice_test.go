@@ -8,8 +8,8 @@ import (
 )
 
 // TestStartupListenAttrsNameEveryListener: the start-up line says where the
-// node listens (SEC-1), because a client on another machine otherwise sees
-// only "connection refused" from the network stack.
+// node listens, because a client on another machine otherwise sees only
+// "connection refused" from the network stack.
 func TestStartupListenAttrsNameEveryListener(t *testing.T) {
 	cfg := config.DefaultConfig()
 	attrs := startupListenAttrs(cfg)
@@ -18,8 +18,8 @@ func TestStartupListenAttrsNameEveryListener(t *testing.T) {
 		got[attrs[index].(string)] = attrs[index+1].(string)
 	}
 	want := map[string]string{
-		"client_listen":    "127.0.0.1:7433",
-		"internode_listen": "127.0.0.1:4434",
+		"client_listen": "127.0.0.1:7433",
+		"ring_address":  "127.0.0.1:4433",
 	}
 	for key, value := range want {
 		if got[key] != value {

@@ -12,10 +12,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 )
 
-// The RU-4 acceptance tests through the harness (RU-4 acceptance tests).
-// The personas are this build with a declared range, as in ru2_rolling_test.go: {L, L+1} stands in
-// for the next release and {L, L} for a build that has not been upgraded. The entry node is a
-// follower, so a finalize is relayed to the leader and the leader's readiness check runs again.
+// The acceptance tests of the finalize statement, through the harness. The personas are this build
+// with a declared range, as in ru2_rolling_test.go: {L, L+1} stands in for the next release and
+// {L, L} for a build that has not been upgraded. The entry node is a follower, so a finalize is
+// relayed to the leader and the leader's readiness check runs again.
 
 // ru4Cluster is three nodes of this build; the ids it returns are the leader and a follower.
 func ru4Cluster(t *testing.T) (c *harness.Cluster, entry string) {
@@ -51,12 +51,12 @@ func ru4Versions(c *harness.Cluster) map[string]uint8 {
 	return versions
 }
 
-// TestFinalizeMovesTheClusterOnlyWhenEveryMemberCanRunIt (H1, D4 and D5; B1, B2, B4 and B10): two
-// nodes are upgraded and one is not. 'status upgrade' on a follower names the old one first and
-// counts two of three ready. A finalize run on a follower is refused with text F1 naming the old
-// node, and no node's version moves. Once the third node is upgraded the same finalize commits, every
-// node reports the new version, and a second finalize to it, and one above every build, meet F4 and
-// F5. Against: the stubs (no readiness, no refusal, nothing committed).
+// TestFinalizeMovesTheClusterOnlyWhenEveryMemberCanRunIt: two nodes are upgraded and one is not.
+// 'status upgrade' on a follower names the old one first and counts two of three ready. A finalize
+// run on a follower is refused with the text naming the old node, and no node's version moves. Once
+// the third node is upgraded the same finalize commits, every node reports the new version, and a
+// second finalize to it, and one above every build, are refused. Against: the stubs (no readiness, no
+// refusal, nothing committed).
 func TestFinalizeMovesTheClusterOnlyWhenEveryMemberCanRunIt(t *testing.T) {
 	level := cluster.StateLevel
 	c, entry := ru4Cluster(t)
@@ -123,9 +123,9 @@ func TestFinalizeMovesTheClusterOnlyWhenEveryMemberCanRunIt(t *testing.T) {
 		t.Errorf("a second finalize to the same version answered %v, want F4", err)
 	}
 	_, err = c.Node(entry).Finalize(proofCtx(t), level+2)
-	// Every member runs up to level+1, which is the version the cluster now runs, so F5's third text
-	// applies (ru4-note.md section 3: no member runs a build above the version). The text "the highest
-	// version every member can run is <m>" is for a cluster whose members can still go higher.
+	// Every member runs up to level+1, which is the version the cluster now runs, so the refusal
+	// says that no member runs a build above the version. The text "the highest version every member
+	// can run is <m>" is for a cluster whose members can still go higher.
 	if want := fmt.Sprintf("the cluster runs version %d, and no member runs a build above version %d, so there is nothing to finalize.", level+1, level+1); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a finalize above every build answered %v, want F5 (%q)", err, want)
 	}
@@ -141,10 +141,10 @@ func firstOther(c *harness.Cluster, skip, leader string) string {
 	return leader
 }
 
-// TestFinalizeWaitsForAMemberThatDoesNotAnswer (H2, D4 and D5; B2 and B9): two nodes are upgraded
-// and the third is stopped. A finalize is refused with text F2 naming the stopped node, nothing
-// moves, and 'status upgrade' lists the stopped node first as not answered while counting only the
-// answers of that moment. Against: a silent member counted as ready, or skipped.
+// TestFinalizeWaitsForAMemberThatDoesNotAnswer: two nodes are upgraded and the third is stopped. A
+// finalize is refused with the text naming the stopped node, nothing moves, and 'status upgrade'
+// lists the stopped node first as not answered while counting only the answers of that moment.
+// Against: a silent member counted as ready, or skipped.
 func TestFinalizeWaitsForAMemberThatDoesNotAnswer(t *testing.T) {
 	level := cluster.StateLevel
 	c, _ := ru4Cluster(t)
@@ -191,13 +191,12 @@ func ru4Liar(_ context.Context, member cluster.Member) cluster.MemberReadiness {
 	return cluster.MemberReadiness{ID: member.ID, Answered: true, Build: "liar", Range: cluster.StateRange{Min: level, Max: level + 1, Writes: level}}
 }
 
-// TestARelayedFinalizeTheLeaderCannotRunKeepsItsTypeAndNamesTheLeader (H3, review finding 1; B14
-// through the relay): the leader is the one node that is not upgraded and the entry node, a follower
-// whose own check is made wrong, relays the finalize. The leader's dry run meets refusal 3 as a
-// typed error; relayReply sends only its words. The operator must read F1 naming the leader (not
-// the entry node), with no node's stop line ("Exit code 70"), and nothing moves. Against: a refusal
-// that loses its type on the relay (a plain conflict with the stop line), or one worded for the
-// entry node.
+// TestARelayedFinalizeTheLeaderCannotRunKeepsItsTypeAndNamesTheLeader: the leader is the one node
+// that is not upgraded and the entry node, a follower whose own check is made wrong, relays the
+// finalize. The leader's dry run meets refusal 3 as a typed error; relayReply sends only its words.
+// The operator must read the refusal naming the leader (not the entry node), with no node's stop
+// line ("Exit code 70"), and nothing moves. Against: a refusal that loses its type on the relay (a
+// plain conflict with the stop line), or one worded for the entry node.
 func TestARelayedFinalizeTheLeaderCannotRunKeepsItsTypeAndNamesTheLeader(t *testing.T) {
 	level := cluster.StateLevel
 	c, _ := ru4Cluster(t)
@@ -237,13 +236,13 @@ func TestARelayedFinalizeTheLeaderCannotRunKeepsItsTypeAndNamesTheLeader(t *test
 	}
 }
 
-// TestTheLeaderChecksReadinessAgainBeforeItAppendsARelayedFinalize (H4, review finding 5, D5): the
-// leader and one follower are upgraded, the other follower is not, and the entry node's own check is
-// made wrong (it says every member is ready). The leader's dry run passes (it can run the target and
-// the members are unchanged), so only its own readiness ask can see the old member. The finalize is
-// refused with F1 naming the old member and nothing is appended: every node keeps its version, and
-// the old member is not stopped. Against: a leader that never re-checks (it commits, and the old
-// member meets the entry at apply and stops).
+// TestTheLeaderChecksReadinessAgainBeforeItAppendsARelayedFinalize: the leader and one follower are
+// upgraded, the other follower is not, and the entry node's own check is made wrong (it says every
+// member is ready). The leader's dry run passes (it can run the target and the members are
+// unchanged), so only its own readiness ask can see the old member. The finalize is refused with the
+// text naming the old member and nothing is appended: every node keeps its version, and the old
+// member is not stopped. Against: a leader that never re-checks (it commits, and the old member
+// meets the entry at apply and stops).
 func TestTheLeaderChecksReadinessAgainBeforeItAppendsARelayedFinalize(t *testing.T) {
 	level := cluster.StateLevel
 	c, _ := ru4Cluster(t)
@@ -293,11 +292,10 @@ func TestTheLeaderChecksReadinessAgainBeforeItAppendsARelayedFinalize(t *testing
 	}
 }
 
-// TestAWitnessMayRelayAFinalize (H5, owner question 1): the entry node is a witness. A witness holds
-// no data and takes no client logins but is a committed member, and the recommendation is that any
-// member may relay a finalize once the leader has re-run readiness. Every node is upgraded, the
-// witness enters the finalize, and it commits. Against: a relay set limited to voters or to data
-// nodes.
+// TestAWitnessMayRelayAFinalize: the entry node is a witness. A witness holds no data and takes no
+// client logins but is a committed member, and the recommendation is that any member may relay a
+// finalize once the leader has re-run readiness. Every node is upgraded, the witness enters the
+// finalize, and it commits. Against: a relay set limited to voters or to data nodes.
 func TestAWitnessMayRelayAFinalize(t *testing.T) {
 	level := cluster.StateLevel
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true, Witnesses: []string{"n3"}})
@@ -322,9 +320,9 @@ func TestAWitnessMayRelayAFinalize(t *testing.T) {
 // TestAFinalizeDoesNotWaitOnARemovedMember: a dead member is taken out with remove-node, the
 // survivors are upgraded and a finalize entered on a follower commits. The removed row stays in
 // the state as a tombstone; it is not asked what it can run, 'status upgrade' does not count it,
-// and the applier takes the plan that lists it (the remove-node note's D17 and the RU-4 note's D4).
-// Against: a readiness set that asks every committed row (the finalize stops on the removed member),
-// or an applier that compares the removed row with the listed members.
+// and the applier takes the plan that lists it. Against: a readiness set that asks every committed
+// row (the finalize stops on the removed member), or an applier that compares the removed row with
+// the listed members.
 func TestAFinalizeDoesNotWaitOnARemovedMember(t *testing.T) {
 	level := cluster.StateLevel
 	c := harness.NewCluster(t, 5, harness.Options{Timings: deadSoon(), Voters: 5, WCTimeout: 5 * time.Second})

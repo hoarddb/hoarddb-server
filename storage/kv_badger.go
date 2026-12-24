@@ -42,6 +42,10 @@ type BadgerKV struct {
 	vouched vouchedState
 	// observer is told about every commit and drop (SetCommitObserver); nil when none is set.
 	observer atomic.Pointer[observerRef]
+	// commits counts the batches committed that wrote at least one key (CommitVersion). The
+	// store counts them itself: Badger's DB.MaxVersion reads a memtable field its write
+	// goroutine sets without a lock.
+	commits atomic.Uint64
 }
 
 // observerRef holds a CommitObserver for an atomic.Pointer, which cannot hold an interface.
@@ -57,7 +61,10 @@ var commitHook func()
 var ErrStoreClosed = errors.New("the node store is closed because this node is shutting down; " +
 	"retry the request against another node, or on this one once it has restarted")
 
-var _ KV = (*BadgerKV)(nil)
+var (
+	_ KV              = (*BadgerKV)(nil)
+	_ VersionReporter = (*BadgerKV)(nil)
+)
 
 // OpenBadgerKV opens the node's shared store at dir with today's per-bucket
 // Badger options unchanged: the engine
@@ -113,7 +120,7 @@ func openBadgerDB(dir string, opts badger.Options) (*badger.DB, error) {
 		return nil, &StoreDamagedError{Dir: dir, Damage: fmt.Sprintf("a file failed its checksum (%v)", err), Cause: err}
 	}
 	if err != nil && strings.Contains(err.Error(), missingTableText) {
-		// Damage too, so the ring node's open can add its advice (review R2 F-6).
+		// Damage too, so the ring node's open can add its advice.
 		return nil, &StoreDamagedError{Dir: dir, Cause: err,
 			Damage: fmt.Sprintf("its MANIFEST names a table file the directory does not hold (%v)", err)}
 	}
@@ -269,6 +276,13 @@ func (kv *BadgerKV) PrefixBloomStats() PrefixBloomStats {
 	return PrefixBloomStats{Document: ruleStats(DocumentPrefixRule), Store: ruleStats(StorePrefixRule), Refused: counted.Refused}
 }
 
+// CommitVersion counts the batches this open store has committed that wrote at least one key, so
+// the difference between two readings is the number of such batches committed between them. It is
+// one atomic load, safe beside any commit and after Close.
+func (kv *BadgerKV) CommitVersion() uint64 {
+	return kv.commits.Load()
+}
+
 // MaxBatchBytes is Badger's per-transaction bound, 15% of the memtable.
 func (kv *BadgerKV) MaxBatchBytes() int64 {
 	return kv.db.MaxBatchSize()
@@ -293,11 +307,10 @@ func BatchEntryBound(batchBytes int64) int64 {
 
 // DropPrefixes removes every key under each prefix with one DB.DropPrefix call:
 // one memtable flush and one compaction stop for all of them. Every writer on
-// the node gets ErrBlockedWrites while it runs, so it is the shared-storage
-// spec's §5.2.6 escape hatch for a maintenance window and nothing else. A nil
-// return does not prove the prefixes empty: Badger logs and swallows a level-0
-// compaction failure, which is why the caller never deletes a reclaim record
-// on the strength of it.
+// the node gets ErrBlockedWrites while it runs, so it is an escape hatch for a
+// maintenance window and nothing else. A nil return does not prove the prefixes
+// empty: Badger logs and swallows a level-0 compaction failure, which is why
+// the caller never deletes a reclaim record on the strength of it.
 func (kv *BadgerKV) DropPrefixes(prefixes [][]byte) error {
 	if poison := kv.syncPoison.Load(); poison != nil {
 		return fmt.Errorf("dropping %d key prefixes from the node store: %w", len(prefixes), &StoreRefusesWritesError{Dir: kv.dir, Cause: poison})
@@ -466,6 +479,16 @@ func (b *badgerBatch) Commit(sync bool) error {
 // did not run would leave the observer's cache refusing fills for good. The bracket closes
 // before the sync, which changes nothing a snapshot sees.
 func (b *badgerBatch) commitObserved() error {
+	if err := b.commitBracketed(); err != nil {
+		return err
+	}
+	if b.entries > 0 {
+		b.kv.commits.Add(1)
+	}
+	return nil
+}
+
+func (b *badgerBatch) commitBracketed() error {
 	if b.observer == nil || len(b.keys) == 0 {
 		return b.txn.Commit()
 	}

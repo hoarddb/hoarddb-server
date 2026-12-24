@@ -7,14 +7,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// TestUnmarkedTableIsNeverSkipped is the prefix bloom spec's T4, the proof of I-2: a table
-// built with no prefix rules (a store written before the rules existed) carries no rule bit,
-// and its filter holds no prefix hash, so "the filter does not hold the prefix" says nothing
-// about it. Reopened under both rules it is never skipped: a field written without its header
-// and a store element are read from it, and it is counted as unmarked. After a compaction the
-// rewritten tables carry both bits, and an absent prefix skips them.
-// Against: dropping the rule-bit check in bloomPrefixPick.skips, the gate that runs before
-// DoesNotHavePrefix is ever asked.
+// TestUnmarkedTableIsNeverSkipped: a table built with no prefix rules (a store written before
+// the rules existed) carries no rule bit, and its filter holds no prefix hash, so "the filter
+// does not hold the prefix" says nothing about it. Reopened under both rules it is never
+// skipped: a field written without its header and a store element are read from it, and it is
+// counted as unmarked. After a compaction the rewritten tables carry both bits, and an absent
+// prefix skips them. Against: dropping the rule-bit check in bloomPrefixPick.skips, the gate
+// that runs before DoesNotHavePrefix is ever asked.
 func TestUnmarkedTableIsNeverSkipped(t *testing.T) {
 	store := openBloomStore(t, storage.OpenBadgerKVWithoutPrefixRules)
 	id := func(letter byte) []byte { return []byte{storage.TagString, letter, 0x00, 0x00} }

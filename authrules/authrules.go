@@ -1,7 +1,7 @@
 // Package authrules holds the account rules that the server and the replicated cluster state
 // must apply identically: the role names, which role includes which, the ceiling a grantor works
 // under, the one predicate for "can administer users", the reserved node-identity name, the size of
-// the applied-request list and the credential window (ring user store spec 4.2, F10).
+// the applied-request list and the credential window.
 //
 // It is a leaf: it imports only standard packages that read no clock, no file, no randomness and no
 // configuration, because the cluster's appliers call it and an applier is a pure function of the
@@ -47,8 +47,8 @@ const RequestListSize = 256
 const MaxUsers = 10000
 
 // The credential window: the work factors and lengths any member accepts in a committed
-// credential. They are literal numbers on purpose (spec 4.2, B11): derived from a configuration
-// constant, an edit there would change what apply accepts without touching the state level.
+// credential. They are literal numbers on purpose: derived from a configuration constant, an
+// edit there would change what apply accepts without touching the state level.
 const (
 	MinArgon2MemoryKiB  = 65536
 	MaxArgon2MemoryKiB  = 131072
@@ -156,10 +156,9 @@ func CheckCeiling(grantor, target, given []Grant) (CeilingBreach, bool) {
 	return CeilingBreach{}, true
 }
 
-// CanAdministerUsers is the one last-administrator predicate (spec 4.2, F3 and B8): an enabled
-// account holding root or user-manager on every database, the grants that allow user
-// administration without a database. cluster-manager does not count: it cannot create, alter or
-// grant users.
+// CanAdministerUsers is the one last-administrator predicate: an enabled account holding root
+// or user-manager on every database, the grants that allow user administration without a
+// database. cluster-manager does not count: it cannot create, alter or grant users.
 func CanAdministerUsers(enabled bool, grants []Grant) bool {
 	if !enabled {
 		return false

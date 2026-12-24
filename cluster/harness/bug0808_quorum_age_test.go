@@ -39,7 +39,7 @@ func TestOnlyLeaseLapsedAndNoQuorumAreTransientRefusals(t *testing.T) {
 // TestALeaseCanBeValidWhileTheQuorumRoundIsStale shows why the settle step must wait for a
 // fresh quorum round and not only for a lease: a follower whose two peers go away keeps a
 // valid lease for up to step_down_ms but refuses NO_QUORUM once its last confirmed round is
-// older than three heartbeats. AwaitLeases waited on the lease alone, so it returned for a
+// older than five heartbeats. AwaitLeases waited on the lease alone, so it returned for a
 // node that was about to refuse every write.
 func TestALeaseCanBeValidWhileTheQuorumRoundIsStale(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true, NoProbes: true})

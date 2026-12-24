@@ -4,11 +4,9 @@ import "fmt"
 
 // The texts below are the capacity channel's words: what the log says when a
 // resource crosses its line, cannot be read, or recovers. Each red text names
-// the action for its resource. The disk texts are
-// node-capacity-spec.md §7.2's, verbatim; the memory texts are build doc
-// §0.2's, which keep "full" and "throttled" apart by the file that set the
-// limit. the "capacity" user-docs page quotes them, so a change here is a change
-// there.
+// the action for its resource. The memory texts keep "full" and "throttled"
+// apart by the file that set the limit. the "capacity" user-docs page quotes
+// them, so a change here is a change there.
 
 // formatRatio prints a ratio the way every capacity line does.
 func formatRatio(ratio float64) string { return fmt.Sprintf("%.2f", ratio) }
@@ -128,7 +126,7 @@ func memoryLimitText(limit memoryLimit) string {
 }
 
 // memoryLimitV1Text is the WARN for a host whose memory controller is cgroup
-// v1's, which this probe does not read (spec §3.2 step 5, verbatim).
+// v1's, which this probe does not read (verbatim).
 const memoryLimitV1Text = "memory limit is the host's MemTotal because this host uses cgroup v1, whose limits hoardDB does not read; if this process runs under a v1 memory limit, the memory ratio understates how full the node is"
 
 // probeFailureText is the WARN for entering unavailable.
@@ -152,6 +150,6 @@ func dataFailureText(part string, readErr error) string {
 	return fmt.Sprintf("capacity data bytes for %s can no longer be read: %v. hoarddb_node_data_bytes for %s is not being reported", part, readErr, part)
 }
 
-// metricsDisabledText is the startup INFO when /metrics is off (spec §7.1
-// item 5): the gauges are not exported, but the log and status still work.
+// metricsDisabledText is the startup INFO when /metrics is off: the gauges
+// are not exported, but the log and status still work.
 const metricsDisabledText = "capacity gauges are not exported (HOARDDB_METRICS_ENABLED is false); capacity warnings still go to this log and to hoardDB status"

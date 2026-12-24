@@ -14,7 +14,7 @@ import (
 // never a "not ready" state. A copy that says "not ready" is accounted for and left out by
 // Handoff.Target, which would let a new owner open below writes this node acknowledged and
 // still holds in its log; a copy that answers an error is a copy that has not answered, and
-// the handoff, the catch-up or the seed waits for it (deferred-pair gate spec, section 2).
+// the handoff, the catch-up or the seed waits for it.
 //
 // The peer channel carries the text of a refusal and not its code, so the askers must keep
 // reading it as "no answer": the text holds neither the EPOCH_FENCED nor the

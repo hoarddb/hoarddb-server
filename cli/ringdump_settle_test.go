@@ -54,9 +54,9 @@ func leftOutEntryNamed(t *testing.T, outPath, what string) *dumpLeftOut {
 	return nil
 }
 
-// TestSettleStopsWhenTheCountFalls is T2b: a count that falls between two acks means a
-// consumer or a writer is running, or elements expired. The loop stops at once and the field
-// is named under queue-changed, with its entity.
+// TestSettleStopsWhenTheCountFalls: a count that falls between two acks means a consumer or
+// a writer is running, or elements expired. The loop stops at once and the field is named
+// under queue-changed, with its entity.
 func TestSettleStopsWhenTheCountFalls(t *testing.T) {
 	stub := settleStub(t, []int64{3, 2})
 	outPath := filepath.Join(t.TempDir(), "falls.hoarddump")
@@ -76,8 +76,8 @@ func TestSettleStopsWhenTheCountFalls(t *testing.T) {
 	}
 }
 
-// TestSettleStopsAtTheCap is T2c: a count that rises for ever (a writer is running) is cut
-// at 1,000 acks, and the field is named under queue-changed.
+// TestSettleStopsAtTheCap: a count that rises for ever (a writer is running) is cut at
+// 1,000 acks, and the field is named under queue-changed.
 func TestSettleStopsAtTheCap(t *testing.T) {
 	stub := settleStub(t, nil)
 	var asked int64
@@ -165,7 +165,7 @@ func settleElement(t *testing.T, number int) bson.Raw {
 	return raw
 }
 
-// TestSettleQueuesReturnsEveryAbandonedLease is T2, on the real server: six leases of one
+// TestSettleQueuesReturnsEveryAbandonedLease, on the real server: six leases of one
 // 1,048,000-byte element each, abandoned and run out. A one-ack settle returns two of them
 // (the budget), so only six elements in their positions prove the loop.
 func TestSettleQueuesReturnsEveryAbandonedLease(t *testing.T) {

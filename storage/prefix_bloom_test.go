@@ -146,15 +146,14 @@ func fieldKeyOf(docPrefix []byte, fieldID uint16) []byte {
 	return binary.BigEndian.AppendUint16(bytes.Clone(docPrefix), fieldID)
 }
 
-// TestPrefixBloomNeverSkipsAPresentDocument is the prefix bloom spec's T1: over 200 seeded
-// rounds of inserts, field-only updates, unsets, deletes and re-inserts, every document read
-// through the filter equals the same bounds read without it and equals the model, in the
-// memtable and after every flush and reopen; and, on a store whose compactions cut their
-// output into tables of a few keys, after every compaction and the reopen that follows it. A
-// filter that drops one prefix hash makes a present document read as absent or lose a field,
-// with no error.
-// Against: dropping the prefixHashes append; writing the rule bit without the hashes; building
-// the filter from the key hashes only.
+// TestPrefixBloomNeverSkipsAPresentDocument: over 200 seeded rounds of inserts, field-only
+// updates, unsets, deletes and re-inserts, every document read through the filter equals the
+// same bounds read without it and equals the model, in the memtable and after every flush and
+// reopen; and, on a store whose compactions cut their output into tables of a few keys, after
+// every compaction and the reopen that follows it. A filter that drops one prefix hash makes a
+// present document read as absent or lose a field, with no error. Against: dropping the
+// prefixHashes append; writing the rule bit without the hashes; building the filter from the
+// key hashes only.
 func TestPrefixBloomNeverSkipsAPresentDocument(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reopens a store 200 times")
@@ -167,7 +166,7 @@ func TestPrefixBloomNeverSkipsAPresentDocument(t *testing.T) {
 	})
 }
 
-// documentsNeverSkipped runs T1's rounds on a store opened by open. With compactEvery above
+// documentsNeverSkipped runs the rounds on a store opened by open. With compactEvery above
 // zero the store is compacted after every compactEvery-th round, and the run must have cut at
 // least one live document across two tables: the second then starts with a field key whose
 // header is in the first, which is the case a compaction adds to the flushes'.

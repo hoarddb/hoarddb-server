@@ -14,7 +14,7 @@ import (
 )
 
 // u67Lease builds a release or an extend of the lease on b1's Queue; length is the extend's
-// lease length (the Until member of the request, build SPEC-GAP U67-1).
+// lease length (the Until member of the request).
 func (e *u66Env) lease(t *testing.T, class byte, field string, lease []byte, length int64) RingKeyedRequest {
 	op := e.header()
 	op.Class, op.EncID = class, u66EncID(t, "b1")
@@ -433,7 +433,7 @@ func TestU67RefusedUpdatesOverTLSDoNotMoveThePair(t *testing.T) {
 		"mul":           {env.update(t, "b1", cluster.FieldOp{FieldID: nameID, OpCode: cluster.UpdateMul, Value: intValue(2)}), cluster.CodeInvalidArgument, "mul of field"},
 		"rename":        {env.update(t, "b1", cluster.FieldOp{FieldID: nameID, OpCode: cluster.UpdateRenameTo, Value: []byte{0, 9}}), cluster.CodeInvalidArgument, "does not declare"},
 		"a store field": {env.update(t, "b1", cluster.FieldOp{FieldID: queueID, OpCode: cluster.UpdateUnset}), cluster.CodeFieldType, "Queue"},
-		"unknown field": {env.update(t, "b1", cluster.FieldOp{FieldID: 999, OpCode: cluster.UpdateUnset}), cluster.CodeFieldType, "#999"},
+		"unknown field": {env.update(t, "b1", cluster.FieldOp{FieldID: 999, OpCode: cluster.UpdateUnset}), cluster.CodeFieldType, "field id 999 is not declared"},
 		"absent":        {env.update(t, "ghost", cluster.FieldOp{FieldID: nameID, OpCode: cluster.UpdateSet, Value: intValue(1)}), cluster.CodeNotFound, "does not exist"},
 		"inc on a text": {env.update(t, "b1", cluster.FieldOp{FieldID: nameID, OpCode: cluster.UpdateInc, Value: intValue(1)}), cluster.CodeInvalidArgument, "not a number"},
 	} {

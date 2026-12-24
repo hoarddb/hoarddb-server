@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Expiry build E2a: the record body carries the expire items under flags bit 3 and the
-// owner's system write under bit 2; a client body carries neither and refuses both.
+// The record body carries the expire items under flags bit 3 and the owner's system
+// write under bit 2; a client body carries neither and refuses both.
 
 func TestAWriteWithNoExpiryCostsNoExtraBytes(t *testing.T) {
 	for _, op := range opcodecEveryClass() {

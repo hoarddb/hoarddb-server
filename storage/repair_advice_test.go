@@ -12,8 +12,8 @@ import (
 // TestTheRingStoresRuntimeRefusalsCarryItsNodesAdvice: [GUARD a damaged read, the write refusal of a
 // store stalled behind a damaged table, and the close of such a store give the ring store's advice
 // (none until its node sets it, then the node's), never the legacy store's 'remove-node ... empty
-// data directory ... seeded'; red when they append storeRepairAdvice whatever the store] (review R2
-// F-4). The legacy store keeps its advice.
+// data directory ... seeded'; red when they append storeRepairAdvice whatever the store]. The legacy
+// store keeps its advice.
 func TestTheRingStoresRuntimeRefusalsCarryItsNodesAdvice(t *testing.T) {
 	refusals := func(dir string) map[string]error {
 		return map[string]error{

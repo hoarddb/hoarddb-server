@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// goldenRow is one route of the build doc's Appendix A: the statements that
-// exercise it, run on a fresh server after goldenFixture (and, if given,
-// setup, whose output is not recorded).
+// goldenRow is one print route: the statements that exercise it, run on a
+// fresh server after goldenFixture (and, if given, setup, whose output is not
+// recorded).
 type goldenRow struct {
 	slug       string
 	setup      []string
@@ -277,15 +277,5 @@ var goldenRows = []goldenRow{
 	// Statements that do not parse.
 	{slug: "parse-errors", statements: []string{
 		"db.Users.", "count Users", "db.Users.foo()", "FROM x", `db.Users.find(`, "use app extra", "create bucket", "show nothing",
-	}},
-
-	// dump and restore as REPL statements (the verbs' own summaries and exit
-	// codes are pinned in TestVerbSummariesAndExitCodesUnchanged). Flags must
-	// precede the positional scope, which the third statement records.
-	{slug: "dump-statement", statements: []string{
-		"dump --out {OUT}/d1 app", "dump --out {OUT}/d1 nope", "dump --out {OUT}/d2 app Users", "dump --out {OUT}/d3 app Nope", "dump app --out {OUT}/d4",
-	}},
-	{slug: "restore-statement", setup: []string{"dump --out {OUT}/d1 app"}, statements: []string{
-		"restore --dry-run --dir {OUT}/d1", "restore --drop --dir {OUT}/d1", "restore --dir {OUT}/d1", "restore --dir {OUT}/none", "restore extra",
 	}},
 }

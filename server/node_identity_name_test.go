@@ -8,11 +8,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// BUG-0172 and BUG-1053 on a one-member cluster (cluster-always-on spec 7.3, step A3). NodeUser is
-// the name a node presents to its peers. An account with the same name blurs audit attribution, so
-// no path may create one, and no login may use one. The path that refuses the creation is the
-// cluster's own command validation (server/cluster/fsm_users.go), and the path that refuses the
-// login is the exchange (server/auth_exchange.go): both stay after A4.
+// BUG-0172 and BUG-1053 on a one-member cluster. NodeUser is the name a node presents to its
+// peers. An account with the same name blurs audit attribution, so no path may create one, and no
+// login may use one. The path that refuses the creation is the cluster's own command validation
+// (server/cluster/fsm_users.go), and the path that refuses the login is the exchange
+// (server/auth_exchange.go).
 
 // TestCreateUserRefusesTheNodeIdentityName: creating a user over the ring's admin command names
 // the reserved name and the fix, and leaves the cluster's table without the account.

@@ -99,8 +99,8 @@ type seedRowCase struct {
 	out  SeedOutcome
 }
 
-// seedRowCases is one case per line of the build doc's §4.5 decision table,
-// plus one per gap-filling row this unit added (each named "gap/").
+// seedRowCases is one case per line of the decision table, plus one per
+// gap-filling row (each named "gap/").
 func seedRowCases() []seedRowCase {
 	var cases []seedRowCase
 	add := func(name string, rec SeedRecord, ev SeedEvent, want SeedRecord, out SeedOutcome) {
@@ -173,8 +173,8 @@ func seedRowCases() []seedRowCase {
 		seedRec(SeedSeeding, PhaseSnapshot, seedWithCursor("k5"), seedWithDirty(100)), SeedOutcome{Phase: PhaseSnapshot, ApplyChunk: true, Sync: true})
 	finalChunk := chunk
 	finalChunk.Final = true
-	// The final chunk syncs on the same threshold as any other (seeding-speed-note.md): the
-	// ready record's synced commit makes it durable.
+	// The final chunk syncs on the same threshold as any other: the ready record's synced
+	// commit makes it durable.
 	add("ChunkStored/final", seedRec(SeedSeeding, PhaseSnapshot, seedWithCursor("k2")), finalChunk,
 		seedRec(SeedSeeding, PhaseBuffer, seedWithCursor("k5"), seedWithDirty(40)), SeedOutcome{Phase: PhaseBuffer, ApplyChunk: true})
 	add("ChunkStored/final-sync-at-threshold", seedRec(SeedSeeding, PhaseSnapshot, seedWithCursor("k2"), seedWithDirty(60)), finalChunk,
@@ -317,8 +317,8 @@ func seedRowCases() []seedRowCase {
 	return cases
 }
 
-// TestSeedEveryRowOfTheDecisionTable runs one case per line of the build doc's
-// §4.5 table, and per gap-filling row, checking the record and the outcome.
+// TestSeedEveryRowOfTheDecisionTable runs one case per line of the decision
+// table, and per gap-filling row, checking the record and the outcome.
 func TestSeedEveryRowOfTheDecisionTable(t *testing.T) {
 	for _, c := range seedRowCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -423,8 +423,8 @@ func TestSeedEveryEventClassHasExactlyOneRow(t *testing.T) {
 	t.Logf("enumerated %d event classes over %d event kinds, each with exactly one row", len(classes), len(kinds))
 }
 
-// TestSeedRefusalsAndRestartsNeverChangeState is the shared rule of build doc
-// §4: a row that returns a restart or a refusal leaves every field as it was.
+// TestSeedRefusalsAndRestartsNeverChangeState is the shared rule: a row that
+// returns a restart or a refusal leaves every field as it was.
 func TestSeedRefusalsAndRestartsNeverChangeState(t *testing.T) {
 	checked := 0
 	for _, c := range seedClasses() {
@@ -637,8 +637,8 @@ func TestARetireIsNotCancellable(t *testing.T) {
 	if r.State != SeedRetiring {
 		t.Errorf("a second retire order moved retiring to %d", r.State)
 	}
-	// The way out: delete finishes, the caller removes the record (seeding §8),
-	// and the next attempt starts from the absent record.
+	// The way out: delete finishes, the caller removes the record, and the next
+	// attempt starts from the absent record.
 	r.Apply(RetireDeleted{}, seedCfg)
 	if r.State != SeedRetired {
 		t.Errorf("RetireDeleted left state %d, want retired", r.State)

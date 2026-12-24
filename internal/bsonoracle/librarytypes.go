@@ -14,13 +14,13 @@ import (
 	vendorprimitive "go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// The shim's codecs for the library's types (bson-codec-spec 9.1). A library
-// scalar or container is registered on the shim's private vendor registry,
-// and its codec delegates to the vendor's own codec for the matching vendor
-// type: the library value is turned into the vendor's, the vendor writes the
-// bytes, and on the way back the vendor reads into its type and the result is
-// turned into the library's. The vendor therefore stays the author of every
-// byte, and a library type is never encoded by anything but the vendor.
+// The shim's codecs for the library's types. A library scalar or container is
+// registered on the shim's private vendor registry, and its codec delegates
+// to the vendor's own codec for the matching vendor type: the library value
+// is turned into the vendor's, the vendor writes the bytes, and on the way
+// back the vendor reads into its type and the result is turned into the
+// library's. The vendor therefore stays the author of every byte, and a
+// library type is never encoded by anything but the vendor.
 
 func init() {
 	registerLibraryTypes(vendorRegistry)
@@ -197,10 +197,10 @@ func toLibraryScalar(vendorValue any) (any, bool) {
 }
 
 // Convert returns the library's form of a value the vendor decoded, keeping
-// the container types of spec 5.3 D1 to D7: the vendor's D, M and A become the
-// library's, a map[string]any or []any keeps its type with its elements
-// converted, and a vendor scalar becomes the library scalar. Anything else is
-// returned as it is. The vendor's value is not changed.
+// the container types: the vendor's D, M and A become the library's, a
+// map[string]any or []any keeps its type with its elements converted, and a
+// vendor scalar becomes the library scalar. Anything else is returned as it
+// is. The vendor's value is not changed.
 func Convert(vendorValue any) any {
 	switch typed := vendorValue.(type) {
 	case vendorbson.D:

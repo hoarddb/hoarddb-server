@@ -31,10 +31,10 @@ func releaseClause(level uint8, node string) string {
 	return fmt.Sprintf("(this build records no release for version %d; run hoarddb-server -v on a cluster member and start %s on that build or later)", level, node)
 }
 
-// StateRangeRefusal is the text of a peer whose range does not overlap this build's, as 9.4 text 1
-// of the mixed-build spec words it. channel is the channel word the connection used. It takes the
-// cluster's version from cluster.Writes, which is the applied version for a node that is not held;
-// an acceptor passes the version it applied itself (stateRangeRefusalAt).
+// StateRangeRefusal is the text of a peer whose range does not overlap this build's. channel is
+// the channel word the connection used. It takes the cluster's version from cluster.Writes, which
+// is the applied version for a node that is not held; an acceptor passes the version it applied
+// itself (stateRangeRefusalAt).
 func StateRangeRefusal(channel, node string, cluster, peer StateRange) string {
 	return stateRangeRefusalAt(channel, node, cluster, cluster.Writes, peer)
 }
@@ -53,13 +53,12 @@ func stateRangeRefusalAt(channel, node string, cluster StateRange, version uint8
 	// A peer that writes above this build's Max has seen a version this build cannot run. This node
 	// cannot tell from the handshake whether the cluster moved past it or the peer's build is too
 	// new for the cluster, so the text gives the operator the check and the fix of each. The text
-	// ships frozen in release 1 (cluster-version spec 4.8), where it is the only branch a valid
-	// later-release range can reach.
+	// ships frozen in release 1, where it is the only branch a valid later-release range can reach.
 	if peer.Valid() && peer.Writes > cluster.Max {
 		return peerWritesAboveMaxRefusal(channel, node, cluster, version, peer)
 	}
 	// A peer whose oldest version is above the cluster's is more than one release newer: a cluster
-	// moves one release at a time, so the text names that and never advises a skip (spec 7.6).
+	// moves one release at a time, so the text names that and never advises a skip.
 	if peer.Min > clusterLevel {
 		return fmt.Sprintf("refused %s connection from node %q: it speaks state versions %d-%d (writes %d), and its oldest version, %d, is above this cluster's version %d: "+
 			"it is more than one release newer, and a cluster moves one release at a time. "+
@@ -80,7 +79,7 @@ func stateRangeRefusalAt(channel, node string, cluster StateRange, version uint8
 // because a v1.1 directory is not opened by this build and the node's data has to be moved. own is
 // the refusing node's declared range, not the build's: a node that declares two versions (the
 // persona of the rolling tests, or the first level-raising release) does not run one version only,
-// and the sentence is dropped (cluster-version spec 7.6).
+// and the sentence is dropped.
 func singleVersionSentence(own StateRange) string {
 	if own.Min != own.Max {
 		return ""
@@ -225,7 +224,7 @@ func (e *rangeRefusal) Unwrap() error { return e.refusal }
 // holdWarnEvery is the gap between two WARN lines of a node held below its Min.
 var holdWarnEvery = time.Minute
 
-// holdWarning is the line a node held below its Min logs (R6). It gives no finalize advice: on a
+// holdWarning is the line a node held below its Min logs. It gives no finalize advice: on a
 // cluster whose every member skipped a release, finalizing would commit the skip.
 func (r *Raft) holdWarning() string {
 	version := r.ClusterVersion()

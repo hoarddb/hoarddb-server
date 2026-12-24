@@ -36,7 +36,7 @@ func (b *lockedBuffer) String() string {
 }
 
 // captureNodeLog routes the process's slog output into a buffer for the test, where the node's
-// operator lines (L-A1, W1) go.
+// operator lines go.
 func captureNodeLog(t *testing.T) *lockedBuffer {
 	t.Helper()
 	sink := &lockedBuffer{}
@@ -86,10 +86,10 @@ func seatOf(t *testing.T, c *harness.Cluster, id, member string) string {
 	return seat
 }
 
-// TestASoleMemberRestartedWithANewAddressUpdatesItsRowAndSeat (A1b-1): a one-node cluster is
-// stopped and opened again on the same directory advertising another address of the same host. The
-// row's data and client addresses and the library's seat all name the new values, one ledger entry
-// was appended, and the node's data survived.
+// TestASoleMemberRestartedWithANewAddressUpdatesItsRowAndSeat: a one-node cluster is stopped and
+// opened again on the same directory advertising another address of the same host. The row's data
+// and client addresses and the library's seat all name the new values, one ledger entry was
+// appended, and the node's data survived.
 func TestASoleMemberRestartedWithANewAddressUpdatesItsRowAndSeat(t *testing.T) {
 	sink := captureNodeLog(t)
 	c := harness.NewCluster(t, 1, harness.Options{ClientAddr: clientBeside})
@@ -117,8 +117,9 @@ func TestASoleMemberRestartedWithANewAddressUpdatesItsRowAndSeat(t *testing.T) {
 	}
 }
 
-// TestAMemberWithPeersNeverRewritesItsOwnAddress (A1b-4): with a second member, a restart with
-// another advertise leaves the row where it was and logs W1 naming both addresses and the repair.
+// TestAMemberWithPeersNeverRewritesItsOwnAddress: with a second member, a restart with another
+// advertise leaves the row where it was and logs a warning naming both addresses and the
+// repair.
 func TestAMemberWithPeersNeverRewritesItsOwnAddress(t *testing.T) {
 	sink := captureNodeLog(t)
 	c := harness.NewCluster(t, 2, harness.Options{NoDetection: true})
@@ -141,9 +142,9 @@ func TestAMemberWithPeersNeverRewritesItsOwnAddress(t *testing.T) {
 	}
 }
 
-// TestJoinOfARoutableNodeToALoopbackFounderIsRefusedWithN1 (A1b-5): a founder committed at a
-// loopback address refuses a routable joiner and changes nothing; after the founder is restarted
-// with an advertise, the same join completes.
+// TestJoinOfARoutableNodeToALoopbackFounderIsRefusedWithN1: a founder committed at a loopback
+// address refuses a routable joiner and changes nothing; after the founder is restarted with an
+// advertise, the same join completes.
 func TestJoinOfARoutableNodeToALoopbackFounderIsRefusedWithN1(t *testing.T) {
 	c := harness.NewCluster(t, 1, harness.Options{Late: 1, Voters: 3, NoDetection: true, JoinerActivation: true})
 	joinerAddr := routable(c.Addr("n2"))
@@ -173,8 +174,8 @@ func TestJoinOfARoutableNodeToALoopbackFounderIsRefusedWithN1(t *testing.T) {
 	}
 }
 
-// TestDuplicateNodeIDRefusalNamesHOARDDBNODEID (A1b-6): the refusal a second machine meets when
-// it took a member's name from its host name says how to give it another.
+// TestDuplicateNodeIDRefusalNamesHOARDDBNODEID: the refusal a second machine meets when it took
+// a member's name from its host name says how to give it another.
 func TestDuplicateNodeIDRefusalNamesHOARDDBNODEID(t *testing.T) {
 	c := harness.NewCluster(t, 2, harness.Options{NoDetection: true})
 	typed := "192.0.2.99:4433"
@@ -190,9 +191,9 @@ func TestDuplicateNodeIDRefusalNamesHOARDDBNODEID(t *testing.T) {
 	}
 }
 
-// TestAnEmptyOneNodeClusterRestartedRoutableThenJoinedGrows (A1b-9): an empty one-node cluster that
-// started on loopback is restarted with a routable advertise, two more nodes join, all three are
-// active, and a write on one is read on the other.
+// TestAnEmptyOneNodeClusterRestartedRoutableThenJoinedGrows: an empty one-node cluster that started
+// on loopback is restarted with a routable advertise, two more nodes join, all three are active,
+// and a write on one is read on the other.
 func TestAnEmptyOneNodeClusterRestartedRoutableThenJoinedGrows(t *testing.T) {
 	c := harness.NewCluster(t, 1, harness.Options{Late: 2, Voters: 3, NoDetection: true, JoinerActivation: true})
 	for _, id := range []string{"n2", "n3"} {

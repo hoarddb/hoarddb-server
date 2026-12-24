@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// The proposal budget as a test option of the server host (ring user store step M2b.2, spec 11): a
-// test that runs a cluster without a quorum sets one budget, and both the ring node's proposals and
-// the user binding's deadline end at it, so a no-quorum case costs seconds, not the 20 s
-// production deadline. Production never sets it.
+// The proposal budget as a test option of the server host: a test that runs a cluster without a
+// quorum sets one budget, and both the ring node's proposals and the user binding's deadline end at
+// it, so a no-quorum case costs seconds, not the 20 s production deadline. Production never sets
+// it.
 
 // TestTheProposalBudgetTestOptionReachesTheNodeAndTheUserBinding: the budget set on the service is
 // the node's ProposalBudget and the user binding's deadline; unset, the binding keeps the

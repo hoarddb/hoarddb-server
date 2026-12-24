@@ -61,9 +61,9 @@ type WALCursor struct {
 	offset       int64
 	nextSeq      uint64
 	// lastSeq is the sequence of the entry the cursor last passed, 0 when it
-	// has passed none. A v2 entry after it must rise above it (spec §3.3's
-	// rising-sequence rule), across segments and across ReadBatch calls: a
-	// call that started from nothing would skip a lower entry as one below the
+	// has passed none. A v2 entry after it must rise above it (the
+	// rising-sequence rule), across segments and across ReadBatch calls: a call
+	// that started from nothing would skip a lower entry as one below the
 	// sequence wanted.
 	lastSeq uint64
 }
@@ -246,8 +246,9 @@ func (w *WAL) openCursorOnce(from uint64) (WALCursor, error) {
 
 	offset := view.start
 	var lastSeq uint64
+	lastGoodOffset := int64(-1)
 	for offset < view.limit {
-		frame, err := view.frame(offset)
+		frame, err := view.frame(offset, lastSeq, lastGoodOffset)
 		if err != nil {
 			return WALCursor{}, err
 		}
@@ -262,6 +263,7 @@ func (w *WAL) openCursorOnce(from uint64) (WALCursor, error) {
 			break
 		}
 		lastSeq = frame.seq
+		lastGoodOffset = offset
 		offset += frame.size
 	}
 	return WALCursor{segmentIndex: chosen.index, offset: offset, nextSeq: from, lastSeq: lastSeq}, nil
@@ -396,18 +398,23 @@ func (w *WAL) readBatchOnce(cur WALCursor, upTo uint64, maxBytes int) ([]WALEntr
 // stopped it before the end of the segment.
 func (w *WAL) drainSegment(view *walSegmentView, cur *WALCursor, batch *[]WALEntry, batchBytes *int, upTo uint64, maxBytes int) (bool, error) {
 	cur.offset = max(cur.offset, view.start)
+	lastGoodSeq := cur.lastSeq
+	lastGoodOffset := int64(-1)
 	for cur.offset < view.limit {
 		if w.readDecodeHook != nil {
 			w.readDecodeHook()
 		}
-		entry, size, err := view.readEntry(cur.offset)
+		entryOffset := cur.offset
+		entry, size, err := view.readEntry(entryOffset, lastGoodSeq, lastGoodOffset)
 		if err != nil {
 			return false, err
 		}
 		if view.format.v2 && cur.lastSeq != 0 && entry.Seq <= cur.lastSeq {
-			return false, fmt.Errorf("WAL segment %s is damaged at offset %d: its entry's sequence %d does not rise above %d, the one before it",
-				view.name, cur.offset, entry.Seq, cur.lastSeq)
+			return false, view.damage(entryOffset,
+				fmt.Sprintf("entry at offset %d has sequence %d, which does not rise above %d", entryOffset, entry.Seq, cur.lastSeq),
+				lastGoodSeq, lastGoodOffset)
 		}
+		lastGoodSeq, lastGoodOffset = entry.Seq, entryOffset
 		// lastSeq moves only with the offset: an entry a bound stops at below
 		// is read again by the next call and must not be compared to itself.
 		if entry.Seq < cur.nextSeq {
@@ -443,6 +450,7 @@ func (w *WAL) drainSegment(view *walSegmentView, cur *WALCursor, batch *[]WALEnt
 // walSegmentView reads the entries of one open segment without the append lock.
 type walSegmentView struct {
 	file   *os.File
+	w      *WAL
 	name   string
 	index  int
 	start  int64 // offset of the first entry: past the file header, if any
@@ -462,7 +470,7 @@ func (w *WAL) openSegmentView(seg segmentRef, limit int64) (*walSegmentView, err
 	if err != nil {
 		return nil, fmt.Errorf("opening WAL segment %s to read it: %w", seg.name, err)
 	}
-	view := &walSegmentView{file: file, name: seg.name, index: seg.index}
+	view := &walSegmentView{file: file, w: w, name: seg.name, index: seg.index}
 	info, err := file.Stat()
 	if err != nil {
 		view.close()
@@ -472,10 +480,10 @@ func (w *WAL) openSegmentView(seg segmentRef, limit int64) (*walSegmentView, err
 	if limit >= 0 && limit < view.limit {
 		view.limit = limit
 	}
-	format, err := readSegmentFormat(file, view.limit, seg.name)
+	format, err := w.rules().readFormat(file, view.limit, seg)
 	if err != nil {
 		view.close()
-		return nil, err
+		return nil, w.readerHeaderRefusal(seg, err)
 	}
 	view.format = format
 	view.start = format.entryStart()
@@ -487,7 +495,7 @@ func (w *WAL) openSegmentView(seg segmentRef, limit int64) (*walSegmentView, err
 	}
 	if format.v2 && view.limit >= view.start+8 {
 		// A zero first word means the segment holds no entry, whatever its
-		// size (spec §3.3): the reader sees an empty segment, not damage.
+		// size: the reader sees an empty segment, not damage.
 		word := make([]byte, 8)
 		if _, err := file.ReadAt(word, view.start); err != nil {
 			view.close()
@@ -527,27 +535,30 @@ type walFrame struct {
 	checksummed bool
 }
 
-func (v *walSegmentView) frame(offset int64) (walFrame, error) {
+func (v *walSegmentView) frame(offset int64, lastGoodSeq uint64, lastGoodOffset int64) (walFrame, error) {
 	framing := make([]byte, 8+walSeqFieldLen)
 	if v.limit-offset < int64(len(framing)) {
-		return walFrame{}, fmt.Errorf("WAL segment %s ends inside an entry header at offset %d", v.name, offset)
+		return walFrame{}, v.damage(offset, fmt.Sprintf("entry at offset %d ends inside an entry header", offset), lastGoodSeq, lastGoodOffset)
 	}
 	if _, err := v.file.ReadAt(framing, offset); err != nil {
 		return walFrame{}, fmt.Errorf("reading the entry header at offset %d of WAL segment %s: %w", offset, v.name, err)
 	}
 	word := binary.BigEndian.Uint64(framing[:8])
 	seq := binary.BigEndian.Uint64(framing[8:])
+	if v.format.v2 && word == 0 {
+		return walFrame{}, v.damage(offset, fmt.Sprintf("zeros from offset %d", offset), lastGoodSeq, lastGoodOffset)
+	}
 	if v.format.sealed {
 		onDiskLen := int64(uint32(word))
 		if onDiskLen < walSealedMinOnDisk || onDiskLen > int64(walSealedMaxOnDisk) || onDiskLen > v.limit-offset-int64(len(framing)) {
-			return walFrame{}, fmt.Errorf("WAL segment %s has an implausible entry length %d at offset %d", v.name, onDiskLen, offset)
+			return walFrame{}, v.damage(offset, fmt.Sprintf("implausible entry length %d at offset %d", onDiskLen, offset), lastGoodSeq, lastGoodOffset)
 		}
 		return walFrame{seq: seq, bodyLen: int(onDiskLen), size: int64(len(framing)) + onDiskLen, checksum: uint32(word >> 32), checksummed: true}, nil
 	}
 	bodyLen, checksum, _ := decodeWALHeader(word)
 	checksummed := v.format.checksumVerified(checksum)
 	if bodyLen < walMinEntrySize || bodyLen > walMaxEntrySize || int64(bodyLen) > v.limit-offset-8 {
-		return walFrame{}, fmt.Errorf("WAL segment %s has an implausible entry length %d at offset %d", v.name, bodyLen, offset)
+		return walFrame{}, v.damage(offset, fmt.Sprintf("implausible entry length %d at offset %d", bodyLen, offset), lastGoodSeq, lastGoodOffset)
 	}
 	return walFrame{seq: seq, bodyLen: bodyLen, size: 8 + int64(bodyLen), checksum: checksum, checksummed: checksummed}, nil
 }
@@ -556,45 +567,137 @@ func (v *walSegmentView) frame(offset int64) (walFrame, error) {
 // Damage is an error here and never a torn tail: the reader looks only at bytes
 // that were complete entries when it started, so a failed checksum is the log
 // being damaged and not a write in progress.
-func (v *walSegmentView) readEntry(offset int64) (WALEntry, int64, error) {
-	frame, err := v.frame(offset)
+func (v *walSegmentView) readEntry(offset int64, lastGoodSeq uint64, lastGoodOffset int64) (WALEntry, int64, error) {
+	frame, err := v.frame(offset, lastGoodSeq, lastGoodOffset)
 	if err != nil {
 		return WALEntry{}, 0, err
 	}
 	if v.format.sealed {
-		return v.readSealedEntry(offset, frame)
+		return v.readSealedEntry(offset, frame, lastGoodSeq, lastGoodOffset)
 	}
 	body := make([]byte, frame.bodyLen)
 	if _, err := v.file.ReadAt(body, offset+8); err != nil {
 		return WALEntry{}, 0, fmt.Errorf("reading the entry at offset %d of WAL segment %s: %w", offset, v.name, err)
 	}
 	if frame.checksummed && v.format.checksum(nil, body) != frame.checksum {
-		return WALEntry{}, 0, fmt.Errorf("WAL segment %s: the entry at offset %d failed its checksum", v.name, offset)
+		return WALEntry{}, 0, v.checksumFailure(offset, lastGoodSeq, lastGoodOffset)
 	}
 	entry, err := parseWALEntry(body[8:], frame.seq)
 	if err != nil {
+		if frame.checksummed {
+			return WALEntry{}, 0, unparsableEntry(v.w.dir, v.name, offset, frame.seq, err)
+		}
 		return WALEntry{}, 0, fmt.Errorf("WAL segment %s: the entry at offset %d (sequence %d) cannot be read: %w", v.name, offset, frame.seq, err)
 	}
 	return entry, frame.size, nil
 }
 
-func (v *walSegmentView) readSealedEntry(offset int64, frame walFrame) (WALEntry, int64, error) {
+// damage returns the reader's refusal for damage at offset in this segment. It
+// is the same WALDamagedError type as the open, with the last good entry, the
+// later segment count and bytes, and the log's chain floor: no setting skips a
+// damaged entry, since the entries after it cannot be trusted to be a complete
+// history.
+func (v *walSegmentView) damage(offset int64, reason string, lastGoodSeq uint64, lastGoodOffset int64) error {
+	damaged, err := v.w.readerDamageError(v.name, v.file.Name(), v.index, offset, reason, lastGoodSeq, lastGoodOffset)
+	if err != nil {
+		return fmt.Errorf("building the refusal for damage in WAL segment %s: %w", v.name, err)
+	}
+	return damaged
+}
+
+// checksumFailure is the refusal for an entry that fails its checksum.
+func (v *walSegmentView) checksumFailure(offset int64, lastGoodSeq uint64, lastGoodOffset int64) error {
+	return v.damage(offset, fmt.Sprintf("entry at offset %d failed its checksum", offset), lastGoodSeq, lastGoodOffset)
+}
+
+// readerHeaderRefusal is the reader's refusal for a damaged segment header met
+// in err: damage at offset 0 of seg, with no good entry in it (BUG-1264). Any
+// other error is returned as it is.
+func (w *WAL) readerHeaderRefusal(seg segmentRef, err error) error {
+	var headerDamaged *walHeaderDamageError
+	if !errors.As(err, &headerDamaged) {
+		return err
+	}
+	damaged, buildErr := w.readerDamageError(seg.name, filepath.Join(w.dir, seg.name), seg.index, 0, headerDamaged.refusalReason(), 0, -1)
+	if buildErr != nil {
+		return fmt.Errorf("building the refusal for the damaged header of WAL segment %s: %w", seg.name, buildErr)
+	}
+	damaged.HeaderDamaged = true
+	return damaged
+}
+
+func (w *WAL) readerDamageError(segName, segPath string, segIndex int, offset int64, reason string, lastGoodSeq uint64, lastGoodOffset int64) (*WALDamagedError, error) {
+	segmentInfo, err := os.Stat(segPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat WAL segment %s: %w", segName, err)
+	}
+	laterSegments := 0
+	var laterBytes int64
+	for _, seg := range w.listSegments() {
+		if seg.index <= segIndex {
+			continue
+		}
+		laterSegments++
+		info, err := os.Stat(filepath.Join(w.dir, seg.name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("measuring WAL segment %s for a damage refusal: %w", seg.name, err)
+		}
+		laterBytes += info.Size()
+	}
+	return &WALDamagedError{
+		Segment:        segName,
+		Path:           segPath,
+		Offset:         offset,
+		Reason:         reason,
+		LastGoodSeq:    lastGoodSeq,
+		LastGoodOffset: lastGoodOffset,
+		BelowNewest:    laterSegments > 0,
+		LaterSegments:  laterSegments,
+		ChainFloor:     w.chainFloor,
+		DiscardBytes:   segmentInfo.Size() - offset + laterBytes,
+		FoundByReader:  true,
+	}, nil
+}
+
+func (v *walSegmentView) readSealedEntry(offset int64, frame walFrame, lastGoodSeq uint64, lastGoodOffset int64) (WALEntry, int64, error) {
 	onDisk := make([]byte, frame.bodyLen)
 	if _, err := v.file.ReadAt(onDisk, offset+8+walSeqFieldLen); err != nil {
 		return WALEntry{}, 0, fmt.Errorf("reading the entry at offset %d of WAL segment %s: %w", offset, v.name, err)
 	}
 	if v.format.checksum(binary.BigEndian.AppendUint64(nil, frame.seq), onDisk) != frame.checksum {
-		return WALEntry{}, 0, fmt.Errorf("WAL segment %s: the entry at offset %d failed its checksum", v.name, offset)
+		return WALEntry{}, 0, v.checksumFailure(offset, lastGoodSeq, lastGoodOffset)
 	}
 	body, err := v.aead.Open(nil, onDisk[:walNonceLen], onDisk[walNonceLen:], walEntryAAD(v.format.header, frame.seq, offset))
 	if err != nil {
-		return WALEntry{}, 0, fmt.Errorf(
-			"WAL segment %s is corrupt: the entry at offset %d (sequence %d, epoch %d) passed its checksum but could not be decrypted: %w",
-			v.name, offset, frame.seq, v.format.epochID, err)
+		return WALEntry{}, 0, undecryptableEntry(v.w.dir, v.name, offset, frame.seq, v.format.epochID, err)
 	}
 	entry, err := parseWALEntry(body, frame.seq)
 	if err != nil {
-		return WALEntry{}, 0, fmt.Errorf("WAL segment %s: the entry at offset %d (sequence %d) decrypted but cannot be read: %w", v.name, offset, frame.seq, err)
+		return WALEntry{}, 0, unparsableEntry(v.w.dir, v.name, offset, frame.seq, err)
 	}
 	return entry, frame.size, nil
+}
+
+// undecryptableEntry is the refusal for a sealed entry that passed its checksum
+// and failed the AEAD open. The checksum rules out a torn or bit-flipped write,
+// so the cause is a wrong key or an altered entry. It is deliberately not a
+// WALDamagedError: its -repair-log command would discard this entry and every
+// later one, which the keystore that wrote them can still read.
+func undecryptableEntry(walDir, segName string, offset int64, seq, epoch uint64, cause error) error {
+	return fmt.Errorf("WAL segment %s is corrupt: the entry at offset %d (sequence %d, epoch %d) passed its checksum but could not be decrypted, so it has been altered or the wrong key was offered (%w). "+
+		"First start the node with the encryption keystore that wrote the segment; if it already has that keystore, the entry was altered: stop the node, %s",
+		segName, offset, seq, epoch, cause, keepLogAndRebuildAdvice(walDir))
+}
+
+// unparsableEntry is the refusal for an entry that passed its checksum (or its
+// AEAD open) and does not parse. It was written whole, so the writer was a build
+// this one cannot read; like undecryptableEntry it offers no -repair-log, which
+// would discard entries that build can read.
+func unparsableEntry(walDir, segName string, offset int64, seq uint64, cause error) error {
+	return fmt.Errorf("WAL segment %s has an entry at offset %d (sequence %d) that passed its checksum and cannot be read (%w). "+
+		"It was written whole, so a hoardDB build this one cannot read wrote it: start the node with the hoarddb-server build that wrote the log. If you do not have that build, stop the node, %s",
+		segName, offset, seq, cause, keepLogAndRebuildAdvice(walDir))
 }

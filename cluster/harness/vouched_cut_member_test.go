@@ -16,13 +16,12 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/wire"
 )
 
-// TestAMemberWhoseStoreWasMovedAsideIsRefusedAndCommittedStateIsKept: [GUARD store-vouched-cut
-// review R-1, a real seeded joiner: three nodes at RF 2 hold a few documents, a fourth joins and
-// pulls its pairs by seed (data that never passed through its log), is activated and killed, and its
-// store directory is moved aside. The restart is refused with the member clause, naming the store,
-// writing nothing into it; the cluster's committed state is untouched; the directory put back opens
-// again]. Red when the node takes the empty directory as a first start and serves its seeded pairs
-// empty.
+// TestAMemberWhoseStoreWasMovedAsideIsRefusedAndCommittedStateIsKept: [GUARD, a real seeded joiner:
+// three nodes at RF 2 hold a few documents, a fourth joins and pulls its pairs by seed (data that
+// never passed through its log), is activated and killed, and its store directory is moved aside.
+// The restart is refused with the member clause, naming the store, writing nothing into it; the
+// cluster's committed state is untouched; the directory put back opens again]. Red when the node
+// takes the empty directory as a first start and serves its seeded pairs empty.
 func TestAMemberWhoseStoreWasMovedAsideIsRefusedAndCommittedStateIsKept(t *testing.T) {
 	const (
 		database = "vc"

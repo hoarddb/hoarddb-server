@@ -87,6 +87,22 @@ func (k pendingKV) ValueThreshold() int64 {
 	return 0
 }
 
+// ValueThresholdFor and MaxValueBytesFor are the store's, for the same reason.
+func (k pendingKV) ValueThresholdFor(db, bucketID uint64) int64 {
+	if scoped, ok := k.KV.(scopedValueLimits); ok {
+		return scoped.ValueThresholdFor(db, bucketID)
+	}
+	return k.ValueThreshold()
+}
+
+// MaxValueBytesFor: see ValueThresholdFor.
+func (k pendingKV) MaxValueBytesFor(db, bucketID uint64) int64 {
+	if scoped, ok := k.KV.(scopedValueLimits); ok {
+		return scoped.MaxValueBytesFor(db, bucketID)
+	}
+	return 0
+}
+
 // heldView is an overlay handed out as a snapshot its reader does not own.
 type heldView struct {
 	storage.KVOverlay

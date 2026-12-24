@@ -88,6 +88,12 @@ func describeTypeErrors(path string, typeErr *yaml.TypeError) error {
 				continue
 			}
 		}
+		if section.name == "tcp" {
+			if removed := removedTCPFileKey(path, line, key); removed != "" {
+				problems = append(problems, removed)
+				continue
+			}
+		}
 		if section.name == "hash_ring" {
 			if removed := removedSeedFileKey(path, line, key); removed != "" {
 				problems = append(problems, removed)

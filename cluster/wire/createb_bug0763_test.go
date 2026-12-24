@@ -66,7 +66,7 @@ func TestCreateRefusalNamesTheBucketAndDatabaseWhenTheOwnerHasNotAppliedTheDatab
 }
 
 // TestCreateRefusalNamesTheBucketAndDatabaseOfAForwardedFrame is the forwarded-frame text of
-// BUG-0763 part 1 (Node.notAppliedYet): the frame carries the database's id, not its name.
+// BUG-0763 (Node.notAppliedYet): the frame carries the database's id, not its name.
 func TestCreateRefusalNamesTheBucketAndDatabaseOfAForwardedFrame(t *testing.T) {
 	node := catchUpNode(t)
 	forwarded := node.notAppliedYet(transport.Envelope{DBID: u39DB, Slot: 4, StateSeq: uint64(node.raft.StateSeq()) + 9}, "write")

@@ -18,9 +18,9 @@ func vouchedTestKeySource() ([]byte, error) { return vouchedTestKey, nil }
 
 // vouchedTestStoreKey, when not nil, is the key function every vouched test store opens with
 // (openVouchedTestStore): withVouchedTestKey sets it for one test, so the encrypted variants and
-// the regression runs with a key reuse the plaintext tests' builders instead of copies of them
-// (ring encryption at rest spec §9.1 step 5). None of the tests that open through it calls
-// t.Parallel, so no other test runs while it is set.
+// the regression runs with a key reuse the plaintext tests' builders instead of copies of them.
+// None of the tests that open through it calls t.Parallel, so no other test runs while it is
+// set.
 var vouchedTestStoreKey func() ([]byte, error)
 
 // sealedVouchedTestStores counts the stores openVouchedTestStore found sealed on disk after an
@@ -88,7 +88,7 @@ func withVouchedTestKey(t *testing.T) {
 // isFirstFlushRefusal reports whether err is the guard's refusal of a table the MANIFEST does not
 // name in a store whose MANIFEST names none: the state of a crash during the very first flush,
 // which a plaintext store repairs when confirmFirstFlushCrash can read the table and its log, and
-// a sealed store refuses (spec §7).
+// a sealed store refuses.
 func isFirstFlushRefusal(err error) bool {
 	var damaged *StoreDamagedError
 	return errors.As(err, &damaged) && strings.Contains(damaged.Damage, badger.ManifestFilename+" names no table")
@@ -105,8 +105,7 @@ func requireSealedStore(t *testing.T, dir string) {
 // TestOpenVouchedBadgerKVWithAKeySealsTheStore: [GUARD the vouched open passes the key it is
 // given to Badger, so the ring store is sealed; red when OpenVouchedBadgerKVChecked passes nil to
 // badgerOptions: the key registry then opens with an empty key]. A reopen with the key reads the
-// vouched commit back, and the marker stays plaintext beside the sealed files (ring encryption at
-// rest spec §3.2, §9.1 step 1).
+// vouched commit back, and the marker stays plaintext beside the sealed files.
 func TestOpenVouchedBadgerKVWithAKeySealsTheStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "badger")
 	kv, err := OpenVouchedBadgerKVChecked(dir, vouchedTestTuning, vouchedTestKeySource, nil)
@@ -139,10 +138,9 @@ func TestOpenVouchedBadgerKVWithAKeySealsTheStore(t *testing.T) {
 // read a sealed table or log, so the guard refuses the table the MANIFEST does not name; red when
 // the key is not passed through the vouched open: the plaintext store is then repaired and
 // reopens]. The refusal is the first-flush refusal, a vouched-open refusal the node adds its
-// advice to; no .first-flush-crash file is left, and the table stays in place (ring encryption at
-// rest spec §7 and §9.1 step 5, ruling 4: accepted). It replaces merge 1's
-// TestAnEncryptedRingStoreKilledInItsFirstFlushIsRefused, which built the same image by a copy of
-// the plaintext test's steps.
+// advice to; no .first-flush-crash file is left, and the table stays in place (accepted). It
+// replaces merge 1's TestAnEncryptedRingStoreKilledInItsFirstFlushIsRefused, which built the same
+// image by a copy of the plaintext test's steps.
 func TestAVouchedStoreCutDuringItsFirstFlushIsRefusedWhenEncrypted(t *testing.T) {
 	withVouchedTestKey(t)
 	image, leftover, tableBytes := buildFirstFlushCutImage(t)
@@ -171,7 +169,7 @@ func TestAVouchedStoreCutDuringItsFirstFlushIsRefusedWhenEncrypted(t *testing.T)
 // set aside as a confirmed crash or the reader panics]. A sealed store's own logs fail the
 // version-1 test by chance (their bytes are ciphertext), so the fixture puts a plaintext first log
 // whose entries begin at version 1 beside the sealed table: only the encrypted flag keeps the
-// sealed index from the parser (integration review F-3).
+// sealed index from the parser.
 func TestASealedTableBesideAPlaintextFirstLogIsNotConfirmedAFirstFlush(t *testing.T) {
 	tuning := BadgerTuning{MemTableMB: 32}
 	running := filepath.Join(t.TempDir(), "running")
@@ -238,8 +236,7 @@ func TestASealedTableBesideAPlaintextFirstLogIsNotConfirmedAFirstFlush(t *testin
 // TestTheCutDiscardsAndTruncatesASealedStore: [GUARD the vouched cut works on a sealed store: it
 // reads each commit's version from the decrypted memtable log, discards the commit above the marker
 // and truncates the log there, and the vouched commit is read back; red when the open does not pass
-// the key to Badger (the sealed log is then unreadable)]. Integration review F-5 (i); the plaintext
-// cut's I-1..I-7 are unchanged.
+// the key to Badger (the sealed log is then unreadable)].
 func TestTheCutDiscardsAndTruncatesASealedStore(t *testing.T) {
 	tuning := BadgerTuning{MemTableMB: 32}
 	running := filepath.Join(t.TempDir(), "running")
@@ -280,16 +277,14 @@ func TestTheCutDiscardsAndTruncatesASealedStore(t *testing.T) {
 }
 
 // TestTheVouchedTestsPassWithAKey: [REGRESSION RUN, no guard: these tests pass with or without a
-// key, so none can turn red because of encryption alone] the cut's vouched tests that the second
-// review saw pass with a key (spec §9.1 step 5 said "the other twelve vouched tests with a key";
-// the list below now holds twenty-seven), C1's TestADeleteInAFlushedTableStaysDeletedAfterAKill
-// among them, and the Badger sync patches'
+// key, so none can turn red because of encryption alone] the cut's vouched tests that pass with a
+// key, TestADeleteInAFlushedTableStaysDeletedAfterAKill among them, and the Badger sync patches'
 // storage tests), each run as written with every store it opens through openVouchedTestStore
 // sealed under the test key. The three that a key changes are the encrypted variants above and
-// beside their plaintext tests (the first-flush cut, the crash-point enumeration and T10).
-// openVouchedTestStore reads each store's key registry after its open, and withVouchedTestKey
-// fails a test that opened a plaintext store with the key or left no sealed one, so a test cannot
-// pass here on plaintext stores.
+// beside their plaintext tests (the first-flush cut, the crash-point enumeration and
+// TestStoreReopensAsAPrefix). openVouchedTestStore reads each store's key registry after its
+// open, and withVouchedTestKey fails a test that opened a plaintext store with the key or left no
+// sealed one, so a test cannot pass here on plaintext stores.
 func TestTheVouchedTestsPassWithAKey(t *testing.T) {
 	for _, test := range []struct {
 		name string

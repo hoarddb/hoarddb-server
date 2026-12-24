@@ -112,13 +112,12 @@ func directoryWithACompatibleSnapshot(t *testing.T) (string, ClusterState) {
 	return dir, st
 }
 
-// TestAnIncompatibleSnapshotAtStartNamesTheFix (test 14): a directory whose NEWEST snapshot is
-// foreign and which also holds an older compatible one is refused at open with text 2, one case per
-// variant, and the library is never started on it (today it falls back to the older snapshot
-// and replays the log into a state the cluster has moved on from, or panics in NewRaft). A
-// snapshot whose own checksum is damaged, and one whose file fails the library's Open CRC, are
-// damage and are left to the library (round-5 m2). Break: classify only a version difference,
-// or call NewRaft first.
+// TestAnIncompatibleSnapshotAtStartNamesTheFix: a directory whose NEWEST snapshot is foreign and
+// which also holds an older compatible one is refused at open with text 2, one case per variant,
+// and the library is never started on it (today it falls back to the older snapshot and replays the
+// log into a state the cluster has moved on from, or panics in NewRaft). A snapshot whose own
+// checksum is damaged, and one whose file fails the library's Open CRC, are damage and are left to
+// the library (round-5 m2). Break: classify only a version difference, or call NewRaft first.
 func TestAnIncompatibleSnapshotAtStartNamesTheFix(t *testing.T) {
 	_, st := directoryWithACompatibleSnapshot(t)
 	for name, c := range differentSnapshots(t, st) {

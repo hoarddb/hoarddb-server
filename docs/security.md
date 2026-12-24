@@ -51,7 +51,7 @@ hoarddb -address db.example:7433 -fingerprint 'SHA256:d8aa96c0…'
 Without either, it refuses and names both:
 
 ```text
-The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), or -insecure for a node you started yourself on this machine
+The CLI trusts no server by default. Pass -fingerprint SHA256:<hex> (the server prints it when it starts), or run 'hoarddb fingerprint <data_dir>/keys/server.crt' on the server's host, or -insecure for a node you started yourself on this machine
 ```
 
 The connection then succeeds only if the server's certificate has that
@@ -61,6 +61,18 @@ otherwise. The CLI pins one server, so give `-fingerprint` once, for the node at
 `-address`. Compare the fingerprint with the one in the server's start-up log, and
 copy it over a channel you trust. For a script, keep the fingerprint with the
 rest of the script's settings.
+
+If you can read the server's certificate file but not its log, print the
+fingerprint from the file, offline. The command reads only the certificate, which is
+public, and never the key beside it:
+
+```bash
+hoarddb fingerprint /var/lib/hoarddb/keys/server.crt
+```
+
+A `-fingerprint` value is the bare `SHA256:<64 hex>` form; a `host=fingerprint` pair
+and `-fingerprint` together with `-insecure` are refused before any connection is
+tried.
 
 `-insecure` skips the check altogether. It prints a warning that says exactly
 what it gives up, and it is for a server you started yourself on the same
@@ -75,11 +87,9 @@ a member runs `join <node>@<host:port> --key-id <key id>` with the key id the ne
 printed on its start-up line. A certificate that changes for a node the cluster already
 knows is a hard failure, not a quiet re-trust. A node that joins can be told the
 cluster's identity (`HOARDDB_CLUSTER_IDENTITY`, `cluster.identity`, or
-`--cluster-identity`) so it refuses any other cluster; without it, it is bound to the
-first cluster that admits it, and whoever reaches its internode port first with a
-self-consistent ledger of their own binds it. On any network you do not fully control,
-start a joining node with `--cluster-identity`. [Configuration](configuration.md#cluster-trust)
-has the details.
+`--cluster-identity`) so it refuses any other cluster.
+On any network you do not fully control, start a joining node with `--cluster-identity`.
+[Configuration](configuration.md#cluster-trust) has the details.
 
 Both sides prove who they are with those keys. A node that opens a connection to
 another member checks that member's certificate against the key the cluster
@@ -103,11 +113,6 @@ There is no cluster token: members trust each other by the keys the cluster
 recorded. Whoever holds a member's TLS private key (`<data dir>/keys/server.key`)
 can act as that member, so keep that file on its node only, and keep the
 node-to-node ports on a private network.
-
-When a node copies a bucket in from another node, it sets its own limit on how
-much it holds. It refuses a copy announced as larger than half of its memory
-limit before it fetches any of it, and refuses any piece larger than the copy's
-piece size when it arrives.
 
 ### Your own certificate
 
@@ -154,9 +159,10 @@ roles the user held at that moment.
       Choose a longer password, or ask an administrator to change HOARDDB_PASSWORD_MIN_LENGTH; nothing was changed
 
   The CLI does the measuring, against the number the server it is connected to
-  reports when it logs in. It has to: the CLI hashes the new password itself and
-  sends the server only the hash, so the server never sees the password and
-  cannot count its characters. Two things follow. A program that builds its own
+  reports when it logs in. It has to: the CLI derives the Argon2id key from the
+  new password itself, makes the RFC 5802 `stored_key` and `server_key` from it,
+  and sends `scram-argon2id` with the salt and those two keys, so the server never
+  sees the password and cannot count its characters. Two things follow. A program that builds its own
   user-creation request (a hand-written client, or a driver that does not apply
   the check) is not measured by the server, so only give the user-administration
   role to people and tools you trust to choose long passwords. And set the same
@@ -229,7 +235,7 @@ the root user already exists, and nothing is asked for.
 Log in as another administrator (or as root) and run:
 
 ```text
-[h]oardDB> alter user root password
+[h]oardDB> alter user admin password
 ```
 
 It asks for the new password twice, without echo, and writes only a salted record that cannot log in by itself. The
@@ -254,13 +260,13 @@ password key, the TLS key and the node's copy of the users (the `ring` directory
 ## What a query can cost
 
 A filter runs once for every document a query examines, so a hostile or careless
-filter could otherwise tie up a node. A query is limited in three ways: the shape
-of its filter (the size of a `$regex` pattern, the values in an `$in`, how deep
-`$and` and `$or` nest, the clauses in all), the regex work done on any one
-document, and the bytes a result may hold. A query over a limit is refused with
-`INVALID_ARGUMENT` or `RESULT_TOO_LARGE`, naming the limit and what to change,
-and nothing is partly done. The numbers are on [Limits](limits.md). The filter
-and regex limits are fixed; the result limit can be set from 1 MiB to 24 MiB with
+filter could otherwise tie up a node. A query is bounded on its filter before any
+document is read: the size of a `$regex` pattern and the work its compiled
+program may cost on one document and across the filter, the values in `$in` or
+`$nin`, how deep `$and` and `$or` nest, and the clauses of the whole filter. A
+query over a limit is refused `INVALID_ARGUMENT` or `RESULT_TOO_LARGE`, naming
+the limit and what to change, and nothing is partly done. The filter and regex
+limits are fixed; the result limit can be set from 1 MiB to 24 MiB with
 `HOARDDB_QUERY_MAX_RESULT_BYTES`.
 
 Driver connection strings carry a password, so a driver that refuses one
@@ -413,11 +419,12 @@ data cannot be given new keys (there is no re-key). To change a node's mode:
 
 A plaintext store cut by a crash during its very first flush (the first time it writes
 a table) is repaired at the next start. An encrypted one cannot be, and the start is
-refused instead; nothing is changed. The node then holds only its very first writes. A
-single node is told to move `ring/badger` aside and start again, so that it rebuilds
-its store from its own log; a cluster member is told to come back with `replace-node`,
-as above. If the refusal's way
-does not work, keep `ring/` and report it.
+refused instead; nothing is changed. The node then holds only its very first writes.
+Every shipped node is a cluster member, so the refusal prints the member advice: do not
+move `ring/` aside while the cluster runs; stop the node, keep `ring/`, start it again
+on an empty ring directory with the same node id, keys and address, and run
+`replace-node <node> --with <node>@<addr> --key-id <key id>` on any member, as above. If the refusal's
+way does not work, keep `ring/` and report it.
 
 ### The node's credentials
 
@@ -481,7 +488,6 @@ the network can reach it until you say so.
 | --- | --- | --- |
 | Client port (TCP+TLS) | `127.0.0.1:7433` | `HOARDDB_TCP_LISTEN` |
 | Cluster peer port | `127.0.0.1:4433` | `HOARDDB_LISTEN` (the node address), or `HOARDDB_CLUSTER_LISTEN` |
-| Node-to-node port | `127.0.0.1:4434` | `HOARDDB_LISTEN` plus one, or `HOARDDB_TCP_INTERNODE_LISTEN` |
 | Metrics | **on**, `127.0.0.1:9433` | `HOARDDB_METRICS_ENABLED`, `HOARDDB_METRICS_LISTEN` |
 | Profiling | **off**; when on, `127.0.0.1:6060` | `HOARDDB_PPROF_ENABLED` |
 | Audit log | **off** | `HOARDDB_AUDIT_ENABLED`, `HOARDDB_AUDIT_OUTPUT` |
@@ -541,7 +547,7 @@ HOARDDB_METRICS_LISTEN=192.0.2.5:9433 hoarddb-server
 
 To turn the endpoint off, start with `HOARDDB_METRICS_ENABLED=false`. With
 metrics off, the node's capacity warnings still go to its log and to
-`hoardDB status`. The profiling endpoint
+`status` in the shell. The profiling endpoint
 is also unauthenticated and plain; leave it off on a server.
 
 A container is the one place the address is not loopback: the image binds

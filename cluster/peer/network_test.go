@@ -274,8 +274,8 @@ func TestIdentityServesOneRequestThenCloses(t *testing.T) {
 	}
 }
 
-// TestARaftDialToAnUnnamedAddressIsRefused (G1): the Raft stream layer dials by address; an address
-// that no member and no configured server holds is refused with no connection made, and one that
+// TestARaftDialToAnUnnamedAddressIsRefused: the Raft stream layer dials by address; an address that
+// no member and no configured server holds is refused with no connection made, and one that
 // resolves is dialled under that id. [BREAK: fall through to TLS("", addr) on a miss].
 func TestARaftDialToAnUnnamedAddressIsRefused(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -317,9 +317,9 @@ func TestARaftDialToAnUnnamedAddressIsRefused(t *testing.T) {
 	}
 }
 
-// TestADialThatCouldNotReadTheConfigurationIsNotCalledUnnamed (pi S7): a failed read of who holds an
-// address is a transient condition, and the refusal says so instead of saying that no member holds
-// the address. [BREAK: dial ignores the error IDAt returns]
+// TestADialThatCouldNotReadTheConfigurationIsNotCalledUnnamed: a failed read of who holds an address
+// is a transient condition, and the refusal says so instead of saying that no member holds the
+// address. [BREAK: dial ignores the error IDAt returns]
 func TestADialThatCouldNotReadTheConfigurationIsNotCalledUnnamed(t *testing.T) {
 	identity := peerTestIdentity(t)
 	node := peerTestNode(t, "a", identity, nil, func(string) (string, bool) { return "", false }, func(cfg *Config) {
@@ -344,10 +344,10 @@ func TestAZeroMessageBoundTakesTheDefaultTheDocumentLimitIsBuiltOn(t *testing.T)
 	}
 }
 
-// TestForgetClosesEveryPooledConnectionToAPeer: [remove-node note D3 and F13: Forget drops the
-// pooled connection sets to a peer, so a removed member's address can be reused by a new process
-// with no socket left from the old one]. Guard: it passes on this base and pins what every node
-// relies on when it sees a member removed. BREAK: Forget that leaves the entries in the map.
+// TestForgetClosesEveryPooledConnectionToAPeer: [Forget drops the pooled connection sets to a
+// peer, so a removed member's address can be reused by a new process with no socket left from
+// the old one]. Guard: it passes on this base and pins what every node relies on when it sees a
+// member removed. BREAK: Forget that leaves the entries in the map.
 func TestForgetClosesEveryPooledConnectionToAPeer(t *testing.T) {
 	idA, idB := peerTestIdentity(t), peerTestIdentity(t)
 	addrs := map[string]string{}

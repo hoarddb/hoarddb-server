@@ -11,9 +11,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Storage-format slice A, unit F5, the wire side: the ordering owner alone stamps, a
-// forwarded frame carries the client's bytes unchanged, the fingerprint ignores the stamp,
-// and a stamped record replays to the same applied state.
+// The schema stamp, the wire side: the ordering owner alone stamps, a forwarded frame
+// carries the client's bytes unchanged, the fingerprint ignores the stamp, and a stamped
+// record replays to the same applied state.
 
 func f5Stamp() cluster.IndexStamp {
 	return cluster.IndexStamp{Fields: []uint16{2}, Claims: []cluster.UniqueClaim{{FieldID: 2, ClaimedAt: 42}}}

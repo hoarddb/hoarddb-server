@@ -2,8 +2,8 @@ package transport
 
 import "testing"
 
-// TestU65RingOpcodesAreTheNoteTable pins the entry-ring client opcodes of
-// entry-ring-client-wire.md section 1: values, names, and which are reads.
+// TestU65RingOpcodesAreTheNoteTable pins the ring client opcodes: values,
+// names, and which are reads.
 func TestU65RingOpcodesAreTheNoteTable(t *testing.T) {
 	table := []struct {
 		op       Opcode

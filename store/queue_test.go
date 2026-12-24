@@ -178,13 +178,13 @@ func assertCursorsAgreeWithRange(t *testing.T, q *QueueStore) {
 	}
 }
 
-// TestQueuePopDoesNotWalkTheWall is T-06: pushes and pops on the real store
-// with no compaction asked for. A pop that seeks to head lands on the first
-// live key; a pop that seeks to the namespace start walks every delete marker
-// left before it, so the last pops would visit far more stored versions than
-// the first. The assertion counts visited versions, not time: a
-// wall-clock ratio failed under a loaded `go test ./... -race` with no change
-// to the pop path, while a count is the same on any machine.
+// TestQueuePopDoesNotWalkTheWall: pushes and pops on the real store with no
+// compaction asked for. A pop that seeks to head lands on the first live key;
+// a pop that seeks to the namespace start walks every delete marker left
+// before it, so the last pops would visit far more stored versions than the
+// first. The assertion counts visited versions, not time: a wall-clock ratio
+// failed under a loaded `go test ./... -race` with no change to the pop path,
+// while a count is the same on any machine.
 func TestQueuePopDoesNotWalkTheWall(t *testing.T) {
 	store, err := storage.OpenBadgerKV(t.TempDir(), storage.BadgerTuning{MemTableMB: 32}, nil)
 	if err != nil {
@@ -240,7 +240,8 @@ func TestQueuePopDoesNotWalkTheWall(t *testing.T) {
 	}
 }
 
-// TestDeleteAtPositionZeroAdvancesHead is T-29(a).
+// TestDeleteAtPositionZeroAdvancesHead: the next pop must not walk the
+// deleted run.
 func TestDeleteAtPositionZeroAdvancesHead(t *testing.T) {
 	const entries, deleted = 10_000, 1_000
 	for _, mode := range []QueueMode{QueueFIFO, QueueLIFO} {
@@ -272,8 +273,8 @@ func TestDeleteAtPositionZeroAdvancesHead(t *testing.T) {
 	}
 }
 
-// TestDeleteAtIDOfHeadAdvancesHead is T-29(b): the head entry deleted by id
-// moves head in the delete's own batch.
+// TestDeleteAtIDOfHeadAdvancesHead: the head entry deleted by id moves head
+// in the delete's own batch.
 func TestDeleteAtIDOfHeadAdvancesHead(t *testing.T) {
 	for _, mode := range []QueueMode{QueueFIFO, QueueLIFO} {
 		t.Run(modeName(mode), func(t *testing.T) {
@@ -294,8 +295,8 @@ func TestDeleteAtIDOfHeadAdvancesHead(t *testing.T) {
 	}
 }
 
-// TestDeleteAtPositionKDoesNotMoveHead is T-29(c): a delete with a live entry
-// before it leaves head alone, and the count is right after a restart.
+// TestDeleteAtPositionKDoesNotMoveHead: a delete with a live entry before it
+// leaves head alone, and the count is right after a restart.
 func TestDeleteAtPositionKDoesNotMoveHead(t *testing.T) {
 	for _, mode := range []QueueMode{QueueFIFO, QueueLIFO} {
 		t.Run(modeName(mode), func(t *testing.T) {
@@ -626,8 +627,8 @@ func TestQueuePeekNCursorLost(t *testing.T) {
 // TestPeekNEqualsNPops is the definition of peek({limit: N}): after the cursor
 // has moved, PeekN(k) is element for element what k Pops return on an
 // identical copy. One row per engine; the heap row carries entries of equal
-// priority, whose order is the entry-id bytes (spec §9) and which only this
-// test shows peek and pop agree on.
+// priority, whose order is the entry-id bytes and which only this test shows
+// peek and pop agree on.
 func TestPeekNEqualsNPops(t *testing.T) {
 	type engine struct {
 		name  string
@@ -802,9 +803,9 @@ func TestQueueSurvivesReopen(t *testing.T) {
 	}
 }
 
-// The PopN tests below are pop-n's store contract (pop-n spec §11). Each
-// property is one table over the engines: a popNSubject puts
-// a queue, a heap and a store field behind the same verbs.
+// The PopN tests below are pop-n's store contract. Each property is one table
+// over the engines: a popNSubject puts a queue, a heap and a store field
+// behind the same verbs.
 
 // popNState is the part of a store's state a pop moves: the cursors, the
 // count and the logical size (a store field's count, and its parent's size).
@@ -1052,10 +1053,9 @@ func popNCollect(s popNSubject, info ApplyInfo, n int) ([][]byte, int, error) {
 	return visited, removed, err
 }
 
-// TestPopNEqualsPeekNThenKPops is the definition of pop({limit: N}) (spec
-// §1): on twin stores, PopN(k) returns exactly what PeekN(k) of the other
-// returns, and afterwards the first holds exactly what k Pops leave on a
-// third.
+// TestPopNEqualsPeekNThenKPops is the definition of pop({limit: N}): on twin
+// stores, PopN(k) returns exactly what PeekN(k) of the other returns, and
+// afterwards the first holds exactly what k Pops leave on a third.
 func TestPopNEqualsPeekNThenKPops(t *testing.T) {
 	assertPopNEqualsPeekNThenKPops(t, bucketPopNEngines(), nil)
 }
@@ -1160,9 +1160,8 @@ func TestPopNIsOneCommit(t *testing.T) {
 var errPopRefused = errors.New("visitor refused the pop")
 
 // TestPopNRefusedByTheVisitorRemovesNothing is the data-loss requirement at
-// the store (spec O-6): a visitor that refuses the 3rd of 5 entries gets its
-// error back, and nothing is committed, so the next PopN returns the same
-// entries.
+// the store: a visitor that refuses the 3rd of 5 entries gets its error back,
+// and nothing is committed, so the next PopN returns the same entries.
 func TestPopNRefusedByTheVisitorRemovesNothing(t *testing.T) {
 	for _, engine := range append(popNEngines(), fieldPopNEngines(true)...) {
 		t.Run(engine.name, func(t *testing.T) {
@@ -1358,7 +1357,7 @@ func TestPopNReplayIsIdempotent(t *testing.T) {
 // (storage.NSQueue) and nothing else of the bucket's range: keys planted
 // under other namespace bytes, 0x0D among them, are never visited, removed or
 // counted. It is claim/ack's precondition that pop never sees claimed
-// entries (spec §11, §19 C-10).
+// entries.
 func TestPopNReadsOnlyTheEntryNamespace(t *testing.T) {
 	for _, engine := range popNEngines() {
 		t.Run(engine.name, func(t *testing.T) {
@@ -1423,7 +1422,7 @@ const maxVisitsBesideTheKeptEntry = 4
 // TestLifoPeekAfterPushPopChurnDoesNotWalkTheWall is BUG-0580: a lifo peek
 // writes nothing, so it paid every marker between the cursor and the kept entry
 // every time (1,999 and 19,999 stored versions at these sizes before the fix).
-// The assertion counts visited versions, not time (T-06).
+// The assertion counts visited versions, not time.
 func TestLifoPeekAfterPushPopChurnDoesNotWalkTheWall(t *testing.T) {
 	for _, churn := range []int{1_000, 10_000} {
 		t.Run(fmt.Sprintf("churn=%d", churn), func(t *testing.T) {

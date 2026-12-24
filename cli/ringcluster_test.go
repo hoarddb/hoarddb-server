@@ -249,8 +249,8 @@ func TestLiveNodesAndStatusOnARealNode(t *testing.T) {
 	}
 }
 
-// TestStatusShowsTheClusterVersion is the CLI half of cluster-version test A18: status prints the
-// cluster version describe_node reports, and prints nothing for a node that holds no state yet.
+// TestStatusShowsTheClusterVersion: status prints the cluster version describe_node reports, and
+// prints nothing for a node that holds no state yet.
 func TestStatusShowsTheClusterVersion(t *testing.T) {
 	session, fake := u52Session()
 	fake.node, fake.view = c3Cluster()
@@ -331,9 +331,8 @@ func TestStatusOnANodeWithNoClusterStateKeepsTheSetupNote(t *testing.T) {
 	}
 }
 
-// TestStatusShowsThePasswordKey (ring user store spec 5.2, B22): status prints the node's
-// password_key in words, so a script after 'join' can wait for "held", and prints nothing for a
-// node that is not a cluster member.
+// TestStatusShowsThePasswordKey: status prints the node's password_key in words, so a script
+// after 'join' can wait for "held", and prints nothing for a node that is not a cluster member.
 func TestStatusShowsThePasswordKey(t *testing.T) {
 	session, fake := u52Session()
 	fake.node, fake.view = c3Cluster()

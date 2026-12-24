@@ -7,11 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/server"
 )
 
-// The REPLICATION column of `show buckets` (bucket-replication-rev8-spec
-// §12.1's rendering table; the G4 to G7 build doc step 9).
+// The REPLICATION column of `show buckets`.
 
 // TestTheRenderingTableRendersEveryOwnerRow is the table: one assertion per
-// row, in the words the spec gives.
+// row, word for word.
 func TestTheRenderingTableRendersEveryOwnerRow(t *testing.T) {
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 	ago := func(age time.Duration) int64 { return now.Add(-age).Unix() }

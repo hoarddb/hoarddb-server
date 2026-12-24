@@ -16,9 +16,9 @@ import (
 // refusal lists them.
 var traceOpWords = []string{"get", "list", "range", "insert", "update", "delete", "take", "put", "join", "aggregate", "search"}
 
-// TraceLine is one operation of the access trace (spec section 4.2) with the
-// section 17.2 additions. Ordinal is the 1-based line number in the trace file,
-// so a refusal and a plan's evidence point at the line the author sees.
+// TraceLine is one operation of the access trace. Ordinal is the 1-based line
+// number in the trace file, so a refusal and a plan's evidence point at the
+// line the author sees.
 type TraceLine struct {
 	Ordinal    int               `json:"-"`
 	Op         string            `json:"op" doc:"what the application does: get, list, range, insert, update, delete, take, put, join, aggregate or search"`
@@ -49,8 +49,8 @@ type TraceFilter struct {
 	Optional bool   `json:"optional,omitempty" doc:"true when the filter is composed at run time"`
 }
 
-// TraceJoin is a join edge classified by the extractor (spec section 15).
-// Kind is one of pk, nonkey, visibility, aggregate or sort.
+// TraceJoin is a join edge classified by the extractor. Kind is one of pk,
+// nonkey, visibility, aggregate or sort.
 type TraceJoin struct {
 	To   string `json:"to" doc:"the kind joined to"`
 	On   string `json:"on" doc:"the field joined on"`

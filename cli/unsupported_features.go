@@ -29,7 +29,7 @@ func errUnknownDateMethod(method string) error {
          format("<pattern>")           format with %%-specifiers`, method)
 }
 
-// errNamedTimeZone reports that a named time zone is not supported, and names the offset form as the fix (D-7).
+// errNamedTimeZone reports that a named time zone is not supported, and names the offset form as the fix.
 func errNamedTimeZone(zoneName string) error {
 	return usagef(`named time zone %q is not supported — use an offset instead, e.g. +02:00`, zoneName)
 }

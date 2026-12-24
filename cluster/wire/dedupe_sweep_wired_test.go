@@ -18,9 +18,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Storage-format slice A, unit F3: the dedupe sweep runs on the retention tick, on the one
-// reclaim loop, charged to the one reclaim budget, round robin over the held pairs, and a
-// dropped pair forgets its cursor.
+// The dedupe sweep runs on the retention tick, on the one reclaim loop, charged to the one
+// reclaim budget, round robin over the held pairs, and a dropped pair forgets its cursor.
 
 const (
 	sweepTestDB     uint64 = 7

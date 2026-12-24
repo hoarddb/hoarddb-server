@@ -8,14 +8,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The reader rule (shared-storage spec §5.2.2, N-18): a read resolves the
-// name and opens its snapshot under one db.mu read hold. A drop removes the
-// name under db.mu held for writing before it hands the bucket's id to the
-// reclaimer, so a read either resolved first — and its snapshot predates every
-// reclaim batch, so it reads the whole bucket as of before the drop — or it
-// resolves after and gets ErrBucketNotFound. Resolving and then opening the
-// snapshot later, under a second hold or none, passes every single-threaded
-// test and reads a bucket the reclaimer is already deleting.
+// The reader rule: a read resolves the name and opens its snapshot under one
+// db.mu read hold. A drop removes the name under db.mu held for writing before
+// it hands the bucket's id to the reclaimer, so a read either resolved first —
+// and its snapshot predates every reclaim batch, so it reads the whole bucket
+// as of before the drop — or it resolves after and gets ErrBucketNotFound.
+// Resolving and then opening the snapshot later, under a second hold or none,
+// passes every single-threaded test and reads a bucket the reclaimer is
+// already deleting.
 //
 // Readers take no fence and no bucket lock: resolveForRead hands back a view
 // of the bucket whose engines read nothing but that one snapshot, private to
@@ -51,7 +51,7 @@ func (s *Server) resolveForRead(database, bucket string) (*inMemoryBucket, stora
 
 // resolveForReadIn is resolveForRead once the database's struct is in hand. A
 // struct fetched before its database was dropped is marked dropped, with its
-// table emptied, by the time this takes its lock (spec §5.2.2, N-10).
+// table emptied, by the time this takes its lock.
 func (s *Server) resolveForReadIn(db *inMemoryDB, database, bucket string) (*inMemoryBucket, storage.KVSnapshot, error) {
 	db.mu.RLock()
 	if db.dropped {
@@ -68,11 +68,10 @@ func (s *Server) resolveForReadIn(db *inMemoryDB, database, bucket string) (*inM
 			(*hook)()
 		}
 		snap = s.kv.NewSnapshot()
-		// Everything the view needs is copied inside the hold (spec N-7): a
-		// drop unlinks the name under db.mu held for writing before it closes
-		// the record and frees its slot, so the record a reader found here is
-		// the bucket its snapshot was taken under, and after the hold the
-		// slot may name another bucket.
+		// Everything the view needs is copied inside the hold: a drop unlinks the
+		// name under db.mu held for writing before it closes the record and frees its
+		// slot, so the record a reader found here is the bucket its snapshot was
+		// taken under, and after the hold the slot may name another bucket.
 		facts = s.factsOf(database, held.rec)
 	}
 	db.mu.RUnlock()
@@ -96,8 +95,7 @@ func (s *Server) resolveForReadIn(db *inMemoryDB, database, bucket string) (*inM
 
 // readView builds a bucket's engines over snap alone, from facts copied under
 // the hold the snapshot was taken in, or returns nil when the bucket was not
-// served yet then (its id was 0). It takes no lock and reads no record
-// (query-pipelining spec §3.5, I-1; catalog-gc spec N-7).
+// served yet then (its id was 0). It takes no lock and reads no record.
 //
 // facts.decl is the declaration the caller copied from the declaration table:
 // a flagged bucket's is entered there before the flag that says to look is

@@ -18,10 +18,9 @@ import (
 const dumpMagic = "HDBDUMP1"
 
 // dumpFormatVersion is the format version of the first release's kinds: the v member of
-// the header of every file v1.1.0 and v1.1.1 wrote (the ring cli parity build spec
-// section 3.1). A released kind's members never change; new information is a new kind,
-// every new kind raises the version, and a reader accepts every version up to its own
-// (the ring dump-complete spec section 3.1, F-1 to F-5).
+// the header of every file v1.1.0 and v1.1.1 wrote. A released kind's members never
+// change; new information is a new kind, every new kind raises the version, and a
+// reader accepts every version up to its own.
 const dumpFormatVersion = 1
 
 // dumpReadableFormatVersion is the highest header version this build reads: it accepts
@@ -31,14 +30,14 @@ var dumpReadableFormatVersion int32 = dumpWriteFormatVersion
 
 // dumpWriteFormatVersion is the version this build writes in every header, known before the
 // header is written, so the header is never rewritten and the file never read back to
-// rebuild its checksum (spec 3.1, F-4). Version 2 added source, user, totals and digest.
+// rebuild its checksum. Version 2 added source, user, totals and digest.
 const dumpWriteFormatVersion = 2
 
 // maxDumpRecordBytes is the most bytes one record may hold and the most the reader
 // will read for one. A record wraps one stored document, and a ring document can be as large
 // as the frame that carries it, so the frame's bound plus a megabyte for the record's own
-// members bounds it (spec 3.3). The writer and the reader share it: a file the writer admits
-// and the reader refuses verifies nowhere.
+// members bounds it. The writer and the reader share it: a file the writer admits and the
+// reader refuses verifies nowhere.
 const maxDumpRecordBytes = transport.MaxFrameLength + (1 << 20)
 
 // dumpRecordDepth is the nesting a record is checked against before it is unpacked.
@@ -55,8 +54,8 @@ const dumpRecordSHA256Bytes = 32
 const dumpTypeMember = "t"
 
 // The seven kind words of format version 1, in the order the records are written.
-// A missing-messages record is not one of them in this release (deferred with slice
-// Q), so a reader treats it as an unknown kind.
+// A missing-messages record is not one of them in this release (deferred), so a
+// reader treats it as an unknown kind.
 const (
 	dumpKindHeader  = "header"
 	dumpKindDB      = "db"
@@ -67,9 +66,9 @@ const (
 	dumpKindFooter  = "footer"
 )
 
-// The four kind words format version 2 added (the ring dump-complete spec
-// section 3.2): what the file was read from and what it left out, the accounts, and the
-// content digest. A file of version 2 holds source second and totals last before the summary.
+// The four kind words format version 2 added: what the file was read from and what it left
+// out, the accounts, and the content digest. A file of version 2 holds source second and
+// totals last before the summary.
 const (
 	dumpKindSource = "source"
 	dumpKindUser   = "user"
@@ -89,7 +88,7 @@ var errUnknownConsistency = errors.New("a dump header names a consistency this v
 
 // unknownRecordKindError carries the word of a record kind format version 1 does not
 // have, as data and not only in the text: the verifier reads on to the end of the file
-// and names the word only if the checksum and the counts agree (section 3.1, rev 7.1).
+// and names the word only if the checksum and the counts agree.
 type unknownRecordKindError struct {
 	word string
 }
@@ -217,8 +216,7 @@ type dumpElems struct {
 func (*dumpElems) kindWord() string { return dumpKindElems }
 
 // dumpSummaryRecord is the second-to-last record: the counters the reader must match
-// while it reads. It is named for the summary record and not for cli/dump.go's legacy
-// run accumulator, which holds that name already.
+// while it reads.
 type dumpSummaryRecord struct {
 	T         string `bson:"t"`
 	Records   int64  `bson:"records"`
@@ -261,7 +259,7 @@ func (*dumpSource) kindWord() string { return dumpKindSource }
 
 // dumpUsersNotAsked is the source.users word of a dump that did not ask for the accounts.
 // The other two words, included and not-permitted, are written by the build that dumps
-// accounts (spec section 5, dispatch C).
+// accounts.
 const dumpUsersNotAsked = "not-asked"
 
 // dumpUserRole is one grant of an account: a role on a database, "*" for all of them.
@@ -270,8 +268,8 @@ type dumpUserRole struct {
 	DB   string `bson:"db"`
 }
 
-// dumpUser is one user account, without any password material: passwords never travel
-// (spec section 5). Dispatch C writes it; this build reads it.
+// dumpUser is one user account, without any password material: passwords never
+// travel. Dispatch C writes it; this build reads it.
 type dumpUser struct {
 	T       string         `bson:"t"`
 	Name    string         `bson:"name"`
@@ -313,7 +311,7 @@ func (*dumpDigestRecord) kindWord() string { return dumpKindDigest }
 
 // dumpRecord is one record of a dump file, whatever its kind.
 type dumpRecord interface {
-	// kindWord is the t member's word, which is the record's row in section 3.1.
+	// kindWord is the t member's word, which is the record's row.
 	kindWord() string
 }
 
@@ -388,7 +386,7 @@ func decodeRecord(raw bson.Raw) (dumpRecord, error) {
 		if record.V < dumpFormatVersion || record.V > dumpReadableFormatVersion {
 			return nil, unknownFormatVersionError{version: record.V}
 		}
-		if record.Consistency != dumpConsistencyWord {
+		if !knownConsistency(record.Consistency) {
 			return nil, unknownConsistencyError{word: record.Consistency}
 		}
 	case *dumpFooter:
@@ -481,11 +479,10 @@ func keepEmptyDumpArrays(record dumpRecord) {
 }
 
 // The consistency of a dump, in one place: dump, restore and restore --verify print
-// these words, and a test pins them. The dump is not a point-in-time copy, so no text
-// here promises one; the advice is what an operator can do about it.
+// these words, and a test pins them. No dump is a point-in-time copy of the whole ring, so no
+// text here promises one; the advice is what an operator can do about it.
 const (
-	// dumpConsistencyWord is the header's consistency member: the only word format
-	// version 1 knows. A later consistent dump would add a word, not a layout change.
+	// dumpConsistencyWord is the header's consistency member of a dump read without a snapshot.
 	dumpConsistencyWord = "online-not-point-in-time"
 
 	// dumpStartStatement is printed before the dump's first progress line.
@@ -494,6 +491,12 @@ const (
 	// dumpEndStatementFormat is printed after the dump's final summary line, with the
 	// file, the entity count and the element count.
 	dumpEndStatementFormat = "Done: %s, %d entities, %d elements. This dump is not a point-in-time copy (see the start of this output); if writers were active, it may mix moments."
+
+	// dumpSnapshotConsistencyWord is the consistency member of a dump read through a snapshot of
+	// every node, and the statements are what such a dump prints in place of the two above.
+	dumpSnapshotConsistencyWord    = "one-moment-per-node"
+	dumpSnapshotStartStatement     = "Dumping through a snapshot of every node while the database stays online. Each node's data is from one moment: no entity is half-updated, and what is written after the snapshot is not in the file. Each node has its own moment, so entities on different nodes can be from different moments. Fields follow the declaration in force when an entity is read: a field dropped during the dump is missing from the entities read after the drop. For one moment of the whole cluster, stop the writers (or dump during a quiet period) first."
+	dumpSnapshotEndStatementFormat = "Done: %s, %d entities, %d elements. Each node's data is from the moment of its snapshot (see the start of this output); entities on different nodes can be from different moments."
 
 	// dumpQueueLeftOutWhy and dumpQueueLeftOutFix are the queue-messages entry of a dump
 	// that holds a fifoStore or lifoStore field: claimed and dead-lettered messages are in
@@ -505,6 +508,9 @@ const (
 	// restoreConsistencyStatement is the first line restore and restore --verify print:
 	// the statement the header's word maps to.
 	restoreConsistencyStatement = "This dump was taken online and is not a point-in-time copy: entities were read at different moments, and an entity written to during the dump may be half-updated."
+
+	// restoreSnapshotStatement is that line for a dump read through a snapshot.
+	restoreSnapshotStatement = "This dump was taken online through a snapshot of every node: each node's data is from one moment, and entities that were on different nodes can be from different moments."
 
 	// restoreFormatOneLine is what restore and restore --verify say of a version 1 file,
 	// which the 1.1 releases wrote: it cannot say what it left out.
@@ -525,8 +531,17 @@ const (
 // by the verifier with errUnknownConsistency rather than guessed at, so the mapping is
 // total over the words a reader accepts.
 func consistencyStatement(word string) (string, bool) {
-	if word == dumpConsistencyWord {
+	switch word {
+	case dumpConsistencyWord:
 		return restoreConsistencyStatement, true
+	case dumpSnapshotConsistencyWord:
+		return restoreSnapshotStatement, true
 	}
 	return "", false
+}
+
+// knownConsistency reports whether this version knows a header's consistency word.
+func knownConsistency(word string) bool {
+	_, known := consistencyStatement(word)
+	return known
 }

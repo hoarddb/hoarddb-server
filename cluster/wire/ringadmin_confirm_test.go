@@ -298,7 +298,13 @@ func TestTheConfirmIsCheckedBeforeAnyGrantIsAsked(t *testing.T) {
 // sweep, a seed clean-up) would bypass the typed name silently; this fails when one appears, and
 // the author either routes it through the confirm or records why it needs none.
 func TestOnlyTheHandlerDropsABucketOutsideTests(t *testing.T) {
-	allowed := map[string]bool{"cluster/wire/ringadmin_serve.go": true, "cluster/wire/node.go": true}
+	allowed := map[string]bool{
+		"cluster/wire/ringadmin_serve.go": true,
+		"cluster/wire/node.go":            true,
+		// The fault harness is test infrastructure no production package imports; its wide
+		// schedule drops a bucket it created itself to audit that the drop frees it (BUG-1140).
+		"cluster/harness/schedule_wide.go": true,
+	}
 	var callers []string
 	err := filepath.WalkDir("../..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

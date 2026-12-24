@@ -26,10 +26,10 @@ var tokenTextsThatStay = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`token-signing key`, `password or token at login`, `resumption token`, `token sent`, `carries a token`,
 }, "|"))
 
-// TestNoMessageTextPromisesALoginToken (final review F6): no message text of the server,
-// the transport, ringclient or the CLI still tells a user that login tokens exist (that rejected
-// tokens count toward a limit, or that a node refuses token refreshes). TestNoTokenSymbolsRemain
-// scans identifiers; this scans the string literals a user reads.
+// TestNoMessageTextPromisesALoginToken: no message text of the server, the transport, ringclient
+// or the CLI still tells a user that login tokens exist (that rejected tokens count toward a
+// limit, or that a node refuses token refreshes). TestNoTokenSymbolsRemain scans identifiers;
+// this scans the string literals a user reads.
 func TestNoMessageTextPromisesALoginToken(t *testing.T) {
 	for _, root := range []string{".", "../server", "../transport", "../ringclient", "../config"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {

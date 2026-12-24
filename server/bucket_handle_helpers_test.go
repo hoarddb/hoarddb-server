@@ -40,7 +40,7 @@ func (s *Server) resolveBucket(database, bucket string) (*inMemoryBucket, error)
 		return nil, s.missingBucketErr(database, bucket)
 	}
 	// The type, like the slot, is read only once the id says the create
-	// wrote it (I-1); a create in flight is a handle with neither.
+	// wrote it; a create in flight is a handle with neither.
 	handle := &inMemoryBucket{rec: held.rec, epoch: held.epoch, bucketType: facts.bucketType, slot: facts.slot, databaseID: facts.databaseID, fieldTypes: facts.typedFields}
 	handle.id.Store(facts.id)
 	handle.decl.Store(facts.decl)

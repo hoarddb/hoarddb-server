@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// TestNSExpiryIsInTheNodeBlockAndDistinct (expiry spec §3.1): the expiry queue is
-// one node-wide record kind, so its byte lies in the node block and collides with
-// no other node-record namespace.
+// TestNSExpiryIsInTheNodeBlockAndDistinct: the expiry queue is one node-wide
+// record kind, so its byte lies in the node block and collides with no other
+// node-record namespace.
 func TestNSExpiryIsInTheNodeBlockAndDistinct(t *testing.T) {
 	if NSExpiry != 0x11 {
 		t.Fatalf("NSExpiry = %#02x, want 0x11", NSExpiry)

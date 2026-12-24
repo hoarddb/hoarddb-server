@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/storage"
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// PairRecorder writes the pair record of conv §12 (applied position, WAL cursor and
-// ordinal) into the apply's batch, so a position never exists without it. A node whose
-// Writer has a PairAdvancer passes nil: the advancer adds the record to the same batch.
+// PairRecorder writes the pair record (applied position, WAL cursor and ordinal) into
+// the apply's batch, so a position never exists without it. A node whose Writer has a
+// PairAdvancer passes nil: the advancer adds the record to the same batch.
 type PairRecorder interface {
 	// RecordApplied sets the pair record for rec in batch without committing it.
 	RecordApplied(batch storage.KVBatch, rec AppliedRecord) error
@@ -30,6 +34,9 @@ type DocumentApplier struct {
 	// wall is the owner's clock a precondition compares an expire time against; nil is the
 	// system clock. The apply never reads it: a record carries its own stamped clock.
 	wall func() int64
+	// staging marks the applier OverPending returns: its fills are read and never applied, so they
+	// must commit nothing.
+	staging bool
 }
 
 // ClaimSink receives the messages a claim leased. The dedupe entry records only the lease
@@ -62,7 +69,7 @@ func (a *DocumentApplier) WithWallClock(clock func() int64) *DocumentApplier {
 // WithResultCap tells the applier the largest result a dedupe entry can hold
 // (replication.dedupe_window's MaxResult). A claim whose result would not fit is refused
 // before a position is taken: after the append the apply would fail on every replay and
-// poison the pair (spec-patch 84).
+// poison the pair.
 func (a *DocumentApplier) WithResultCap(maxResult int) *DocumentApplier {
 	a.resultCap = maxResult
 	return a
@@ -77,7 +84,7 @@ func (a *DocumentApplier) OverPending() (Applier, storage.KVOverlay, bool) {
 	}
 	view := opener.NewOverlay()
 	over := *a
-	over.kv, over.pairs = pendingKV{KV: a.kv, view: view}, nil
+	over.kv, over.pairs, over.staging = pendingKV{KV: a.kv, view: view}, nil, true
 	return &over, view, true
 }
 
@@ -113,9 +120,9 @@ func (a *DocumentApplier) ResolveEngines(db uint64, op cluster.Op) error {
 }
 
 // Precondition is check 6a, read from the owner's own state under the pair lock. An
-// insert needs the id absent (a tombstone is absent once its cleanup fits one batch); an
-// upsert only needs that cleanup to fit; the store verbs and the claim classes need the
-// document live. A delete of an absent document is not a failure.
+// insert needs the id absent (a tombstone is absent, and so is an expired document whose
+// cleanup fits one batch); an upsert only needs that cleanup to fit; the store verbs and
+// the claim classes need the document live. A delete of an absent document is not a failure.
 func (a *DocumentApplier) Precondition(slot uint16, db uint64, op cluster.Op) (cluster.Code, error) {
 	if len(op.EncID) == 0 {
 		return 0, errors.New("the operation carries no document id; the coordinator mints it before routing and the owner never does")
@@ -155,7 +162,7 @@ const insertBatchReserve = 4 << 10
 
 // insertShapeRefusal words why an insert or upsert can never be stored, or returns "".
 // Such a record would be appended and then fail to apply on every replay, fencing the pair
-// and stopping the node from restarting, so it is refused before a position (spec-patch 84).
+// and stopping the node from restarting, so it is refused before a position.
 func (a *DocumentApplier) insertShapeRefusal(slot uint16, db uint64, op cluster.Op) string {
 	for _, field := range op.WrittenFields() {
 		if field.FieldID < 2 {
@@ -167,6 +174,13 @@ func (a *DocumentApplier) insertShapeRefusal(slot uint16, db uint64, op cluster.
 		return reason
 	}
 	path := a.insertPath(slot, db, op)
+	sizes := []int{len(path.Insert.Header)}
+	for _, field := range path.Insert.Fields {
+		sizes = append(sizes, len(field.Stored))
+	}
+	if reason := a.valueTooLargeRefusal(db, op.BucketID, sizes); reason != "" {
+		return reason
+	}
 	if need := a.insertBatchBytes(path) + insertBatchReserve; path.Limit > 0 && need > path.Limit {
 		return fmt.Sprintf("this document needs a batch of about %d bytes and one batch holds at most %d. "+
 			"Nothing was written. Store the large value as a blobStore field, or split the document", need, path.Limit)
@@ -177,14 +191,50 @@ func (a *DocumentApplier) insertShapeRefusal(slot uint16, db uint64, op cluster.
 // valueThresholder is a KV that keeps large values outside the batch's byte count.
 type valueThresholder interface{ ValueThreshold() int64 }
 
+// scopedValueLimits is a KV that is really two stores: the threshold and the largest single value depend
+// on whether the bucket's documents are in the volatile store (StoreSet).
+type scopedValueLimits interface {
+	ValueThresholdFor(db, bucketID uint64) int64
+	MaxValueBytesFor(db, bucketID uint64) int64
+}
+
+// valueThreshold is the out-of-line threshold of the store that holds the bucket's documents.
+func (a *DocumentApplier) valueThreshold(db, bucketID uint64) int64 {
+	if scoped, ok := a.kv.(scopedValueLimits); ok {
+		return scoped.ValueThresholdFor(db, bucketID)
+	}
+	if sized, ok := a.kv.(valueThresholder); ok {
+		return sized.ValueThreshold()
+	}
+	return 0
+}
+
+// maxValueBytes is the largest single value the bucket's store takes, 0 for no bound.
+func (a *DocumentApplier) maxValueBytes(db, bucketID uint64) int64 {
+	if scoped, ok := a.kv.(scopedValueLimits); ok {
+		return scoped.MaxValueBytesFor(db, bucketID)
+	}
+	return 0
+}
+
+// valueTooLargeRefusal words why a value cannot be stored in a memory database, or returns "". The
+// store refuses it after the write has taken a position, so it is refused here, before one.
+func (a *DocumentApplier) valueTooLargeRefusal(db, bucketID uint64, sizes []int) string {
+	limit := a.maxValueBytes(db, bucketID)
+	for _, size := range sizes {
+		if limit > 0 && int64(size) > limit {
+			return fmt.Sprintf("a value of %d bytes is more than a memory database holds in one field (%d bytes). "+
+				"Nothing was written. Split the value across fields, or keep this bucket in a database created with storage: disk", size, limit)
+		}
+	}
+	return ""
+}
+
 // insertBatchBytes is what the insert's own writes add to a batch: every value in full,
 // except a value the store keeps out of line, which adds a pointer. A store that does not
 // say where that line is has every value counted in full.
 func (a *DocumentApplier) insertBatchBytes(path InsertPath) int64 {
-	var threshold int64
-	if sized, ok := a.kv.(valueThresholder); ok {
-		threshold = sized.ValueThreshold()
-	}
+	threshold := a.valueThreshold(path.Insert.Ref.DatabaseID, path.Insert.Ref.BucketID)
 	doc := path.document()
 	cost := func(stored []byte) int64 {
 		if threshold > 0 && int64(len(stored)) >= threshold {
@@ -231,9 +281,13 @@ func (a *DocumentApplier) insertPrecondition(slot uint16, db uint64, op cluster.
 		if reason != "" {
 			return cluster.CodeInvalidArgument, nil
 		}
-	case state == HeaderTombstone || expired:
-		// A document past its expire time is replaced as a tombstone is (expiry spec 3.2).
-		if err := checkCleanup(snapshot, a.insertPath(slot, db, op)); err != nil {
+	case expired:
+		// A document past its expire time is replaced as a tombstone is. The keys a tombstone left are
+		// not judged here: nothing else removes them, and each copy holds its own, so the apply clears
+		// what does not fit its batch (clearReplaced). An expired document is live, so clearing it early
+		// would delete it before the position is applied: the owner refuses it while it still can, and the
+		// apply does it only for a record that is already in the log.
+		if _, err := checkedCleanup(snapshot, a.insertPath(slot, db, op)); err != nil {
 			var tooLarge *CleanupTooLargeError
 			if errors.As(err, &tooLarge) {
 				return cluster.CodeInvalidArgument, nil
@@ -324,8 +378,8 @@ func (a *DocumentApplier) verbPrecondition(slot uint16, db uint64, op cluster.Op
 }
 
 // resultFits refuses a pop or take whose element would not fit a dedupe entry. The refusal
-// is before a position is taken: after the append the apply would fail on every replay
-// (spec-patch 84), and the element could not be handed out again on a retry.
+// is before a position is taken: after the append the apply would fail on every replay,
+// and the element could not be handed out again on a retry.
 func (a *DocumentApplier) resultFits(slot uint16, db uint64, op cluster.Op, engine store.FieldEngine, arg verbArg) (cluster.Code, error) {
 	verb := op.WrittenFields()[0].Verb
 	if verb == cluster.VerbInc {
@@ -428,7 +482,7 @@ func (a *DocumentApplier) preconditionEngine(db, bucketID uint64, fieldID uint16
 
 // leasePrecondition refuses a claim, ack, release or extend that cannot apply: one on a
 // field that is not a fifoStore or lifoStore would be appended and then fail on every
-// replay, fencing the pair (spec-patch 84).
+// replay, fencing the pair.
 func (a *DocumentApplier) leasePrecondition(slot uint16, db uint64, op cluster.Op) (cluster.Code, error) {
 	if len(op.WrittenFields()) != 1 {
 		return cluster.CodeInvalidArgument, nil
@@ -471,7 +525,7 @@ func (a *DocumentApplier) liveTarget(slot uint16, db uint64, op cluster.Op) (clu
 		return code, nil
 	}
 	// An expired document is absent, so a write cannot resurrect it by moving its time or
-	// pushing into it (expiry spec 3.2).
+	// pushing into it.
 	expired, err := a.documentExpired(snapshot, slot, db, op)
 	if err != nil {
 		return 0, err
@@ -485,7 +539,7 @@ func (a *DocumentApplier) liveTarget(slot uint16, db uint64, op cluster.Op) (clu
 // Explain words the refusals Precondition returns. The owner holds ids, not names, so the
 // text names ids and the fix a developer can type with the names they know.
 func (a *DocumentApplier) Explain(code cluster.Code, slot uint16, db uint64, op cluster.Op) (string, bool) {
-	where := fmt.Sprintf("document %x in bucket %d", op.EncID, op.BucketID)
+	where := documentWhere(op)
 	if code == cluster.CodeNotFound && op.Class != cluster.OpInsert && op.Class != cluster.OpUpsert {
 		snapshot := a.kv.NewSnapshot()
 		expired, err := a.documentExpired(snapshot, slot, db, op)
@@ -498,7 +552,7 @@ func (a *DocumentApplier) Explain(code cluster.Code, slot uint16, db uint64, op 
 		return a.explainUpdate(code, slot, db, op, where)
 	}
 	if op.Class == cluster.OpDelete && code == cluster.CodeNotFound {
-		return fmt.Sprintf("%s does not exist, so there is nothing to delete under the guard. Nothing was changed. Check the id with db.<bucket>.list({limit: 10}), or delete without 'if'", where), true
+		return fmt.Sprintf("%s does not exist, so there is nothing to delete under the guard. Nothing was changed. Check the id with db.<bucket>.list({limit: 10}), or delete without 'if'", missingDocumentWhere(op)), true
 	}
 	incResult := ""
 	if code == cluster.CodeResultTooLarge && op.Class == cluster.OpStoreVerb {
@@ -506,9 +560,9 @@ func (a *DocumentApplier) Explain(code cluster.Code, slot uint16, db uint64, op 
 	}
 	switch {
 	case code == cluster.CodeNotFound:
-		return fmt.Sprintf("%s does not exist, so its store field cannot be changed. Nothing was written. Insert the document first with db.<bucket>.insert({_id_: \"<id>\", …})", where), true
+		return fmt.Sprintf("%s does not exist, so its store field cannot be changed. Nothing was written. Insert the document first with db.<bucket>.insert({_id_: \"<id>\", …})", missingDocumentWhere(op)), true
 	case code == cluster.CodeFieldType && storeClass(op.Class):
-		return fmt.Sprintf("%s: the store field the write names is not declared in bucket %d any more, perhaps dropped or altered while the write was on its way. Nothing was written. Run 'show buckets in <database>' to see the bucket's current fields, then write to one of them", where, op.BucketID), true
+		return fmt.Sprintf("%s: the store field the write names is not declared in the bucket any more, perhaps dropped or altered while the write was on its way. Nothing was written. Run 'show buckets in <database>' to see the bucket's current fields, then write to one of them", where), true
 	case code == cluster.CodeResultTooLarge && op.Class == cluster.OpStoreVerb && a.popNCount(op) > 0:
 		return a.explainPopN(slot, db, op, where), true
 	case incResult != "":
@@ -539,7 +593,7 @@ func (a *DocumentApplier) Explain(code cluster.Code, slot uint16, db uint64, op 
 	case op.Class == cluster.OpUpsert && a.upsertGrowthRefusal(slot, db, op) != "":
 		return fmt.Sprintf("%s: %s", where, a.upsertGrowthRefusal(slot, db, op)), true
 	case op.Class == cluster.OpInsert || op.Class == cluster.OpUpsert:
-		return fmt.Sprintf("%s was deleted and the keys it left are too many to remove in the same batch as this write. Nothing was written. Finish the delete with db.<bucket>.delete({_id_: \"<id>\"}), wait for it, then write again", where), true
+		return fmt.Sprintf("%s has expired and holds too many keys to replace in the same batch as this write. Nothing was written. Delete it with db.<bucket>.delete({_id_: \"<id>\"}), then write again", where), true
 	}
 	return tombstoneText(where), true
 }
@@ -578,6 +632,56 @@ func storeClass(class byte) bool {
 		return true
 	}
 	return false
+}
+
+// documentIDText renders an encoded document id as a developer reads it: a string
+// keeps its BSON quotes, a number or bool is its plain literal, an ObjectID reads
+// ObjectID(<hex>), a date reads ISODate("<RFC3339>") and a binary id reads
+// BinData(<subtype>, <hex>). ok is false when the encoding is not a component.
+func documentIDText(encID []byte) (string, bool) {
+	decoded, err := store.DecodeByComponent(encID)
+	if err != nil {
+		return "", false
+	}
+	switch value := decoded.(type) {
+	case nil:
+		return "null", true
+	case string:
+		return strconv.Quote(value), true
+	case bool:
+		return strconv.FormatBool(value), true
+	case int64:
+		return strconv.FormatInt(value, 10), true
+	case float64:
+		return strconv.FormatFloat(value, 'g', -1, 64), true
+	case primitive.ObjectID:
+		return "ObjectID(" + value.Hex() + ")", true
+	case primitive.DateTime:
+		return `ISODate("` + time.UnixMilli(int64(value)).UTC().Format("2006-01-02T15:04:05.000Z") + `")`, true
+	case primitive.Binary:
+		return fmt.Sprintf("BinData(%d, %x)", value.Subtype, value.Data), true
+	}
+	return fmt.Sprintf("%v", decoded), true
+}
+
+// documentWhere words where an owner refusal points: the readable document id and
+// the numeric bucket id, which namedNotFound then replaces with the resolved bucket
+// and database names.
+func documentWhere(op cluster.Op) string {
+	id, ok := documentIDText(op.EncID)
+	if !ok {
+		return fmt.Sprintf("the document in bucket %d", op.BucketID)
+	}
+	return fmt.Sprintf("document %s in bucket %d", id, op.BucketID)
+}
+
+// missingDocumentWhere names a missing document without the owner's encoded id or
+// numeric bucket id: the readable form of any id type, else "the document".
+func missingDocumentWhere(op cluster.Op) string {
+	if id, ok := documentIDText(op.EncID); ok {
+		return "document " + id
+	}
+	return "the document"
 }
 
 func tombstoneText(where string) string {
@@ -620,7 +724,7 @@ func (a *DocumentApplier) explainLease(db uint64, op cluster.Op, where string) s
 	return fmt.Sprintf("%s: the store %s cannot be claimed, because only a fifoStore or lifoStore delivers messages in order. Nothing was leased. Claim a fifoStore or lifoStore field, or read a heapStore with pop and a hashStore or btreeStore with take", where, kind)
 }
 
-// claimResultBytes is the lease id and deadline a claim records for a retry (conv §18).
+// claimResultBytes is the lease id and deadline a claim records for a retry.
 const claimResultBytes = 24
 
 // leaseResultBytes is what a lease class records for a retry: a claim its lease id and
@@ -655,13 +759,13 @@ func (a *DocumentApplier) Fill(batch storage.KVBatch, rec AppliedRecord) error {
 }
 
 // FillWithResult is Fill that also returns the bytes the dedupe entry records as
-// the operation's result: a claim's lease id and deadline (conventions section
-// 18), nil for every other class.
+// the operation's result: a claim's lease id and deadline, nil for every other
+// class.
 func (a *DocumentApplier) FillWithResult(batch storage.KVBatch, rec AppliedRecord) ([]byte, error) {
 	if source, ok := a.engines.(pairEngineSource); ok && rec.BootReplay {
 		// A boot replay's record reads its declarations through a source bound to its own pair, so
 		// the one rule that reads a declaration from this node's store sees which pair applies and
-		// no other apply can borrow it (deferred-pair gate spec, section 5).
+		// no other apply can borrow it.
 		replaying := *a
 		replaying.engines = source.inPair(rec)
 		return replaying.fillWithResult(batch, rec)
@@ -801,11 +905,14 @@ func (a *DocumentApplier) insertPath(slot uint16, db uint64, op cluster.Op) Inse
 }
 
 // fillInsert writes an insert, or an upsert: an upsert over a live document rewrites only
-// the fields it carries and leaves the rest and every store (placement §6), and over a
-// tombstone an insert or upsert takes the insert path, cleanup included. The precondition
-// has already refused an insert over a live document.
+// the fields it carries and leaves the rest and every store, and over a tombstone an
+// insert or upsert takes the insert path, cleanup included. The precondition has already
+// refused an insert over a live document.
 func (a *DocumentApplier) fillInsert(batch storage.KVBatch, rec AppliedRecord) error {
 	request := a.insertPath(rec.Slot, rec.DB, rec.Op)
+	if !a.staging {
+		request.Store, request.Pos = a.kv, rec.Pos
+	}
 	snapshot := a.kv.NewSnapshot()
 	defer snapshot.Discard()
 	state, err := ReadHeaderState(snapshot, request.document())
@@ -1174,9 +1281,9 @@ func expiredElement(item cluster.ExpireItem, nowMillis int64) func(store.FieldEn
 }
 
 // documentAbsent is the one definition of "the document is not there" for a write: no header,
-// a tombstone, or a live document past its expire time at the owner's clock (expiry spec 3.2).
-// state is the header state the caller already read from snapshot. The insert precondition and
-// any later default fill ask this, so they agree on what an insert may land on.
+// a tombstone, or a live document past its expire time at the owner's clock. state is the
+// header state the caller already read from snapshot. The insert precondition and any later
+// default fill ask this, so they agree on what an insert may land on.
 func (a *DocumentApplier) documentAbsent(snapshot storage.KVSnapshot, slot uint16, db uint64, op cluster.Op, state HeaderState) (bool, error) {
 	if state != HeaderLive {
 		return true, nil
@@ -1213,8 +1320,8 @@ func (a *DocumentApplier) expiredPredicate(db uint64, op cluster.Op) (func(store
 	return nil, nil
 }
 
-// explainInc is the text of an inc refused for the numbers of its element (W-I1, W-I2), "" when the op
-// is not an inc or was refused for another reason.
+// explainInc is the text of an inc refused for the numbers of its element, "" when the op is not an
+// inc or was refused for another reason.
 func (a *DocumentApplier) explainInc(slot uint16, db uint64, op cluster.Op) string {
 	if op.Class != cluster.OpStoreVerb || len(op.WrittenFields()) != 1 || op.WrittenFields()[0].Verb != cluster.VerbInc {
 		return ""

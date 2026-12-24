@@ -14,9 +14,9 @@ import (
 // TestDescribeMissingBucketIsAnError is the Found:false path of `describe
 // bucket`: the handler used to print the server's message and return nil, so a
 // script exited 0 on a bucket that does not exist. It is a refused statement
-// (a container the statement named is absent, spec 6.1 source 5). A real server
-// never sends this reply for a missing bucket (it answers an OpError), so the
-// reply is stubbed; the handler is what is under test.
+// (a container the statement named is absent). A real server never sends this
+// reply for a missing bucket (it answers an OpError), so the reply is stubbed;
+// the handler is what is under test.
 func TestDescribeMissingBucketIsAnError(t *testing.T) {
 	var out bytes.Buffer
 	_, c := newStubServer(t, map[transport.Opcode]interface{}{
@@ -83,7 +83,7 @@ func TestFindPopPeekSurfaceAServerMessage(t *testing.T) {
 // TestApplyUpdateOperatorsFillsPushAddToSetMulMinMaxRename: the
 // help listed six update operators the parser refused. Each now fills the
 // UpdateRequest field the server reads, with the value the user typed (an
-// int32 stays an int32, the TF-1 number rule) and $mul's amount as a float64.
+// int32 stays an int32) and $mul's amount as a float64.
 func TestApplyUpdateOperatorsFillsPushAddToSetMulMinMaxRename(t *testing.T) {
 	ops, err := parseDocument(`{
 		$push: {Tags: "y", "Lines[0].Opts": 3},
@@ -178,8 +178,8 @@ func TestGetSendsNoBucketStatsFrames(t *testing.T) {
 	if got := stub.sent(transport.OpBucketStats); got != 0 {
 		t.Errorf("100 gets sent %d BUCKET_STATS frames, want 0", got)
 	}
-	// Owner decision 2026-10-12 (option Z): every lookup that routes a statement
-	// is one fresh BUCKET_INFO, never a cached type.
+	// Every lookup that routes a statement is one fresh BUCKET_INFO, never a
+	// cached type.
 	if got := stub.sent(transport.OpBucketInfo); got != 100 {
 		t.Errorf("100 gets sent %d BUCKET_INFO frames, want 100: one fresh answer per statement", got)
 	}

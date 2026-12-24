@@ -15,7 +15,7 @@ import (
 )
 
 // restoreGroupEntities is the most entities one group of inserts holds: the operations of
-// one frame (section 3.4 step 3).
+// one frame.
 const restoreGroupEntities = restoreMaxFrameOperations
 
 // restoreOrphanNames is how many ids of documents left without their stores a failed
@@ -64,7 +64,7 @@ type restoreEntity struct {
 
 // restoreGroup is the entities waiting for their inserts: at most restoreGroupEntities and,
 // past the first, at most restoreFrameByteCap bytes, so a restore holds a frame and not a
-// bucket (section 3.4 step 3).
+// bucket.
 type restoreGroup struct {
 	entities []*restoreEntity
 	bytes    int
@@ -275,7 +275,7 @@ func (a *restoreApplier) createGroup() error {
 // when it is created, and the file lists buckets by name, not in the order links need. They
 // are created empty and filled when the file reaches their records, so the rest of the file
 // is restored as before. A restore that stops leaves these buckets created and the report
-// says which (section 3.5).
+// says which.
 func (a *restoreApplier) createLinkedBuckets(dumpDatabase string) error {
 	for _, record := range a.run.links.linked(dumpDatabase) {
 		if err := a.createAheadBucket(record); err != nil {
@@ -461,11 +461,11 @@ func restoreElemOps(record *dumpElems, database string) ([]restoreOp, error) {
 	return ops, nil
 }
 
-// flushGroup sends the group in the two steps of section 3.4 step 3, always in this order:
-// the inserts of every entity in one frame, then, only when every insert applied, the store
-// operations of the entities in file order, one frame at a time with each answered before the
-// next is sent. A refused insert stops the restore before any store operation goes out, for
-// any entity of the group, so no push can land in a document this restore did not create.
+// flushGroup sends the group in the two steps, always in this order: the inserts of every
+// entity in one frame, then, only when every insert applied, the store operations of the
+// entities in file order, one frame at a time with each answered before the next is sent. A
+// refused insert stops the restore before any store operation goes out, for any entity of the
+// group, so no push can land in a document this restore did not create.
 func (a *restoreApplier) flushGroup() error {
 	entities := a.group.entities
 	if len(entities) == 0 {

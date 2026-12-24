@@ -105,7 +105,7 @@ type rotationFault struct {
 
 // preallocatedRotationFaults are the rotation steps only a preallocated log
 // makes, or makes through another entry: R1's data-only flush and R2's cut of
-// the outgoing segment and its fsync (spec §2.2, E11).
+// the outgoing segment and its fsync.
 var preallocatedRotationFaults = []rotationFault{
 	{"R1 the data-only flush of the outgoing segment", func(w *WAL, outgoing, _ string, fail func() bool, injected error) {
 		real := w.sys.flushData
@@ -264,15 +264,15 @@ func faultRotationWith(t *testing.T, keys WALKeySource, preallocate bool, fault 
 
 // TestWALRotationSyscallOrder: a rotation prepares the next segment before it
 // touches the current one, then flushes the outgoing segment, closes it, names
-// the next one, makes the name durable, and only then writes to it (spec §2.2
-// R0 to R6). With preallocation the next segment is a spare born before the
-// rotation (each zero chunk fdatasynced, the file fsynced, renamed to
-// wal_spare.ready, the directory fsynced), the flush is the data-only one, and
-// R2 cuts the outgoing segment to its entries and fsyncs it before it is
-// closed. Break by moving any one call across its neighbour: the birth after
-// the flush (the parent's order), the close before the flush, the rename before
-// the close, the directory fsync before the rename or not at all; the spare
-// named before its fsync, R2's cut before R1 or without its fsync.
+// the next one, makes the name durable, and only then writes to it. With
+// preallocation the next segment is a spare born before the rotation (each zero
+// chunk fdatasynced, the file fsynced, renamed to wal_spare.ready, the
+// directory fsynced), the flush is the data-only one, and R2 cuts the outgoing
+// segment to its entries and fsyncs it before it is closed. Break by moving any
+// one call across its neighbour: the birth after the flush (the parent's
+// order), the close before the flush, the rename before the close, the
+// directory fsync before the rename or not at all; the spare named before its
+// fsync, R2's cut before R1 or without its fsync.
 func TestWALRotationSyscallOrder(t *testing.T) {
 	for _, mode := range rotationKeyModes {
 		for _, preallocate := range []bool{false, true} {
@@ -479,16 +479,15 @@ func TestWALRotationFlushFailurePoisons(t *testing.T) {
 }
 
 // TestWALRefusedRotationConsumesNoSequence: a rotation that cannot prepare the
-// next segment (R0) refuses the entry and changes nothing: no sequence is
-// drawn, the outgoing segment stays active, open and byte for byte the same,
-// and the log is not poisoned. For 10 s every append is refused at once with
-// the same error, without a call to the table, and WriteRefusal reports it;
-// then appends resume, the next one rotates, and ReadBatch from 1 has no hole.
-// The S2 half (LastSequence unchanged) is in here too. Fails on the parent,
-// whose rotation closes the outgoing segment before the birth fails and leaves
-// the log with no active file (fixes BUG-0716). Break by: closing the outgoing
-// segment before R0, poisoning on R0, no rate limit, or a rate limit that never
-// expires.
+// next segment refuses the entry and changes nothing: no sequence is drawn, the
+// outgoing segment stays active, open and byte for byte the same, and the log
+// is not poisoned. For 10 s every append is refused at once with the same
+// error, without a call to the table, and WriteRefusal reports it; then appends
+// resume, the next one rotates, and ReadBatch from 1 has no hole. LastSequence
+// unchanged is checked here too. Fails on the parent, whose rotation closes the
+// outgoing segment before the birth fails and leaves the log with no active
+// file (fixes BUG-0716). Break by: closing the outgoing segment before R0,
+// poisoning on R0, no rate limit, or a rate limit that never expires.
 func TestWALRefusedRotationConsumesNoSequence(t *testing.T) {
 	for _, mode := range rotationKeyModes {
 		t.Run(mode.name, func(t *testing.T) {
@@ -580,7 +579,7 @@ func TestWALRefusedRotationConsumesNoSequence(t *testing.T) {
 
 // requireCrashImageOpens opens dir and checks what every crash image of a
 // rotation must give: the entries 1..n, no recovery report, the next append
-// n+1, and a highest segment in format 2.
+// n+1, and a highest segment in format 3.
 func requireCrashImageOpens(t *testing.T, dir string, keys WALKeySource, opts WALOptions, n int) {
 	t.Helper()
 	opts.SegmentBytes = 4 << 10
@@ -602,8 +601,8 @@ func requireCrashImageOpens(t *testing.T, dir string, keys WALKeySource, opts WA
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseWALv2Header(header); err != nil {
-		t.Fatalf("the highest segment %s after opening the crash image is not format 2: %v", segments[len(segments)-1].name, err)
+	if _, err := parseWALv3Header(header); err != nil {
+		t.Fatalf("the highest segment %s after opening the crash image is not format 3: %v", segments[len(segments)-1].name, err)
 	}
 	seq, err := appendRotationEntry(w, n)
 	if err != nil {
@@ -632,8 +631,8 @@ func writeSpare(t *testing.T, dir, name string, header []byte, size int64) {
 
 // TestWALRotationCrashImages: every image a crash inside a rotation can leave
 // opens with every synced entry, no recovery report, contiguous sequences and a
-// format 2 highest segment (spec §2.2.1). The hand-built images are the rows of
-// the crash-window table: the rename lost, the truncate lost, the next segment
+// format 2 highest segment. The hand-built images are the rows of the
+// crash-window table: the rename lost, the truncate lost, the next segment
 // named with nothing or 64 MiB of zeros behind its header, a stale spare. The
 // faulted images are real rotations failed at each step and then abandoned
 // without a Close. Break by: the open's walk-back, or its spare rules.
@@ -647,9 +646,8 @@ func TestWALRotationCrashImages(t *testing.T) {
 			}
 			// staleHeader is a spare header this run would not use: the other
 			// key mode, or a sealed one of another epoch.
-			staleHeader := newWALv2Format(true, epoch+1).header
-			if keys == nil {
-				staleHeader = newWALv2Format(true, 1).header
+			staleHeader := func(number int) []byte {
+				return newWALv3Format(true, epoch+1, number).encodedHeader()
 			}
 
 			images := []struct {
@@ -657,14 +655,14 @@ func TestWALRotationCrashImages(t *testing.T) {
 				opts  WALOptions
 				image func(t *testing.T, dir string, highest int)
 			}{
-				{"rename lost, off: wal_spare.tmp holds the next header", WALOptions{}, func(t *testing.T, dir string, _ int) {
-					writeSpare(t, dir, walSpareTmpName, headerOnlySegment(keys), 0)
+				{"rename lost, off: wal_spare.tmp holds the next header", WALOptions{}, func(t *testing.T, dir string, highest int) {
+					writeSpare(t, dir, walSpareTmpName, headerOnlySegment(keys, highest+1), 0)
 				}},
 				// The on images' spares are the size requireCrashImageOpens opens
 				// with, so the open validates and takes them rather than
 				// deleting them for their size.
-				{"rename lost, on: wal_spare.ready holds a whole spare", WALOptions{Preallocate: true}, func(t *testing.T, dir string, _ int) {
-					writeSpare(t, dir, walSpareReadyName, headerOnlySegment(keys), 4<<10)
+				{"rename lost, on: wal_spare.ready holds a whole spare", WALOptions{Preallocate: true}, func(t *testing.T, dir string, highest int) {
+					writeSpare(t, dir, walSpareReadyName, headerOnlySegment(keys, highest+1), 4<<10)
 				}},
 				{"truncate lost: the tail has a zero tail", WALOptions{}, func(t *testing.T, dir string, highest int) {
 					path := segmentFilePath(dir, highest)
@@ -677,16 +675,16 @@ func TestWALRotationCrashImages(t *testing.T) {
 					}
 				}},
 				{"the next segment named, its header only", WALOptions{}, func(t *testing.T, dir string, highest int) {
-					writeSpare(t, dir, segmentFileName(highest+1), headerOnlySegment(keys), 0)
+					writeSpare(t, dir, segmentFileName(highest+1), headerOnlySegment(keys, highest+1), 0)
 				}},
 				{"the next segment named, 64 MiB of zeros behind its header", WALOptions{}, func(t *testing.T, dir string, highest int) {
-					writeSpare(t, dir, segmentFileName(highest+1), headerOnlySegment(keys), 64<<20)
+					writeSpare(t, dir, segmentFileName(highest+1), headerOnlySegment(keys, highest+1), 64<<20)
 				}},
-				{"a stale wal_spare.ready, off", WALOptions{}, func(t *testing.T, dir string, _ int) {
-					writeSpare(t, dir, walSpareReadyName, staleHeader, 64<<20)
+				{"a stale wal_spare.ready, off", WALOptions{}, func(t *testing.T, dir string, highest int) {
+					writeSpare(t, dir, walSpareReadyName, staleHeader(highest+1), 64<<20)
 				}},
-				{"a stale wal_spare.ready, on", WALOptions{Preallocate: true}, func(t *testing.T, dir string, _ int) {
-					writeSpare(t, dir, walSpareReadyName, staleHeader, 4<<10)
+				{"a stale wal_spare.ready, on", WALOptions{Preallocate: true}, func(t *testing.T, dir string, highest int) {
+					writeSpare(t, dir, walSpareReadyName, staleHeader(highest+1), 4<<10)
 				}},
 			}
 			for _, image := range images {
@@ -783,7 +781,7 @@ func fillToRotation(t *testing.T, keys WALKeySource) (*WAL, int) {
 // rotation holds mu inside R1, whose flush then fails, gets the poison once it
 // takes mu. It must not fsync the segment after the failed flush and durably
 // record a skip on a poisoned log (the BUG-0717 class). Break by: checking the
-// poison before mu is taken (S6 verifier finding F1).
+// poison before mu is taken.
 func TestWALFastForwardRacingAPoisoningRotation(t *testing.T) {
 	for _, mode := range rotationKeyModes {
 		t.Run(mode.name, func(t *testing.T) {
@@ -816,7 +814,7 @@ func TestWALFastForwardRacingAPoisoningRotation(t *testing.T) {
 // rotation holds mu inside R3 (the outgoing segment already closed), whose
 // rename then fails, gets the poison once it takes mu, not "the log is closed":
 // the error must say the log is unusable and the node must restart. Break by:
-// checking the poison only before mu is taken (S6 verifier finding F2).
+// checking the poison only before mu is taken.
 func TestWALSyncThroughRacingAPoisoningRotation(t *testing.T) {
 	for _, mode := range rotationKeyModes {
 		t.Run(mode.name, func(t *testing.T) {
@@ -854,7 +852,7 @@ func countOpenFDs(t *testing.T) int {
 // or poisons the log, so a node that keeps refusing or a poisoned one does not
 // leak a descriptor per attempt. The garbage collector is off so no finalizer
 // closes a leaked file behind the test's back. Break by: not closing the
-// prepared file in poisonRotation (S6 verifier mutation C1).
+// prepared file in poisonRotation.
 func TestWALFailedRotationClosesThePreparedSegment(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for _, mode := range rotationKeyModes {
@@ -885,7 +883,7 @@ func TestWALFailedRotationClosesThePreparedSegment(t *testing.T) {
 // TestWALRotationResetsTheSealCounter: R6 starts the new segment's seal counter
 // at 0, since its file key is new. With the limit lowered to 3 entries per key,
 // nine small entries rotate exactly twice. Break by: leaving sealCounter as it
-// was in install (S6 verifier mutation S1), which rotates on every append.
+// was in install, which rotates on every append.
 func TestWALRotationResetsTheSealCounter(t *testing.T) {
 	restoreSealLimit(t, 3)
 	w := openBirthWAL(t, t.TempDir(), birthTestKeys())

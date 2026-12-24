@@ -55,7 +55,7 @@ func runCountedLog(t *testing.T, keys WALKeySource, rotate bool) countedRun {
 		}
 		segmentBytes += info.Size()
 	}
-	headers := int64(last-first+1) * walFileHeaderLen
+	headers := int64(last-first+1) * WALSegmentHeaderLen
 	return countedRun{dir: dir, stats: stats, entryBytes: segmentBytes - headers}
 }
 

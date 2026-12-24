@@ -45,7 +45,7 @@ type walModeResolution struct {
 // resolveWALPreallocate resolves the configured mode. For auto it creates walDir
 // when it is missing, so a first start has something to statfs, and asks probe
 // for the filesystem type: ext2/3/4 gives on, everything else gives off until
-// it has been measured (spec §6). A filesystem it cannot read gives off.
+// it has been measured. A filesystem it cannot read gives off.
 func resolveWALPreallocate(configured string, walDir string, probe func(dir string) (uint32, error)) walModeResolution {
 	resolution := walModeResolution{Configured: configured}
 	switch configured {

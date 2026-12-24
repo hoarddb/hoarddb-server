@@ -43,10 +43,10 @@ func (b *bufferedStubTarget) SyncDatabase(_ context.Context, database string) (i
 	return b.syncedNodeList, b.syncErr
 }
 
-// TestIngestBufferedCreatesLoadsAndSyncs is T10b's target half: --buffered creates a missing
-// database buffered with one copy, accepts an existing buffered one whatever it holds (a second
-// file), and refuses a durable one before anything is written, with the commands that work.
-// Against: a create that makes a durable database, a durable target adopted as buffered.
+// TestIngestBufferedCreatesLoadsAndSyncs: --buffered creates a missing database buffered with
+// one copy, accepts an existing buffered one whatever it holds (a second file), and refuses a
+// durable one before anything is written, with the commands that work. Against: a create that
+// makes a durable database, a durable target adopted as buffered.
 func TestIngestBufferedCreatesLoadsAndSyncs(t *testing.T) {
 	scan := scanOf(t, bson.D{{Key: "_id", Value: "a"}, {Key: "name", Value: "Ann"}})
 	params := usersParams()
@@ -79,10 +79,10 @@ func TestIngestBufferedCreatesLoadsAndSyncs(t *testing.T) {
 	}
 }
 
-// TestIngestIntoABufferedDatabaseEndsWithTheSync is T10c: whatever the flag, a run whose target
-// is buffered ends with the sync and says the database stays buffered; a durable target is not
-// synced, and a failed sync is reported as not confirmed with the server's text.
-// Against: a load that leaves answered writes unconfirmed.
+// TestIngestIntoABufferedDatabaseEndsWithTheSync: whatever the flag, a run whose target is
+// buffered ends with the sync and says the database stays buffered; a durable target is not
+// synced, and a failed sync is reported as not confirmed with the server's text. Against: a
+// load that leaves answered writes unconfirmed.
 func TestIngestIntoABufferedDatabaseEndsWithTheSync(t *testing.T) {
 	var out strings.Builder
 	run := &ringIngestRun{out: &out, database: "app", bucket: "users"}
@@ -120,7 +120,7 @@ func TestIngestBufferedOnALiveRing(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("ingest --buffered: exit %d\n%s", code, stderr)
 	}
-	for _, want := range []string{"durable: confirmed on 1 nodes (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')"} {
+	for _, want := range []string{"durable: confirmed on 1 node (database app stays buffered: when the last file is loaded run 'alter database app { durability: durable }')"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}
@@ -158,7 +158,7 @@ func TestIngestBufferedOnALiveRing(t *testing.T) {
 	// Without the flag a buffered target still ends with the sync.
 	third := writeBSONFile(t, "third.bson", bson.D{{Key: "_id", Value: "c"}, {Key: "name", Value: "Cy"}})
 	code, _, stderr = ingestOnHost(t, addr, third, "--into", "app.users")
-	if code != ExitOK || !strings.Contains(stderr, "durable: confirmed on 1 nodes") {
+	if code != ExitOK || !strings.Contains(stderr, "durable: confirmed on 1 node") {
 		t.Errorf("no flag, buffered target: exit %d, want the sync line:\n%s", code, stderr)
 	}
 	// A durable database prints no durability line and the report leaves the members out.
@@ -205,11 +205,11 @@ func finishBufferedIngest(t *testing.T, outcome ringIngestOutcome) (code int, st
 	return code, out.String(), report
 }
 
-// TestIngestFailedSyncExitsEightWhateverElseHappened is F3 and F5 for ingest: a sync that fails
-// exits 8 with the NOT confirmed line, whether the run finished, skipped documents or stopped on a
-// refusal; the report says ok:false with durable_error and leaves synced_nodes out, while a sync
-// that confirmed zero nodes writes synced_nodes:0.
-// Against: an exit 0, 3 or 2 for a load whose writes are not confirmed, and a report with no cause.
+// TestIngestFailedSyncExitsEightWhateverElseHappened: a sync that fails exits 8 with the NOT
+// confirmed line, whether the run finished, skipped documents or stopped on a refusal; the report
+// says ok:false with durable_error and leaves synced_nodes out, while a sync that confirmed zero
+// nodes writes synced_nodes:0. Against: an exit 0, 3 or 2 for a load whose writes are not
+// confirmed, and a report with no cause.
 func TestIngestFailedSyncExitsEightWhateverElseHappened(t *testing.T) {
 	for name, outcome := range map[string]ringIngestOutcome{
 		"finished": {read: 1, syncFailed: "node-b did not confirm"},
@@ -238,13 +238,23 @@ func TestIngestFailedSyncExitsEightWhateverElseHappened(t *testing.T) {
 	}
 }
 
-// TestInterruptedBufferedIngestSaysItIsNotConfirmed is F6: an interrupted run is not synced, and
-// its report says so with the two ways out.
-// Against: an interrupted load into a buffered database that says nothing about its state.
+// TestInterruptedBufferedIngestSaysItIsNotConfirmed: an interrupted run is not synced, and its
+// report says so with the two ways out. Against: an interrupted load into a buffered database
+// that says nothing about its state.
 func TestInterruptedBufferedIngestSaysItIsNotConfirmed(t *testing.T) {
 	code, stderr, _ := finishBufferedIngest(t, ringIngestOutcome{read: 1, interrupted: true})
 	want := "durable: NOT confirmed: the run was interrupted before its closing sync; run the same command again, or run 'alter database app { durability: durable }'"
 	if code != ExitInterrupted || !strings.Contains(stderr, want) {
 		t.Errorf("exit %d, stderr:\n%s\nwant exit %d and %q", code, stderr, ExitInterrupted, want)
+	}
+}
+
+// TestSyncedNodesTextAgreesWithTheCount (BUG-1185): one node is "1 node", every other count
+// takes the plural, in the ingest and the restore summaries alike.
+func TestSyncedNodesTextAgreesWithTheCount(t *testing.T) {
+	for count, want := range map[int32]string{0: "0 nodes", 1: "1 node", 2: "2 nodes", 3: "3 nodes"} {
+		if got := syncedNodesText(count); got != want {
+			t.Errorf("syncedNodesText(%d) = %q, want %q", count, got, want)
+		}
 	}
 }

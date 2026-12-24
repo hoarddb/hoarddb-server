@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 
 	"github.com/hoarddb/hoarddb-bson/bson"
 	"github.com/hoarddb/hoarddb-go/ring"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // RingAPI is the part of a ring.Client the ring statements use. The CLI
@@ -150,14 +153,42 @@ type RingUsers interface {
 	PasswordMinLength() int
 }
 
+// RingWaitingAPI is optionally implemented by a RingAPI that can read describe_node's waiting
+// members through the in-repo decoder. The pinned driver drops the top-level waiting members it
+// does not know, so a real session supplies this reader beside the driver; it returns the whole
+// node description from the one request, so status never mixes two describe_node moments.
+type RingWaitingAPI interface {
+	DescribeNodeWithWaiting(ctx context.Context) (ring.NodeDescription, cluster.CatchUp, bool, error)
+}
+
 // ringConnection adapts a *ring.Client to RingAPI. The user and role statements run on the
 // embedded client itself, over the session's own connection pool: one login per session.
 type ringConnection struct {
 	*ring.Client
+	waiting RingWaitingAPI
+}
+
+// DescribeNodeWithWaiting reads describe_node and catch_up's waiting members through the in-repo
+// decoder when the adapter was given one; otherwise it reports them absent so the driver's
+// catch_up is used.
+func (c ringConnection) DescribeNodeWithWaiting(ctx context.Context) (ring.NodeDescription, cluster.CatchUp, bool, error) {
+	if c.waiting == nil {
+		return ring.NodeDescription{}, cluster.CatchUp{}, false, nil
+	}
+	return c.waiting.DescribeNodeWithWaiting(ctx)
 }
 
 // The embedded client serves RingUsers with no adapter methods.
 var _ RingAPI = ringConnection{}
+
+// DescribeNode reads the node's facts from the connected driver client; without a client it
+// refuses instead of panicking, so status reports the missing connection.
+func (c ringConnection) DescribeNode(ctx context.Context) (ring.NodeDescription, error) {
+	if c.Client == nil {
+		return ring.NodeDescription{}, errors.New("this CLI has no connected ring client: connect to a node before asking for status or nodes")
+	}
+	return c.Client.DescribeNode(ctx)
+}
 
 // Bucket returns the client's bucket handle as a RingBucket.
 func (c ringConnection) Bucket(database, name string) RingBucket {
@@ -182,4 +213,10 @@ func (c ringConnection) ReplaceNode(ctx context.Context, id, addr, keyID string,
 // NewRingAPI wraps a connected driver client for a RingSession.
 func NewRingAPI(client *ring.Client) RingAPI {
 	return ringConnection{Client: client}
+}
+
+// NewRingAPIWithWaiting wraps a connected driver client and the in-repo reader of describe_node's
+// waiting members.
+func NewRingAPIWithWaiting(client *ring.Client, waiting RingWaitingAPI) RingAPI {
+	return ringConnection{Client: client, waiting: waiting}
 }

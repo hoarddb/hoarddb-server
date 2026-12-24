@@ -18,9 +18,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// expireItemsOf returns the expire items an operation needs, from the bucket's declaration
-// (expiry spec 3.1). The owner calls it under the pair lock with the declaration it admitted
-// the write against; the applier never reads a declaration.
+// expireItemsOf returns the expire items an operation needs, from the bucket's declaration. The
+// owner calls it under the pair lock with the declaration it admitted the write against; the
+// applier never reads a declaration.
 //
 // A bucket-form declaration (table.BucketField set) stamps one item for every insert and upsert,
 // for an update that touches the field, and one for every delete (the applier reads the old value).
@@ -91,7 +91,7 @@ const datetimeTypeByte = byte(bsontype.DateTime)
 
 // expiryDatetime reads the millis of a stored scalar BSON datetime ([0x09][int64 LE]); ok is
 // false for an absent value or any other type, and then there is no entry: such a document
-// never expires (expiry spec 2.1).
+// never expires.
 func expiryDatetime(stored []byte) (millis int64, ok bool) {
 	if len(stored) != 9 || stored[0] != datetimeTypeByte {
 		return 0, false
@@ -194,11 +194,11 @@ func nextExpireScalar(snapshot storage.KVSnapshot, prefix []byte, fieldID uint16
 }
 
 // applyExpiryDocument runs the bucket-form rules for one record against snapshot (the
-// state before the write) and batch (expiry spec 3.1): an insert or upsert sets one entry
-// when the field is a datetime and drops the entry of the value it replaces; an update that
-// changes the field drops the old entry and sets the new; an unset drops and sets none; a
-// delete drops. The owner and every copy run this from the same record, in the document's
-// own batch, so their queues agree.
+// state before the write) and batch: an insert or upsert sets one entry when the field is a
+// datetime and drops the entry of the value it replaces; an update that changes the field
+// drops the old entry and sets the new; an unset drops and sets none; a delete drops. The
+// owner and every copy run this from the same record, in the document's own batch, so their
+// queues agree.
 func applyExpiryDocument(snapshot storage.KVSnapshot, batch storage.KVBatch, rec AppliedRecord) error {
 	prefix := store.DocumentPrefix(rec.Slot, rec.DB, rec.Op.BucketID, rec.Op.EncID)
 	for _, stamp := range rec.Op.Expire {
@@ -253,8 +253,8 @@ func applyExpiryDocument(snapshot storage.KVSnapshot, batch storage.KVBatch, rec
 
 // deleteElementDropCap bounds how many element entries one delete drops. A delete only tombstones
 // the header, so its batch must stay small however long the queue is; the entries past the cap are
-// orphans, which the sweep verifies and drops at their time (expiry spec 3.1). The cap is part of
-// the apply, so every copy drops the same ones.
+// orphans, which the sweep verifies and drops at their time. The cap is part of the apply, so
+// every copy drops the same ones.
 const deleteElementDropCap = 256
 
 // dropDeletedElementEntries drops the entries of the first deleteElementDropCap elements of a
@@ -318,7 +318,7 @@ type expireNames interface {
 }
 
 // pushExpiryRefusal words the refusal of a push whose element has no datetime at the path an
-// expiring store names (W-E1), or "" when the element is fine. The push is refused before a
+// expiring store names, or "" when the element is fine. The push is refused before a
 // position is taken: an element that silently never expires is an expiry that lies.
 func pushExpiryRefusal(database, bucket, field, path string, element []byte) string {
 	_, holds, ok := elementExpiry(element, []byte(path))

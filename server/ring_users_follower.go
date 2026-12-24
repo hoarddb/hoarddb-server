@@ -12,13 +12,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// The user-table follower of a cluster member (ring user store spec 6.3): one goroutine per node,
-// woken through a coalescing channel after each applied command, that installs the cluster's
-// user table into this node's AuthManager when the table changed and ends the logins the change
-// revokes. Its watermark is the state_seq of the state it last looked at, which the binding waits
-// on before it answers (F5), and which hoarddb_auth_config_version reports in cluster mode.
+// The user-table follower of a cluster member: one goroutine per node, woken through a coalescing
+// channel after each applied command, that installs the cluster's user table into this node's
+// AuthManager when the table changed and ends the logins the change revokes. Its watermark is the
+// state_seq of the state it last looked at, which the binding waits on before it answers, and
+// which hoarddb_auth_config_version reports in cluster mode.
 //
-// Rule 11: one goroutine, one channel and one watermark per node; nothing per bucket or store.
+// Cost: one goroutine, one channel and one watermark per node; nothing per bucket or store.
 // A wake that finds the same table (copy-on-write: a changed table is a new slice) costs one
 // identity check and one lock; an install is O(users) and happens only when a user command
 // committed or a snapshot was installed.
@@ -160,7 +160,7 @@ func clusterUserRecord(row cluster.UserRow) *UserRecord {
 // installClusterUsers replaces a cluster member's records with the table in view and returns the
 // accounts whose logins it ended: dropped, disabled, re-created (another created_seq) or given a
 // new login generation. The store's version is the view's state_seq and its drop fence the view's
-// user_drop_seq, so both bindings report one meaning (ring user store spec 4.3, R3).
+// user_drop_seq, so both bindings report one meaning.
 func (am *AuthManager) installClusterUsers(view cluster.UserView) []string {
 	incoming := make(map[string]*UserRecord, len(view.Users))
 	for _, row := range view.Users {

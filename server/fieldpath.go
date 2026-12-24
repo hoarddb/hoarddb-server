@@ -9,7 +9,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// Paths: naming a value inside a value (typed-fields spec §4.9).
+// Paths: naming a value inside a value.
 //
 // A path is a field name followed by segments: ".name" for a member of a
 // document and "[i]" for a 0-based position in an array, so Address.City and
@@ -18,16 +18,16 @@ import (
 // single map lookup it always had: no segment slice is allocated for it.
 
 // ErrPathRefused is under every refusal of a path: the grammar (E-14's grammar
-// variant), a path through a value that is not a document or an array (E-14),
-// a position a write cannot use (E-15) and overlapping paths in one update
-// (E-16). Each depends only on the request and the stored document, so every
-// copy and every replay refuses alike (spec §4.9.4). It reaches the wire as
-// INVALID_ARGUMENT, carrying the constraint_refusal marker.
+// variant), a path through a value that is not a document or an array, a
+// position a write cannot use and overlapping paths in one update. Each
+// depends only on the request and the stored document, so every copy and every
+// replay refuses alike. It reaches the wire as INVALID_ARGUMENT, carrying the
+// constraint_refusal marker.
 var ErrPathRefused = errors.New("path refused")
 
-// maxPathSegments bounds a path's length (spec §4.9.1, review A N-7): without
-// it, $set of a.a.a… could create one nested object per two bytes of key, and
-// nothing else in the server bounds a document's depth.
+// maxPathSegments bounds a path's length: without it, $set of a.a.a… could
+// create one nested object per two bytes of key, and nothing else in the
+// server bounds a document's depth.
 const maxPathSegments = 100
 
 // pathSeg is one step of a path: a member name, or an array position.
@@ -59,8 +59,8 @@ func (e *pathGrammarError) Error() string {
 
 func (e *pathGrammarError) Unwrap() error { return ErrPathRefused }
 
-// parseFieldPath reads a field key as a path (spec §4.9.1). The cost is one
-// byte scan of the key; a key without ".", "[" or "]" allocates nothing.
+// parseFieldPath reads a field key as a path. The cost is one byte scan of
+// the key; a key without ".", "[" or "]" allocates nothing.
 func parseFieldPath(key string) (fieldPath, error) {
 	if !strings.ContainsAny(key, ".[]") {
 		if reason := pathNameProblem(key); reason != "" {
@@ -115,7 +115,7 @@ func parseFieldPath(key string) (fieldPath, error) {
 }
 
 // pathNameProblem says why name cannot be one name of a path, or "" when it
-// can (§4.7 rule 1, as a path reads it).
+// can (as a path reads it).
 func pathNameProblem(name string) string {
 	switch {
 	case name == "":
@@ -160,7 +160,7 @@ func readPathIndex(key string, start int) (index, end int, reason string) {
 // resolvePath is the decoded resolver: the value at p in doc, or absent. A
 // name segment needs a document and an index segment an array; anything else
 // on the way — a scalar, null, a position past the end, a name on an array —
-// is absent, never an error (spec §4.9.6).
+// is absent, never an error.
 func resolvePath(doc map[string]interface{}, p fieldPath) (interface{}, bool) {
 	if p.segs == nil {
 		value, found := doc[p.text]
@@ -180,7 +180,7 @@ func resolvePath(doc map[string]interface{}, p fieldPath) (interface{}, bool) {
 // pathStep takes one segment from a decoded value. A wire document decodes
 // nested documents to map[string]interface{} and arrays to primitive.A; an
 // update's own result holds []interface{}; bson.M and bson.D reach here only
-// from in-process callers (spec T-9).
+// from in-process callers.
 func pathStep(current interface{}, seg pathSeg) (interface{}, bool) {
 	if seg.isIndex {
 		elements, isArray := decodedArray(current)
@@ -217,14 +217,13 @@ func decodedArray(value interface{}) ([]interface{}, bool) {
 	return nil, false
 }
 
-// refuseUnreachableNames is E-18 (spec §4.9.8, OQ-25, OC-2): a document whose
-// top-level field name contains ".", "[" or "]" is refused, because no path
-// can name that field. It runs on every bucket, declared or not, in the apply,
-// after now() and _id_ and before any type check, so every copy refuses alike.
-// It is one range over the top-level keys with a byte search of each: 11–25
-// ns a key, no allocation. The name reported is the least offending one, so
-// every copy words the refusal alike. Nested names are not scanned: that
-// would walk every value of every write.
+// refuseUnreachableNames: a document whose top-level field name contains ".",
+// "[" or "]" is refused, because no path can name that field. It runs on every
+// bucket, declared or not, in the apply, after now() and _id_ and before any
+// type check, so every copy refuses alike. It is one range over the top-level
+// keys with a byte search of each: 11–25 ns a key, no allocation. The name
+// reported is the least offending one, so every copy words the refusal alike.
+// Nested names are not scanned: that would walk every value of every write.
 func refuseUnreachableNames(doc map[string]interface{}, database, bucket string) error {
 	var unreachable string
 	found := false
@@ -239,8 +238,8 @@ func refuseUnreachableNames(doc map[string]interface{}, database, bucket string)
 	return &unreachableNameError{name: unreachable, database: database, bucket: bucket}
 }
 
-// unreachableNameError is E-18. Its example is built from the name with the
-// fixed placeholder "…", never from the document's value (D-10).
+// unreachableNameError. Its example is built from the name with the fixed
+// placeholder "…", never from the document's value.
 type unreachableNameError struct {
 	name, database, bucket string
 	// batchPrefix locates the document in a batch.

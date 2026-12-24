@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net"
@@ -352,14 +353,15 @@ func TestStaleIncarnationIsRefusedAtHandshake(t *testing.T) {
 		"unknown node":      hello("n7", 1),
 	} {
 		conn := dialWithHandshake(t, addr, h)
-		if _, err := conn.Write([]byte("x")); err != nil {
+		request := raftRequestFrom(t, h.NodeID)
+		if _, err := conn.Write(request); err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case got := <-accepted:
-			one := make([]byte, 1)
-			if _, err := io.ReadFull(got, one); err != nil || one[0] != 'x' {
-				t.Errorf("%s: handshake bytes leaked into the Raft stream (%q, %v)", name, one, err)
+			read := make([]byte, len(request))
+			if _, err := io.ReadFull(got, read); err != nil || !bytes.Equal(read, request) {
+				t.Errorf("%s: handshake bytes leaked into the Raft stream (%q, %v)", name, read, err)
 			}
 		case <-time.After(3 * time.Second):
 			t.Errorf("%s: refused", name)

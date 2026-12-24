@@ -104,9 +104,9 @@ func scalarPair(t *testing.T) (libraryScalars, vendorScalars) {
 	return library, vendor
 }
 
-// TestShimEncodesLibraryScalarsAsTheVendorDoes is the build doc's 3c row: a
-// struct with library scalar fields, marshalled through the shim's vendor
-// registry, gives the bytes of the same struct with vendor scalar fields.
+// TestShimEncodesLibraryScalarsAsTheVendorDoes: a struct with library scalar
+// fields, marshalled through the shim's vendor registry, gives the bytes of
+// the same struct with vendor scalar fields.
 func TestShimEncodesLibraryScalarsAsTheVendorDoes(t *testing.T) {
 	library, vendor := scalarPair(t)
 	vendorBytes, err := vendorbson.Marshal(vendor)

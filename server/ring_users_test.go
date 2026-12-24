@@ -107,8 +107,8 @@ func TestRingUserCommandsChangeTheAuthManager(t *testing.T) {
 		t.Fatalf("describe after grant %+v", described)
 	}
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminRevokeRole, User: &wire.RingUserRequest{Name: "ada", Grant: wire.RingUserGrant{Role: roleWriter, DB: ringComposeDB}}})
-	// A revoke of a grant not held succeeds and changes nothing (ring-user-store.md 4.2, B12).
-	// A member's revision is the account's own, so a no-op is judged on it, not on the store's.
+	// A revoke of a grant not held succeeds and changes nothing. A member's revision is the
+	// account's own, so a no-op is judged on it, not on the store's.
 	before := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}).Users.User.Revision
 	u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminRevokeRole, User: &wire.RingUserRequest{Name: "ada", Grant: wire.RingUserGrant{Role: roleWriter, DB: ringComposeDB}}})
 	after := u1Do(t, root, wire.RingAdminRequest{Cmd: wire.AdminDescribeUser, User: &wire.RingUserRequest{Name: "ada"}}).Users.User.Revision
@@ -199,7 +199,7 @@ func TestRingGrantRespectsTheGrantorCeiling(t *testing.T) {
 
 // TestRingUserRequestIDIsDeduped: the zero-config binding remembers an applied change by the
 // frame's 16-byte request id; a retry under it is answered success and applied once, even with
-// another body (a driver retry draws a new salt; ring-user-store.md 4.3, B12).
+// another body (a driver retry draws a new salt).
 func TestRingUserRequestIDIsDeduped(t *testing.T) {
 	qs, _, root := ringComposeServer(t)
 	id := [16]byte{0xD1, 0xD2, 1}
@@ -502,7 +502,5 @@ func TestEveryRingUserRefusalExitsAsItsRetryRuleSays(t *testing.T) {
 	}
 }
 
-// TestTheZeroConfigStaleRevisionTextIsTrueWhenAnotherUserChanged was deleted with its subject: it
-// pinned the cluster-off revision (the store's, shared by every user), which A4 deletes with
-// server/ring_users.go:ringUsers. A cluster member's revision is the account's own, and
+//  A cluster member's revision is the account's own, and
 // ring_users_replicated_test.go pins that text.

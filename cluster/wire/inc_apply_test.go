@@ -121,7 +121,7 @@ func TestIncCreatesAnAbsentElement(t *testing.T) {
 	}
 }
 
-// TestIncCreatesABtreeElementKeyedByADatetimeString: [GUARD: restricting the key, ruling Q1].
+// TestIncCreatesABtreeElementKeyedByADatetimeString: [GUARD: restricting the key].
 func TestIncCreatesABtreeElementKeyedByADatetimeString(t *testing.T) {
 	node := incRig(t)
 	for _, key := range []string{"2026-11-05T14:00:00Z", "2026-11-05T13:00:00Z", "2026-11-05T14:00:00Z"} {
@@ -401,8 +401,8 @@ func TestIncReturnAfterTooBigForADedupeEntryGetsIncAdvice(t *testing.T) {
 	}
 }
 
-// TestIncCountsItsOutcomesNodeWide: [GUARD: spec section 7, hoarddb_store_inc_total{outcome}]. The counts are
-// node-scoped atomics, one per outcome, never per bucket.
+// TestIncCountsItsOutcomesNodeWide: [GUARD: hoarddb_store_inc_total{outcome}]. The counts are node-scoped
+// atomics, one per outcome, never per bucket.
 func TestIncCountsItsOutcomesNodeWide(t *testing.T) {
 	node := incRig(t)
 	id := [16]byte{7, 7, 1}

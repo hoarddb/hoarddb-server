@@ -10,13 +10,12 @@ import (
 )
 
 // documentExistsError is the refusal of an insert whose _id_ the bucket
-// already holds (document-placement spec §6.3). MySQL's INSERT refuses a
-// duplicate primary key and MongoDB's insertOne a duplicate _id; neither
-// replaces the stored row, and the refusal names the verb that does. It
-// reaches the wire as DOCUMENT_EXISTS, a constraint refusal every copy and
-// every replay gives alike (constraintRefusedUnder). Its text is built from
-// the bucket, the database and the id only: a refusal never echoes a
-// document's content (T-02).
+// already holds. MySQL's INSERT refuses a duplicate primary key and MongoDB's
+// insertOne a duplicate _id; neither replaces the stored row, and the refusal
+// names the verb that does. It reaches the wire as DOCUMENT_EXISTS, a
+// constraint refusal every copy and every replay gives alike
+// (constraintRefusedUnder). Its text is built from the bucket, the database
+// and the id only: a refusal never echoes a document's content.
 type documentExistsError struct {
 	database, bucket string
 	// ids are the held ids, in request order; empty when the owner refused
@@ -24,7 +23,7 @@ type documentExistsError struct {
 	ids []string
 	// positions are the 1-based batch positions of ids; nil for one insert.
 	positions []int
-	// results is a refused batch's per-position answer (build doc BD-5).
+	// results is a refused batch's per-position answer.
 	results []WriteResult
 }
 
@@ -73,7 +72,7 @@ func insertExistsRefusal(database, bucket, key string, err error) error {
 
 // batchExistsRefusal is insertExistsRefusal for a BATCH_PUT of documents:
 // every held position carries DOCUMENT_EXISTS and every other one is not
-// applied, because the batch is atomic (spec §6.6).
+// applied, because the batch is atomic.
 func batchExistsRefusal(database, bucket string, documents []map[string]interface{}, err error) error {
 	var exists *store.DocumentExistsError
 	if !errors.As(err, &exists) {

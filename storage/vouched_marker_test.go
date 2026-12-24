@@ -107,9 +107,9 @@ func fileNames(state map[string][]byte) []string {
 	return names
 }
 
-// TestVouchedMarkerFile is T8: the marker's 32 bytes, the refusals (a damaged marker, another
-// build's format, and data files with no marker) with nothing changed, and the first start (the
-// marker is on disk before Badger creates a file).
+// TestVouchedMarkerFile: the marker's 32 bytes, the refusals (a damaged marker, another build's
+// format, and data files with no marker) with nothing changed, and the first start (the marker
+// is on disk before Badger creates a file).
 func TestVouchedMarkerFile(t *testing.T) {
 	t.Run("two whole slots of one block each, the file never a hole", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "badger")
@@ -137,8 +137,8 @@ func TestVouchedMarkerFile(t *testing.T) {
 		}
 		equal(t, map[uint64]bool{1: true, 2: true}, sequences, "the sequences after one advance")
 		isTrue(t, binary.BigEndian.Uint64(raw[4096+20:4096+28]) != 0, "slot 1 holds the advance's version")
-		// Review R2 items 14 and 15: a slot never shares a block or a sector with the other, and both
-		// are allocated at creation, so an advance allocates nothing.
+		// A slot never shares a block or a sector with the other, and both are allocated at creation,
+		// so an advance allocates nothing.
 		isTrue(t, vouchedSlotPayload <= 512 && vouchedSlotSize%4096 == 0, "a slot does not fit its sector or its block")
 		info, err := os.Stat(path)
 		noErr(t, err)
@@ -146,8 +146,8 @@ func TestVouchedMarkerFile(t *testing.T) {
 		isTrue(t, allocated >= 8192, "the marker file has holes: %d bytes allocated of 8192", allocated)
 	})
 
-	// The read rule (review R-2 item 3, R2 items 15 and 17): any state no advance of this build
-	// leaves is damage, refused naming the file and the damage, with nothing changed.
+	// The read rule: any state no advance of this build leaves is damage, refused naming the
+	// file and the damage, with nothing changed.
 	slots := func(a, b vouchedSlot) []byte { return append(a.encode(), b.encode()...) }
 	slot := func(sequence, version, floor uint64) vouchedSlot {
 		return vouchedSlot{vouchedMarker: vouchedMarker{version: version, floor: floor}, sequence: sequence}
@@ -204,7 +204,7 @@ func TestVouchedMarkerFile(t *testing.T) {
 	}
 
 	// One whole slot is the marker: the other was being written when the process or the power
-	// stopped (I-6). Two whole slots: the higher sequence, whichever slot holds it.
+	// stopped. Two whole slots: the higher sequence, whichever slot holds it.
 	for _, tc := range []struct {
 		name string
 		raw  []byte
@@ -227,8 +227,8 @@ func TestVouchedMarkerFile(t *testing.T) {
 	}
 
 	// Another build's marker is refused as another build's, naming its format, and the start exits
-	// 70 (review R-5): an earlier build's 32-byte record (format 1, every rig seed made before this
-	// slice carries one), or a whole slot of a later format.
+	// 70: an earlier build's 32-byte record (format 1, every rig seed made before this slice
+	// carries one), or a whole slot of a later format.
 	format1 := func(t *testing.T, dir string) {
 		raw := make([]byte, 32)
 		copy(raw, "hdbvouch")
@@ -293,10 +293,10 @@ func TestVouchedMarkerFile(t *testing.T) {
 		equal(t, uint64(1), kv.VouchedFloor())
 	})
 
-	// The first-start check (review R-1's guard): a store with no marker and no data file is a
-	// first start only if the caller agrees. The ring node refuses one when its Raft or its log
-	// shows an earlier life (ring/badger moved aside or deleted); the check runs before the marker
-	// is written, so a refusal leaves nothing behind and the next start is refused again.
+	// The first-start check: a store with no marker and no data file is a first start only if the
+	// caller agrees. The ring node refuses one when its Raft or its log shows an earlier life
+	// (ring/badger moved aside or deleted); the check runs before the marker is written, so a
+	// refusal leaves nothing behind and the next start is refused again.
 	t.Run("first start: a refusing check leaves nothing and is asked again", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "badger")
 		refusal := errors.New("this node has run before")
@@ -322,8 +322,8 @@ func TestVouchedMarkerFile(t *testing.T) {
 		equal(t, 1, asked)
 	})
 	t.Run("the check is asked when the store kept its marker and lost its data files", func(t *testing.T) {
-		// Review R2 F-5: a marker with no data file beside it is not a state a store that has
-		// opened once reaches; the check decides it as it decides a store with no marker.
+		// A marker with no data file beside it is not a state a store that has opened once
+		// reaches; the check decides it as it decides a store with no marker.
 		dir := vouchedStoreWithData(t)
 		entries, err := os.ReadDir(dir)
 		noErr(t, err)
@@ -409,8 +409,7 @@ func TestVouchedMarkerFile(t *testing.T) {
 // requireNoRingAdvice fails unless a refusal of the ring store names the state and gives no advice:
 // what is safe to do depends on whether the node is a cluster member, which storage does not know,
 // so the ring node adds it (cluster/wire: Node.open). A reseed is never safe advice: a cluster
-// member started on an empty directory loses its Raft state, and a single node has no peers
-// (store-vouched-cut review R-1).
+// member started on an empty directory loses its Raft state, and a single node has no peers.
 func requireNoRingAdvice(t *testing.T, refusal string) {
 	t.Helper()
 	for _, banned := range []string{"reseed", "HOARDDB_SEED_NODES", "seed", "aside", "backup", "empty data directory",
@@ -443,8 +442,8 @@ func vouchedStoreWithData(t *testing.T) string {
 	return dir
 }
 
-// TestTheCutIsOptIn is T14's S2 half: OpenBadgerKV, the legacy store's and the benches' open,
-// writes no marker; routing it through the marker would put markers in every bench seed.
+// TestTheCutIsOptIn: OpenBadgerKV, the legacy store's and the benches' open, writes no
+// marker; routing it through the marker would put markers in every bench seed.
 func TestTheCutIsOptIn(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "badger")
 	kv, err := OpenBadgerKV(dir, vouchedTestTuning, nil)

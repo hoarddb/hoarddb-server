@@ -6,10 +6,9 @@ import (
 	"testing"
 )
 
-// These tests are §4(b): a blob directory on its own filesystem is a second
-// disk that fills — with the node's largest, least bounded bytes — and the
-// join guard and the capacity sampler must read it, not only the data
-// directory's.
+// A blob directory on its own filesystem is a second disk that fills — with
+// the node's largest, least bounded bytes — and the join guard and the
+// capacity sampler must read it, not only the data directory's.
 
 // splitDisks makes s's blob directory and data directory report different
 // fullness, as two filesystems would.

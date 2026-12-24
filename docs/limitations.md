@@ -8,6 +8,13 @@ and how to change them, are on [Limits](limits.md).
 
 - **A `list` with a `filter` reads every document of the bucket.** No index speeds
   it up. [Indexes](indexes.md) shows a keyed lookup that does not scan.
+- **A memory database lives only in its node's memory.** A restart empties every
+  document, store element and index entry (its buckets stay). It keeps one copy,
+  so `replication_factor` above 1 is refused; the memory databases on a node share
+  the cap `storage.memory_cap_mb` (`HOARDDB_MEMORY_CAP_MB`, a quarter of the node's
+  memory by default), and a write past it is refused until space is freed or the
+  cap is raised; and `storage` cannot be changed after the database is created.
+  See [Durability](durability.md#memory-databases).
 - **A batch carries up to 255 writes in one request, to any buckets, and it is not
   a transaction.** Each write is applied or refused on its own, a refused write
   does not stop the others, and writes to one document apply in the order sent.
@@ -49,11 +56,45 @@ and how to change them, are on [Limits](limits.md).
 
 ## Cluster
 
+- **An `alter bucket` that failed can still take effect later.** A statement that
+  returned an error after its new field table was written is put in force by the next
+  `alter bucket` of the same bucket, or by any other schema change of the database.
+  That covers the fields it added or dropped and a `set expire` or `drop expire`; an
+  expiry that comes in force this way does expire documents. The stored values of a
+  field it dropped stay until you repeat the statement. Repeating a failed statement
+  is safe, and `describe bucket` shows what is in force.
+- **While a cluster runs two versions, run the schema changes of one bucket one at a
+  time.** Once every member runs this version, `alter bucket` statements of one bucket
+  that overlap lose no acknowledged change. A member on the earlier version that holds
+  the bucket's declaration can still write one statement's table over another's, and
+  an alter sent through such a member can end in `SCHEMA_NOT_CURRENT` when an earlier
+  alter of the bucket failed halfway. Nothing is lost then: send the statement through
+  an upgraded member, or finish the upgrade.
+- **A member that is still catching up refuses `alter bucket` and `drop bucket`.** It
+  waits up to 2 seconds to apply the cluster's latest state and then answers
+  `UNAVAILABLE` with the statement to run again. It wrote nothing, so repeating it is
+  safe; `nodes` shows whether the member is still starting.
 - **A database's copies can be raised, not lowered.** A database is created with
   `create database app` (one copy) or `create database app { replication_factor: n }`.
   `alter database app { replication_factor: n }` raises the factor and copies the
   data in the background; a lower factor is refused, so a database that needs fewer
   copies is dumped, created again and restored.
+- **An answered write can be lost in a network cut.** A node cut off from the majority goes on
+  answering writes for up to about half a second, and those writes are lost when the other members
+  take over. On three nodes, with two copies or more, they are answered `applied_degraded`
+  ([What an answered write promises](replication.md#what-an-answered-write-promises)).
+- **Some slots can refuse reads and writes for up to 10 minutes after a member goes down.** That
+  happens when the member that is down may hold the only copy of a write, for example when you stop a
+  second node before the first has caught up. The refusal names the member: start it again and the
+  slots open ([Restart a node](replication.md#restart-a-node)).
+- **A member that is down for 10 minutes is declared dead and does not rejoin by a restart.** Bring it
+  back with `replace-node`
+  ([If a member was down for more than 10 minutes](cluster-add-a-node.md#if-a-member-was-down-for-more-than-10-minutes)).
+- **A one-copy database on a cluster loses what a dead member held, and can lose whole buckets.** While
+  the member is down, requests for its slots are refused. When it is declared dead, the other members
+  open those slots empty, and its documents are lost. When it held a bucket's declaration, the bucket is
+  gone for the cluster, with the documents of that bucket on the other members. Keep two copies
+  (`replication_factor: 2`) of data you cannot load again.
 - **A clean stop waits for copies only on a database with two copies or more.** A node
   that stops waits up to `replication.stop_drain_ms` for its copies to hold what it
   acknowledged; a database that keeps one copy has none to wait for, so its slots are
@@ -92,16 +133,28 @@ and how to change them, are on [Limits](limits.md).
   when a copy appears. If the node leaves the slot's copy set again before any copy
   accepted, it deletes the kept data then, as it does for any slot it was still
   seeding.
+- **A member stopped while its reconcile pass runs is slow to become active again.**
+  A clean stop ends the pass at the next slot; the pairs the pass had not reached
+  are pulled one at a time when the member returns, and the member asks to be made
+  active only once all of them are ready. The other copies serve every read and
+  write meanwhile, and no data is at risk. `nodes` shows the member as `down`
+  until it is active. A later release batches these pulls.
 
 ## Dumps and restores
 
-- **A dump is not a point-in-time copy.** Stop the writers for a copy of one
-  moment; queue messages under a lease and dead-lettered messages are not in a dump
+- **A dump of a cluster is one moment per node, not one moment.** Each node's data is
+  from its own snapshot, so no entity is half-updated, but entities on different nodes
+  can be from different moments; stop the writers for one moment of the whole cluster.
+  A cluster not yet finalized to version 8 has no snapshots: its dump reads each entity
+  at its own moment, and one written to meanwhile can be half-updated. Queue messages under a lease and dead-lettered messages are not in a dump
   unless `hoarddb dump --settle-queues` gave back the ones whose lease had run out,
   and then only those, some of which may be missing
   ([Backup and restore](backup-restore.md#what-a-dump-guarantees)). A field linked
   to a bucket that was dropped is restored without its link
   ([Backup and restore](backup-restore.md#links-whose-bucket-was-dropped)).
+- **A dump that runs longer than 30 minutes is stopped by default.** That is the longest
+  a dump snapshot lives; raise `query.dump_snapshot_max_age_seconds` on every node for a
+  large database ([Backup and restore](backup-restore.md#when-the-snapshot-ends-early)).
 - **A dump of a cluster needs every member.** Each member answers only for the data
   it owns, so `hoarddb dump` reads every member, and it stops instead of writing a
   file when a member it needs is down or unreachable, when it cannot verify a

@@ -50,7 +50,8 @@ func TestCreateOutputLines(t *testing.T) {
 	}
 }
 
-// TestFirstFiveMinutesSingleNode runs the single-node part of queries 8 and compares it with the spec text.
+// TestFirstFiveMinutesSingleNode runs the single-node part of the first five minutes and compares each
+// reply with its fixed text.
 func TestFirstFiveMinutesSingleNode(t *testing.T) {
 	session, _ := u52Session()
 	got, err := u52Run(session,
@@ -127,6 +128,25 @@ func TestUseChecksTheDatabaseAndFillsIn(t *testing.T) {
 	}
 	if _, err := u52Run(session, "create database app", "use app"); err != nil || session.Selected() != "app" {
 		t.Fatalf("use: %v selected=%q", err, session.Selected())
+	}
+}
+
+// TestUseSelectsADatabaseWhileABucketsOwnerIsDown is BUG-1174: use only needs the database to
+// exist, and the buckets listing it borrows refuses with OWNER_DOWN while an owner of the
+// catalog is down. The server looks the database up first, so OWNER_DOWN proves it exists.
+func TestUseSelectsADatabaseWhileABucketsOwnerIsDown(t *testing.T) {
+	session, fake := u52Session()
+	if _, err := u52Run(session, "create database app"); err != nil {
+		t.Fatal(err)
+	}
+	fake.failures["ShowBuckets"] = &ring.Error{Code: ringwire.CodeOwnerDown, Message: "list app._buckets: node-3 did not answer"}
+	if _, err := u52Run(session, "use app"); err != nil || session.Selected() != "app" {
+		t.Fatalf("use of an existing database with an owner down: %v selected=%q", err, session.Selected())
+	}
+	_, err := u52Run(session, "use nowhere")
+	var failed *RingError
+	if !errors.As(err, &failed) || failed.Code != "NOT_FOUND" || session.Selected() != "app" {
+		t.Fatalf("use of a missing database with an owner down: %v selected=%q", err, session.Selected())
 	}
 }
 
@@ -325,9 +345,9 @@ func TestExitStatusPerCode(t *testing.T) {
 	}
 }
 
-// nodes and status ran nothing in ring mode until 0e699a1c5, so they left this list; the seeding
-// statements left it when S4 installed the seeding view, and alter database left it when the
-// session started sending its raise.
+// nodes and status are not in this list because the ring runs them; the seeding statements left
+// it with the seeding view, and alter database left it when the session started sending its
+// raise.
 func TestUnsupportedStatementsSayWhy(t *testing.T) {
 	session, _ := u52Session()
 	for _, statement := range []string{"drop database app"} {
@@ -473,23 +493,22 @@ func TestAMixedAlterRunAgainIsANoOp(t *testing.T) {
 	}
 }
 
-// TestCreateDatabaseWithStorageMemoryIsRefusedByTheCLI: the CLI refuses storage memory with the
-// rule 3 sentence before it calls the API, and storage disk and the default still create.
-func TestCreateDatabaseWithStorageMemoryIsRefusedByTheCLI(t *testing.T) {
-	const want = "storage: memory is not available yet: this build keeps every database on disk, so a memory database would not be lost on restart as its name says. Create it with storage: disk (the default): create database cache"
-	for _, statement := range []string{"create database cache { storage: memory }", "create database cache { replication_factor: 2, storage: memory }"} {
-		session, fake := u52Session()
-		_, err := u52Run(session, statement)
-		var failed *RingError
-		if !errors.As(err, &failed) || failed.Exit != ExitRefused || failed.Message != want {
-			t.Fatalf("%s: %v, want a refusal with %q", statement, err, want)
-		}
-		if len(fake.calls) != 0 {
-			t.Fatalf("%s: the API was called: %v", statement, fake.calls)
-		}
-	}
+// TestCreateMemoryDatabaseIsAcceptedByTheCLI: the CLI sends storage memory to the API and says in its
+// reply that the data is lost on restart and the buckets stay. [GUARD the CLI refusal this replaces]
+func TestCreateMemoryDatabaseIsAcceptedByTheCLI(t *testing.T) {
 	session, fake := u52Session()
-	got, err := u52Run(session, "create database plain", "create database onDisk { storage: disk }")
+	got, err := u52Run(session, "create database cache { replication_factor: 1, storage: memory }")
+	if err != nil {
+		t.Fatalf("create database with storage memory: %v", err)
+	}
+	if fake.storages["cache"] != "memory" {
+		t.Fatalf("storage sent: %v, want memory", fake.storages)
+	}
+	if want := "OK  created database cache (replication factor 1, storage memory; the data is lost on restart, the buckets stay)"; !strings.Contains(got, want) {
+		t.Fatalf("reply %q lacks %q", got, want)
+	}
+	session, fake = u52Session()
+	got, err = u52Run(session, "create database plain", "create database onDisk { storage: disk }")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +521,7 @@ func TestCreateDatabaseWithStorageMemoryIsRefusedByTheCLI(t *testing.T) {
 }
 
 // TestAlterDatabaseStorageIsRefusedWithTheDumpRestoreSentence: a storage member of alter database
-// is refused with the sentence the spec words, for memory and for disk alike, and sends nothing.
+// is refused with its fixed sentence, for memory and for disk alike, and sends nothing.
 func TestAlterDatabaseStorageIsRefusedWithTheDumpRestoreSentence(t *testing.T) {
 	want := `storage of database "app" cannot be changed: its data lives in a different store. ` +
 		`Create a new database with 'create database <name> { storage: disk }', then move the data with dump and restore`
@@ -523,8 +542,8 @@ func TestAlterDatabaseStorageIsRefusedWithTheDumpRestoreSentence(t *testing.T) {
 }
 
 // TestAlterDatabaseRunsAndPrintsWasAndProgress: the statement sends the factor to the ring client,
-// the database keeps it, and the session prints the OK line the build doc words, the copy progress
-// and where to follow it. A second run at the factor in force changes nothing and says so.
+// the database keeps it, and the session prints its OK line, the copy progress and where to follow
+// it. A second run at the factor in force changes nothing and says so.
 func TestAlterDatabaseRunsAndPrintsWasAndProgress(t *testing.T) {
 	session, fake := u52Session()
 	if _, err := u52Run(session, "create database app"); err != nil {

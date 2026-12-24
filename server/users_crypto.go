@@ -19,18 +19,18 @@ var usersFileMagic = []byte{0x00, 'H', 'D', 'B'}
 var ErrUsersKeyMissing = errors.New("users.json is sealed under a key this node does not hold")
 
 // isEncryptedUsersFile reports whether data carries the magic header that
-// marks an encrypted users file ("first 4 bytes are \x00HDB", spec §2).
+// marks an encrypted users file ("first 4 bytes are \x00HDB").
 func isEncryptedUsersFile(data []byte) bool {
 	return len(data) >= len(usersFileMagic) && bytes.Equal(data[:len(usersFileMagic)], usersFileMagic)
 }
 
-// usersFileGen is the envelope generation a save writes over existing (spec
-// §2.3): the generation of the sealed file it replaces, plus one, so no two
-// saves seal under the same derived key. A predecessor with no generation (no
-// file, plaintext JSON, the legacy {0x00, 0x01} envelope) is replaced at 1.
-// The header is read before any key is used, so an edited generation can at
-// worst make one derived key seal a second message under a fresh nonce, the
-// rollback case §2.3 accepts. It never wraps to 0.
+// usersFileGen is the envelope generation a save writes over existing: the
+// generation of the sealed file it replaces, plus one, so no two saves seal
+// under the same derived key. A predecessor with no generation (no file,
+// plaintext JSON, the legacy {0x00, 0x01} envelope) is replaced at 1. The
+// header is read before any key is used, so an edited generation can at worst
+// make one derived key seal a second message under a fresh nonce, an accepted
+// rollback case. It never wraps to 0.
 func usersFileGen(existing []byte) (uint64, error) {
 	if len(existing) < sealed.EnvelopeHeaderLen || !isEncryptedUsersFile(existing) || existing[4] != sealed.Version {
 		return 1, nil

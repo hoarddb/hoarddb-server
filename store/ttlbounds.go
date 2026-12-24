@@ -7,14 +7,13 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// The TTL scan bounds (spec §6.2.1). A TTL index's
-// entries hold whatever its field holds: dates, numbers, and — once a missing
-// field indexes as null (Step 3) — nulls, booleans, strings and binaries. A
-// document expires only by a date or a number of Unix seconds; everything else
-// has no expiry. So the sweep walks two brackets, each type-tagged at both
-// ends, and never one walk from the head of the index: that walk would reach
-// every null, boolean and number below the date tag and delete them on the
-// first tick — the S1 (§4 F-6).
+// The TTL scan bounds. A TTL index's entries hold whatever its field holds:
+// dates, numbers, and — once a missing field indexes as null — nulls,
+// booleans, strings and binaries. A document expires only by a date or a
+// number of Unix seconds; everything else has no expiry. So the sweep walks
+// two brackets, each type-tagged at both ends, and never one walk from the
+// head of the index: that walk would reach every null, boolean and number
+// below the date tag and delete them on the first tick.
 
 // Bracket is one type's walk of a TTL index: the entries of type Tag at or
 // below Upper, an EncodeComponent output carrying the same tag. It is

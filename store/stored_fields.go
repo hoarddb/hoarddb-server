@@ -8,11 +8,10 @@ import (
 
 // StoredFields reads the top-level fields named in names from a document,
 // each decoded as a decode of the whole document into map[string]interface{}
-// decodes it (DecodeStoredValue), without decoding anything else
-// (bson-codec-spec 7.2). A name the document repeats takes its last element,
-// as the map decode does, so the map holds exactly the named members of the
-// map decode's result. The returned map is never nil, even when it holds no
-// field: a document was read.
+// decodes it (DecodeStoredValue), without decoding anything else. A name the
+// document repeats takes its last element, as the map decode does, so the map
+// holds exactly the named members of the map decode's result. The returned map
+// is never nil, even when it holds no field: a document was read.
 //
 // Every top-level element is walked, so a document whose top level is not
 // BSON is refused, as the map decode refused it, and so is a named field whose

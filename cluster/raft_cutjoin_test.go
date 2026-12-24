@@ -2,10 +2,10 @@ package cluster
 
 import "testing"
 
-// TestARefusedRaftAddLeavesNoCutJoin: [BUG-0971 review: AddJoiner recorded the node as a cut join
-// before the library accepted it, and a refused add never cleared the entry, so a node this leader
-// never sent state to was vouched for on a later join with the same key]. A node that is not the
-// leader refuses the add; the entry must not exist afterwards.
+// TestARefusedRaftAddLeavesNoCutJoin: [BUG-0971: AddJoiner recorded the node as a cut join before
+// the library accepted it, and a refused add never cleared the entry, so a node this leader never
+// sent state to was vouched for on a later join with the same key]. A node that is not the leader
+// refuses the add; the entry must not exist afterwards.
 func TestARefusedRaftAddLeavesNoCutJoin(t *testing.T) {
 	cfg := quickRaft(t, t.TempDir(), "n2")
 	cfg.Bootstrap = false
@@ -19,7 +19,7 @@ func TestARefusedRaftAddLeavesNoCutJoin(t *testing.T) {
 	}
 }
 
-// TestAReenteredNodeIsNotAVouchedCutJoin: [BUG-0971 review: ReenterAsJoiner (replace-node) goes
+// TestAReenteredNodeIsNotAVouchedCutJoin: [BUG-0971: ReenterAsJoiner (replace-node) goes
 // through AddJoiner and left a cut-join entry with an empty key, which vouched any operator key
 // later]. The member row exists on this path, so the node is never a cut join.
 func TestAReenteredNodeIsNotAVouchedCutJoin(t *testing.T) {

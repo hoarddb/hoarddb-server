@@ -10,7 +10,7 @@ import (
 )
 
 // PlanWorkload is the share of a query log's executions that each kind of
-// read has, with what the reader did not understand (spec section 6).
+// read has, with what the reader did not understand.
 type PlanWorkload struct {
 	Understood    int64  `json:"understood_executions"`
 	Seek          int64  `json:"seek_or_keyed_batch"`
@@ -23,7 +23,7 @@ type PlanWorkload struct {
 }
 
 // PlanSourceMap says, per bucket, which tables it reads and which statement
-// shapes are behind each decision (spec section 7).
+// shapes are behind each decision.
 type PlanSourceMap struct {
 	Buckets []PlanSourceBucket `json:"buckets"`
 }
@@ -167,10 +167,10 @@ func planWorkloadText(workload *PlanWorkload, th PlanThresholds) string {
 	return text + "."
 }
 
-// planApplyUnserved is Q2: when scans and reads that will not port are at
-// least half of the understood executions, the verdict is not a good
-// candidate. It is the one place where how often a statement runs decides, and
-// only a log measures that.
+// planApplyUnserved: when scans and reads that will not port are at least half
+// of the understood executions, the verdict is not a good candidate. It is the
+// one place where how often a statement runs decides, and only a log measures
+// that.
 func planApplyUnserved(plan *Plan, workload *PlanWorkload, th PlanThresholds) {
 	unserved, reads := workload.Scan+workload.WillNotPort, workload.Understood-workload.Writes
 	if reads == 0 || unserved*1000/reads < int64(th.SQLUnservedPermille) {

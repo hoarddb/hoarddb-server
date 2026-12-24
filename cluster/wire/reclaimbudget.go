@@ -10,9 +10,9 @@ import (
 // reclaimBudget is the node's one token bucket for background deletion
 // (storage.reclaim_keys_per_second): the retired-field and dropped-bucket sweeps, the dedupe
 // sweep and the range reset of a reseed all charge it, so their sum stays under the key rate
-// whatever mix is running (seeding-completion plan §1.3). A charge spends its cost, and when
-// the bucket is overdrawn the caller sleeps until the refill has paid the overdraft back. It
-// holds at most one step's credit, so a pass cannot save up a burst.
+// whatever mix is running. A charge spends its cost, and when the bucket is overdrawn the
+// caller sleeps until the refill has paid the overdraft back. It holds at most one step's
+// credit, so a pass cannot save up a burst.
 //
 // Cost: one object per node, a mutex and four numbers; nothing per pair or per bucket.
 type reclaimBudget struct {

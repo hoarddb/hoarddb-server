@@ -14,7 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// ringRestoreUsage is the help text of the verb. The not-point-in-time statement and the
+// ringRestoreUsage is the help text of the verb. The consistency statements and the
 // queue sentence are the constants every run prints, so the help cannot drift from what
 // the tool does.
 func ringRestoreUsage() string {
@@ -28,7 +28,9 @@ Check a file first with 'hoarddb restore --verify <file>'; it needs no server.
 With --buffered each database is created buffered (one copy, writes answered before they
 reach disk) and the run ends by making it durable, which confirms every write it made.
 
-%s
+The header of a dump says how it was read, and restore prints what that means first:
+  %s: %s
+  %s: %s
 
 %s
 
@@ -42,7 +44,7 @@ Examples:
   hoarddb restore --verify app.hoarddump
 
 Flags:
-`, restoreConsistencyStatement, restoreQueueLeftOutLine)
+`, dumpConsistencyWord, restoreConsistencyStatement, dumpSnapshotConsistencyWord, restoreSnapshotStatement, restoreQueueLeftOutLine)
 }
 
 // ringRestoreEnv is what the verb touches outside its arguments, so a test can run it
@@ -74,23 +76,20 @@ type restoreUsageError struct{ Message string }
 
 func (e *restoreUsageError) Error() string { return terminalSafeText(e.Message) }
 
-// RunRingRestoreCommand implements the standalone 'hoarddb restore' verb on the ring. Every
+// restoreRingVerb implements the standalone 'hoarddb restore' verb on the ring. Every
 // message goes to stderr; --json's one object goes to stdout. The exit code is the shared
 // table of cli/exitcodes.go.
-func RunRingRestoreCommand(args []string) int {
+func restoreRingVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
 	// SIGINT and SIGTERM end the run alike; see verbStopContext.
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runRingRestore(ctx, args, ringRestoreEnv{stdout: os.Stdout, stderr: os.Stderr})
+	return runRingRestore(ctx, args, ringRestoreEnv{stdout: inv.Stdout, stderr: inv.Stderr})
 }
 
-// parseRingRestoreArgs reads the flags. An unknown flag, a value that does not parse and a
-// wrong number of files are usage errors that end with the line naming the help.
-func parseRingRestoreArgs(args []string, env ringRestoreEnv) (*ringRestoreFlags, error) {
-	var usage strings.Builder
-	flagSet := flag.NewFlagSet("hoarddb restore", flag.ContinueOnError)
-	flagSet.SetOutput(&usage)
+// registerRingRestoreFlags declares restore's flags on flagSet, apart from the parse so
+// that `hoarddb help --json` walks the flags the verb really reads.
+func registerRingRestoreFlags(flagSet *flag.FlagSet) *ringRestoreFlags {
 	parsed := &ringRestoreFlags{connection: registerConnectionFlags(flagSet), flagSet: flagSet}
 	flagSet.Lookup("fingerprint").Usage = "pin a server's certificate fingerprint, SHA256:<64 hex>; each server prints its own when it starts. On a cluster restore reads every member, so repeat it once per member (or pass -insecure for nodes you started yourself)"
 	flagSet.Var(&parsed.members, "member", ringMemberFlagUsage)
@@ -99,6 +98,16 @@ func parseRingRestoreArgs(args []string, env ringRestoreEnv) (*ringRestoreFlags,
 	flagSet.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text lines on stderr")
 	flagSet.BoolVar(&parsed.verify, "verify", false, "only check the file; contact no server")
 	flagSet.BoolVar(&parsed.buffered, "buffered", false, "create each database buffered, a much faster load that keeps one copy, and make it durable at the end")
+	return parsed
+}
+
+// parseRingRestoreArgs reads the flags. An unknown flag, a value that does not parse and a
+// wrong number of files are usage errors that end with the line naming the help.
+func parseRingRestoreArgs(args []string, env ringRestoreEnv) (*ringRestoreFlags, error) {
+	var usage strings.Builder
+	flagSet := flag.NewFlagSet("hoarddb restore", flag.ContinueOnError)
+	flagSet.SetOutput(&usage)
+	parsed := registerRingRestoreFlags(flagSet)
 
 	positional, err := parseFlagsAnywhere(flagSet, args)
 	if err != nil {
@@ -178,8 +187,8 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 		return refuseRingRestore(env, flags, fmt.Errorf("the dump verified with consistency %q, which has no statement; this is a bug in hoarddb", verification.Consistency))
 	}
 	// The statement goes before any other line, so an operator sees what the dump promises
-	// even when the rest of the output scrolls away (section 3.4, pass 1). What the file left
-	// out follows it, before any server is contacted, and again at the end (spec section 7).
+	// even when the rest of the output scrolls away (pass 1). What the file left out follows
+	// it, before any server is contacted, and again at the end.
 	_, _ = fmt.Fprintln(env.stderr, statement)
 	printDumpLeftOut(env.stderr, verification)
 	if err := refuseAccountsThisBuildCannotRestore(verification); err != nil {
@@ -198,6 +207,7 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 		flags:        flags,
 		buffered:     flags.buffered,
 		verification: verification,
+		statement:    statement,
 		client:       client,
 		creates:      client,
 		sourceInfo:   sourceInfo,
@@ -206,7 +216,7 @@ func runRingRestore(ctx context.Context, args []string, env ringRestoreEnv) int 
 	// The checks that the target is empty list buckets and documents, which a cluster member
 	// answers only for what it owns, so they read every member (BUG-0903). Writes still go
 	// through the one connection: a member forwards a write to its owner.
-	members, err := openRingMembers(ctx, ringMemberDial{entry: client, options: options, addresses: flags.members, notice: env.stderr, verb: "restore"}, restoreScope(flags))
+	members, err := openRingMembers(ctx, ringMemberDial{entry: client, options: options, addresses: flags.members, verb: "restore"}, restoreScope(flags))
 	if err != nil {
 		return run.refuse(withNothingWritten(err))
 	}
@@ -231,8 +241,8 @@ func withNothingWritten(err error) error {
 }
 
 // refuseRingRestore prints a refusal that ended the run before the server was contacted
-// and returns exit 1: a flag, an unreadable or damaged file. A damaged file's text is the
-// one section 3.1 fixes, word for word, so it is printed without a prefix.
+// and returns exit 1: a flag, an unreadable or damaged file. A damaged file's text is
+// fixed word for word, so it is printed without a prefix.
 func refuseRingRestore(env ringRestoreEnv, flags *ringRestoreFlags, err error) int {
 	_, _ = fmt.Fprintln(env.stderr, terminalSafeText(err.Error()))
 	if flags != nil && flags.jsonOut {
@@ -245,8 +255,7 @@ func refuseRingRestore(env ringRestoreEnv, flags *ringRestoreFlags, err error) i
 type ringRestoreJSONFailure struct {
 	Error string `json:"error"`
 	Exit  int    `json:"exit"`
-	// State is the report of what the run left behind (section 3.5), empty when nothing
-	// was created.
+	// State is the report of what the run left behind, empty when nothing was created.
 	State string `json:"state,omitempty"`
 	// Unconfirmed names the buffered databases the run wrote into and never confirmed on disk.
 	Unconfirmed []string `json:"unconfirmed,omitempty"`
@@ -271,7 +280,9 @@ type ringRestoreRun struct {
 	stdout       io.Writer
 	flags        *ringRestoreFlags
 	verification dumpVerification
-	client       *ring.Client
+	// statement is what the file's consistency word means, as printed first and in the JSON object.
+	statement string
+	client    *ring.Client
 	// creates answers the two creates and their read-backs; nil means the client. A test
 	// replaces it, so the applier's own create path is driven without a node.
 	creates restoreCreateSource
@@ -423,7 +434,7 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 		time.Since(r.started).Round(time.Millisecond))
 	// A version 1 file named its blob fields under unsupported; a version 2 file names none,
 	// because the ring holds no blob payload. Aggregates get no line: the restore's own writes
-	// maintain them, so their values are whole when the run ends (spec section 7).
+	// maintain them, so their values are whole when the run ends.
 	if tally.blobFields > 0 {
 		_, _ = fmt.Fprintf(r.stderr, "%s blob fields restored empty: payloads are not in a dump.\n", formatCount(tally.blobFields))
 	}
@@ -435,9 +446,10 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 	}
 	if r.flags.jsonOut {
 		object := ringRestoreJSON{
-			File: r.flags.file, Databases: tally.databases, Buckets: tally.buckets, Entities: tally.entities,
+			FormatVersion: verbJSONFormatVersion,
+			File:          r.flags.file, Databases: tally.databases, Buckets: tally.buckets, Entities: tally.entities,
 			Elements: tally.elements, BlobFieldsLeftEmpty: tally.blobFields, AggregatesRebuilding: tally.aggregates,
-			Consistency:  ringDumpJSONConsistency{Word: r.verification.Consistency, Statement: restoreConsistencyStatement},
+			Consistency:  ringDumpJSONConsistency{Word: r.verification.Consistency, Statement: r.statement},
 			LeftOut:      dumpLeftOutOf(r.verification),
 			LinksDropped: r.linksDropped, DatabaseDurability: r.confirmed, Unconfirmed: r.unconfirmed,
 		}
@@ -455,6 +467,7 @@ func (r *ringRestoreRun) finish(applier *restoreApplier) int {
 // ringRestoreJSON is the one object --json prints after the text lines of a restore that
 // completed.
 type ringRestoreJSON struct {
+	FormatVersion       int    `json:"format_version"`
 	File                string `json:"file"`
 	Databases           int64  `json:"databases"`
 	Buckets             int64  `json:"buckets"`
@@ -469,7 +482,7 @@ type ringRestoreJSON struct {
 	QueueMessagesLeftOutText string                  `json:"queue_messages_left_out_text,omitempty"`
 	// LeftOut is the file's list of what its dump left out, empty for a version 1 file.
 	LeftOut []dumpLeftOut `json:"left_out"`
-	// LinksDropped is how many fields were created without their link (spec 4.3).
+	// LinksDropped is how many fields were created without their link.
 	LinksDropped int64 `json:"links_dropped"`
 	// DatabaseDurability is, for each buffered database the run confirmed, what it is now and how
 	// many nodes confirmed their log; absent when the run touched no buffered database.

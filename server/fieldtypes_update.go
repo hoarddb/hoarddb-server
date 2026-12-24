@@ -7,9 +7,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// Enforcement of a bucket's typed-field declaration on updates (typed-fields
-// spec §4.5.6, §5.4; build doc TF-7). An update is checked in two halves, in
-// the apply, under the bucket's lock, on every copy and in replay:
+// Enforcement of a bucket's typed-field declaration on updates. An update is
+// checked in two halves, in the apply, under the bucket's lock, on every copy
+// and in replay:
 //
 //   - the static half reads only the request and the declaration, once per
 //     request: an operator the declared field cannot take, an operand that
@@ -23,9 +23,9 @@ import (
 //     value a $rename moves onto a declared field. Fields the update does
 //     not write are not checked again.
 //
-// Until nested types (TF-9) the declaration is read at the top level only: a
-// path is checked against the declaration of its first name, and beneath a
-// declared object or array nothing is declared.
+// Until nested types the declaration is read at the top level only: a path is
+// checked against the declaration of its first name, and beneath a declared
+// object or array nothing is declared.
 
 // updateTyping is one update's checks against its bucket's declaration. It
 // is built per request and used by one apply, under the bucket's lock.
@@ -37,9 +37,9 @@ type updateTyping struct {
 	// operator order, or nil.
 	static *updateTypeRefusal
 	// results are the declared top-level fields whose written value only
-	// the result tells (spec §5.4): $inc and $mul on a field declared int32,
-	// int or double, and $rename's one-name targets. Nothing else the update
-	// does not write is checked again.
+	// the result tells: $inc and $mul on a field declared int32, int or double,
+	// and $rename's one-name targets. Nothing else the update does not write is
+	// checked again.
 	results []resultCheck
 	// warned is set when warn's mode let a mismatch through, so the update
 	// is counted once however many documents it changes.
@@ -68,7 +68,7 @@ type resultCheck struct {
 //
 // Each entry point (this, before and after) is a nil test that inlines into
 // the handler, with the work in a separate function, so an undeclared
-// bucket pays three nil tests per update and no call (spec §9.1).
+// bucket pays three nil tests per update and no call.
 func typeUpdate(holder *bucketFieldTypes, parsed *parsedUpdate) (*updateTyping, error) {
 	if holder == nil {
 		return nil, nil
@@ -324,7 +324,7 @@ func (u *updateTyping) removal(operator string, path fieldPath, member *memberNo
 }
 
 // arithmetic refuses $inc and $mul on a field that is not declared a number
-// they compute: decimal (OC-5), every non-numeric word, object and array.
+// they compute: decimal, every non-numeric word, object and array.
 func (u *updateTyping) arithmetic(operator string, path fieldPath, member *memberNode) *updateTypeRefusal {
 	switch member.typ.kind {
 	case kindInt32, kindInt, kindDouble, kindNumber, kindAny:
@@ -417,11 +417,11 @@ func mismatchOf(path string, declared typeNode, required bool, value interface{}
 type updateRefusalClass uint8
 
 const (
-	// refusedOperand is E-1 (or E-2, E-3, E-4, E-8) for $set, $min or $max.
+	// refusedOperand is E-1 for $set, $min or $max.
 	refusedOperand updateRefusalClass = iota
 	// refusedElement is E-1 for the element $push or $addToSet appends.
 	refusedElement
-	// refusedArithmetic is E-6: $inc or $mul on a field that is not a number.
+	// refusedArithmetic: $inc or $mul on a field that is not a number.
 	refusedArithmetic
 	// refusedAppend is $push or $addToSet on a field that is not an array.
 	refusedAppend
@@ -443,7 +443,7 @@ const (
 
 // updateTypeRefusal is one update's refusal for the bucket's declared types.
 // Its text carries operators, paths, types, the bucket and a document's key,
-// never a value (RD-10).
+// never a value.
 type updateTypeRefusal struct {
 	class            updateRefusalClass
 	operator         string
@@ -451,7 +451,7 @@ type updateTypeRefusal struct {
 	member           *memberNode
 	database, bucket string
 	// key is the refused document's key, set when the refusal is raised: on
-	// a multi-update, the first matched document's (D-11).
+	// a multi-update, the first matched document's.
 	key string
 	// mismatch is the operand's or the element's, for refusedOperand and
 	// refusedElement.
@@ -464,11 +464,11 @@ func (u *updateTyping) refusal(class updateRefusalClass, operator string, path f
 
 // Unwrap makes the refusal FIELD_TYPE: decided by the request, the stored
 // document and the declaration alone, so a constraint's answer on every copy
-// and at replay (spec §6.1).
+// and at replay.
 func (e *updateTypeRefusal) Unwrap() error { return ErrFieldType }
 
-// Error is the refusal's text: E-6 and E-7 as spec §6.2 words them, and, for
-// a mistyped operand or element, E-1's facts in an update's words.
+// Error is the refusal's text: E-6 and E-7, and, for a mistyped operand or
+// element, E-1's facts in an update's words.
 func (e *updateTypeRefusal) Error() string {
 	field, declared := e.member.name, e.member.typ.text()
 	where := fmt.Sprintf("in bucket %q (database %q)", e.bucket, e.database)

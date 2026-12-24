@@ -92,7 +92,7 @@ func TestManyRowsCarryPushManyAndPutMany(t *testing.T) {
 }
 
 // TestManyRowsShowARetryAndTheRefusals: a retry of the put many answered deduped, the repeated key refused with
-// the owner's R3 words, and 1,001 elements refused with R1, each as the answer to a request that decodes.
+// the owner's words, and 1,001 elements refused, each as the answer to a request that decodes.
 func TestManyRowsShowARetryAndTheRefusals(t *testing.T) {
 	put := manyRowNamed(t, "ring store: put many to a hashStore")
 	retry := manyRowNamed(t, "ring store: a deduped retry of a put many")

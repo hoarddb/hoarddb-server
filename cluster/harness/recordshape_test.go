@@ -16,8 +16,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Seeding slice S0 end to end (the entry ring seeding completion spec §0): one record
-// shape on every cluster node, and an active node that reconciles.
+// One record shape on every cluster node, and an active node that reconciles.
 
 // heldSlots lists the slots node id holds at the committed state of database dbName.
 func heldSlots(t *testing.T, c *harness.Cluster, id, dbName string) (slots []uint16, dbID uint64) {
@@ -129,7 +128,12 @@ func TestANodeBootsWithEveryPairRecordedAndReconciled(t *testing.T) {
 		if state := c.Node(w.owner).SlotRecordState(slot, dbID); state != machine.SlotReady {
 			t.Fatalf("after the restart the owner %s holds %s's pair in state %v, want ready", w.owner, w.id, state)
 		}
-		pos, err := c.Node(w.owner).PairPosition(proofCtx(t), proofDB, proofBucket, w.id)
+		var pos cluster.Position
+		err = harness.RetryThroughDeclarationHold(func() error {
+			var posErr error
+			pos, posErr = c.Node(w.owner).PairPosition(proofCtx(t), proofDB, proofBucket, w.id)
+			return posErr
+		})
 		if err != nil || pos != w.pos {
 			t.Fatalf("after the restart the owner %s is at %s for %s's pair (err %v), want %s", w.owner, pos, w.id, err, w.pos)
 		}
@@ -139,13 +143,13 @@ func TestANodeBootsWithEveryPairRecordedAndReconciled(t *testing.T) {
 	}
 }
 
-// TestAHandoffIsNotStalledByIdlePairsBeforeTheFirstPass (plan §0.2, the one window): a
-// handoff takes a remote copy's position as evidence only from a ready reply, and an idle
-// record-less pair on a restarted copy answers seeding until that copy's first pass writes
-// its interim. At RF 3 a failover makes the rank-2 copy the owner, which must hear from the
-// other copy (need = 2, itself and one more), so a copy restarted before the failover must
-// have reconciled or the handoff waits on errCopyNotReady for ever. The window is one pass:
-// the copy's first pass after its restart. [BREAK: never run the first pass on the copy]
+// TestAHandoffIsNotStalledByIdlePairsBeforeTheFirstPass (the one window): a handoff takes a
+// remote copy's position as evidence only from a ready reply, and an idle record-less pair
+// on a restarted copy answers seeding until that copy's first pass writes its interim. At
+// RF 3 a failover makes the rank-2 copy the owner, which must hear from the other copy
+// (need = 2, itself and one more), so a copy restarted before the failover must have
+// reconciled or the handoff waits on errCopyNotReady for ever. The window is one pass: the
+// copy's first pass after its restart. [BREAK: never run the first pass on the copy]
 func TestAHandoffIsNotStalledByIdlePairsBeforeTheFirstPass(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{FastDetection: true, WCTimeout: 5 * time.Second})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
@@ -230,14 +234,14 @@ func forgetPair(t *testing.T, c *harness.Cluster, id string, slot uint16, dbID u
 	}
 }
 
-// TestAMultiNodeBootReplayOfARecordlessPairOrdersAfterTheLog (pi B-1, the production shape):
-// a whole three-node RF 2 cluster restarts, the owner of a pair whose first batch never
-// committed first. Its boot replay runs while no majority exists, so its FSM cannot have
-// applied anything and the committed state is epoch 0 at tail.Scan (forced, not raced: the
-// other two nodes are down until the owner's open has returned; a follower rejoining a live
-// leader would instead apply within a heartbeat). The append must be learned from the
-// record's own epoch, so that the next order after the restart is e:N+1, never a position
-// the log and the copy already hold. [BREAK: raise only when rec.Pos.Epoch == committed]
+// TestAMultiNodeBootReplayOfARecordlessPairOrdersAfterTheLog: a whole three-node RF 2
+// cluster restarts, the owner of a pair whose first batch never committed first. Its boot
+// replay runs while no majority exists, so its FSM cannot have applied anything and the
+// committed state is epoch 0 at tail.Scan (forced, not raced: the other two nodes are down
+// until the owner's open has returned; a follower rejoining a live leader would instead
+// apply within a heartbeat). The append must be learned from the record's own epoch, so that
+// the next order after the restart is e:N+1, never a position the log and the copy already
+// hold. [BREAK: raise only when rec.Pos.Epoch == committed]
 func TestAMultiNodeBootReplayOfARecordlessPairOrdersAfterTheLog(t *testing.T) {
 	// RF 1: the pair has no copy for the restart's catch-up to repair the owner from, so the
 	// position after the restart is what the owner's own replay learned.

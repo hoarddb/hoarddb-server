@@ -12,19 +12,19 @@ import (
 )
 
 // TestCreateBucketRightAfterCreateDatabaseWhenAFollowerOwnsTheDeclaration reproduces the
-// failure of the first three-node RF bench rig (2026-11-16): a client creates a database
-// and then, at once, a bucket in it, through the same node, as every seeder and every
-// developer script does. CreateDatabase returns once the node it ran on has applied the
-// command (the leader, or awaitApplied on a follower); the bucket create then writes its
-// two _buckets documents at the owners of their slots, and an owner that has not yet
-// applied CREATE_DATABASE refuses the forwarded write NOT_FOUND with the database id and
-// the _buckets id (max uint64) in place of the names. Every in-process test so far
-// called AwaitConverged between the two calls, which no client can do.
+// failure first seen on a three-node load test: a client creates a database and then, at
+// once, a bucket in it, through the same node, as every seeder and every developer script
+// does. CreateDatabase returns once the node it ran on has applied the command (the leader,
+// or awaitApplied on a follower); the bucket create then writes its two _buckets documents
+// at the owners of their slots, and an owner that has not yet applied CREATE_DATABASE
+// refuses the forwarded write NOT_FOUND with the database id and the _buckets id (max
+// uint64) in place of the names. Every in-process test so far called AwaitConverged between
+// the two calls, which no client can do.
 //
 // The bucket name is chosen so that the declaration's slot is owned by a follower, which
 // makes the forwarded write certain; the follower's lag is Raft's own commit propagation
 // (no fault is injected). The right behaviour is that the create succeeds. It is run at RF 1
-// and RF 2, the bug's acceptance criterion being RF 2.
+// and RF 2.
 func TestCreateBucketRightAfterCreateDatabaseWhenAFollowerOwnsTheDeclaration(t *testing.T) {
 	for _, copies := range []int{1, 2} {
 		t.Run(fmt.Sprintf("RF%d", copies), func(t *testing.T) {

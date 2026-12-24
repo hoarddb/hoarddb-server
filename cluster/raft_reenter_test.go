@@ -9,15 +9,15 @@ import (
 	hraft "github.com/hashicorp/raft"
 )
 
-// TestAReplacedVoterIsNotCountedAtItsOldMatchIndex: [GUARD BUG-0870 replace, the Raft re-entry
-// (design section 5.2 step 6): a voter whose node lost its log is taken out of the configuration and
-// added back as a nonvoter, so the leader's count of its acknowledgements starts again from nothing
-// and it does not vote until it is promoted. The library keeps a voter's match index while the
-// voter stays in the configuration (commitment.match never lowers it) and rebuilds the count, voters
-// only, on every configuration change (commitment.setConfiguration); AddNonvoter of a server that is
-// already a voter leaves it a voter, so the removal is what resets the count]. Here the evidence is
-// the count itself: once the re-entered node stops, the leader still commits alone, which it could
-// not if the node were still counted as a voter. Red when the re-entry only adds the nonvoter.
+// TestAReplacedVoterIsNotCountedAtItsOldMatchIndex: [GUARD BUG-0870 replace, the Raft re-entry: a
+// voter whose node lost its log is taken out of the configuration and added back as a nonvoter, so
+// the leader's count of its acknowledgements starts again from nothing and it does not vote until it
+// is promoted. The library keeps a voter's match index while the voter stays in the configuration
+// (commitment.match never lowers it) and rebuilds the count, voters only, on every configuration
+// change (commitment.setConfiguration); AddNonvoter of a server that is already a voter leaves it a
+// voter, so the removal is what resets the count]. Here the evidence is the count itself: once the
+// re-entered node stops, the leader still commits alone, which it could not if the node were still
+// counted as a voter. Red when the re-entry only adds the nonvoter.
 func TestAReplacedVoterIsNotCountedAtItsOldMatchIndex(t *testing.T) {
 	leader := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	second, cfg := joinSecond(t, leader)

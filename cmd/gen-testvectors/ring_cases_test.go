@@ -200,9 +200,9 @@ func TestTopologyVectorsCarryTheRankingNotTheCopySet(t *testing.T) {
 	t.Fatal("the topology vector is missing")
 }
 
-// TestClientsTreeImportsNoBSLPackage is the check CLAUDE.md asks for: nothing under clients/
-// (Apache-2.0) imports a package of the BSL server module. A Go source file is parsed for its
-// imports, and a Go module there is asked for its dependencies with go list -deps.
+// TestClientsTreeImportsNoBSLPackage: nothing under clients/ (Apache-2.0) imports a package
+// of the BSL server module. A Go source file is parsed for its imports, and a Go module there
+// is asked for its dependencies with go list -deps.
 func TestClientsTreeImportsNoBSLPackage(t *testing.T) {
 	clients := filepath.Join(filepath.Dir(committedVectorsPath), "..", "..")
 	if _, err := os.Stat(clients); err != nil {

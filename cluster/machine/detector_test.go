@@ -90,9 +90,9 @@ type tableRow struct {
 	check func(t *testing.T, d *DetectorState)
 }
 
-// TestDetectorDecisionTable has one row per line of the brief's decision
-// table (build doc 4.2), in the brief's order, plus the rows for the three
-// places the table is silent and the builder had to choose (marked "ext").
+// TestDetectorDecisionTable has one row per line of the decision
+// table, in its order, plus the rows for the three places the table
+// does not cover (marked "ext").
 func TestDetectorDecisionTable(t *testing.T) {
 	foll := followerCfg()
 	noLeader := leaderCfg()
@@ -1105,4 +1105,59 @@ func TestARenewedSubjectIsReportedAgainWithoutLeavingTheProbeSet(t *testing.T) {
 		}
 		wantAction(t, act, DetectorAction{Report: []string{"n3"}})
 	}
+}
+
+// downThenActive drives the leader through one full failure life of subject n2: three failed
+// probes, a second observer's report, the proposal, the committed down row and its clearing at
+// the same incarnation. It returns the time of the last event.
+func downThenActive(t *testing.T, d *DetectorState, cfg DetectorConfig) time.Duration {
+	t.Helper()
+	failRun(d, cfg, "n2", 0, 3)
+	at := 2500 * ms
+	act := d.Apply(ReportReceived{Subject: "n2", Observer: "n3", At: at}, cfg)
+	if len(act.ProposeDown) != 1 {
+		t.Fatalf("life 1 did not propose n2 down: %+v", norm(act))
+	}
+	d.Apply(DownApplied{Subject: "n2", At: at}, cfg)
+	d.Apply(DownCleared{Subject: "n2"}, cfg)
+	return at
+}
+
+// TestAMemberKilledAgainBeforeAnAnsweredProbeIsStillProposedDown: BUG-1196. A member committed
+// down and back to active at the same incarnation is killed again before any peer got one
+// answered probe of it. The detector kept the first life's failure run (fails, reported,
+// observers), so the leader neither proposed nor accepted n3's second report and the member was
+// never committed down while the leader stayed put.
+func TestAMemberKilledAgainBeforeAnAnsweredProbeIsStillProposedDown(t *testing.T) {
+	cfg := leaderCfg()
+	var d DetectorState
+	at := downThenActive(t, &d, cfg)
+
+	secondLifeStart := at + 1000*ms
+	wantAction(t, failRun(&d, cfg, "n2", secondLifeStart, 3), DetectorAction{Report: []string{"n2"}})
+	wantAction(t,
+		d.Apply(ReportReceived{Subject: "n2", Observer: "n3", At: secondLifeStart + 3000*ms}, cfg),
+		DetectorAction{ProposeDown: []string{"n2"}})
+}
+
+// TestAMemberThatStaysAliveAfterDownClearedIsNotProposedDown: BUG-1196. Clearing the first
+// life's run must clear all of it. A failure count left over from life 1 would let one late
+// report from a single observer, for a member that is alive, complete a down proposal.
+func TestAMemberThatStaysAliveAfterDownClearedIsNotProposedDown(t *testing.T) {
+	cfg := leaderCfg()
+	var d DetectorState
+	at := downThenActive(t, &d, cfg)
+
+	// One observer blipped on a live member: that is a single report with no failed probe of
+	// the leader's own behind it.
+	wantAction(t,
+		d.Apply(ReportReceived{Subject: "n2", Observer: "n3", At: at + 1000*ms}, cfg),
+		DetectorAction{})
+	// The member answers the leader's probes from then on, with one lost probe in between.
+	d.Apply(answered("n2", at+2000*ms), cfg)
+	wantAction(t, d.Apply(failed("n2", at+3000*ms), cfg), DetectorAction{})
+	d.Apply(answered("n2", at+4000*ms), cfg)
+	wantAction(t,
+		d.Apply(ReportReceived{Subject: "n2", Observer: "n4", At: at + 4500*ms}, cfg),
+		DetectorAction{})
 }

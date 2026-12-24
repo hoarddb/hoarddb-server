@@ -96,8 +96,8 @@ func TestSealedBlobPayloadIsASealedFileAndRoundTrips(t *testing.T) {
 }
 
 // TestTamperedBlobChunkIsCorruptionNamingTheBlob: one flipped ciphertext byte
-// is outcome 2 of spec §4.2.1 h — ErrBlobCorrupt, not the checksum error — and
-// nothing is returned.
+// is outcome 2 — ErrBlobCorrupt, not the checksum error — and nothing is
+// returned.
 func TestTamperedBlobChunkIsCorruptionNamingTheBlob(t *testing.T) {
 	bs, root := newSealedTestBlobStore(t, newTestBlobKeys(1, 0x11))
 	blobID, err := bs.Put(ApplyInfo{}, "report", blobContent(2*sealed.BlobChunkSize, 'c'), nil)
@@ -136,7 +136,7 @@ func TestTamperedBlobChunkIsCorruptionNamingTheBlob(t *testing.T) {
 }
 
 // TestSealedNodeNeverReadsAPayloadAsPlaintext: a plaintext file under a sealed
-// blob's name is corruption, with no fallback (spec §4.2.1 e).
+// blob's name is corruption, with no fallback.
 func TestSealedNodeNeverReadsAPayloadAsPlaintext(t *testing.T) {
 	bs, root := newSealedTestBlobStore(t, newTestBlobKeys(1, 0x11))
 	content := blobContent(InlineThreshold+1, 'p')
@@ -156,8 +156,7 @@ func TestSealedNodeNeverReadsAPayloadAsPlaintext(t *testing.T) {
 	}
 }
 
-// TestBlobSealedUnderAMissingEpochIsAKeyProblemNotDamage is outcome 1 of spec
-// §4.2.1 h.
+// TestBlobSealedUnderAMissingEpochIsAKeyProblemNotDamage is outcome 1.
 func TestBlobSealedUnderAMissingEpochIsAKeyProblemNotDamage(t *testing.T) {
 	bs, _ := newSealedTestBlobStore(t, newTestBlobKeys(1, 0x11))
 	if _, err := bs.Put(ApplyInfo{}, "report", blobContent(InlineThreshold+1, 'k'), nil); err != nil {

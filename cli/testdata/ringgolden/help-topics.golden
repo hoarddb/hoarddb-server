@@ -6,13 +6,15 @@ Create a database:
   create database <name> [{ <options> }]
 
   create database app
+  create database cache { replication_factor: 1, storage: memory }
   create database app { replication_factor: 1, durability: buffered }
 
-  Options: { replication_factor: <n>, storage: disk, durability: durable }.
-  More than one copy needs that many data nodes: a factor the cluster cannot
-  hold is refused before anything is written. Every database is kept on disk
-  in this build. durability: buffered answers a write before it is on disk
-  and keeps one copy: a crash can lose the last second.
+  Options: { replication_factor: <n>, storage: disk | memory, durability:
+  durable }. More than one copy needs that many data nodes: a factor the
+  cluster cannot hold is refused before anything is written. storage: memory
+  keeps one copy in memory: lost on restart. durability: buffered answers a
+  write before it is on disk and keeps one copy: a crash can lose the last
+  second.
 
 Create a bucket:
   create bucket <name> [in <db>] { <Field> <type>, … }
@@ -61,7 +63,7 @@ Add or drop fields:
   Like SQL ALTER TABLE ADD COLUMN and DROP COLUMN, except an add costs
   nothing however many rows there are.
 
-Also: help alter user, help alter user roles.
+Also: help alter user, help alter user roles, help alter cluster.
 
 Next: describe bucket User, to see the fields now in force
 
@@ -766,6 +768,20 @@ Stores (every document owns its own; you pick the structure):
 integer, float, boolean and date are refused; the error names the word to use.
 Next: help create, help push.
 
+##### help find
+find — is list or get
+=====================
+
+In HQL a find is one of these statements:
+
+  db.<bucket>["<id>"].get()      one document by id
+  db.<bucket>.list({filter: …})  many documents, a page at a time
+
+Coming from a document store: find({_id_: "ada"}) is db.User["ada"].get(),
+and find({…}) is db.User.list({filter: {…}}).
+
+Next: help list, help get.
+
 ##### help all
 hoardDB Query Language (HQL) — Every Statement
 ==============================================
@@ -832,7 +848,8 @@ Session Commands:
   exit                                          Leave; quit works too.
 
 Not available yet:
-  drop database, leave, remove-node, show placement, show replication
+  drop database, leave, remove-node, alter cluster, show placement,
+  show replication
 
 ##### help create database
 create database — make a database
@@ -841,13 +858,15 @@ create database — make a database
   create database <name> [{ <options> }]
 
   create database app
+  create database cache { replication_factor: 1, storage: memory }
   create database app { replication_factor: 1, durability: buffered }
 
-  Options: { replication_factor: <n>, storage: disk, durability: durable }.
-  More than one copy needs that many data nodes: a factor the cluster cannot
-  hold is refused before anything is written. Every database is kept on disk
-  in this build. durability: buffered answers a write before it is on disk
-  and keeps one copy: a crash can lose the last second.
+  Options: { replication_factor: <n>, storage: disk | memory, durability:
+  durable }. More than one copy needs that many data nodes: a factor the
+  cluster cannot hold is refused before anything is written. storage: memory
+  keeps one copy in memory: lost on restart. durability: buffered answers a
+  write before it is on disk and keeps one copy: a crash can lose the last
+  second.
 
 ##### help alter database
 alter database — change its copies or durability
@@ -867,7 +886,8 @@ drop database — drop a database
 
   drop database <name>
 
-  Not available yet.
+  Not available yet: drop one bucket at a time with 'drop bucket <name> in
+  <db>'; no statement drops a whole database in this release.
 
 ##### help create bucket
 create bucket — declare a bucket
@@ -1250,7 +1270,8 @@ leave — take a member out
 
   leave <node>
 
-  Not available yet.
+  Not available yet: run 'nodes' to see the members; no statement takes a live
+  member out in this release.
 
 ##### help remove-node
 remove-node — remove a dead member
@@ -1258,7 +1279,9 @@ remove-node — remove a dead member
 
   remove-node <node>
 
-  Not available yet.
+  Not available yet: the server can take a member that is down or dead out of
+  the cluster; this shell command follows in a later release. Run 'nodes' to
+  see the members.
 
 ##### help replace-node
 replace-node — reseed a node that lost data
@@ -1334,6 +1357,16 @@ finalize to — turn on a cluster version
   be undone: the way back is the copy of every data directory taken before
   the upgrade. Run 'status upgrade' first. There is no prompt. Needs the
   root role.
+
+##### help alter cluster
+alter cluster — let copies answer reads
+=======================================
+
+  alter cluster { stale_reads: on|off }
+
+  Not available yet in this shell: the server takes it, and the shell sends it
+  once its Go client does. Until then one read can ask a ready copy to answer:
+  'db.<bucket>["<id>"].get({local: true})'.
 
 ##### help status
 status — epoch, leader and lease
@@ -1416,7 +1449,8 @@ show placement — who owns a document
 
   show placement for <id> in <db>.<bucket>
 
-  Not available yet.
+  Not available yet: run 'nodes' to see the members and 'status' for this
+  node's view; no statement shows which member owns a slot yet.
 
 ##### help show replication
 show replication — each copy's position
@@ -1424,7 +1458,8 @@ show replication — each copy's position
 
   show replication for <db>.<bucket> slot <n>
 
-  Not available yet.
+  Not available yet: run 'status seeding' to see the slots this node is
+  copying or keeping; no statement shows every copy's position yet.
 
 ##### help use
 use — work inside a database
@@ -1502,8 +1537,8 @@ integer, float, boolean and date are refused; the error names the word to use.
 Next: help create, help push.
 
 ##### help frobnicate
-Error: no help for "frobnicate". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Run 'help' for the first five minutes, or 'help all' for every statement.
+Error: no help for "frobnicate". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, find, all. Run 'help' for the first five minutes, or 'help all' for every statement.
 
 ##### help fifo
-Error: no help for "fifo". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Try 'help types' for the stores.
+Error: no help for "fifo". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, find, all. Try 'help types' for the stores.
 

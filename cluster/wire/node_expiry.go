@@ -66,9 +66,26 @@ func systemAnswerOutcome(answer WriteAnswer) (skipped bool, err error) {
 }
 
 // expiryTable is the expiry declaration in force for an entry's bucket at the published version,
-// for the sweep's verification; false when the cache cannot say (the entry then waits).
-func (n *Node) expiryTable(entry storage.ExpiryEntry) (cluster.AdmittedExpire, bool) {
+// for the sweep's verification; false when the cache cannot say (the entry then waits). A stale cache
+// entry is read again only at lookOutside: the vouched read takes the lock of the declaration's pair,
+// which may be the pair the caller holds, and can take the Handoff's, which is held while pair locks
+// are taken (BUG-1333).
+func (n *Node) expiryTable(entry storage.ExpiryEntry, look verifyLook) (cluster.AdmittedExpire, bool) {
 	view := n.schema.View(entry.DBID, entry.BucketID)
+	if view.Present && view.Stale {
+		if look == lookInSection {
+			return cluster.AdmittedExpire{}, false
+		}
+		// A member that serves no client never refreshes an entry fetched before the last bump, and
+		// the sweep would judge by an expiry an alter has since set or dropped (BUG-1183). One read
+		// per due entry of a stale bucket; a read that fails leaves the entry waiting.
+		ctx, cancel := context.WithTimeout(n.stopCtx, schemaFetchWait)
+		defer cancel()
+		if err := n.schema.Refetch(ctx, entry.DBID, entry.BucketID); err != nil {
+			return cluster.AdmittedExpire{}, false
+		}
+		view = n.schema.View(entry.DBID, entry.BucketID)
+	}
 	if !view.Present {
 		return cluster.AdmittedExpire{}, false
 	}

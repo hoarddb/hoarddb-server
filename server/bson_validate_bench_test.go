@@ -7,10 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// The rows the build doc's step 2a names (spec 9.2). Each compared the
-// library's Validate (lib=hoarddb) with the server's depth scan (lib=vendor);
-// build step 9 removed the scan, and its rows with it, so only the library's
-// rows remain, under the names benchgate knows.
+// The rows of the validate benchmark. Each compared the library's Validate
+// (lib=hoarddb) with the server's depth scan (lib=vendor); build step 9
+// removed the scan, and its rows with it, so only the library's rows remain,
+// under the names benchgate knows.
 
 // benchmarkReference450 is a flat document of exactly 450 bytes with several
 // value types, the size the library's own Validate benchmarks use.
@@ -53,8 +53,8 @@ func BenchmarkValidateAgainstDepthScan(b *testing.B) {
 }
 
 // BenchmarkTypedPathPair is Validate then Document.Decode into an ordered
-// document (spec 9.2), the typed path a boundary takes. Its lib=vendor row,
-// the depth scan then a vendor decode, went with the scan (build step 9).
+// document, the typed path a boundary takes. Its lib=vendor row, the depth
+// scan then a vendor decode, went with the scan.
 func BenchmarkTypedPathPair(b *testing.B) {
 	reference := benchmarkReference450(b)
 	b.Run("lib=hoarddb", func(b *testing.B) {

@@ -11,8 +11,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// dumpSpillFiles lists the spill files a buffer left in directory. Section 3.5 tells the
-// operator to delete `.spill.*`, so the name a test looks for is the name the page uses.
+// dumpSpillFiles lists the spill files a buffer left in directory. The user page tells
+// the operator to delete `.spill.*`, so the name a test looks for is the name the page
+// uses.
 func dumpSpillFiles(t *testing.T, directory string) []string {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(directory, "*.spill.*"))
@@ -55,8 +56,8 @@ func dumpFillBuffer(t *testing.T, buffer *dumpEntityBuffer, count, payload int) 
 }
 
 // dumpNoSpillFilesLeft fails when directory still holds a spill file or the spiller's
-// live count is not zero: a spill file left behind is a failure of section 3.5's "the
-// operator deletes .spill.*" being true only on a kill -9.
+// live count is not zero: a spill file left behind is a failure of the "the operator
+// deletes .spill.*" being true only on a kill -9.
 func dumpNoSpillFilesLeft(t *testing.T, directory string, spiller *dumpSpiller) {
 	t.Helper()
 	if got := dumpSpillFiles(t, directory); len(got) != 0 {
@@ -67,9 +68,9 @@ func dumpNoSpillFilesLeft(t *testing.T, directory string, spiller *dumpSpiller) 
 	}
 }
 
-// TestABufferOverTheThresholdSpillsAndCopiesBack pins section 3.3: an entity's records
-// stay in memory up to dumpSpillBytes, then live in one spill file, and copying them out
-// in order must produce exactly the bytes the stream would have written directly.
+// TestABufferOverTheThresholdSpillsAndCopiesBack: an entity's records stay in memory up
+// to dumpSpillBytes, then live in one spill file, and copying them out in order must
+// produce exactly the bytes the stream would have written directly.
 func TestABufferOverTheThresholdSpillsAndCopiesBack(t *testing.T) {
 	const payload = 300 * 1024
 	const entityRecords = 8
@@ -171,9 +172,9 @@ func TestABufferOverTheThresholdSpillsAndCopiesBack(t *testing.T) {
 	})
 }
 
-// TestSpillFileIsDeletedOnSuccessErrorAndInterrupt pins section 3.3's promise that a
-// spill file is deleted when the entity is copied or the run ends, including on error and
-// interrupt: the three ways a run can leave a spill file behind, had the buffer leaked it.
+// TestSpillFileIsDeletedOnSuccessErrorAndInterrupt pins the promise that a spill file is
+// deleted when the entity is copied or the run ends, including on error and interrupt: the
+// three ways a run can leave a spill file behind, had the buffer leaked it.
 func TestSpillFileIsDeletedOnSuccessErrorAndInterrupt(t *testing.T) {
 	const payload = 300 * 1024
 

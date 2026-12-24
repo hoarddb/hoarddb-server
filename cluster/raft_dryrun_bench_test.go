@@ -8,7 +8,7 @@ import (
 // BenchmarkDryRunAgainstTheState measures what the dry run adds to one cluster command: the one clone
 // ApplyCommand makes of a state of three members and N databases (each carries seed bitmaps per
 // member). It runs once per cluster command (DDL, membership, settings, seed bits), never per
-// bucket or per write (spec check 12).
+// bucket or per write.
 func BenchmarkDryRunAgainstTheState(b *testing.B) {
 	for _, databases := range []int{10, 100, 1000} {
 		b.Run(fmt.Sprintf("%d databases", databases), func(b *testing.B) {

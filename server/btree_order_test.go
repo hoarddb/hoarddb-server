@@ -12,10 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// Step 10 of the shared-storage build: btree keys are spec §3.8's encoding
-// (T-23). The keys here are typed, which the store takes and the server's
-// verbs, whose keys are strings, do not produce; the order and refusal rules
-// are the store's, so the store is driven directly.
+// Btree keys are the encoding. The keys here are typed, which the store takes
+// and the server's verbs, whose keys are strings, do not produce; the order
+// and refusal rules are the store's, so the store is driven directly.
 
 // putNumbered writes a document {"n": n} under each key, in order.
 func putNumbered(t *testing.T, bt *store.BTreeStore, keys ...interface{}) {
@@ -43,8 +42,8 @@ func documentNumbers(t *testing.T, entries []store.BTreeEntry) []int32 {
 	return numbers
 }
 
-// TestBTreeKeysAreTypeDistinct is T-23(a): int64(1), "1" and true are three
-// keys and three documents, not one slot.
+// TestBTreeKeysAreTypeDistinct: int64(1), "1" and true are three keys and
+// three documents, not one slot.
 func TestBTreeKeysAreTypeDistinct(t *testing.T) {
 	bt := store.NewBTreeStore(kvfault.New(), 1, 1, 1, new(store.OwedApplies))
 	putNumbered(t, bt, int64(1), "1", true)
@@ -65,8 +64,8 @@ func TestBTreeKeysAreTypeDistinct(t *testing.T) {
 	}
 }
 
-// TestBTreeNegativeFloatsAscend is T-23(b): negative floats sort below
-// positive ones and in numeric order, from Range and from First and Last.
+// TestBTreeNegativeFloatsAscend: negative floats sort below positive ones and
+// in numeric order, from Range and from First and Last.
 func TestBTreeNegativeFloatsAscend(t *testing.T) {
 	bt := store.NewBTreeStore(kvfault.New(), 1, 1, 1, new(store.OwedApplies))
 	// Written out of order: 0.5, -0.5, 0, -2.5, -1.0 are documents 0..4.
@@ -96,9 +95,9 @@ func keysOf(entries []store.BTreeEntry) []string {
 	return keys
 }
 
-// TestBTreeRangeMatchesCompareValues is T-23(c): a numeric range returns
-// exactly the documents the scan filter's compareValues admits, boundary
-// values included, whatever numeric spelling each key was written in.
+// TestBTreeRangeMatchesCompareValues: a numeric range returns exactly the
+// documents the scan filter's compareValues admits, boundary values included,
+// whatever numeric spelling each key was written in.
 func TestBTreeRangeMatchesCompareValues(t *testing.T) {
 	keys := []interface{}{int64(-10), -2.5, int32(-1), 0.0, int64(1), 1.5, uint64(2), 3.0, int64(7)}
 	bt := store.NewBTreeStore(kvfault.New(), 1, 1, 1, new(store.OwedApplies))
@@ -127,8 +126,8 @@ func TestBTreeRangeMatchesCompareValues(t *testing.T) {
 	}
 }
 
-// TestBTreeAcceptsAnObjectIDKey: an ObjectID `_id_` is a btree key (conventions
-// §5, tag 0x70). The document put under it reads back with its own value.
+// TestBTreeAcceptsAnObjectIDKey: an ObjectID `_id_` is a btree key (tag 0x70).
+// The document put under it reads back with its own value.
 func TestBTreeAcceptsAnObjectIDKey(t *testing.T) {
 	bt := store.NewBTreeStore(kvfault.New(), 1, 1, 1, new(store.OwedApplies))
 	oid := primitive.NewObjectID()

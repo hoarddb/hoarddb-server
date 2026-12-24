@@ -56,13 +56,17 @@ type planEnv struct {
 	stdinIsTerminal bool
 }
 
-// RunPlanCommand implements `hoarddb plan`. Like the ingest verb it uses the
-// process streams; runPlan is what tests drive.
-func RunPlanCommand(args []string) int {
+// RunPlanCommand runs `hoarddb plan` on the process's own streams. It exists for a
+// test harness that calls the verb in process; everything else reaches planVerb
+// through RunMain.
+func RunPlanCommand(args []string) int { return planVerb(ProcessInvocation(), args) }
+
+// planVerb implements `hoarddb plan`; runPlan is what tests drive.
+func planVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runPlan(args, planEnv{ctx: ctx, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, stdinIsTerminal: isTerminalFile(os.Stdin)})
+	return runPlan(args, planEnv{ctx: ctx, stdin: inv.Stdin, stdout: inv.Stdout, stderr: inv.Stderr, stdinIsTerminal: inv.StdinIsTerminal})
 }
 
 // planOptions are the parsed flags and positionals.
@@ -190,8 +194,7 @@ func reportPlanRefusal(err error, asJSON bool, env planEnv) {
 	}
 }
 
-// parsePlanFlags reads flags and positionals in any order, the way the spec's
-// grammar shows them.
+// parsePlanFlags reads flags and positionals in any order.
 func parsePlanFlags(args []string, env planEnv) (planOptions, error) {
 	var options planOptions
 	var sample string
@@ -261,8 +264,8 @@ func planFlagSet(options *planOptions, sample *string) *flag.FlagSet {
 	fs.BoolVar(&options.noInput, "no-input", false, "ask nothing; leave every choice open")
 	fs.Var((*planLogFlag)(&options.logs), "log", "query log the schema was recorded against; repeat it for the rotated files of one log")
 	fs.StringVar(&options.counts, "counts", "", "row counts for a SQL schema: one table<TAB>rows per line")
-	fs.StringVar(&options.dialect, "dialect", "", "SQL of the schema, mysql or postgres; found from the dump when left out")
-	fs.StringVar(&options.database, "database", "", "for a MySQL dump of several databases: the one to plan")
+	fs.StringVar(&options.dialect, "dialect", "", "SQL dialect of the schema; found from the dump when left out")
+	fs.StringVar(&options.database, "database", "", "for a SQL dump of several databases: the one to plan")
 	fs.StringVar(&options.saveModel, "save-model", "", "write the model built from the inputs to this file")
 	fs.BoolVar(&options.force, "force", false, "overwrite an --out, --save-answers or --save-model file the advisor did not write")
 	fs.BoolVar(&options.showThreshes, "thresholds", false, "print the thresholds and exit")

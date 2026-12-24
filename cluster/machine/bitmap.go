@@ -8,7 +8,7 @@ import (
 )
 
 // BitmapBytes is the size of a seed bitmap: 8192 slots, one bit each. It is
-// the body of SEEDED and RETIRE and the bits of a SeedBitmap (conventions §13).
+// the body of SEEDED and RETIRE and the bits of a SeedBitmap.
 const BitmapBytes = 1024
 
 // slotsPerBitmap is the number of slots a bitmap of BitmapBytes holds.

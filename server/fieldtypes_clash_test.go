@@ -40,9 +40,9 @@ func TestStoreFieldNamedLikeTypedFieldIsRefused(t *testing.T) {
 }
 
 // TestRecordedStoreFieldNamedFieldTypesStillOpens: field_types became a
-// reserved store-field name in this build (SA-13). A bucket recorded with a
-// store field of that name before it is still served, with a warning, and a
-// new declaration of the name is still refused.
+// reserved store-field name in this build. A bucket recorded with a store
+// field of that name before it is still served, with a warning, and a new
+// declaration of the name is still refused.
 func TestRecordedStoreFieldNamedFieldTypesStillOpens(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)
@@ -95,11 +95,10 @@ func TestRecordedTypedAndStoreFieldClashStillOpens(t *testing.T) {
 	}
 }
 
-// TestRecordedDeclarationThatFailsValidationRefusesWrites is the coordinator's decision of 2026-10-05: a bucket whose recorded
-// declaration fails this build's validator is served, but its declaration is
-// not enforced as recorded. Every write is refused as an unreadable
-// declaration's is (UNSUPPORTED_VERSION, SA-16), with the validator's reason
-// and the fix; reads are served; describe says why writes are refused.
+// TestRecordedDeclarationThatFailsValidationRefusesWrites: a bucket whose recorded declaration fails this
+// build's validator is served, but its declaration is not enforced as recorded. Every write is refused as an
+// unreadable declaration's is (UNSUPPORTED_VERSION), with the validator's reason and the fix; reads are served;
+// describe says why writes are refused.
 func TestRecordedDeclarationThatFailsValidationRefusesWrites(t *testing.T) {
 	dataDir := t.TempDir()
 	cs := startCatalogServerAt(t, dataDir)

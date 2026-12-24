@@ -33,14 +33,13 @@ type listedPackage struct {
 	Imports    []string
 }
 
-// TestOnlyTheSeamImportsBadger is the end of shared-storage build Step 23: the
-// KV seam in this package is the only way the node reaches Badger, so nothing
-// above it can bypass the seam's key layout, sealing or fault injection. It
-// reads direct imports, not -deps: every package that imports storage has
-// Badger among its transitive dependencies, which says nothing about
-// bypassing. Test files are excluded by construction; a test may import what
-// it likes. The fault-injecting KV is a test double and no production package
-// may import it.
+// TestOnlyTheSeamImportsBadger: the KV seam in this package is the only way
+// the node reaches Badger, so nothing above it can bypass the seam's key
+// layout, sealing or fault injection. It reads direct imports, not -deps:
+// every package that imports storage has Badger among its transitive
+// dependencies, which says nothing about bypassing. Test files are excluded by
+// construction; a test may import what it likes. The fault-injecting KV is a
+// test double and no production package may import it.
 func TestOnlyTheSeamImportsBadger(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go toolchain is not on PATH; cannot list the module's packages")
@@ -87,8 +86,8 @@ func TestOnlyTheSeamImportsBadger(t *testing.T) {
 	if !seen["github.com/hoarddb/hoarddb-server/storage"] {
 		t.Errorf("github.com/hoarddb/hoarddb-server/storage no longer imports Badger: the seam has moved, and this test's premise with it")
 	}
-	// The density harness lives in the private tree's bench/, which the public tree does not
-	// carry; its entry can only be checked where the directory exists.
+	// The density harness is not in the published tree; its entry can only be checked where
+	// the directory exists.
 	_, benchErr := os.Stat("../bench")
 	benchPresent := benchErr == nil
 	for exception := range badgerImportExceptions {

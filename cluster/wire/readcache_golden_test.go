@@ -19,8 +19,8 @@ import (
 )
 
 // readCacheGoldenDir holds the reply of every request of readCacheGoldenSequence, recorded from
-// the read path before the document cache split Reader.load (read-cache build doc, S3). The
-// files are rewritten only under -update (the package's golden flag, ondisk_level_test.go).
+// the read path before the document cache split Reader.load. The files are rewritten only under
+// -update (the package's golden flag, ondisk_level_test.go).
 const readCacheGoldenDir = "testdata/readcache-golden"
 
 // readCacheGoldenBucket is the bucket the sequence reads: scalars of three kinds, the datetime

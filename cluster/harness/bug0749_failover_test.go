@@ -31,8 +31,16 @@ func bug0749Setup(t *testing.T) *bug0749World {
 		t.Fatalf("creating the RF=2 database: %v", err)
 	}
 	c.AwaitConverged(10 * time.Second)
-	if _, err := leader.CreateBucket(proofCtx(t), proofDB, bug0749Bucket,
-		wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "Orders", Type: "fifoStore"}); err != nil {
+	// BUG-1148: a joiner's activation moves the epoch after AwaitConverged, and a member that has
+	// not applied that membership change refuses the create DECL_UNAVAILABLE. Wait until every
+	// pair is placed on both holders, then resend only the refusals that say nothing was done.
+	bug0754AwaitPlaced(t, c)
+	err := ledgerRetrySetup(c, func() error {
+		_, createErr := leader.CreateBucket(proofCtx(t), proofDB, bug0749Bucket,
+			wire.Field{Name: "name", Type: "string"}, wire.Field{Name: "Orders", Type: "fifoStore"})
+		return createErr
+	})
+	if err != nil {
 		t.Fatalf("creating the bucket: %v", err)
 	}
 	// The placement is computed for this bucket: proofID is computed for "users" and puts
@@ -114,6 +122,19 @@ func (w *bug0749World) awaitActive(t *testing.T, id string) {
 			activeSince = time.Now()
 		}
 		return time.Since(activeSince) >= settle
+	})
+}
+
+// awaitProved waits until id says it has proved every pair it holds since it started ("0 pairs
+// behind" in status). Until then a copy that restarted cannot tell whether its owner ordered a write
+// without it, so a promotion makes it hold the slot for that owner, for dead_ms at most (BUG-1194), and
+// a retry is refused for as long. The sweep proves every pair the node copies, written or not: about
+// two minutes for the pairs of one database.
+func (w *bug0749World) awaitProved(t *testing.T, id string) {
+	t.Helper()
+	w.c.Await(id+" to have proved every pair since its restart", 6*time.Minute, func() bool {
+		read := bug1046Describe(t, w.c, id)
+		return read.present && read.checked && read.pairsBehind == 0 && read.held == 0 && read.seedingNow == 0
 	})
 }
 
@@ -219,9 +240,9 @@ func TestAnOwnerKillDoesNotLetARetriedClaimLeaseTwice(t *testing.T) {
 	}
 }
 
-// TestARestartedCopyKeepsTheFirstPopsResultWhenItIsPromoted (BUG-0749 review S2): a copy
-// applies a pop, restarts, is promoted, and the same request id is retried. A copy persists
-// no applied position, so its boot replays the log records above the seed's cut; if that
+// TestARestartedCopyKeepsTheFirstPopsResultWhenItIsPromoted (BUG-0749): a copy applies a
+// pop, restarts, is promoted, and the same request id is retried. A copy persists no
+// applied position, so its boot replays the log records above the seed's cut; if that
 // replay re-applied the pop it would remove a second element and rewrite the entry with
 // that element, and the retry would be answered with b instead of a.
 func TestARestartedCopyKeepsTheFirstPopsResultWhenItIsPromoted(t *testing.T) {
@@ -237,6 +258,7 @@ func TestARestartedCopyKeepsTheFirstPopsResultWhenItIsPromoted(t *testing.T) {
 	w.c.Restart(w.copyNode)
 	w.awaitActive(t, w.copyNode)
 	w.copyCaughtUp(t)
+	w.awaitProved(t, w.copyNode)
 	w.killOwner(t)
 
 	again := w.retryPop(t, w.copyNode, request)

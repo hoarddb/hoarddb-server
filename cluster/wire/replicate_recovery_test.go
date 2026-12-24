@@ -48,10 +48,10 @@ func (n *u32Node) failedPairs() int {
 	return len(n.rep.failed)
 }
 
-// TestACopyThatAnsweredNotAppliedIsPushedToAgain (pi F1): a copy that says "not applied" (it
-// is behind an epoch, or its pair is not ready) must not be abandoned. The owner re-arms and
-// ships the same frames again after a backoff, without a handoff or a new write.
-// [GUARD: leave behind set on a not-applied ack]
+// TestACopyThatAnsweredNotAppliedIsPushedToAgain: a copy that says "not applied" (it is
+// behind an epoch, or its pair is not ready) must not be abandoned. The owner re-arms and
+// ships the same frames again after a backoff, without a handoff or a new write. [GUARD:
+// leave behind set on a not-applied ack]
 func TestACopyThatAnsweredNotAppliedIsPushedToAgain(t *testing.T) {
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) { cfg.RetryBackoff = 10 * time.Millisecond })
 	owner.copies = []string{"copy"}
@@ -78,7 +78,7 @@ func TestACopyThatAnsweredNotAppliedIsPushedToAgain(t *testing.T) {
 	}
 }
 
-// TestAnExOwnerStopsRetryingAPairItNoLongerOwns (pi F2). [GUARD: drop the ownership check]
+// TestAnExOwnerStopsRetryingAPairItNoLongerOwns. [GUARD: drop the ownership check]
 func TestAnExOwnerStopsRetryingAPairItNoLongerOwns(t *testing.T) {
 	owner := newU32Node(t, "owner", nil)
 	owner.copies = []string{"copy"}
@@ -109,11 +109,11 @@ func TestAnExOwnerStopsRetryingAPairItNoLongerOwns(t *testing.T) {
 	}
 }
 
-// TestACopyBelowTheLogHorizonIsShippedTheFirstRetainedRecord (pi F3): a copy whose
-// acknowledged record has been truncated cannot be read from; the owner ships from the
-// first retained record instead, so the copy sees a gap, asks for a catch-up and the
-// source answers the horizon (the copy's own re-seed path). Today that path ends at the
-// seed hook, which T3 wires: SPEC-GAP S2B-6. [GUARD: keep reading from the acked cursor]
+// TestACopyBelowTheLogHorizonIsShippedTheFirstRetainedRecord: a copy whose acknowledged
+// record has been truncated cannot be read from; the owner ships from the first retained
+// record instead, so the copy sees a gap, asks for a catch-up and the source answers the
+// horizon (the copy's own re-seed path). Today that path ends at the seed hook. [GUARD:
+// keep reading from the acked cursor]
 func TestACopyBelowTheLogHorizonIsShippedTheFirstRetainedRecord(t *testing.T) {
 	var log *horizonLog
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) {
@@ -165,8 +165,8 @@ func TestACopyBelowTheLogHorizonIsShippedTheFirstRetainedRecord(t *testing.T) {
 	}
 }
 
-// TestCloseEndsALaneStuckOnACopy (pi F5): Close bounds shutdown itself; it does not wait for
-// the caller's context to end. [GUARD: derive the lane context from the caller's only]
+// TestCloseEndsALaneStuckOnACopy: Close bounds shutdown itself; it does not wait for the
+// caller's context to end. [GUARD: derive the lane context from the caller's only]
 func TestCloseEndsALaneStuckOnACopy(t *testing.T) {
 	var link *stepTwoBLink
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) {
@@ -214,9 +214,9 @@ func (l *fencedCatchUpLink) CatchUp(ctx context.Context, source string, req Catc
 	return l.u32Link.CatchUp(ctx, source, req)
 }
 
-// TestARefusedCatchUpIsRetriedAFewTimes (pi F15): the source answers EPOCH_FENCED while it
-// has not yet applied an epoch change, and the copy must ask again, not give up until the
-// next gap. [GUARD: return the first error]
+// TestARefusedCatchUpIsRetriedAFewTimes: the source answers EPOCH_FENCED while it has not
+// yet applied an epoch change, and the copy must ask again, not give up until the next
+// gap. [GUARD: return the first error]
 func TestARefusedCatchUpIsRetriedAFewTimes(t *testing.T) {
 	source := newU32Node(t, "source", nil)
 	source.ownRun(u32Epoch, 1, 3)
@@ -277,8 +277,8 @@ func (l *notAppliedLink) sentCount() int {
 	return l.count
 }
 
-// TestABatchStopsAtTheFirstNotAppliedAck (pi re-review F1): a copy that cannot apply must
-// cost one frame per attempt, not the whole window. [GUARD: send the rest of the batch]
+// TestABatchStopsAtTheFirstNotAppliedAck: a copy that cannot apply must cost one frame
+// per attempt, not the whole window. [GUARD: send the rest of the batch]
 func TestABatchStopsAtTheFirstNotAppliedAck(t *testing.T) {
 	var link *notAppliedLink
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) {
@@ -295,15 +295,15 @@ func TestABatchStopsAtTheFirstNotAppliedAck(t *testing.T) {
 	if got := link.sentCount(); got != 1 {
 		t.Fatalf("a copy answering not-applied was sent %d frames in one attempt, want 1", got)
 	}
-	// Only what was sent is in flight (BUG-0745 review D5); counting the unsent nine would
-	// over-fill the window and mislead the count of answers still owed.
+	// Only what was sent is in flight (BUG-0745); counting the unsent nine would over-fill
+	// the window and mislead the count of answers still owed.
 	if held := owner.rep.heldFrames(u32Slot, u32DB, "copy"); held != 1 {
 		t.Fatalf("%d frames are counted in flight after one was sent, want 1", held)
 	}
 }
 
-// TestTheReArmBacksOffAndHasACeiling (pi re-review F1): each not-applied answer doubles the
-// wait, up to a ceiling, and an applied ack starts it over. [GUARD: fixed wait]
+// TestTheReArmBacksOffAndHasACeiling: each not-applied answer doubles the wait, up to a
+// ceiling, and an applied ack starts it over. [GUARD: fixed wait]
 func TestTheReArmBacksOffAndHasACeiling(t *testing.T) {
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) { cfg.RetryBackoff = 100 * time.Millisecond })
 	owner.copies = []string{"copy"}
@@ -336,9 +336,9 @@ func TestTheReArmBacksOffAndHasACeiling(t *testing.T) {
 	}
 }
 
-// TestACopyThatLeavesTheCopySetIsForgotten (pi re-review F1): a pair whose failing copy was
-// removed (RF change, dead member) leaves the retry set and the copy's state is dropped.
-// [GUARD: never prune]
+// TestACopyThatLeavesTheCopySetIsForgotten: a pair whose failing copy was removed (RF
+// change, dead member) leaves the retry set and the copy's state is dropped. [GUARD: never
+// prune]
 func TestACopyThatLeavesTheCopySetIsForgotten(t *testing.T) {
 	owner := newU32Node(t, "owner", func(cfg *ReplicatorConfig) { cfg.RetryBackoff = time.Millisecond })
 	owner.copies = []string{"gone", "stays"}

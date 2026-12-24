@@ -129,7 +129,6 @@ func TestUseKeepsFailingOnEveryOtherUnavailableAnswer(t *testing.T) {
 	for _, cause := range []error{
 		errors.New("this cluster member cannot reach the other members yet: retry in a moment"),
 		errors.New("the server is stopping"),
-		server.ErrRestoreInsufficientDiskSpace,
 	} {
 		payload, err := bson.Marshal(server.ErrorResponse{Code: int(transport.ErrUnavailable), Message: cause.Error()})
 		if err != nil {

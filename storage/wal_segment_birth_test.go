@@ -16,8 +16,8 @@ import (
 
 // segmentBirthWatch records every open's and rotation's calls and, at each
 // rename to a wal_N.log name, checks the file being named: it must already
-// have a parseable v2 header, fsynced after its last write (spec §2.1).
-// A name a pre-change build scans must never point at a headerless file.
+// have a parseable format 3 header, fsynced after its last write. A name a
+// pre-change build scans must never point at a headerless file.
 type segmentBirthWatch struct {
 	recorder walSyscallRecorder
 	mu       sync.Mutex
@@ -47,8 +47,8 @@ func watchSegmentBirths(t *testing.T) *segmentBirthWatch {
 			}
 		}
 		// lastFsync counts a data-only flush only for a re-head, an overwrite
-		// of written blocks; a birth needs the whole-file fsync (B6), which
-		// makes the size and extents durable too.
+		// of written blocks; a birth needs the whole-file fsync, which makes the size
+		// and extents durable too.
 		lastWrite, lastFsync, lastFullFsync := -1, -1, -1
 		for i := since; i < len(events); i++ {
 			switch events[i] {
@@ -82,8 +82,8 @@ func watchSegmentBirths(t *testing.T) *segmentBirthWatch {
 			watch.problems = append(watch.problems, fmt.Sprintf("renaming %s to %s: %v", oldName, newName, err))
 			return
 		}
-		if _, err := parseWALv2Header(header); err != nil {
-			watch.problems = append(watch.problems, fmt.Sprintf("%s was renamed to %s without a v2 header: %v", oldName, newName, err))
+		if _, err := parseWALv3Header(header); err != nil {
+			watch.problems = append(watch.problems, fmt.Sprintf("%s was renamed to %s without a format 3 header: %v", oldName, newName, err))
 		}
 		if lastFsync < 0 || lastFsync < lastWrite {
 			watch.problems = append(watch.problems, fmt.Sprintf("%s was renamed to %s before its header was fsynced (events %v)", oldName, newName, events))
@@ -96,7 +96,7 @@ func watchSegmentBirths(t *testing.T) *segmentBirthWatch {
 // activateAfterAFailedOpen opens a new log in dir whose first segment cannot
 // be born (its birth's fsync fails once, or with preallocation its allocation),
 // so the open starts with no active segment; 10 s later the next append
-// activates one (spec §4.3), and a rotation follows.
+// activates one, and a rotation follows.
 func activateAfterAFailedOpen(t *testing.T, dir string, preallocate bool) {
 	t.Helper()
 	clock := newWALTestClock()
@@ -132,20 +132,20 @@ func activateAfterAFailedOpen(t *testing.T, dir string, preallocate bool) {
 	closeBirthWAL(t, w)
 }
 
-// readHeaderPrefix reads up to a v2 header's worth of bytes from path.
+// readHeaderPrefix reads up to a format 3 header's worth of bytes from path.
 func readHeaderPrefix(path string) ([]byte, error) {
 	contents, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", filepath.Base(path), err)
 	}
-	if len(contents) > walFileHeaderLen {
-		contents = contents[:walFileHeaderLen]
+	if len(contents) > WALSegmentHeaderLen {
+		contents = contents[:WALSegmentHeaderLen]
 	}
 	return contents, nil
 }
 
 // check fails t unless every wal_N.log in dir was named by a recorded rename,
-// with every rename's checks passing, and still has a v2 header.
+// with every rename's checks passing, and still has a format 3 header.
 func (watch *segmentBirthWatch) check(t *testing.T, dir string) {
 	t.Helper()
 	watch.mu.Lock()
@@ -171,8 +171,8 @@ func (watch *segmentBirthWatch) check(t *testing.T, dir string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := parseWALv2Header(header); err != nil {
-			t.Errorf("%s has no v2 header: %v", entry.Name(), err)
+		if _, err := parseWALv3Header(header); err != nil {
+			t.Errorf("%s has no format 3 header: %v", entry.Name(), err)
 		}
 	}
 	if segments == 0 {
@@ -212,14 +212,13 @@ func birthTestKeys() *mockWALKeySource {
 	return &mockWALKeySource{currentEpoch: 3, epochKey: bytes.Repeat([]byte{7}, 32)}
 }
 
-// TestWALEveryNamedSegmentHasAV2Header (off and on; open and rotation; the
-// activation path joins in S8): every wal_N.log name the log creates is a
-// rename of a file that already holds a parseable v2 header, fsynced before the
-// rename; with preallocation that file is a ready spare, fsynced before it was
-// named ready and fdatasynced after a re-head. Break by: today's
-// create-then-write-header order (os.OpenFile on the segment name, then
-// startSegment), in the open or in WAL.rotate; a spare named ready before its
-// fsync; a re-head without its flush.
+// TestWALEveryNamedSegmentHasAV2Header (off and on; open and rotation): every
+// wal_N.log name the log creates is a rename of a file that already holds a parseable
+// format 3 header, fsynced before the rename; with preallocation that file is a ready
+// spare, fsynced before it was named ready and fdatasynced after a re-head. Break by:
+// today's create-then-write-header order (os.OpenFile on the segment name, then
+// startSegment), in the open or in WAL.rotate; a spare named ready before its fsync;
+// a re-head without its flush.
 func TestWALEveryNamedSegmentHasAV2Header(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -267,7 +266,7 @@ func TestWALEveryNamedSegmentHasAV2Header(t *testing.T) {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			writeSpare(t, dir, walSpareReadyName, newWALv2Format(true, 9).header, 4<<10)
+			writeSpare(t, dir, walSpareReadyName, newWALv2Format(true, 9).encodedHeader(), 4<<10)
 			w := openPreallocatedWAL(t, dir, nil, 4<<10)
 			appendBirthPayloads(t, w, 2)
 			closeBirthWAL(t, w)
@@ -289,8 +288,8 @@ func TestWALEveryNamedSegmentHasAV2Header(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := openBirthWAL(t, dir, nil)
-			if info, err := os.Stat(segmentFilePath(dir, w.activeIndex)); err != nil || info.Size() != walFileHeaderLen {
-				t.Fatalf("the segment born over a leftover wal_spare.tmp: %v, %v; want exactly its %d-byte header", info, err, walFileHeaderLen)
+			if info, err := os.Stat(segmentFilePath(dir, w.activeIndex)); err != nil || info.Size() != WALSegmentHeaderLen {
+				t.Fatalf("the segment born over a leftover wal_spare.tmp: %v, %v; want exactly its %d-byte header", info, err, WALSegmentHeaderLen)
 			}
 			appendBirthPayloads(t, w, 40)
 			closeBirthWAL(t, w)
@@ -402,9 +401,9 @@ func TestWALSegmentNamesNeverMatchTheSpare(t *testing.T) {
 	defer closeBirthWAL(t, w)
 	appendBirthPayloads(t, w, 3)
 
-	// Spares that look like the best segment in the directory: a v2 header and
+	// Spares that look like the best segment in the directory: a format 3 header and
 	// a higher-looking position in a listing.
-	spareBytes := append(newWALv2Format(false, 0).header, make([]byte, 4096)...)
+	spareBytes := append(newWALv2Format(false, 0).encodedHeader(), make([]byte, 4096)...)
 	for _, name := range []string{"wal_spare.tmp", "wal_spare.ready"} {
 		if err := os.WriteFile(filepath.Join(dir, name), spareBytes, 0o600); err != nil {
 			t.Fatalf("writing %s: %v", name, err)

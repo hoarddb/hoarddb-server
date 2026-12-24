@@ -60,13 +60,13 @@ func (r MemberReadiness) holds(version uint8) bool {
 	return r.Answered && r.Range.Min <= version && version <= r.Range.Max
 }
 
-// finalizeF4 is text F4: the cluster already runs the target.
+// finalizeF4: the cluster already runs the target.
 func finalizeF4(version uint8) error {
 	return &Error{Code: CodeConflict, Message: fmt.Sprintf("the cluster already runs version %d; nothing to finalize. 'status upgrade' shows what each member can run.", version)}
 }
 
-// finalizeF1 is text F1: a member's range does not hold the target. others is the count of the other
-// members that are not ready.
+// finalizeF1: a member's range does not hold the target. others is the count of the other members
+// that are not ready.
 func finalizeF1(id, build string, rng StateRange, to uint8, others int) error {
 	runs := fmt.Sprintf("node %s runs build %s, which supports cluster versions %d to %d", id, build, rng.Min, rng.Max)
 	if build == "" {
@@ -93,7 +93,7 @@ func othersSentence(others int) string {
 	}
 }
 
-// finalizeF3 is text F3: a member is joining or leaving.
+// finalizeF3: a member is joining or leaving.
 func finalizeF3(id string, state MemberState, to uint8) error {
 	if state == MemberJoining {
 		return &Error{Code: CodeConflict, Message: fmt.Sprintf(
@@ -153,8 +153,8 @@ func PlanFinalize(state ClusterState, answers []MemberReadiness, to uint8) (Fina
 	return FinalizePlan{From: from, To: to, Members: slices.Clone(state.Members)}, nil
 }
 
-// finalizeF5 is text F5: every member answered and the target is above what any of them runs.
-// common is the lowest Max, highest the highest.
+// finalizeF5: every member answered and the target is above what any of them runs. common is
+// the lowest Max, highest the highest.
 func finalizeF5(from, to, common, highest uint8) error {
 	var tail string
 	switch {
@@ -309,7 +309,7 @@ func memberInTransition(message string) (string, MemberState, bool) {
 	return "", 0, false
 }
 
-// FinalizeUndecided is text F7: the finalize was sent and its outcome is not known.
+// FinalizeUndecided: the finalize was sent and its outcome is not known.
 func FinalizeUndecided(from, to uint8) error {
 	return &Error{Code: CodeUnavailable, Message: fmt.Sprintf(
 		"finalize to version %d was sent, but the leader changed before this node saw it commit, so it may or may not have. "+

@@ -367,7 +367,8 @@ func TestBootstrapBuildsTheMinimalState(t *testing.T) {
 	}
 	want := stateMinimal()
 	want.Members[0].DataAddr = "n1:1"
-	want.ClusterVersion = StateLevel // the version the body carries
+	want.Members[0].LiveSinceEpoch = 1 // the founder is an owner candidate from the bootstrap epoch
+	want.ClusterVersion = StateLevel   // the version the body carries
 	// The founder's key and the genesis record are the body's too: the key is the one the record
 	// names, and the record is kept in the bytes the anchor signed. No ledger entry yet.
 	want.Members[0].PublicKey = trustPublic("n1")
@@ -376,7 +377,7 @@ func TestBootstrapBuildsTheMinimalState(t *testing.T) {
 		t.Fatalf("bootstrap left %d ledger entries and anchor %q, want none and %s", len(st.Ledger), st.AnchorKeyID(), anchorKeyID())
 	}
 	if got := fsmEncoded(t, st); !bytes.Equal(got, fsmEncoded(t, want)) {
-		t.Fatalf("bootstrap differs from the spec's minimal state:\n got %+v\nwant %+v", st, want)
+		t.Fatalf("bootstrap differs from the minimal state:\n got %+v\nwant %+v", st, want)
 	}
 	_, err := st.ApplyCommand(Command{Version: CommandVersion, Kind: CommandBootstrap, BaseSeq: 1, Body: fsmBootstrapBody("n9")})
 	fsmWantCode(t, err, CodeClusterMismatch)

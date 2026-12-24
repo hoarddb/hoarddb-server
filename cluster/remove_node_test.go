@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// The remove-node acceptance tests of the cluster package (the remove-node decisions note, section
-// 9): what the applier does with a removal, and the texts of this package that name the verb.
+// The remove-node acceptance tests of the cluster package (the remove-node decisions note): what
+// the applier does with a removal, and the texts of this package that name the verb.
 
 // removeNodeApply proposes one SET_MEMBER_STATE for id and returns the refusal, if any.
 func removeNodeApply(t *testing.T, st *ClusterState, id, word string) error {
@@ -18,7 +18,7 @@ func removeNodeApply(t *testing.T, st *ClusterState, id, word string) error {
 	return err
 }
 
-// TestAVoterIsNotMarkedRemovedWhileItStillVotes: [D3: the applier refuses removed for a member the
+// TestAVoterIsNotMarkedRemovedWhileItStillVotes: [the applier refuses removed for a member the
 // state still lists as a voter, because the removal statement takes the vote first and a removed
 // row that still votes would stay in every quorum count. The refusal names the member and the
 // statement, and the state is untouched]. Red: the applier accepts removed from down. BREAK: drop
@@ -73,10 +73,10 @@ func TestADownMemberThatDoesNotVoteIsMarkedRemovedWithALedgerEntry(t *testing.T)
 	}
 }
 
-// TestRemoveMemberIsNoLongerACommand: [D5: nothing proposes REMOVE_MEMBER, so the kind and its
-// applier are deleted and the byte stays unassigned; a body carrying it is refused as not a
-// command, by the kind, before any field is read]. Red: the applier still runs and refuses the body
-// for its signatures. BREAK: keep the applier.
+// TestRemoveMemberIsNoLongerACommand: [nothing proposes REMOVE_MEMBER, so the kind and its applier
+// are deleted and the byte stays unassigned; a body carrying it is refused as not a command, by the
+// kind, before any field is read]. Red: the applier still runs and refuses the body for its
+// signatures. BREAK: keep the applier.
 func TestRemoveMemberIsNoLongerACommand(t *testing.T) {
 	st := fsmCluster(t)
 	const removeMemberKind = 0x04 // the retired CommandRemoveMember, spelled as the byte the build deletes the name of
@@ -88,10 +88,10 @@ func TestRemoveMemberIsNoLongerACommand(t *testing.T) {
 	}
 }
 
-// TestTheVoterCapRefusalNamesRemoveNodeAndSaysLeaveIsNotThereYet: [D14: the promote refusal that
-// today promises 'leave' and 'remove-node' "in the next release" names the one that exists, quotes
-// it in the form the grammar parses, and says a live voter cannot yet be taken out]. Red: the text
-// still says both arrive in the next release. BREAK: keep the old sentence.
+// TestTheVoterCapRefusalNamesRemoveNodeAndSaysLeaveIsNotThereYet: [the promote refusal that today
+// promises 'leave' and 'remove-node' "in the next release" names the one that exists, quotes it in
+// the form the grammar parses, and says a live voter cannot yet be taken out]. Red: the text still
+// says both arrive in the next release. BREAK: keep the old sentence.
 func TestTheVoterCapRefusalNamesRemoveNodeAndSaysLeaveIsNotThereYet(t *testing.T) {
 	text := voterCapRefusal("n4", 4, 3).Message
 	for _, want := range []string{"promote n4 would make 4 voters and cluster.voters is 3", "'remove-node <node>'", "down or dead", "'replace-node <node> --with <node>@<addr> --key-id <key id>'"} {
@@ -106,11 +106,11 @@ func TestTheVoterCapRefusalNamesRemoveNodeAndSaysLeaveIsNotThereYet(t *testing.T
 	}
 }
 
-// TestFinalizeSkipsARemovedMember: [D17: a removed row is a tombstone that stays for good, and a
-// finalize must not wait on it. The applier compares the committed members and the listed ones
-// leaving removed rows out of both, so a plan that omits the row and a plan that lists it (the
-// readiness plan of the upgrade note lists every committed row) both apply]. Red: the applier
-// answers "node n4 is a member and was not checked" for the omitting plan. BREAK: compare removed rows.
+// TestFinalizeSkipsARemovedMember: [a removed row is a tombstone that stays for good, and a finalize
+// must not wait on it. The applier compares the committed members and the listed ones leaving removed
+// rows out of both, so a plan that omits the row and a plan that lists it (the readiness plan of the
+// upgrade note lists every committed row) both apply]. Red: the applier answers "node n4 is a member
+// and was not checked" for the omitting plan. BREAK: compare removed rows.
 func TestFinalizeSkipsARemovedMember(t *testing.T) {
 	levels := StateRange{Min: 1, Max: 5, Writes: 1}
 	for _, listsRemoved := range []bool{false, true} {

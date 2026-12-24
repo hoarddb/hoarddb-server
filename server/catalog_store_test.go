@@ -23,10 +23,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Step 4 of the shared-storage build: the catalog, the allocator and the ids
-// live in the node store. The keys below are built with storage.Key from the
-// spec's layout (§3.1, §3.1.1), not with the server's own helpers, so a test
-// that reads them checks the layout rather than agreeing with itself.
+// The catalog, the allocator and the ids live in the node store. The keys
+// below are built with storage.Key from the layout, not with the server's own
+// helpers, so a test that reads them checks the layout rather than agreeing
+// with itself.
 
 // sharedTestNodeStores gives every hand-built server over one data directory
 // the same in-memory node store, the way a restarted server finds the store
@@ -148,7 +148,8 @@ func mustDropBucket(t *testing.T, s *Server, database, bucket string) {
 	}
 }
 
-// TestBucketIDsAreNeverReusedAcrossRestart is spec T-18.
+// TestBucketIDsAreNeverReusedAcrossRestart: a dropped bucket's id is not
+// given out again after a restart.
 func TestBucketIDsAreNeverReusedAcrossRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -162,8 +163,8 @@ func TestBucketIDsAreNeverReusedAcrossRestart(t *testing.T) {
 	}
 }
 
-// TestDropAndRecreateGetsANewID is spec T-04, first pass: the drop is still
-// the directory removal plus the catalog key's delete. Step 14 re-runs it.
+// TestDropAndRecreateGetsANewID: the drop is still the directory removal plus
+// the catalog key's delete.
 func TestDropAndRecreateGetsANewID(t *testing.T) {
 	s := startCatalogServerAt(t, t.TempDir()).core
 	oldID := mustCreateBucket(t, s, "app", "users")
@@ -185,7 +186,8 @@ func TestDropAndRecreateGetsANewID(t *testing.T) {
 	}
 }
 
-// TestAllocatorRecordMissingRefusesStart is spec T-28(b).
+// TestAllocatorRecordMissingRefusesStart: a lost id allocator could hand out
+// a used id.
 func TestAllocatorRecordMissingRefusesStart(t *testing.T) {
 	const refusal = "The bucket id allocator's record is missing or damaged in"
 	for _, damage := range []struct {
@@ -222,7 +224,7 @@ func TestAllocatorRecordMissingRefusesStart(t *testing.T) {
 	})
 }
 
-// TestAllocatorCeilingRefusesCreate is spec T-28(d).
+// TestAllocatorCeilingRefusesCreate: ids run out, they are never reused.
 func TestAllocatorCeilingRefusesCreate(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -245,7 +247,7 @@ func TestAllocatorCeilingRefusesCreate(t *testing.T) {
 	want := `Bucket "sessions" cannot be created: this node has allocated every bucket id it can (the last was 9223372036854775807). ` +
 		`Bucket ids are never reused, so this node's catalog is full; restore its data into a fresh data directory with 'hoarddb dump' and 'restore'.`
 	if resp.Message != want {
-		t.Errorf("the ceiling's refusal is\n  %s\nwant spec §3.1's\n  %s", resp.Message, want)
+		t.Errorf("the ceiling's refusal is\n  %s\nwant\n  %s", resp.Message, want)
 	}
 	second.stop(t)
 	withStoppedNodeStore(t, dataDir, func(kv storage.KV) {
@@ -256,7 +258,7 @@ func TestAllocatorCeilingRefusesCreate(t *testing.T) {
 	})
 }
 
-// TestLegacyCatalogJSONRefusesStart is spec T-17, shape 1.
+// TestLegacyCatalogJSONRefusesStart: a data directory of an older layout.
 func TestLegacyCatalogJSONRefusesStart(t *testing.T) {
 	dataDir := t.TempDir()
 	legacy := []byte(`{"version": 1, "databases": {"app": {"buckets": {"users": {"type": "hash"}}}}}`)
@@ -312,9 +314,9 @@ func TestBucketNotFoundIsASentinel(t *testing.T) {
 	}
 }
 
-// TestNodeRecordsLieOutsideEverySlot is spec T-31: the catalog, allocator and
-// reclaim-record clauses. The reclaim record is written by a drop (build doc
-// Step 14), and its key is built here from the layout, not from reclaimKey.
+// TestNodeRecordsLieOutsideEverySlot: the catalog, allocator and
+// reclaim-record clauses. The reclaim record is written by a drop, and its
+// key is built here from the layout, not from reclaimKey.
 //
 // The reclaim record's presence is never asserted: DeleteBucket's drop path
 // (server/manage.go:handToReclaimer) wakes the reclaimer the instant the
@@ -412,8 +414,8 @@ func everyStoredServerKey(t *testing.T, dataDir string) [][]byte {
 	return keys
 }
 
-// TestNoStoreKeyBeginsWithBadgerPrefix is spec T-32, first pass. Re-run
-// unchanged at Step 13, when all six engines write keys.
+// TestNoStoreKeyBeginsWithBadgerPrefix: Badger's own prefix is reserved. All
+// six engines' keys are covered.
 func TestNoStoreKeyBeginsWithBadgerPrefix(t *testing.T) {
 	for slot := 0; slot < storage.SlotCount; slot++ {
 		if first := storage.Key(uint16(slot), 1, 1, storage.NSDocuments)[0]; first > 0x1F {
@@ -444,8 +446,8 @@ func TestNoStoreKeyBeginsWithBadgerPrefix(t *testing.T) {
 	}
 }
 
-// TestRecordedSlotMatchesSlotOf is spec T-33: an entry whose slot is not the
-// one its name hashes to refuses the start; the same entry corrected attaches.
+// TestRecordedSlotMatchesSlotOf: an entry whose slot is not the one its name
+// hashes to refuses the start; the same entry corrected attaches.
 func TestRecordedSlotMatchesSlotOf(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -498,19 +500,19 @@ func TestRecordedSlotMatchesSlotOf(t *testing.T) {
 	}
 }
 
-// TestNoBucketRenameVerbExists is spec T-33's second clause (G-01): the slot
-// comes from (database, bucket), so no verb may rename a bucket. It pins an
-// absence and passes by design; its proof is the break that adds one.
+// TestNoBucketRenameVerbExists is the second clause: the slot comes from
+// (database, bucket), so no verb may rename a bucket. It pins an absence and
+// passes by design; its proof is the break that adds one.
 func TestNoBucketRenameVerbExists(t *testing.T) {
 	for op := 0; op <= 255; op++ {
 		if name := transport.Opcode(op).String(); strings.Contains(strings.ToUpper(name), "RENAME") {
-			t.Errorf("opcode 0x%02X is %s: renaming a bucket is dump and restore (spec §3.1.1)", op, name)
+			t.Errorf("opcode 0x%02X is %s: renaming a bucket is dump and restore", op, name)
 		}
 	}
 	serverType := reflect.TypeOf(&Server{})
 	for i := 0; i < serverType.NumMethod(); i++ {
 		if name := serverType.Method(i).Name; strings.Contains(name, "Rename") {
-			t.Errorf("Server has method %s: renaming a bucket is dump and restore (spec §3.1.1)", name)
+			t.Errorf("Server has method %s: renaming a bucket is dump and restore", name)
 		}
 	}
 }

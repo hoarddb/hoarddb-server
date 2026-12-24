@@ -83,7 +83,9 @@ is refused, so keep money in integer minor units, such as cents.
 
 **Why `Currency` is a plain field.** "The accounts in this currency" is the one
 read that crosses the kind. `list` with an equality filter on a declared scalar
-serves it, and it is the right tool for a read that runs on an admin screen.
+serves it, and it is the right tool for a read that runs on an admin screen. A bucket `list` answers only
+for the documents held by the node you are connected to, so on a cluster it shows
+part of the answer; `count` is exact on any node ([Limitations](limitations.md)).
 
 ## What changes in the application
 
@@ -157,13 +159,43 @@ OK  put "1700500000-0040": Expenses now holds 101 elements
 101
 ```
 
-The account's total is the store's sum, which the write above has already moved.
-`describe` lists the aggregates the store keeps and their values.
+The account's total is the store's sum. The seeded `Account` bucket is declared
+without sums, so `sum` on it is refused with `AGGREGATE_NOT_DECLARED`. To read a
+sum, declare the bucket with them in a database of your own. `describe` lists the
+aggregates the store keeps and their values.
 
 ```
-[h]oardDB [scenarios_ledger]> db.Account["a17"].Expenses.sum("amount")
-[h]oardDB [scenarios_ledger]> db.Account["a17"].Expenses.sum("amount", {by: "category"})
-[h]oardDB [scenarios_ledger]> db.Account["a17"].Expenses.describe()
+[h]oardDB [scenarios_ledger]> create database ledger
+OK  created database ledger (replication factor 1, this node's default)
+Next: use ledger
+Then: create bucket <name> { Name string, Purchases fifoStore }   (declare every field)
+[h]oardDB [scenarios_ledger]> use ledger
+Switched to database 'ledger'
+[h]oardDB [ledger]> create bucket Account { Name string, Currency string, Expenses btreeStore with (sum amount, sum amount by category, count by category), Invoices hashStore with (sum amount) }
+OK  created bucket ledger.Account (4 fields)
+Fields: Name string, Currency string, Expenses btreeStore, Invoices hashStore
+[h]oardDB [ledger]> db.Account.insert({_id_: "a1", Name: "Office", Currency: "USD"})
+OK  id=a1
+[h]oardDB [ledger]> db.Account["a1"].Expenses.put("1700500000-0001", {amount: 12000, category: "travel"})
+OK  put "1700500000-0001": Expenses now holds 1 element
+[h]oardDB [ledger]> db.Account["a1"].Expenses.put("1700500600-0002", {amount: 4500, category: "office"})
+OK  put "1700500600-0002": Expenses now holds 2 elements
+[h]oardDB [ledger]> db.Account["a1"].Expenses.put("1700501200-0003", {amount: 8000, category: "travel"})
+OK  put "1700501200-0003": Expenses now holds 3 elements
+[h]oardDB [ledger]> db.Account["a1"].Expenses.sum("amount")
+24500
+[h]oardDB [ledger]> db.Account["a1"].Expenses.sum("amount", {by: "category"})
+office  4500  1 element(s)
+travel  20000  2 element(s)
+[h]oardDB [ledger]> db.Account["a1"].Expenses.count({by: "category"})
+office  1 element(s)
+travel  2 element(s)
+[h]oardDB [ledger]> db.Account["a1"].Expenses.describe()
+sum amount  ready  24500
+sum amount by category  ready  2 distinct value(s)
+count by category  ready  2 distinct value(s)
+[h]oardDB [ledger]> use scenarios_ledger
+Switched to database 'scenarios_ledger'
 ```
 
 Invoices, by number, with a deliberate miss.
@@ -183,6 +215,7 @@ CLI error: NOT_FOUND: Invoices of "a17" in scenarios_ledger.Account has no key "
 ```
 
 The one read that crosses the kind, by an equality filter on a declared field.
+The `list` answers for the documents the node you are connected to holds; `count` asks every node.
 
 ```
 [h]oardDB [scenarios_ledger]> db.Account.list({filter: {Currency: "EUR"}, limit: 2})

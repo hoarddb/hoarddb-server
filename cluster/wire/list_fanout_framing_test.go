@@ -46,8 +46,8 @@ func slotListAnswerOf(t *testing.T, bodyBytes int) (answer, bareBSON []byte) {
 }
 
 // TestASlotListAnswerStartsWithItsStatusByteWhateverItsLength: every SLOT_LIST_REPLY is
-// [status:1] then a body (conventions 6.3), so no length of reply, including one whose BSON
-// length prefix begins with the byte 1, can be read as a refusal.
+// [status:1] then a body, so no length of reply, including one whose BSON length prefix
+// begins with the byte 1, can be read as a refusal.
 func TestASlotListAnswerStartsWithItsStatusByteWhateverItsLength(t *testing.T) {
 	sawLengthStartingWithOne := false
 	for bodyBytes := 0; bodyBytes < 700; bodyBytes++ {

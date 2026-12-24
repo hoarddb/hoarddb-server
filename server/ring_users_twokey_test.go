@@ -94,13 +94,13 @@ func TestAMemberTakesTheTwoKeysAndMasksThem(t *testing.T) {
 	}
 }
 
-// TestNoCodeOutsideAuthscramHandlesASaltedPassword: [final review F5, R2] SaltedPassword exists
-// only inside authscram.Derive, which wipes it, and Argon2id runs on a password only inside
-// authscram. No non-test file of any package of this module outside authscram imports
-// golang.org/x/crypto/argon2 (so a renamed import or a new call cannot slip past), and none calls
-// authscram.SaltedPassword or KeysFromSaltedPassword, so no path can receive a SaltedPassword
-// from the admin wire or store one, and no second derivation can drift from the first.
-// Break: add either call, or an argon2 import, to any non-test file; red.
+// TestNoCodeOutsideAuthscramHandlesASaltedPassword: [GUARD: one package owns the derivation]
+// SaltedPassword exists only inside authscram.Derive, which wipes it, and Argon2id runs on a
+// password only inside authscram. No non-test file of any package of this module outside
+// authscram imports golang.org/x/crypto/argon2 (so a renamed import or a new call cannot slip
+// past), and none calls authscram.SaltedPassword or KeysFromSaltedPassword, so no path can
+// receive a SaltedPassword from the admin wire or store one, and no second derivation can drift
+// from the first. Break: add either call, or an argon2 import, to any non-test file; red.
 func TestNoCodeOutsideAuthscramHandlesASaltedPassword(t *testing.T) {
 	const moduleRoot = ".."
 	scanned := 0

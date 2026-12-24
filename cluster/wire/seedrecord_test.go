@@ -98,7 +98,9 @@ func TestDecodeRefusesWhatItCannotRepresent(t *testing.T) {
 func TestDecodeSeedRecordSurvivesMutation(t *testing.T) {
 	seeding := formatsReadyRecord()
 	seeding.State, seeding.Phase, seeding.Cursor = machine.SeedSeeding, machine.PhaseBuffer, []byte("cursor-key")
-	seeds := [][]byte{mustEncode(t, formatsReadyRecord()), mustEncode(t, seeding)}
+	whole := retiredRecord()
+	whole.RetiredIntact = true
+	seeds := [][]byte{mustEncode(t, formatsReadyRecord()), mustEncode(t, seeding), mustEncode(t, whole)}
 	rng := rand.New(rand.NewSource(44))
 	accepted := 0
 	for i := 0; i < 100_000; i++ {
@@ -171,5 +173,51 @@ func TestAMemberIdOverTheSourceBoundIsRefused(t *testing.T) {
 	}
 	if len(g.sink.actions) != 0 {
 		t.Fatalf("actions were emitted for a refused state: %d", len(g.sink.actions))
+	}
+}
+
+// TestASeedRecordCarriesTheRetiredIntactBitOnlyWhenRetired: bit 0 of the flags byte says a retired
+// record's range is whole (BUG-1198). It round-trips with state 3 only; the encoder refuses it with any
+// other state, so a stale bit is never written onto a retiring record, and the decoder refuses it with
+// any other state and refuses every other bit, so an accepted value still re-encodes to itself.
+// [BREAK: accept bit 0 with state 4]
+func TestASeedRecordCarriesTheRetiredIntactBitOnlyWhenRetired(t *testing.T) {
+	whole := retiredRecord()
+	whole.RetiredIntact = true
+	raw := mustEncode(t, whole)
+	if raw[3] != seedRecordFlagRetiredIntact {
+		t.Fatalf("flags byte = %#x, want %#x", raw[3], seedRecordFlagRetiredIntact)
+	}
+	back, err := DecodeSeedRecord(raw)
+	if err != nil {
+		t.Fatalf("decoding a retired record with its range whole: %v", err)
+	}
+	if !back.RetiredIntact || back.State != machine.SeedRetired {
+		t.Fatalf("decoded %+v, want retired with the bit", back)
+	}
+	if plain := mustEncode(t, retiredRecord()); plain[3] != 0 {
+		t.Fatalf("a retired record without the bit has flags %#x, want 0", plain[3])
+	}
+
+	for _, state := range []uint8{machine.SeedSeeding, machine.SeedReady, machine.SeedRetiring} {
+		other := whole
+		other.State = state
+		if _, err := EncodeSeedRecord(other); err == nil {
+			t.Errorf("state %d with the bit was encoded, want a refusal", state)
+		}
+		withBit := mustEncode(t, SeedRecord{SeedRecord: machine.SeedRecord{State: state}})
+		withBit[3] = seedRecordFlagRetiredIntact
+		if _, err := DecodeSeedRecord(withBit); err == nil {
+			t.Errorf("state %d with the bit was decoded, want a refusal", state)
+		}
+	}
+	for bit := 1; bit < 8; bit++ {
+		for _, flags := range []byte{1 << bit, 1<<bit | seedRecordFlagRetiredIntact} {
+			unknown := bytes.Clone(raw)
+			unknown[3] = flags
+			if _, err := DecodeSeedRecord(unknown); err == nil {
+				t.Errorf("flags %#x were decoded, want a refusal", flags)
+			}
+		}
 	}
 }

@@ -61,10 +61,10 @@ func TestOnlyADropMovesTheDropSeq(t *testing.T) {
 	}
 }
 
-// TestRetriesNeverResurrectAnAccountOnAnyReplica is the reviewer's differential probe over the
-// new field: three replicas (one restored from its own encoded state now and then) apply a random
-// mix of user commands and retries of old bodies, from the last few up to anything earlier, and
-// must answer each command alike, end byte-equal, and never apply a create whose request id was
+// TestRetriesNeverResurrectAnAccountOnAnyReplica is a differential probe over the new field:
+// three replicas (one restored from its own encoded state now and then) apply a random mix of
+// user commands and retries of old bodies, from the last few up to anything earlier, and must
+// answer each command alike, end byte-equal, and never apply a create whose request id was
 // applied before (that is a resurrection, at whatever distance).
 func TestRetriesNeverResurrectAnAccountOnAnyReplica(t *testing.T) {
 	names := []string{"ada", "bob", "cy", "dee", "mgr"}
@@ -147,10 +147,10 @@ func TestACreateBuiltBeforeTwoDropsIsRefused(t *testing.T) {
 	wantMention(t, fx.refuse(CommandUserCreate, between.Encode()), CodeConflict, "dropped since this node read the users")
 }
 
-// TestNameExistsIsJudgedBeforeTheDropFence pins the order the R3 note states: a create of a name
-// that exists is answered "already exists" even when a drop committed since it was read, so a
-// retry of a create that applied, after an unrelated drop, tells the person the account is there.
-// Break: judge the drop fence before the name; red.
+// TestNameExistsIsJudgedBeforeTheDropFence: a create of a name that exists is answered "already
+// exists" even when a drop committed since it was read, so a retry of a create that applied,
+// after an unrelated drop, tells the person the account is there. Break: judge the drop fence
+// before the name; red.
 func TestNameExistsIsJudgedBeforeTheDropFence(t *testing.T) {
 	fx := newUserFixture(t)
 	fx.create("root", "bob")

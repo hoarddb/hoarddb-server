@@ -5,11 +5,12 @@ import (
 	"testing"
 )
 
-// TestLoopbackRefusalDoesNotSuggestABrokenRing is SEC-1 F2/F5. HOARDDB_LISTEN=
-// 0.0.0.0 makes the node advertise 127.0.0.1 to its peers unless it also has
-// a node ID and id@addr seeds, so the message must lead with the node's real
-// address and must not offer the bare wildcard as the fix. It says "the
-// default" only when the address is the default.
+// TestLoopbackRefusalDoesNotSuggestABrokenRing: a refused remote connection is
+// about the listen address, not the ring. HOARDDB_LISTEN= 0.0.0.0 makes the
+// node advertise 127.0.0.1 to its peers unless it also has a node ID and
+// id@addr seeds, so the message must lead with the node's real address and
+// must not offer the bare wildcard as the fix. It says "the default" only when
+// the address is the default.
 func TestLoopbackRefusalDoesNotSuggestABrokenRing(t *testing.T) {
 	defaultErr := clusterConfig(t, DefaultConfig().Server.Listen, "192.0.2.2:4433").Validate()
 	if defaultErr == nil {

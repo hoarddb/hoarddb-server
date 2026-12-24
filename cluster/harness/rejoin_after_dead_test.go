@@ -8,14 +8,13 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 )
 
-// TestADeadMemberRestartedOnItsOwnDirectoryStaysDeadAndHoldsNoLease pins the contract a drain-on-stop
-// review read as a hang: a member partitioned past dead_ms is committed dead (the stage-2 commit,
-// supervisor setMemberDead), and a stop, heal and restart on the same directory does not bring it
-// back. The dead state is terminal until replace-node commits the row joining again
-// (Raft.admit deadMemberRefusal; applyRegister takes a higher incarnation only from dead), so the
-// restarted node holds no lease and the harness's own wait for one (AwaitLeases) gives up by design.
-// The way back is TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp. This test is the deterministic
-// form of the reviewer's seeded step; it passes on next, so no bug is filed.
+// TestADeadMemberRestartedOnItsOwnDirectoryStaysDeadAndHoldsNoLease pins a contract that can look
+// like a hang: a member partitioned past dead_ms is committed dead (the stage-2 commit, supervisor
+// setMemberDead), and a stop, heal and restart on the same directory does not bring it back. The dead
+// state is terminal until replace-node commits the row joining again (Raft.admit deadMemberRefusal;
+// applyRegister takes a higher incarnation only from dead), so the restarted node holds no lease and
+// the harness's own wait for one (AwaitLeases) gives up by design. The way back is
+// TestAReAdmittedDeadMemberReseedsAndDoesNotCatchUp.
 func TestADeadMemberRestartedOnItsOwnDirectoryStaysDeadAndHoldsNoLease(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{Timings: deadSoon()})
 	victim := followerOf(t, c)

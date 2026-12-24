@@ -7,26 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
+	"github.com/hoarddb/hoarddb-server/config"
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // The machine-readable help card: `hoarddb help --json` prints one JSON document
 // describing every statement the ring grammar accepts. It is walked from ringForms
 // and ringVerbs, exactly as 'help' is, so a statement cannot be in one and not the
-// other; website/scripts/prepare-ai.py reads it to generate the site's /llms.txt.
+// other. The website's /llms.txt is generated from it.
 
 // helpCardSchema is the shape's version. It changes only when a reader of the
 // document has to change with it.
 const helpCardSchema = 1
-
-// helpUnavailableReason is what a statement the ring wire cannot run says about
-// itself. It is the sentence 'help <word>' prints (ringhelppages.go:helpForms), so
-// the card and the page cannot word the same fact differently.
-const helpUnavailableReason = "Not available yet."
 
 // helpCard is the document: a header, then every statement, sorted by id.
 type helpCard struct {
@@ -34,6 +29,49 @@ type helpCard struct {
 	Version    string          `json:"version"`
 	Schema     int             `json:"schema"`
 	Statements []helpStatement `json:"statements"`
+	// Commands are the standalone verbs' flags, walked from their own flag sets.
+	Commands []helpCommand `json:"commands"`
+	// ConfigKeys are the server's settings a reader can use, walked from
+	// config.Config's tags; the ones nothing reads are left out and a retired or
+	// refused setting says so.
+	ConfigKeys []helpConfigKey `json:"config_keys"`
+}
+
+// helpConfigKey is one server setting as the card lists it. Retired marks a
+// setting kept only so an older configuration starts (cluster.enabled); Refused
+// says the values the server refuses (server.replication_factor above 1).
+type helpConfigKey struct {
+	YAML    string `json:"yaml,omitempty"`
+	Env     string `json:"env,omitempty"`
+	Type    string `json:"type"`
+	Default string `json:"default,omitempty"`
+	Retired bool   `json:"retired,omitempty"`
+	Refused string `json:"refused,omitempty"`
+}
+
+// helpConfigUnread, helpConfigRetired and helpConfigRefused are the settings
+// config.Keys walks but the card must not present as usable: nothing outside
+// config reads the first two, the third starts only for older configurations,
+// and a value of the fourth above 1 is refused at start.
+var (
+	helpConfigUnread  = map[string]bool{"HOARDDB_AUTO_REBALANCE": true, "HOARDDB_WRITE_CONCERN": true}
+	helpConfigRetired = map[string]bool{"HOARDDB_CLUSTER_ENABLED": true}
+	helpConfigRefused = map[string]string{"HOARDDB_REPLICATION_FACTOR": "above 1 at start"}
+)
+
+func helpConfigKeys() []helpConfigKey {
+	keys := config.Keys()
+	out := make([]helpConfigKey, 0, len(keys))
+	for _, key := range keys {
+		if helpConfigUnread[key.Env] {
+			continue
+		}
+		out = append(out, helpConfigKey{
+			YAML: key.YAML, Env: key.Env, Type: key.Type, Default: key.Default,
+			Retired: helpConfigRetired[key.Env], Refused: helpConfigRefused[key.Env],
+		})
+	}
+	return out
 }
 
 // helpStatement is one row of the grammar: a form, or one store verb.
@@ -76,6 +114,9 @@ type helpArgument struct {
 	Optional bool `json:"optional"`
 	// Choices is the fixed word set of a choice argument, empty for every other kind.
 	Choices []string `json:"choices,omitempty"`
+	// Keys is the fixed option names a database_options argument takes, empty for
+	// every other kind.
+	Keys []string `json:"keys,omitempty"`
 }
 
 // helpUnavailable is why a statement the grammar lists cannot run.
@@ -147,7 +188,7 @@ func helpCardDocument() helpCard {
 			statement.Examples[i] = example.Text
 		}
 		if form.Unavailable {
-			statement.Unavailable = &helpUnavailable{Reason: helpUnavailableReason}
+			statement.Unavailable = &helpUnavailable{Reason: form.UnavailableReason}
 		}
 		card.Statements = append(card.Statements, statement)
 	}
@@ -166,6 +207,8 @@ func helpCardDocument() helpCard {
 		})
 	}
 	slices.SortFunc(card.Statements, func(a, b helpStatement) int { return strings.Compare(a.ID, b.ID) })
+	card.Commands = helpCommands()
+	card.ConfigKeys = helpConfigKeys()
 	return card
 }
 
@@ -177,9 +220,12 @@ func helpArgumentsOf(pattern []ringElem) []helpArgument {
 		for _, element := range elems {
 			switch element.kind {
 			case elemArg:
-				arguments = append(arguments, helpArgument{Name: element.name,
-					Kind: helpArgKindNames[element.arg], Show: element.show,
-					Optional: optional, Choices: element.choices})
+				shown := helpArgument{Name: element.name, Kind: helpArgKindNames[element.arg], Show: element.show,
+					Optional: optional, Choices: element.choices}
+				if element.arg == kDatabaseOptions {
+					shown.Keys = element.keys
+				}
+				arguments = append(arguments, shown)
 			case elemFlag:
 				arguments = append(arguments, helpArgument{Name: element.name,
 					Kind: "flag", Show: element.text, Optional: optional})
@@ -227,10 +273,10 @@ Examples:
 Flags:
 `
 
-// RunHelpCommand implements 'hoarddb help'.
-func RunHelpCommand(args []string) int { return runHelp(args, os.Stdout, os.Stderr) }
+// helpCommandVerb implements 'hoarddb help'.
+func helpCommandVerb(inv Invocation, args []string) int { return runHelp(args, inv.Stdout, inv.Stderr) }
 
-// runHelp is RunHelpCommand with its streams passed in, as the other verbs do, so
+// runHelp is helpCommandVerb with its streams passed in, as the other verbs do, so
 // the card can be checked without a process.
 func runHelp(args []string, stdout, stderr io.Writer) int {
 	var usage strings.Builder

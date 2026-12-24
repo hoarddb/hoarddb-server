@@ -48,12 +48,12 @@ func TestAnOwnedPairThatTheReconcilerResetsIsMarkedReplayedAgain(t *testing.T) {
 	}
 }
 
-// TestAResetOfAPairUnderAMoveBarrierKeepsItHeld is the review finding R1 on BUG-0974's fix: a
-// fresh attempt on a pair whose move barrier is open (this node is the new owner and the old one is
-// not yet proved stopped) installed the zero Pair, the barrier bits with it, and the next touch,
-// told to decide the pair afresh, marked it replayed and stop-proved before the Handoff's next step
-// put the barrier back. Had the seed finished in that window the new owner would have ordered
-// writes with the old owner unproved. The reset keeps the barrier's bits, so the pair stays held.
+// TestAResetOfAPairUnderAMoveBarrierKeepsItHeld (BUG-0974): a fresh attempt on a pair whose move
+// barrier is open (this node is the new owner and the old one is not yet proved stopped) installed
+// the zero Pair, the barrier bits with it, and the next touch, told to decide the pair afresh,
+// marked it replayed and stop-proved before the Handoff's next step put the barrier back. Had the
+// seed finished in that window the new owner would have ordered writes with the old owner unproved.
+// The reset keeps the barrier's bits, so the pair stays held.
 func TestAResetOfAPairUnderAMoveBarrierKeepsItHeld(t *testing.T) {
 	// The Handoff opens the awaiting hold of a move to this node, as syncBarrierFlags writes it.
 	pair := resetUnderBarrier(t, func(p *cluster.Pair) {
@@ -66,9 +66,9 @@ func TestAResetOfAPairUnderAMoveBarrierKeepsItHeld(t *testing.T) {
 	}
 }
 
-// TestAResetOfAPairItIsHandingOffKeepsItsSendingHold is the sending side of the same rule (second
-// review F3): a reset of a pair this node is handing to a new owner keeps flagSending with the
-// barrier's peer and drain point, so the old owner orders nothing until the handoff ends.
+// TestAResetOfAPairItIsHandingOffKeepsItsSendingHold is the sending side of the same rule: a
+// reset of a pair this node is handing to a new owner keeps flagSending with the barrier's peer
+// and drain point, so the old owner orders nothing until the handoff ends.
 func TestAResetOfAPairItIsHandingOffKeepsItsSendingHold(t *testing.T) {
 	pair := resetUnderBarrier(t, func(p *cluster.Pair) {
 		p.Flags = (p.Flags | flagSending) &^ flagStopProved
@@ -137,10 +137,10 @@ func TestAnAcquiredPairThatIsDroppedIsAcquiredAgain(t *testing.T) {
 	}
 }
 
-// TestAResetBetweenAcquiresMarkAndItsBitDoesNotStick is the review finding R2 on BUG-0974's fix:
-// Acquire marked the flags under the pair lock and set its bit after it let the lock go, so a reset
-// landing in between (a fresh attempt's install and Forget, or a drop) cleared the flags and the
-// bit, and Acquire then set the bit again over flags that were gone: the BUG-0974 state back.
+// TestAResetBetweenAcquiresMarkAndItsBitDoesNotStick (BUG-0974): Acquire marked the flags under the
+// pair lock and set its bit after it let the lock go, so a reset landing in between (a fresh
+// attempt's install and Forget, or a drop) cleared the flags and the bit, and Acquire then set the
+// bit again over flags that were gone: the BUG-0974 state back.
 func TestAResetBetweenAcquiresMarkAndItsBitDoesNotStick(t *testing.T) {
 	pairs := &cluster.PairSet{}
 	own := NewPairOwnership(pairs)
@@ -170,9 +170,9 @@ func setOwnBit(own *PairOwnership, slot uint16, db uint64) {
 	loaded.(*slotBits)[slot/64].Or(uint64(1) << (slot % 64))
 }
 
-// TestABuiltNodeForgetsAnAcquisitionOnAResetAndOnADrop is the review finding R3 on BUG-0974's fix:
-// the two lines that wire the replacement sites to PairOwnership.Forget on a real node, the
-// reconciler's PairReset and the pair set's drop hook, are each covered here.
+// TestABuiltNodeForgetsAnAcquisitionOnAResetAndOnADrop (BUG-0974): the two lines that wire the
+// replacement sites to PairOwnership.Forget on a real node, the reconciler's PairReset and the
+// pair set's drop hook, are each covered here.
 func TestABuiltNodeForgetsAnAcquisitionOnAResetAndOnADrop(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	const slot, db = uint16(77), uint64(4242) // a database nothing else touches
@@ -198,11 +198,11 @@ func TestABuiltNodeForgetsAnAcquisitionOnAResetAndOnADrop(t *testing.T) {
 	})
 }
 
-// TestARestartHeldAcquireDoesNotSetItsBitOverAReset is the second review's F1 on BUG-0974's fix:
-// on a restarted node Acquire set its bit after Hold returned held, outside the pair lock. If the
-// barrier closed in between (READY: replayed and stop-proved) and a fresh attempt then reset the
-// pair (nothing open to keep, so zero flags) and forgot the bit, the bit was set over zero flags:
-// the BUG-0974 refusal for good. Hold here plays that whole sequence before it returns.
+// TestARestartHeldAcquireDoesNotSetItsBitOverAReset (BUG-0974): on a restarted node Acquire set
+// its bit after Hold returned held, outside the pair lock. If the barrier closed in between
+// (READY: replayed and stop-proved) and a fresh attempt then reset the pair (nothing open to
+// keep, so zero flags) and forgot the bit, the bit was set over zero flags: the BUG-0974 refusal
+// for good. Hold here plays that whole sequence before it returns.
 func TestARestartHeldAcquireDoesNotSetItsBitOverAReset(t *testing.T) {
 	pairs := &cluster.PairSet{}
 	var own *PairOwnership

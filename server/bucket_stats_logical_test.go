@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-// TestBucketStatsReportsLogicalSizeAndNoPaths is T-13 at the server: after a
-// known number of key and value bytes are written, BucketStats reports exactly
-// that logical size (spec §5.4, Q22). The disk-block count and the path the
-// response used to carry are gone from the type: the node has one store.
+// TestBucketStatsReportsLogicalSizeAndNoPaths: after a known number of key and
+// value bytes are written, BucketStats reports exactly that logical size. The
+// disk-block count and the path the response used to carry are gone from the
+// type: the node has one store.
 func TestBucketStatsReportsLogicalSizeAndNoPaths(t *testing.T) {
 	const (
 		database, bucket = "app", "files"

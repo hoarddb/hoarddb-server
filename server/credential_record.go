@@ -124,8 +124,8 @@ func maskClientMaterial(material CredentialMaterial, pepper []byte, kid string) 
 	return storedMaterial(pepperMasker(pepper), kid, salt, material.Params, keys)
 }
 
-// unmaskedStoredKey is a stored credential's StoredKey under mask: what the S1b password login
-// compares a server-side derivation with until S2a replaces that login.
+// unmaskedStoredKey is a stored credential's StoredKey under mask: what a server-side
+// derivation is compared with.
 func unmaskedStoredKey(mask credentialMasker, material CredentialMaterial) ([authscram.KeyLen]byte, error) {
 	stored, server, err := unmaskedKeys(mask, material)
 	clear(server[:])
@@ -193,7 +193,7 @@ func clearKeys(keys *authscram.Keys) {
 // deriveServerSide is a server-side derivation from a plaintext the node already holds (root
 // seeding, SetPassword, the offline reset): a fresh salt of params.SaltLen bytes and the keys.
 // authscram refuses a work factor or salt length outside the client window, so a node never writes
-// a credential no client can log in to (M28).
+// a credential no client can log in to.
 func deriveServerSide(password string, params Argon2Params) ([]byte, authscram.Keys, error) {
 	salt := make([]byte, params.SaltLen)
 	if _, err := rand.Read(salt); err != nil {

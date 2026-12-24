@@ -149,7 +149,7 @@ func incPlan(snapshot storage.KVSnapshot, ref store.FieldRef, arg verbArg) (old,
 
 // incRefusal is W-I1 and W-I2: the text refusing an inc whose element has a non-number where it adds, or
 // whose sum would leave an int64, and "" when the inc applies. The aggregates' refusal of the new element
-// (W-A1) is aggregateRefusal's, which reads the same plan.
+// is aggregateRefusal's, which reads the same plan.
 func (a *DocumentApplier) incRefusal(slot uint16, db uint64, op cluster.Op, engine store.FieldEngine, arg verbArg) (string, error) {
 	snapshot := a.kv.NewSnapshot()
 	defer snapshot.Discard()

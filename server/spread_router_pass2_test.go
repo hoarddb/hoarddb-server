@@ -13,11 +13,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Step 2's second pass (spread MVP note rev 2.1): the doors re-check, inside
-// the fence, that a write which passed the router's check as a whole bucket
-// did not meet a spread template, and a router that has not taken its template
-// over never answers a write from a born set that may lag. Adopted from the
-// independent verifier's probes.
+// The doors re-check, inside the fence, that a write which passed the
+// router's check as a whole bucket did not meet a spread template, and a
+// router that has not taken its template over never answers a write from a
+// born set that may lag.
 
 // TestDropRecreateSpreadAtTheOneMemberDoor is the same race at the
 // one-member door (Server.dispatchInFence): the router's check runs before the
@@ -78,10 +77,10 @@ func TestDropRecreateSpreadAtTheOneMemberDoor(t *testing.T) {
 	}
 }
 
-// TestLostPartRefusesKeyedOps is B9 for keyed operations: a part the born set
+// TestLostPartRefusesKeyedOps, for keyed operations: a part the born set
 // records created that is no longer held refuses a read and a write, and the
-// router never creates it again (B4.3). On a node with no cluster the text
-// names this node's data, not a node to bring back.
+// router never creates it again. On a node with no cluster the text names
+// this node's data, not a node to bring back.
 func TestLostPartRefusesKeyedOps(t *testing.T) {
 	n := newSpreadNode(t, nil)
 	if reply := n.send(transport.OpPut, InsertRequest{Database: "app", Bucket: "User", Key: "lost", Data: map[string]interface{}{"N": 1}}); reply.Opcode == transport.OpError {

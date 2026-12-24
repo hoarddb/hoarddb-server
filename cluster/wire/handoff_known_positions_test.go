@@ -10,13 +10,14 @@ import (
 )
 
 // positionAsks is how many position batches the peers were sent, and how many of them were allowed
-// longer than a Tick ever allows its own: those are the catch-up source's rounds, sent by the
-// node's positionCoalescer with linkCallTimeout.
+// longer than a Tick's own batch call (handoffLateBatchMax): those are the catch-up source's rounds,
+// sent by the node's positionCoalescer with linkCallTimeout.
 func (l *loadedPeerLink) positionAsks() (all, outsideATick int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, allowed := range l.allowed {
-		if allowed > handoffBatchWaitMax {
+		// A Tick's batch call is bounded by handoffLateBatchMax; the catch-up's own ask by linkCallTimeout, which is longer.
+		if allowed > handoffLateBatchMax {
 			outsideATick++
 		}
 	}
@@ -29,8 +30,8 @@ func (l *loadedPeerLink) positionAsks() (all, outsideATick int) {
 // read from it, and then each pair's catch-up asked the same copies for the same positions again,
 // 64 pairs at a time, each ask waiting for a round trip: on a host short of CPU a Tick released 64
 // to 128 pairs whatever its batch did. The pairs must be released by the batch that proved them:
-// two Ticks here (the first batch is late at the 100 ms wait, the second is given 200 ms), four
-// batches in all, and no position asked besides.
+// two Ticks here (the first batch is late at the 100 ms wait and runs on, the second Tick takes its
+// answer), two batches in all, and no position asked besides.
 // [BREAK: in Handoff.advance, hand the catch-up no known positions]
 func TestARestartedMembersPairsAreReleasedOnTheBatchThatProvedThem(t *testing.T) {
 	var link *loadedPeerLink
@@ -57,8 +58,8 @@ func TestARestartedMembersPairsAreReleasedOnTheBatchThatProvedThem(t *testing.T)
 		t.Fatalf("%d of %d pairs are still held after the second Tick, whose batches answered every one of them", held, len(member.owned))
 	}
 	all, outside := link.positionAsks()
-	if outside != 0 || all != 4 {
-		t.Fatalf("releasing %d pairs asked the peers for positions in %d batches, %d of them outside a Tick's own (the catch-up asking again), want 4 and 0: one batch per peer on each of the two Ticks, and every catch-up read its copies' positions from the second",
+	if outside != 0 || all != 2 {
+		t.Fatalf("releasing %d pairs asked the peers for positions in %d batches, %d of them outside a Tick's own (the catch-up asking again), want 2 and 0: one batch per peer, late at the first Tick and taken back by the second (BUG-1032 cause 4), and every catch-up read its copies' positions from it",
 			len(member.owned), all, outside)
 	}
 	if asked := member.catchUpRequests(); asked != 0 {
@@ -104,11 +105,11 @@ func TestKnownPositionsWithNobodyAheadAskNoCopyAgain(t *testing.T) {
 	}
 }
 
-// TestAKnownPositionAheadOfThisCopyIsAskedAgainBeforeASourceIsChosen is BUG-1049's second
-// criterion. The batch said B and C are both at 4:3, ahead of this node, and C applied two more
-// records before the catch-up ran. A known position may say that nobody is ahead; it never chooses
-// the source: every copy is asked again, and the source is C, the furthest now.
-// [BREAK: in Node.catchUpSource, return the source the known positions chose]
+// TestAKnownPositionAheadOfThisCopyIsAskedAgainBeforeASourceIsChosen: BUG-1049. The batch said B
+// and C are both at 4:3, ahead of this node, and C applied two more records before the catch-up
+// ran. A known position may say that nobody is ahead; it never chooses the source: every copy is
+// asked again, and the source is C, the furthest now. [BREAK: in Node.catchUpSource, return the
+// source the known positions chose]
 func TestAKnownPositionAheadOfThisCopyIsAskedAgainBeforeASourceIsChosen(t *testing.T) {
 	node, link, slot := knownSourceNode(t)
 	u33SetApplied(node.pairs, slot, u33DB, cluster.Position{Epoch: 4, Seq: 1})
@@ -151,9 +152,9 @@ func TestAKnownPositionDoesNotStandInForACopyThatDidNotAnswer(t *testing.T) {
 // position takes part in marking a pair current only if it was asked for the hold entry and gen
 // the catch-up runs for. In the first Tick nothing moves, and each pair's catch-up is handed B's
 // and C's batch answers. In the second run two further epochs are fed while the batch is out
-// (BUG-0973 review R3's F2 schedule): every catch-up that still runs is handed nothing and asks
-// for itself, so B's position from before the epochs marks no pair current.
-// [BREAK: in positionBatch.positionsOf, drop the check of the planned entry and gen]
+// (BUG-0973): every catch-up that still runs is handed nothing and asks for itself, so B's
+// position from before the epochs marks no pair current. [BREAK: in positionBatch.positionsOf,
+// drop the check of the planned entry and gen]
 func TestABatchAnswerIsHandedToTheCatchUpOnlyForTheHoldItWasAskedFor(t *testing.T) {
 	node, owned := batchNode(t, 4)
 	if err := node.h.Tick(context.Background()); err != nil {
@@ -203,11 +204,12 @@ func TestABatchAnswerOfACopyStillReplayingIsNotHandedToTheCatchUp(t *testing.T) 
 	u33SetApplied(node.pairs, slot, u33DB, cluster.Position{Epoch: 4, Seq: 3})
 	key := pairKey{slot, u33DB}
 	hp := &handoffPair{gen: 7}
+	plans := map[uint16]plannedPair{slot: {hp: hp, gen: hp.gen}}
 	batch := &positionBatch{
 		planned: map[pairKey]plannedPair{key: {hp: hp, gen: hp.gen}},
 		calls: map[batchPeer]*batchCall{
-			{peer: "B", db: u33DB}: {slots: []uint16{slot}, entries: []PositionBatchEntry{{Slot: slot, State: PositionStateReady, AppliedPos: cluster.Position{Epoch: 4, Seq: 3}}}},
-			{peer: "C", db: u33DB}: {slots: []uint16{slot}, entries: []PositionBatchEntry{{Slot: slot, State: PositionBatchReplaying}}},
+			{peer: "B", db: u33DB}: {slots: []uint16{slot}, plans: plans, entries: []PositionBatchEntry{{Slot: slot, State: PositionStateReady, AppliedPos: cluster.Position{Epoch: 4, Seq: 3}}}},
+			{peer: "C", db: u33DB}: {slots: []uint16{slot}, plans: plans, entries: []PositionBatchEntry{{Slot: slot, State: PositionBatchReplaying}}},
 		},
 	}
 	known := batch.positionsOf(key, hp, hp.gen)

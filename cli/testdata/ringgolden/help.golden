@@ -88,7 +88,8 @@ Session Commands:
   exit                                          Leave; quit works too.
 
 Not available yet:
-  drop database, leave, remove-node, show placement, show replication
+  drop database, leave, remove-node, alter cluster, show placement,
+  show replication
 [h]oardDB> help create
 create — make a database or a bucket
 ====================================
@@ -97,13 +98,15 @@ Create a database:
   create database <name> [{ <options> }]
 
   create database app
+  create database cache { replication_factor: 1, storage: memory }
   create database app { replication_factor: 1, durability: buffered }
 
-  Options: { replication_factor: <n>, storage: disk, durability: durable }.
-  More than one copy needs that many data nodes: a factor the cluster cannot
-  hold is refused before anything is written. Every database is kept on disk
-  in this build. durability: buffered answers a write before it is on disk
-  and keeps one copy: a crash can lose the last second.
+  Options: { replication_factor: <n>, storage: disk | memory, durability:
+  durable }. More than one copy needs that many data nodes: a factor the
+  cluster cannot hold is refused before anything is written. storage: memory
+  keeps one copy in memory: lost on restart. durability: buffered answers a
+  write before it is on disk and keeps one copy: a crash can lose the last
+  second.
 
 Create a bucket:
   create bucket <name> [in <db>] { <Field> <type>, … }
@@ -163,4 +166,4 @@ set — change how results print
   (dates as {"$date": ...}) or pager (a screen at a time). 'set pretty' on
   its own says what it is.
 [h]oardDB> help nothing
-Error: no help for "nothing". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, all. Run 'help' for the first five minutes, or 'help all' for every statement.
+Error: no help for "nothing". Topics: create, alter, drop, show, describe, db, get, list, count, insert, upsert, update, delete, grant, revoke, user, join, promote, replace-node, nodes, status, finalize, seeding, use, set, help, push, pop, peek, sum, nearest, take, put, inc, claim, ack, release, extend, types, find, all. Run 'help' for the first five minutes, or 'help all' for every statement.

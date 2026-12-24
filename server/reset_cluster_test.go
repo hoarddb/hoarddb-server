@@ -23,9 +23,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// The one-voter offline reset (cluster-always-on spec, step A2b): a stopped cluster whose library
-// configuration has exactly one voter, this node, changes a password by proposing the ordinary
-// user-alter through a Raft-only open. Each test names its row of the spec's table.
+// The one-voter offline reset: a stopped cluster whose library configuration has exactly one
+// voter, this node, changes a password by proposing the ordinary user-alter through a Raft-only
+// open. Each test names its row of the table.
 
 const (
 	resetNewPassword = "a-brand-new-password"
@@ -113,10 +113,10 @@ func createAs(t *testing.T, client *ring.Client, name string, roles []ring.UserG
 	createUser(t, client, name, name+"-password-12", roles)
 }
 
-// TestOfflineResetOfAnAdministratorOnAOneVoterClusterChangesThePasswordThroughItsLog (A2b-1): the
-// stopped one-voter cluster's root is its own actor; afterwards the new password logs in and the
-// old one does not, the log grew by exactly the alter, no supervisor committed anything, and the
-// login generation moved, which ends every token of the user.
+// TestOfflineResetOfAnAdministratorOnAOneVoterClusterChangesThePasswordThroughItsLog: the stopped
+// one-voter cluster's root is its own actor; afterwards the new password logs in and the old one
+// does not, the log grew by exactly the alter, no supervisor committed anything, and the login
+// generation moved, which ends every token of the user.
 func TestOfflineResetOfAnAdministratorOnAOneVoterClusterChangesThePasswordThroughItsLog(t *testing.T) {
 	tr := oneNode(t, nil)
 	was := tr.rowOf("node-a", "root")
@@ -154,9 +154,9 @@ func TestOfflineResetOfAnAdministratorOnAOneVoterClusterChangesThePasswordThroug
 	}
 }
 
-// TestOfflineResetOfANonAdministratorIsActedByTheLowestCoveringAdministrator (A2b-2): ann holds a
-// reader role; the administrators are aaa (root, disabled), bob (user-manager only, which does not
-// hold reader) and root. The actor is root: the lowest-named that is enabled and covers her.
+// TestOfflineResetOfANonAdministratorIsActedByTheLowestCoveringAdministrator: ann holds a reader
+// role; the administrators are aaa (root, disabled), bob (user-manager only, which does not hold
+// reader) and root. The actor is root: the lowest-named that is enabled and covers her.
 func TestOfflineResetOfANonAdministratorIsActedByTheLowestCoveringAdministrator(t *testing.T) {
 	tr := oneNode(t, nil)
 	root := tr.login("node-a", "root", rootTestPassword, 30*time.Second)
@@ -182,10 +182,10 @@ func TestOfflineResetOfANonAdministratorIsActedByTheLowestCoveringAdministrator(
 	tr.login("node-a", "ann", resetNewPassword, 30*time.Second)
 }
 
-// TestOfflineResetRefusesWhenNoAdministratorCoversTheTarget (A2b-3): the only administrator holds
-// user-manager and not the reader role ann holds, so no actor exists; the refusal names the
-// fix, and nothing is committed. (Every administrator disabled cannot be built: the last
-// administrator cannot be disabled, so a cluster never has that state.)
+// TestOfflineResetRefusesWhenNoAdministratorCoversTheTarget: the only administrator holds
+// user-manager and not the reader role ann holds, so no actor exists; the refusal names the fix,
+// and nothing is committed. (Every administrator disabled cannot be built: the last administrator
+// cannot be disabled, so a cluster never has that state.)
 func TestOfflineResetRefusesWhenNoAdministratorCoversTheTarget(t *testing.T) {
 	tr := oneNode(t, nil)
 	root := tr.login("node-a", "root", rootTestPassword, 30*time.Second)
@@ -224,8 +224,8 @@ func membersWithCap(t *testing.T, limit int) (*trio, *ring.Client) {
 	return tr, root
 }
 
-// TestOfflineResetRefusesTwoVotersBeforeAnyPrompt (A2b-4, first row): two voters in the library
-// configuration is the existing refusal, with no prompt.
+// TestOfflineResetRefusesTwoVotersBeforeAnyPrompt: two voters in the library configuration is
+// the existing refusal, with no prompt.
 func TestOfflineResetRefusesTwoVotersBeforeAnyPrompt(t *testing.T) {
 	tr, _ := membersWithCap(t, 3)
 	tr.awaitVoters(30*time.Second, "node-a", "node-b")
@@ -236,9 +236,9 @@ func TestOfflineResetRefusesTwoVotersBeforeAnyPrompt(t *testing.T) {
 	refusedAsManyVoters(t, err, probe)
 }
 
-// TestOfflineResetDecidesVotersOnTheLibraryConfigurationNotTheRows (A2b-4, second row): a promotion
-// that stopped between the library's AddVoter and SET_VOTERS leaves two voters in the library and
-// one in the committed rows; the reset refuses, because only the library elects.
+// TestOfflineResetDecidesVotersOnTheLibraryConfigurationNotTheRows: a promotion that stopped
+// between the library's AddVoter and SET_VOTERS leaves two voters in the library and one in the
+// committed rows; the reset refuses, because only the library elects.
 func TestOfflineResetDecidesVotersOnTheLibraryConfigurationNotTheRows(t *testing.T) {
 	tr := newTrio(t, []string{"node-a", "node-b"}, nil)
 	tr.start(rootTestPassword, "node-a")
@@ -273,8 +273,8 @@ func TestOfflineResetDecidesVotersOnTheLibraryConfigurationNotTheRows(t *testing
 	refusedAsManyVoters(t, err, probe)
 }
 
-// TestOfflineResetOnANonvoterNamesTheVoter (A2b-4, third row): one voter plus a nonvoter, run on the
-// nonvoter: refused, naming the voter to run it on.
+// TestOfflineResetOnANonvoterNamesTheVoter: one voter plus a nonvoter, run on the nonvoter: refused,
+// naming the voter to run it on.
 func TestOfflineResetOnANonvoterNamesTheVoter(t *testing.T) {
 	tr, _ := membersWithCap(t, 1)
 	tr.stop("node-a", "node-b")
@@ -287,8 +287,8 @@ func TestOfflineResetOnANonvoterNamesTheVoter(t *testing.T) {
 	}
 }
 
-// TestOfflineResetRefusesAnotherDataMemberWithoutForce (A2b-5): the reset's entry reaches another
-// data member when it next connects, so it is refused unless --force; with it the output says so.
+// TestOfflineResetRefusesAnotherDataMemberWithoutForce: the reset's entry reaches another data
+// member when it next connects, so it is refused unless --force; with it the output says so.
 func TestOfflineResetRefusesAnotherDataMemberWithoutForce(t *testing.T) {
 	tr, _ := membersWithCap(t, 1)
 	seqBefore := tr.qs("node-a").ringNode.Users().StateSeq
@@ -316,9 +316,9 @@ func TestOfflineResetRefusesAnotherDataMemberWithoutForce(t *testing.T) {
 	}
 }
 
-// TestOfflineResetRefusesAMissingOrForeignPepper (A2b-6): without auth.cluster.pepper, or with one
-// whose kid is not the state's (a file restored from an old backup), the reset refuses with the
-// restore text and commits nothing: root still logs in with the old password afterwards.
+// TestOfflineResetRefusesAMissingOrForeignPepper: without auth.cluster.pepper, or with one whose
+// kid is not the state's (a file restored from an old backup), the reset refuses with the restore
+// text and commits nothing: root still logs in with the old password afterwards.
 func TestOfflineResetRefusesAMissingOrForeignPepper(t *testing.T) {
 	tr := oneNode(t, nil)
 	tr.stop("node-a")
@@ -365,9 +365,9 @@ func TestOfflineResetRefusesAMissingOrForeignPepper(t *testing.T) {
 	tr.login("node-a", "root", rootTestPassword, 30*time.Second)
 }
 
-// TestOfflineResetRunsOnlyWithTheKeystoreAndLeavesCredentialsSealed (A2b-7): with encryption on,
-// the reset works given the keystore options and refuses without them; the pepper and anchor
-// files are sealed before and after.
+// TestOfflineResetRunsOnlyWithTheKeystoreAndLeavesCredentialsSealed: with encryption on, the
+// reset works given the keystore options and refuses without them; the pepper and anchor files
+// are sealed before and after.
 func TestOfflineResetRunsOnlyWithTheKeystoreAndLeavesCredentialsSealed(t *testing.T) {
 	keyPath := makeKeyFile(t, t.TempDir(), 0x40)
 	tr := oneNode(t, func(_ string, cfg *config.Config) {
@@ -405,9 +405,9 @@ func TestOfflineResetRunsOnlyWithTheKeystoreAndLeavesCredentialsSealed(t *testin
 	tr.login("node-a", "root", resetNewPassword, 30*time.Second)
 }
 
-// TestOfflineResetRefusesAHeldDataDirectoryBeforeAnyPrompt (A2b-8): a server on another
-// tcp.listen holds the directory; the driver-port check passes for the reset's own configuration,
-// so only the lock catches it.
+// TestOfflineResetRefusesAHeldDataDirectoryBeforeAnyPrompt: a server on another tcp.listen holds
+// the directory; the driver-port check passes for the reset's own configuration, so only the lock
+// catches it.
 func TestOfflineResetRefusesAHeldDataDirectoryBeforeAnyPrompt(t *testing.T) {
 	tr := oneNode(t, nil)
 	other := *tr.nodes["node-a"].cfg
@@ -426,9 +426,9 @@ func TestOfflineResetRefusesAHeldDataDirectoryBeforeAnyPrompt(t *testing.T) {
 	tr.login("node-a", "root", rootTestPassword, 30*time.Second)
 }
 
-// TestOfflineResetNarrowOpenStartsNoSupervisorAndCommitsOnlyTheAlter (A2b-9): while the reset
-// holds its Raft open, no goroutine runs in cluster/wire (the failure detector, the handoff and
-// every sweeper live there), and the log and the state grew by exactly the alter.
+// TestOfflineResetNarrowOpenStartsNoSupervisorAndCommitsOnlyTheAlter: while the reset holds its
+// Raft open, no goroutine runs in cluster/wire (the failure detector, the handoff and every
+// sweeper live there), and the log and the state grew by exactly the alter.
 func TestOfflineResetNarrowOpenStartsNoSupervisorAndCommitsOnlyTheAlter(t *testing.T) {
 	tr := oneNode(t, nil)
 	tr.stop("node-a")
@@ -563,10 +563,10 @@ func TestOfflineResetKeepsACommittedResultWhenTheCloseFails(t *testing.T) {
 	}
 }
 
-// TestOfflineResetCrashBeforeTheAppendLeavesThePasswordAndTheNodeIntact (A2b-1's crash-stop
-// fixture): the proposal dies after its dry run and before the log appends it, as a process killed
-// there would leave the log. The node still starts, the old password still logs in, and a second
-// reset then works.
+// TestOfflineResetCrashBeforeTheAppendLeavesThePasswordAndTheNodeIntact (a crash-stop): the
+// proposal dies after its dry run and before the log appends it, as a process killed there would
+// leave the log. The node still starts, the old password still logs in, and a second reset then
+// works.
 func TestOfflineResetCrashBeforeTheAppendLeavesThePasswordAndTheNodeIntact(t *testing.T) {
 	tr := oneNode(t, nil)
 	tr.stop("node-a")

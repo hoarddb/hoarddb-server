@@ -101,8 +101,8 @@ func writeProfileFixture(t *testing.T, path string) {
 	}
 }
 
-// TestPlanTraceFromProfilerDump is spec T10: the converter maps the fixture of
-// recorded operations to the trace lines of section 4.2.
+// TestPlanTraceFromProfilerDump: the converter maps the fixture of recorded
+// operations to the trace lines.
 func TestPlanTraceFromProfilerDump(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "system.profile.bson")
 	writeProfileFixture(t, profile)

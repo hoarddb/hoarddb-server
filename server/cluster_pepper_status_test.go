@@ -9,10 +9,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 )
 
-// TestAClusterNodeReportsItsPasswordKeyAndKeepsItInItsDataDirectory (spec 5.2, 5.4): a
-// cluster-mode node reports password_key none_yet in its health before any user exists, and the
-// key it creates for the first administrator is auth.cluster.pepper in its data directory, mode
-// 0600 at encryption.mode off. Break: leave ClusterOptions.Pepper unset in ringNodeSettings; red.
+// TestAClusterNodeReportsItsPasswordKeyAndKeepsItInItsDataDirectory: a cluster-mode node reports
+// password_key none_yet in its health before any user exists, and the key it creates for the
+// first administrator is auth.cluster.pepper in its data directory, mode 0600 at encryption.mode
+// off. Break: leave ClusterOptions.Pepper unset in ringNodeSettings; red.
 //
 // The old second half asserted that a zero-config node reports no password_key. It has no subject
 // left: a zero-config node is a one-node cluster, so it would repeat the first half.

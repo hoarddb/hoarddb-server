@@ -114,10 +114,10 @@ func encodedKeys(t *testing.T, value any) []string {
 }
 
 // TestTheStreamHandshakeWireNames pins the BSON name of every field of the two
-// structs the stream handshake's build (spec §19.3.3, §20.4; build doc step
-// 4.2) touched that a ring node still encodes: two nodes of different builds
-// must agree on them, and an untagged field would travel under its lowercased
-// Go name. Each row sets every field, so a missing tag shows as a wrong key.
+// structs the stream handshake's build touched that a ring node still encodes:
+// two nodes of different builds must agree on them, and an untagged field
+// would travel under its lowercased Go name. Each row sets every field, so a
+// missing tag shows as a wrong key.
 func TestTheStreamHandshakeWireNames(t *testing.T) {
 	cases := []struct {
 		name  string

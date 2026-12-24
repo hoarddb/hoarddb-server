@@ -94,12 +94,11 @@ func nsReplicationComment(t *testing.T) string {
 	return comment
 }
 
-// TestEveryReplicationRecordKindIsUniqueAndListed is T-170
-// (bucket-replication-rev8-spec §14.2): a freeze. Every record of the node's
-// replication namespace is told apart by one byte, so two kinds that share a
-// byte read each other's records with no error anywhere, and a kind left out
-// of the NSReplication comment is the next one somebody takes twice. It fails
-// when a kind is added twice or left out of the comment.
+// TestEveryReplicationRecordKindIsUniqueAndListed: a freeze. Every record of
+// the node's replication namespace is told apart by one byte, so two kinds
+// that share a byte read each other's records with no error anywhere, and a
+// kind left out of the NSReplication comment is the next one somebody takes
+// twice. It fails when a kind is added twice or left out of the comment.
 func TestEveryReplicationRecordKindIsUniqueAndListed(t *testing.T) {
 	kinds := append(replicationKindsIn(t, "."), replicationKindsIn(t, "../server")...)
 	// p f l h g d a n are the kinds today (the earlier cluster engine's m, x,

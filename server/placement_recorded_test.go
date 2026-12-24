@@ -35,11 +35,11 @@ func describedPlacement(t *testing.T, s *Server, name string) string {
 	return stats.Placement
 }
 
-// TestPlacementRecordedAndDefaultWhole is T-37 (build step 12a, default moved
-// by MVP step 1b): a hash bucket created with no placement is recorded whole
-// (defaultHashPlacement, spread again at MVP step 7), one created with
-// placement spread is recorded spread, both survive a restart and describe
-// bucket says which, and spread on any other type is refused naming the type.
+// TestPlacementRecordedAndDefaultWhole: a hash bucket created with no
+// placement is recorded whole (defaultHashPlacement, which may become
+// spread), one created with placement spread is recorded spread, both survive
+// a restart and describe bucket says which, and spread on any other type is
+// refused naming the type.
 func TestPlacementRecordedAndDefaultWhole(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -104,8 +104,8 @@ func TestPlacementRecordedAndDefaultWhole(t *testing.T) {
 	check(second.core, "after a restart")
 }
 
-// TestSpreadBucketNameCappedAt250Bytes is T-41: a 251-byte name is refused
-// for a spread hash bucket and accepted for a whole one, up to maxNameBytes.
+// TestSpreadBucketNameCappedAt250Bytes: a 251-byte name is refused for a
+// spread hash bucket and accepted for a whole one, up to maxNameBytes.
 func TestSpreadBucketNameCappedAt250Bytes(t *testing.T) {
 	s := newTestServer(t)
 	if resp, err := s.CreateDatabase("app"); err != nil || !resp.Success {
@@ -142,8 +142,8 @@ func TestSpreadBucketNameCappedAt250Bytes(t *testing.T) {
 // literal's position in that function, each catalogEntry literal in non-test
 // code that need not set Placement, with the
 // reason. A literal for a hash entry that is written to the catalog must set
-// it; a drop of this field from one of those is the silent failure T-63 is
-// for (the entry would read as whole after the next restart).
+// it; a drop of this field from one of those is a silent failure (the entry
+// would read as whole after the next restart).
 var catalogEntryLiteralsExemptFromPlacement = map[string]string{
 	"catalog.go:readCatalogEntry:0":            "the zero value returned beside a miss; nothing is written",
 	"catalog.go:readCatalogEntry:1":            "the zero value returned beside a read error; nothing is written",
@@ -151,9 +151,9 @@ var catalogEntryLiteralsExemptFromPlacement = map[string]string{
 	"fieldtypes_schema.go:prepareFieldTypes:0": "a carrier handing the recorded typed fields to adoptFieldTypes; never written",
 }
 
-// TestEveryCatalogEntryWriterCopiesPlacement is T-63: every catalogEntry
-// literal in the server package's non-test files sets Placement, or is listed
-// above with the reason it need not.
+// TestEveryCatalogEntryWriterCopiesPlacement: every catalogEntry literal in
+// the server package's non-test files sets Placement, or is listed above with
+// the reason it need not.
 func TestEveryCatalogEntryWriterCopiesPlacement(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

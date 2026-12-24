@@ -80,8 +80,7 @@ func writeVerifyTestDump(t *testing.T, records []any, counters dumpCounters) str
 // footer the verifier accepts. The writer's Close always writes the record count it
 // observed, so a summary that disagrees with the records has to be built by hand: a
 // wrong counter must be the file's only fault, or the checksum would report it as
-// damage of the covered bytes and the count check of section 3.1 case 4 would never be
-// reached.
+// damage of the covered bytes and the count check would never be reached.
 func writeVerifyTestDumpWithSummary(t *testing.T, records []any, summary *dumpSummaryRecord) string {
 	t.Helper()
 	covered := []byte(dumpMagic)
@@ -169,10 +168,10 @@ func dumpVerifyTestRecordsWithUnknownKind(t *testing.T) []any {
 	return append(ordered, records[len(records)-1])
 }
 
-// TestTruncatedDumpIsDetectedAtEveryByteOffset pins case 1 of section 3.1: a file cut at
-// any offset, down to the empty file, ends without a footer and is reported incomplete.
-// A cut inside the magic is incomplete too, not a wrong file: only a file that is long
-// enough to hold a wrong magic is that.
+// TestTruncatedDumpIsDetectedAtEveryByteOffset pins case 1: a file cut at any offset,
+// down to the empty file, ends without a footer and is reported incomplete. A cut inside
+// the magic is incomplete too, not a wrong file: only a file that is long enough to hold
+// a wrong magic is that.
 func TestTruncatedDumpIsDetectedAtEveryByteOffset(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "fifoStore"), dumpVerifyTestCounts)
 	fileBytes := readVerifyTestFile(t, path)
@@ -226,9 +225,9 @@ func TestExtraBytesAfterTheFooterAreDamage(t *testing.T) {
 	}
 }
 
-// dumpVerifyTestWidget is a record kind no version of hoarddb writes. The test of
-// section 3.1 "What is frozen" adds it to the kind table to prove that bringing a kind
-// back is a table edit, not a change to the reader.
+// dumpVerifyTestWidget is a record kind no version of hoarddb writes. The test adds it
+// to the kind table to prove that bringing a kind back is a table edit, not a change
+// to the reader.
 type dumpVerifyTestWidget struct {
 	T string `bson:"t"`
 	N int64  `bson:"n"`
@@ -277,11 +276,11 @@ func TestARecordKindAddedToTheTableIsStrictDecodedCountedAndChecksummed(t *testi
 	assertEveryByteFlipIsDetected(t, readVerifyTestFile(t, path))
 }
 
-// TestAnUnknownRecordKindInAFileWithAValidChecksumNamesANewerVersion pins the refusal of
-// section 3.1 rev 7.1: a file whose checksum and counts agree but which holds a kind
-// this version does not know was written by a newer hoarddb, and the refusal names the
-// kind. The text itself is the evidence that the verifier read to the end: an early
-// stop would report the file incomplete or damaged instead.
+// TestAnUnknownRecordKindInAFileWithAValidChecksumNamesANewerVersion pins the refusal: a
+// file whose checksum and counts agree but which holds a kind this version does not know
+// was written by a newer hoarddb, and the refusal names the kind. The text itself is the
+// evidence that the verifier read to the end: an early stop would report the file
+// incomplete or damaged instead.
 func TestAnUnknownRecordKindInAFileWithAValidChecksumNamesANewerVersion(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecordsWithUnknownKind(t), dumpVerifyTestCounts)
 
@@ -327,10 +326,10 @@ func TestADumpOfVersionOneWithAVersionTwoKindIsRefusedAsAnUnknownKind(t *testing
 	}
 }
 
-// TestAFlippedByteInARecordKindPrintsTheDamagedTextNotTheNewerVersionText pins R3-06: a
-// kind word changed after the file was written is damage, never a newer version, because
-// the checksum disagrees. The verifier read the whole file before deciding (the damaged
-// text carries the footer's checksum), and it returned no summary.
+// TestAFlippedByteInARecordKindPrintsTheDamagedTextNotTheNewerVersionText: a kind word
+// changed after the file was written is damage, never a newer version, because the
+// checksum disagrees. The verifier read the whole file before deciding (the damaged text
+// carries the footer's checksum), and it returned no summary.
 func TestAFlippedByteInARecordKindPrintsTheDamagedTextNotTheNewerVersionText(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecordsWithUnknownKind(t), dumpVerifyTestCounts)
 	fileBytes := readVerifyTestFile(t, path)
@@ -385,8 +384,8 @@ func TestAnUnknownConsistencyWordInAFileWithAValidChecksumNamesANewerVersion(t *
 	}
 }
 
-// TestCountsMustMatchTheSummary pins section 3.1 case 4 for each of the five counters:
-// a summary that disagrees with the file is damage, and the text names the counter, what
+// TestCountsMustMatchTheSummary pins the count check for each of the five counters: a
+// summary that disagrees with the file is damage, and the text names the counter, what
 // the summary said and what the file holds. The writer's Close owns the records counter,
 // so that one case is a hand-built summary.
 func TestCountsMustMatchTheSummary(t *testing.T) {
@@ -432,7 +431,7 @@ func TestCountsMustMatchTheSummary(t *testing.T) {
 // TestVerifyReturnsConsistencyAndQueueFieldFlag pins what a verification returns on a
 // whole file: the header's consistency word, the five counts and whether any bucket
 // declares a fifoStore or lifoStore field, which is a fact about the file and never an
-// error (the queue line of section 3.1).
+// error (the queue line).
 func TestVerifyReturnsConsistencyAndQueueFieldFlag(t *testing.T) {
 	for _, test := range []struct {
 		storeWord string
@@ -462,12 +461,12 @@ func TestVerifyReturnsConsistencyAndQueueFieldFlag(t *testing.T) {
 	}
 }
 
-// TestAFlippedByteInTheFooterIsDamageNotIncomplete pins case 3 of section 3.1: the
-// record after the summary is the footer even when a flipped byte makes it undecodable
-// or gives it another kind word, so the file is damaged. Reading it as "ends with no
-// footer" would tell the operator the dump was cut off when it was changed. The four
-// length bytes are left out: a flipped length can declare a record that runs past the
-// end of the file, which really is a cut-off record.
+// TestAFlippedByteInTheFooterIsDamageNotIncomplete pins case 3: the record after the
+// summary is the footer even when a flipped byte makes it undecodable or gives it
+// another kind word, so the file is damaged. Reading it as "ends with no footer" would
+// tell the operator the dump was cut off when it was changed. The four length bytes
+// are left out: a flipped length can declare a record that runs past the end of the
+// file, which really is a cut-off record.
 func TestAFlippedByteInTheFooterIsDamageNotIncomplete(t *testing.T) {
 	path := writeVerifyTestDump(t, dumpVerifyTestRecords(t, "fifoStore"), dumpVerifyTestCounts)
 	fileBytes := readVerifyTestFile(t, path)
@@ -489,9 +488,9 @@ func TestAFlippedByteInTheFooterIsDamageNotIncomplete(t *testing.T) {
 
 // TestAHeaderOfAnotherFormatVersionNamesBothVersions pins that the header's v member is
 // checked: a file of a version above this build's is refused with a text that names the
-// file's version and the one this build reads, decided from the header before anything else
-// (the ring dump-complete spec section 3.1, F-3). A flipped byte in v of a good
-// file that lands on a version this build reads is damage, because the checksum disagrees.
+// file's version and the one this build reads, decided from the header before anything
+// else. A flipped byte in v of a good file that lands on a version this build reads is
+// damage, because the checksum disagrees.
 func TestAHeaderOfAnotherFormatVersionNamesBothVersions(t *testing.T) {
 	header := dumpTestHeader()
 	header.V = 3

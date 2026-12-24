@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	// maxVerbArgBytes is the largest STORE_VERB arg (conventions section 9.1).
+	// maxVerbArgBytes is the largest STORE_VERB arg.
 	maxVerbArgBytes = 1 << 20
-	// verbArgDepth is the deepest nesting a verb arg may have: the layouts of conventions
-	// section 9.1 are flat documents whose element is a binary, so 8 is generous.
+	// verbArgDepth is the deepest nesting a verb arg may have: the layouts are flat
+	// documents whose element is a binary, so 8 is generous.
 	verbArgDepth = 8
 	// maxVerbKeyBytes is the longest k or e of a STORE_VERB arg.
 	maxVerbKeyBytes = 1024
@@ -28,7 +28,7 @@ const (
 	maxIncDepth = 3
 )
 
-// verbShape names the layout of a STORE_VERB arg (conventions section 9.1).
+// verbShape names the layout of a STORE_VERB arg.
 type verbShape int
 
 const (
@@ -67,7 +67,7 @@ type verbArg struct {
 	Return bool
 }
 
-// The wire documents. Field order is the spec's order and is the canonical byte layout.
+// The wire documents. Field order is the order and is the canonical byte layout.
 type (
 	popArgDoc struct {
 		N int32 `bson:"n"`
@@ -98,8 +98,8 @@ type (
 	}
 )
 
-// verbShapeOf is the table of conventions section 9.1: the arg layout of a verb on a
-// store type, or false when the pair is not one the owner applies.
+// verbShapeOf is the table: the arg layout of a verb on a store type, or false when
+// the pair is not one the owner applies.
 func verbShapeOf(verb byte, engine store.FieldEngine) (verbShape, bool) {
 	switch verb {
 	case cluster.VerbPush:
@@ -171,8 +171,7 @@ func verbKeyReason(name string, length int, validUTF8 bool) (reason, advice stri
 	if length < 1 || length > maxVerbKeyBytes {
 		return fmt.Sprintf("%q is %d bytes and must be 1 to %d bytes", name, length, maxVerbKeyBytes), ""
 	}
-	// A key comes back in the keys member of a reply, a BSON string, which is UTF-8 (build
-	// SPEC-GAP U85-5).
+	// A key comes back in the keys member of a reply, a BSON string, which is UTF-8.
 	if !validUTF8 {
 		return fmt.Sprintf("%q is not valid UTF-8", name), "Send a key and an entry id as text; encode binary values as hex or base64 first"
 	}
@@ -378,8 +377,8 @@ func checkIncNumber(path string, value bson.RawValue) error {
 
 // decodeVerbDoc unmarshals arg into doc, then insists arg is exactly what the encoder
 // would write for it: reordered, duplicate, missing or extra fields, a widened integer
-// and trailing bytes all fail that comparison, so an accepted arg re-encodes identically
-// (the U32c rule). Lengths are checked before anything is allocated.
+// and trailing bytes all fail that comparison, so an accepted arg re-encodes
+// identically. Lengths are checked before anything is allocated.
 func decodeVerbDoc(arg []byte, doc any) error {
 	if len(arg) > maxVerbArgBytes {
 		return verbArgRefusal("the arg is %d bytes and at most %d bytes are taken", len(arg), maxVerbArgBytes)
@@ -400,7 +399,7 @@ func decodeVerbDoc(arg []byte, doc any) error {
 	return nil
 }
 
-// decodeVerbArg reads arg as shape and checks the limits of conventions section 9.1.
+// decodeVerbArg reads arg as shape and checks the limits.
 func decodeVerbArg(shape verbShape, arg []byte) (verbArg, error) {
 	switch shape {
 	case shapePop:

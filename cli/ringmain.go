@@ -41,7 +41,7 @@ func ringConnectExit(err error) int {
 func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) int {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	client, addr, username, exit := dialDriverSession(ctx, inv.Stderr, inv.Stdout, flags, connection)
+	client, addr, username, waiting, exit := dialDriverSessionWithWaiting(ctx, inv.Stderr, inv.Stdout, flags, connection)
 	if client == nil {
 		return exit
 	}
@@ -56,12 +56,12 @@ func runRingSession(inv Invocation, flags *globalFlags, connection []CLIOption) 
 		stdoutTTY = statErr == nil && info.Mode()&os.ModeCharDevice != 0
 	}
 	_, _ = fmt.Fprintf(inv.Stdout, "Authenticated as %s\nConnected to %s\n", username, addr)
-	options := []RingOption{WithRingTheme(resolveTheme(flags.theme, stdoutTTY)), WithRingPretty(flags.pretty), WithRingExtJSON(flags.extJSON), WithRingInput(inv.Stdin), WithRingIdentity(addr, username), WithRingWarnings(inv.Stderr)}
+	options := []RingOption{WithRingTheme(resolveTheme(flags.theme, stdoutTTY)), WithRingPretty(flags.pretty), WithRingExtJSON(flags.extJSON), WithRingContinueOnError(flags.continueOnError), WithRingInput(inv.Stdin), WithRingIdentity(addr, username), WithRingWarnings(inv.Stderr)}
 	if flags.noPager {
 		options = append(options, WithRingNoPager())
 	}
 	options = append(options, WithRingPasswordSource(flags.passwordFile, flags.passwordStdin, inv.Stderr))
-	session := NewRingSession(NewRingAPI(client), options...)
+	session := NewRingSession(NewRingAPIWithWaiting(client, waiting), options...)
 	if inv.StdinIsTerminal {
 		return session.RunInteractive(ctx, inv.Stdout, !stdoutTTY || !terminalCanTakeEscapes())
 	}

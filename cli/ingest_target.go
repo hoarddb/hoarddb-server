@@ -19,8 +19,8 @@ type ingestUsageError struct{ Message string }
 // Error returns the usage text.
 func (e *ingestUsageError) Error() string { return terminalSafeText(e.Message) }
 
-// splitInto splits --into at the first dot (spec Q15): database names may hold
-// dots, and the CLI's own db.x.y grammar has the same convention.
+// splitInto splits --into at the first dot: database names may hold dots, and
+// the CLI's own db.x.y grammar has the same convention.
 func splitInto(into string) (string, string, error) {
 	database, bucket, found := strings.Cut(into, ".")
 	if !found || database == "" || bucket == "" {

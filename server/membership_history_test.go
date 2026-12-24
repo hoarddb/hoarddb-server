@@ -6,8 +6,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/ring"
 )
 
-// Dispatch 6, step 6.5a: the membership history, and ownership judged since
-// the entry was logged (A-6.2; review F-2).
+// The membership history, and ownership judged since the entry was logged.
 
 // ringOfIDs is the placement ring at factor 3 of the given member ids.
 func ringOfIDs(t *testing.T, ids ...string) *ring.Ring {

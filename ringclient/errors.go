@@ -23,7 +23,7 @@ var ErrNotFound = errors.New("ringclient: not found")
 // reached the server. Detail is set for the codes that define one (NOT_OWNER, STALE_EPOCH,
 // OWNER_DOWN, NO_QUORUM, LEASE_LAPSED, RF_UNSUPPORTED, and NOT_FOUND of an expired document).
 type Error struct {
-	// Code is the ring code of conventions Errors.
+	// Code is the ring code of the protocol's Errors table.
 	Code cluster.Code
 	// Message is the text of the refusal, whether it came from a node or from the shared codec.
 	Message string

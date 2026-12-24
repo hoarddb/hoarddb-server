@@ -26,7 +26,7 @@ func bug1048BootedOwner(t *testing.T, applied cluster.Position) (*u33Node, []uin
 // into epoch 1 and replayed the move to epoch 2, so it holds the pair sending and repeats HANDOFF_REQ
 // at every Tick. B booted at epoch 2 and has no entry for the pair, so it dropped every REQ and A
 // held the pair for good: a pair A holds as a copy of the new owner waits behind that hold, and the
-// catch-up of 1,377 such pairs stood still for 18 minutes on the RU-6 rig. B owns the pair at the
+// catch-up of 1,377 such pairs stood still for 18 minutes on a test cluster. B owns the pair at the
 // epoch the REQ names and holds no barrier for it, so its answer is READY at the position it holds,
 // which A ends the hold on when it covers what A appended.
 func TestABootedNewOwnerAnswersTheOldOwnersRepeatedRequestWithReady(t *testing.T) {
@@ -137,9 +137,9 @@ func TestABootedNewOwnerAnswersNoReadyWhereItCannotVouchForTheRequest(t *testing
 }
 
 // TestABootedNewOwnersReadyBelowTheOldOwnersTailKeepsItsHold is the data-safety side of the fix
-// (BUG-1048 review): a booted new owner vouches for the position it holds, and when that is below
-// what the old owner appended, the old owner's sending hold must stay, so a tail only the old owner
-// holds is never given up.
+// (BUG-1048): a booted new owner vouches for the position it holds, and when that is below what the
+// old owner appended, the old owner's sending hold must stay, so a tail only the old owner holds is
+// never given up.
 func TestABootedNewOwnersReadyBelowTheOldOwnersTailKeepsItsHold(t *testing.T) {
 	first, second := u33State(1, 2, u33Active("A")), u33State(2, 2, u33Active("A", "B"))
 	slots := u33Moved(t, first, second, 2, "A", "B")

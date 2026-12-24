@@ -24,7 +24,7 @@ const (
 
 // TestPlanSQLWorkloadShareAndNotAFit: the plan says what share of executions
 // each kind of read has, and when half or more cannot be served the verdict is
-// not a good candidate (Q2), where weight decides for the one time.
+// not a good candidate, where weight decides for the one time.
 func TestPlanSQLWorkloadShareAndNotAFit(t *testing.T) {
 	plan := sqlPlanOf(t, sqlTraceCase{text: sqlKeyRead, count: 40}, sqlTraceCase{text: sqlNonKeyJoin, count: 60})
 	if plan.Scorecard.Verdict != verdictNo {

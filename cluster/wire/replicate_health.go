@@ -11,8 +11,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/peer"
 )
 
-// The breaker's constants are fixed in code, not configuration (design note section 3):
-// the project starts with zero config, and a key is added when a measured case needs one.
+// The breaker's constants are fixed in code, not configuration: the project starts with
+// zero config, and a key is added when a measured case needs one.
 const (
 	// suspectBase is about one failure-detection time. It is the first hold, and the least time
 	// an acknowledgement must trail a mark before it clears it.

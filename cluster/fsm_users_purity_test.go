@@ -49,12 +49,12 @@ func importsOf(t *testing.T, path string) []string {
 	return paths
 }
 
-// TestUserApplyAndAuthrulesReadNoClockNoConfigNoKeyringAndNoPepper (B10): the user appliers are a
-// pure function of the state, the command and authrules, so the leader's dry run and every
-// follower's apply agree. An import check of hoardDB/authrules (only an allowed list of standard
-// packages), the same of the applier files, and an AST scan of the applier files for a clock,
-// file, randomness, configuration or hash call. Break: call time.Now() from an authrules function
-// the applier uses; red.
+// TestUserApplyAndAuthrulesReadNoClockNoConfigNoKeyringAndNoPepper: the user appliers are a pure
+// function of the state, the command and authrules, so the leader's dry run and every follower's
+// apply agree. An import check of hoardDB/authrules (only an allowed list of standard packages),
+// the same of the applier files, and an AST scan of the applier files for a clock, file,
+// randomness, configuration or hash call. Break: call time.Now() from an authrules function the
+// applier uses; red.
 func TestUserApplyAndAuthrulesReadNoClockNoConfigNoKeyringAndNoPepper(t *testing.T) {
 	sources, err := filepath.Glob(filepath.Join("..", "authrules", "*.go"))
 	if err != nil {

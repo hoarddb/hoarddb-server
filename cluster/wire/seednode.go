@@ -28,7 +28,7 @@ func (n *Node) newSeedSource(slots recordSlots) *SeedSource {
 	opt := n.cl.opts.Seed
 	opt.DiskUsedPct = n.diskUsedReader()
 	return NewSeedSource(SeedSourceConfig{
-		Self: n.cfg.NodeID, Options: opt, Pairs: n.pairs, KV: n.kv, LogBarrier: func() error { return n.buffered.barrier() },
+		Self: n.cfg.NodeID, Options: opt, Pairs: n.pairs, KV: n.stores, LogBarrier: func() error { return n.buffered.barrier() },
 		Committed: func() uint64 { return n.topology.Committed() },
 		StateSeq:  func() uint64 { return uint64(n.raft.StateSeq()) },
 		Database: func(db uint64) bool {
@@ -51,6 +51,9 @@ func (n *Node) newSeedSource(slots recordSlots) *SeedSource {
 		SlotState:     slots.State,
 		RetiredIntact: slots.RetiredIntact,
 		Deferred:      n.pairDeferred,
+		Seeded: func(slot uint16, db uint64, node string) bool {
+			return n.raft.SeedBit(node, int64(db), slot)
+		},
 	})
 }
 
@@ -141,7 +144,7 @@ func (n *Node) PairDump(slot uint16, db uint64) (cluster.Position, []transport.S
 	held := false
 	n.pairs.WithHeld(slot, db, func(pair *cluster.Pair) {
 		held = true
-		pin.snapshot = n.kv.NewSnapshot()
+		pin.snapshot = n.stores.NewSnapshot()
 		pin.cut = pair.AppliedPos
 	})
 	if !held {

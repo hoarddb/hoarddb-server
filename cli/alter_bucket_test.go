@@ -11,8 +11,8 @@ import (
 )
 
 // alterStub is a connected CLI on a stub that answers every opcode an alter
-// can send. The server's own answers (spec 4.2) are scripted, because the
-// dispatch itself needs no server (build doc G47-11).
+// can send. The server's own answers are scripted, because the dispatch
+// itself needs no server.
 func alterStub(t *testing.T, alterReply interface{}) (*stubServer, *CLI, func() string) {
 	t.Helper()
 	stub, c, out := newDeclarationStub(t, map[transport.Opcode]interface{}{
@@ -22,9 +22,9 @@ func alterStub(t *testing.T, alterReply interface{}) (*stubServer, *CLI, func() 
 	return stub, c, out.String
 }
 
-// TestAlterBucketAcceptsOnlyReplicationFactor is spec 4.1's dispatch table:
-// one option key, replication_factor, goes to OpAlterBucket (0x8E); every other
-// body is refused or routed as before, and none but that one reaches 0x8E.
+// TestAlterBucketAcceptsOnlyReplicationFactor is the dispatch table: one option
+// key, replication_factor, goes to OpAlterBucket (0x8E); every other body is
+// refused or routed as before, and none but that one reaches 0x8E.
 func TestAlterBucketAcceptsOnlyReplicationFactor(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -36,7 +36,7 @@ func TestAlterBucketAcceptsOnlyReplicationFactor(t *testing.T) {
 		{"type has its own refusal", `alter bucket Sessions { type: hash }`, 0,
 			[]string{`bucket "Sessions" keeps its store type`, "is not available yet", "create a bucket of the new type"}},
 		{"placement is fixed at create", `alter bucket Sessions { placement: whole }`, 0,
-			[]string{`bucket "Sessions" keeps its placement`, "fixed when the bucket is created", "dump --out ./dump-Sessions", "create bucket Sessions", "{ placement: whole }", "restore --dir ./dump-Sessions"}},
+			[]string{`bucket "Sessions" keeps its placement`, "fixed when the bucket is created", "hoarddb dump --db app --bucket Sessions --out Sessions.hoarddump", "create bucket Sessions", "{ placement: whole }", "hoarddb restore Sessions.hoarddump"}},
 		{"type in the two-word form too", `alter bucket Sessions { type hash }`, 0, []string{"keeps its store type"}},
 		{"any other key is errAlterBucket", `alter bucket Sessions { indices: ["Email"] }`, 0, []string{errAlterBucket("Sessions").Error()}},
 		{"a store field body is a declare", `alter bucket Sessions { Tags hashStore }`, transport.OpDeclareStoreFields, nil},
@@ -120,10 +120,10 @@ func TestAlterBucketRefusalNamesTheStatementsThatWork(t *testing.T) {
 	}
 }
 
-// TestAlterBucketPrintsTheFourAnswers: spec 4.2's four answers each print the
-// server's sentence after OK, and a refusal in the body prints nothing as
-// success. The frames are stubs; the server texts they carry are the ones
-// server/bucket_rf_alter.go builds, pinned against a real cluster in package server.
+// TestAlterBucketPrintsTheFourAnswers: the four answers each print the server's
+// sentence after OK, and a refusal in the body prints nothing as success. The frames
+// are stubs; the server texts they carry are the ones server/bucket_rf_alter.go
+// builds, pinned against a real cluster in package server.
 func TestAlterBucketPrintsTheFourAnswers(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -167,10 +167,10 @@ func TestAlterBucketPrintsTheFourAnswers(t *testing.T) {
 	})
 }
 
-// TestAlterBucketLowerFailureNamesTheSurvivor: R11's refusal arrives as an
-// UNAVAILABLE error frame. Its text, which names the survivor, the copy it must
-// show, and the retry, reaches the operator unchanged, and the exit code says
-// "transient" (8), not "refused" (2).
+// TestAlterBucketLowerFailureNamesTheSurvivor: the lower-factor refusal arrives
+// as an UNAVAILABLE error frame. Its text, which names the survivor, the copy
+// it must show, and the retry, reaches the operator unchanged, and the exit
+// code says "transient" (8), not "refused" (2).
 //
 // STUBBED, on purpose: the frame is a stub's, carrying the exact text of
 // server/bucket_rf_alter.go:decreaseNotCovered. A real refusal needs a
@@ -179,8 +179,8 @@ func TestAlterBucketPrintsTheFourAnswers(t *testing.T) {
 // test code of package server that a cli test cannot import; rebuilding it here
 // would copy the cluster token, TLS pinning and gossip wiring. The text itself
 // is pinned against a real cluster by server's
-// TestAnAlterIsRefusedAtThePlaintextMemberItWouldPlaceTheBucketOn (R11 row)
-// and TestADecreaseIsRefusedUntilTheSurvivorsAreShownToCoverIt.
+// TestAnAlterIsRefusedAtThePlaintextMemberItWouldPlaceTheBucketOn and
+// TestADecreaseIsRefusedUntilTheSurvivorsAreShownToCoverIt.
 func TestAlterBucketLowerFailureNamesTheSurvivor(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -87,6 +87,9 @@ func newDirGuard(dir string) (*dirGuard, error) {
 // opened. It stats the directory at most once per dirCheckInterval; callers
 // between two stats share the last answer.
 func (g *dirGuard) check() error {
+	if g == nil {
+		return nil // a memory store has no directory to lose
+	}
 	if gone := g.gone.Load(); gone != nil {
 		return gone
 	}
@@ -102,6 +105,9 @@ func (g *dirGuard) check() error {
 // marker's in-place advance asks it, since a write through the marker's open descriptor goes on
 // working after the directory is removed or replaced, where the rename it replaced failed.
 func (g *dirGuard) checkNow() error {
+	if g == nil {
+		return nil
+	}
 	if gone := g.gone.Load(); gone != nil {
 		return gone
 	}

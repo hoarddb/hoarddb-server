@@ -1,6 +1,6 @@
 package harness
 
-// The seeded schedule runner (fault-plan slice H4).
+// The seeded schedule runner.
 //
 // Determinism statement: a re-run with the same seed reproduces the schedule and every
 // client's operation stream; it does not reproduce the interleaving, which real TLS, timers
@@ -17,6 +17,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"regexp"
@@ -37,8 +38,8 @@ import (
 type StepKind uint8
 
 // The kinds of schedule step. StepAddNode is reserved: a node added during writes (fault
-// tables C3 and C4) needs the seeding-completion slices, so no schedule draws it yet and Run
-// refuses a schedule that holds one.
+// tables C3 and C4) is not built, so no schedule draws it yet and Run refuses a schedule
+// that holds one.
 const (
 	StepKill StepKind = iota + 1
 	StepRestart
@@ -94,6 +95,16 @@ type Schedule struct {
 	Wide bool
 	// Stops adds StepStop to the draw (NewStopSchedule, NewWideStopSchedule).
 	Stops bool
+	// LiveStoreKills makes a kill step leave the node's store as a kill -9 does (Cluster.TryKillKeepingLiveStore);
+	// a store that does not hold still for the copy is killed the ordinary way. The draw is not changed.
+	LiveStoreKills bool
+	// Kills, when set, receives what the kill steps did.
+	Kills *KillCounts
+}
+
+// KillCounts is how a run's kill steps ended: with the store as a kill -9 leaves it, or the ordinary clean close.
+type KillCounts struct {
+	LiveStore, Clean atomic.Int32
 }
 
 // ReplicationFactor is the factor the schedule's database is created with.
@@ -160,7 +171,7 @@ type generator struct {
 	limit time.Duration
 	// stallID is the node whose unstall is due at unstallAt, or -1: one stall at a time, and
 	// never longer than half a detection time, because a node stalled for longer is committed
-	// down and is not returned to active when it resumes (a finding, in the build status).
+	// down and is not returned to active when it resumes (a finding).
 	stallID   int
 	unstallAt time.Duration
 	// wide adds the compound steps to the options.
@@ -229,7 +240,7 @@ func (g *generator) options(remaining int, now time.Duration) []option {
 	notKilled := g.pick(func(i int) bool { return !g.killed[i] })
 	killable := g.pick(func(i int) bool { return !g.killed[i] && g.room(i) })
 	// A stalled node is never killed: Node.Close waits for goroutines the stall holds, so the
-	// kill would hang the run (a finding about the harness, recorded in the build status).
+	// kill would hang the run (a finding about the harness).
 	killNow := g.pick(func(i int) bool { return !g.killed[i] && !g.stalled[i] && g.room(i) })
 	if len(killNow) > 0 {
 		out = append(out, option{weightKill, func(rng *rand.Rand, at time.Duration) Step {
@@ -790,6 +801,31 @@ func (r *runner) later(st Step, what string, do func()) {
 	sort.SliceStable(r.undos, func(a, b int) bool { return r.undos[a].due < r.undos[b].due })
 }
 
+// kill stops id for a kill step: with its live store kept when the schedule asks and the store holds still.
+func (r *runner) kill(id string) {
+	if r.s.LiveStoreKills {
+		err := r.c.TryKillKeepingLiveStore(id)
+		if err == nil {
+			if r.s.Kills != nil {
+				r.s.Kills.LiveStore.Add(1)
+			}
+			return
+		}
+		if errors.Is(err, ErrLiveCopyOutdated) {
+			// The node is already killed, with the clean store its close wrote.
+			if r.s.Kills != nil {
+				r.s.Kills.Clean.Add(1)
+			}
+			return
+		}
+		r.t.Logf("%v; the kill closes the node cleanly", err)
+	}
+	r.c.Kill(id)
+	if r.s.Kills != nil {
+		r.s.Kills.Clean.Add(1)
+	}
+}
+
 // apply performs one step against the cluster and records it as a fault.
 func (r *runner) apply(st Step) {
 	r.t.Helper()
@@ -814,7 +850,7 @@ func (r *runner) apply(st Step) {
 		r.kills = append(r.kills, killRecord{node: id, at: time.Now()})
 		r.killedNow[id] = true
 		r.mu.Unlock()
-		r.c.Kill(id)
+		r.kill(id)
 	case StepStop:
 		r.stopMember(st.Nodes[0], true)
 	case StepRestart:
@@ -937,7 +973,8 @@ func (r *runner) settle() {
 // and the tables that bring a node back do the same (bug0746_tail_test.go); the schedules turn it on
 // (scheduleClusterOptions), so this is the backstop for a member whose own ask is still held. The next fault must not land on a
 // cluster that has not finished recovering from the last. A member that stays down is a
-// finding, reported as a test error with the members' states and the last refusal.
+// finding, reported as a test error with the members' states, every running node's own view of
+// them and the last refusal.
 func (r *runner) awaitActive(after string) {
 	r.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -949,12 +986,13 @@ func (r *runner) awaitActive(after string) {
 		}
 		if time.Now().After(deadline) {
 			r.l.Fault("finding: members not active 30s after " + after)
-			r.t.Errorf("finding: 30s after %s the members are %s and activating %v was refused: %v (seed %d)", after, report, down, refusal, r.s.Seed)
+			r.t.Errorf("finding: 30s after %s the members are %s and activating %v was refused: %v; %s (seed %d)", after, report, down, refusal, r.memberViews(), r.s.Seed)
 			return
 		}
 		r.liftDue()
 		for _, id := range r.c.Running() {
-			if !r.c.Node(id).IsLeader() {
+			// A stalled ex-leader still says it leads; its refusal says nothing about the cluster.
+			if r.stalled(id) || !r.c.Node(id).IsLeader() {
 				continue
 			}
 			for _, member := range down {
@@ -969,14 +1007,42 @@ func (r *runner) awaitActive(after string) {
 	}
 }
 
-// memberReport is every member's committed state as the first running node sees it, the
-// members that should be in service and are down, and whether none is.
+// stalled says whether a schedule step has id stalled now.
+func (r *runner) stalled(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stalledNow[id]
+}
+
+// memberViews is every running node's own member list, so that a finding shows from the log
+// which nodes disagreed with the one the report was read from.
+func (r *runner) memberViews() string {
+	var views []string
+	for _, id := range r.c.Running() {
+		node := r.c.Node(id)
+		var words []string
+		for _, member := range node.State().Members {
+			words = append(words, member.ID+"="+member.State.String())
+		}
+		views = append(views, fmt.Sprintf("view of %s (leader=%t stalled=%t): %s", id, node.IsLeader(), r.stalled(id), strings.Join(words, " ")))
+	}
+	return strings.Join(views, "; ")
+}
+
+// memberReport is every member's committed state as the first running node that is not stalled
+// sees it, the members that should be in service and are down, and whether none is. A stalled
+// node hears nothing, so its list is as old as the stall; it is read only when every running
+// node is stalled.
 func (r *runner) memberReport() (string, []string, bool) {
 	running := r.c.Running()
 	if len(running) == 0 {
 		return "no node is running", nil, false
 	}
-	members := r.c.Node(running[0]).State().Members
+	viewer := running[0]
+	if i := slices.IndexFunc(running, func(id string) bool { return !r.stalled(id) }); i >= 0 {
+		viewer = running[i]
+	}
+	members := r.c.Node(viewer).State().Members
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	words := make([]string, len(members))
@@ -993,9 +1059,10 @@ func (r *runner) memberReport() (string, []string, bool) {
 // lossSet computes the declared loss set from what the clients were acknowledged and the
 // faults that were in force: the latest ack of an id is excused when it came through a node
 // on the minority side of a partition in force at the ack, or when the owner that ordered it
-// was committed down afterwards with fewer than a majority of the copies confirmed and before
-// its copy could have caught up (MemberWatch.LostWithADownOwner). Everything else must be
-// readable: a kill alone excuses nothing.
+// was committed down afterwards with fewer than a majority of the copies confirmed, before its
+// copy could have caught up, and the ring's wait for that owner could not keep the write
+// (MemberWatch.LostWithADownOwner). Everything else must be readable: a kill alone excuses
+// nothing, and neither does a down commit the owner returned from inside dead_ms.
 func (r *runner) lossSet(acks []Ack) map[string]string {
 	latest := map[string]Ack{}
 	for _, ack := range acks {
@@ -1021,10 +1088,10 @@ func (r *runner) lossSet(acks []Ack) map[string]string {
 			continue
 		}
 		// The loss follows the commit, not the fault: a pair opens without a copy only once
-		// that copy is committed down. An owner the schedule killed and restarted inside
+		// that copy is committed down, and at once only when the opening copy was never away. An owner the schedule killed and restarted inside
 		// failover_ms never is, so its short acks are in its log and must be served;
 		// one committed down with its process running is excused all the same (BUG-1001).
-		if reason, excused := r.watch.lostWithADownOwner(ack, r.s.Profile.StopBound(), scheduleSettle); excused {
+		if reason, excused := r.watch.lostWithADownOwner(ack, r.s.Profile, scheduleSettle); excused {
 			lost[id] = reason
 		}
 	}

@@ -101,7 +101,7 @@ func TestGrantAccessPointsAtRoleForm(t *testing.T) {
 
 // TestMissingFields is the rolling-upgrade guard: a server that does not know
 // a field cannot name it in Changed, so a missing entry means the change was
-// not applied (spec 6.1 item 3).
+// not applied.
 func TestMissingFields(t *testing.T) {
 	if got := missingFields([]string{"credentials"}, []string{"credentials"}); len(got) != 0 {
 		t.Fatalf("missingFields = %v, want none", got)

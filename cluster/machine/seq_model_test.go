@@ -57,8 +57,8 @@ func (h *history) prevEnd(p cluster.Position) cluster.Position {
 }
 
 // refState is the reference model's state: plain fields and plain ifs, written
-// from the prose of conv §10 rule 5 and write §2 §3 §4 rather than from the
-// row table, so a transcription slip in seq.go shows up as a difference.
+// from the prose of the write path rather than from the row table, so a
+// transcription slip in seq.go shows up as a difference.
 type refState struct {
 	epoch, appended       uint64
 	prevEnd, applied      cluster.Position
@@ -155,7 +155,7 @@ func (r *refState) matches(s *PairSeq) error {
 // sequences (orders, refusals, epoch changes, openers with true and forged
 // prevEnd, gaps, duplicates, out-of-order catch-up, a second epoch bump during
 // catch-up) through PairSeq and an independent reference, and checks the
-// invariants of the brief after every event.
+// invariants after every event.
 // Guard: break any row of seq.go and some seed's outcome or end state differs
 // from the reference, or an invariant below fires.
 func TestSeqModelAgainstAReferenceHistory(t *testing.T) {

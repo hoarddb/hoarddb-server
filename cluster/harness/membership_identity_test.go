@@ -74,10 +74,10 @@ func TestIdentityIsRefusedToAnUnpinnedKey(t *testing.T) {
 	}
 }
 
-// TestAnIdentityReplyNamingAnotherIdIsRefused (I1): the operator typed an id no member has, at
-// the address of a node that is another one. The node is not a member, so it is dialled under no
-// key; it answers, the reply says who it is, and the join is refused naming the fix.
-// [BREAK: skip the node_id compare in verifyIdentity].
+// TestAnIdentityReplyNamingAnotherIdIsRefused: the operator typed an id no member has, at the
+// address of a node that is another one. The node is not a member, so it is dialled under no
+// key; it answers, the reply says who it is, and the join is refused naming the fix. [BREAK:
+// skip the node_id compare in verifyIdentity].
 func TestAnIdentityReplyNamingAnotherIdIsRefused(t *testing.T) {
 	c, leader := identityNodes(t, 1)
 	other := c.OpenJoiner()
@@ -86,7 +86,7 @@ func TestAnIdentityReplyNamingAnotherIdIsRefused(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != cluster.CodeClusterMismatch {
 		t.Fatalf("asking %s as ghost: %v, want CLUSTER_MISMATCH", other, err)
 	}
-	for _, want := range []string{"says it is " + other + ", not ghost", "Nothing was changed", "run 'nodes'", "'join ghost@" + c.Addr(other) + "'"} {
+	for _, want := range []string{"says it is " + other + ", not ghost", "Nothing was changed", "run 'nodes'", "'join ghost@" + c.Addr(other) + " --key-id <key id>'"} {
 		if !strings.Contains(refusal.Message, want) {
 			t.Errorf("I1 text lacks %q:\n%s", want, refusal.Message)
 		}
@@ -110,7 +110,7 @@ func TestAnIdentityAskOfAMemberIsHeldToItsCommittedKey(t *testing.T) {
 	}
 }
 
-// TestAnUnansweredIdentityRequestSaysNothingWasChanged (I5).
+// TestAnUnansweredIdentityRequestSaysNothingWasChanged.
 func TestAnUnansweredIdentityRequestSaysNothingWasChanged(t *testing.T) {
 	c, leader := identityNodes(t, 1)
 	// The late node's key is pinned but nothing listens for it: it was never opened.

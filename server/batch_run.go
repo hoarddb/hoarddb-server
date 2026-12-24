@@ -13,7 +13,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The bounds of a batch in flight (batch-request spec §3.4, §4.5, §6.1).
+// The bounds of a batch in flight.
 const (
 	// batchWindow: an item does not start while the first uncharged item of
 	// its batch is this many or more positions before it. It bounds the items
@@ -36,11 +36,11 @@ var errBatchShuttingDown = errors.New("the server is shutting down")
 // was not applied: it was not run, because a bucket's items apply in order.
 var errBatchChainStopped = errors.New("an earlier item for the same bucket was not applied")
 
-// localStep is the one-shot signal that an item's local step has ended
-// (§4.3): on a cluster when Cluster.applyInTurn has returned in applyOwned,
-// on a single node when Server.fencedDispatch has returned, and in every case
-// when the item's call returns. ok says whether the step was a success; the
-// item after it in its chain starts only then.
+// localStep is the one-shot signal that an item's local step has ended: on a
+// cluster when Cluster.applyInTurn has returned in applyOwned, on a single
+// node when Server.fencedDispatch has returned, and in every case when the
+// item's call returns. ok says whether the step was a success; the item after
+// it in its chain starts only then.
 type localStep struct {
 	once sync.Once
 	done chan struct{}
@@ -95,7 +95,7 @@ func answerFromFrame(reply *transport.Frame) batchAnswer {
 	return batchAnswer{opcode: reply.Opcode, payload: reply.Payload}
 }
 
-// batchItemOutcome is how an item ended, by §4.1's table; its name is the
+// batchItemOutcome is how an item ended, by the table; its name is the
 // hoarddb_batch_items_total outcome label.
 type batchItemOutcome string
 
@@ -108,7 +108,7 @@ const (
 	batchItemReadFailed batchItemOutcome = "read_failed"
 )
 
-// classifyAnswer applies §4.1's table to one answer.
+// classifyAnswer applies the table to one answer.
 func classifyAnswer(item batchItem, answer batchAnswer) batchItemOutcome {
 	if answer.opcode == transport.OpError {
 		if !item.write() {
@@ -157,8 +157,8 @@ type batchPlan struct {
 }
 
 // chainPredecessors links each item to the item before it naming the same
-// (database, bucket): the chains of §4.3. A map built per batch and dropped
-// with it: nothing per bucket outlives the request.
+// (database, bucket): the chains. A map built per batch and dropped with it:
+// nothing per bucket outlives the request.
 func chainPredecessors(items []batchItem) []int {
 	last := make(map[placementKey]int, len(items))
 	predecessor := make([]int, len(items))
@@ -175,7 +175,7 @@ func chainPredecessors(items []batchItem) []int {
 }
 
 // batchReplyBudget is the budget every answer of a batch is charged against:
-// the node's result ceiling, capped at 16 MiB (§4.5).
+// the node's result ceiling, capped at 16 MiB.
 func (s *Server) batchReplyBudget() int64 {
 	return min(s.maxResultBytes(), batchReplyBudgetCap)
 }
@@ -191,7 +191,7 @@ func (s *Server) batchSlots() chan struct{} {
 
 // takeBatchSlot waits for one of the node's batch-item slots. It waits with no
 // timeout, under the request's context, which only shutdown cancels: every
-// holder gives its slot back without waiting on another one (§6.1).
+// holder gives its slot back without waiting on another one.
 func (s *Server) takeBatchSlot(ctx context.Context) (func(), error) {
 	slots := s.batchSlots()
 	select {
@@ -215,7 +215,7 @@ var batchSlotTakenHook atomic.Pointer[func(inUse int)]
 
 // batchHeldBytesHook, when set, is called once per batch run with the most
 // answer bytes it held at once: charged answers kept plus answers produced and
-// not yet charged (§4.5's memory bound, T-15). Nil in production.
+// not yet charged (the memory bound). Nil in production.
 var batchHeldBytesHook atomic.Pointer[func(peak int64)]
 
 // batchRun is one plan in progress.
@@ -240,7 +240,7 @@ type batchRun struct {
 }
 
 // runBatchPlan runs a plan and returns one answer per item, in item order,
-// each charged against the reply budget as a running prefix (§4.5).
+// each charged against the reply budget as a running prefix.
 func (s *Server) runBatchPlan(ctx context.Context, plan *batchPlan) []batchAnswer {
 	n := len(plan.items)
 	r := &batchRun{
@@ -337,7 +337,7 @@ func (r *batchRun) runItem(ctx context.Context, i int) {
 	}
 	answer := r.plan.run(withLocalStep(ctx, step), i)
 	// The slot is given back when the item's own answer is produced, before it
-	// is charged or sent (§6.1, N1).
+	// is charged or sent.
 	release()
 	step.end(classifyAnswer(r.plan.items[i], answer) == batchItemOK)
 	r.produce(i, answer)
@@ -415,7 +415,7 @@ func (r *batchRun) trimmed(i int, item batchItem, answer batchAnswer) (batchAnsw
 }
 
 // chainStoppedAnswer answers item i, which was not run because item root, an
-// earlier item of its bucket, was not applied (§4.3, OC-1).
+// earlier item of its bucket, was not applied.
 func (r *batchRun) chainStoppedAnswer(i, root int) batchAnswer {
 	r.mu.Lock()
 	for !r.produced[root] {
@@ -463,8 +463,8 @@ func encodeBatchReply(batchFrame *transport.Frame, answers []batchAnswer) *trans
 	return transport.NewFrameWithID(transport.OpBatchOK, batchFrame.RequestID, payload)
 }
 
-// recordBatchOutcome counts a batch and its items (§6: aggregates only, no
-// bucket or database label).
+// recordBatchOutcome counts a batch and its items (aggregates only, no bucket
+// or database label).
 func recordBatchOutcome(items []batchItem, answers []batchAnswer) {
 	outcome := "ok"
 	for i, answer := range answers {

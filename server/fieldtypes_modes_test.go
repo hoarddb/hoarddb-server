@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// The modes strict, warn and off, their two counters and warn's hourly line
-// (typed-fields spec §4.8, §9.5; build doc TF-6 step 6.2).
+// The modes strict, warn and off, their two counters and warn's hourly line.
 
 const (
 	refusalsCounter = "hoarddb_field_type_refusals_total"
@@ -32,10 +31,10 @@ func requireCounterDeltas(t *testing.T, what string, refusedBefore, acceptedBefo
 	}
 }
 
-// TestWarnCountsOnAStandaloneNode (build doc §9 E-2): a standalone node's
-// live write carries neither the owner's nor the replica's marker, and it is
-// the apply that answers the client, so warn counts it once, as strict counts
-// its refusal once.
+// TestWarnCountsOnAStandaloneNode: a standalone node's live write carries
+// neither the owner's nor the replica's marker, and it is the apply that
+// answers the client, so warn counts it once, as strict counts its refusal
+// once.
 func TestWarnCountsOnAStandaloneNode(t *testing.T) {
 	s := newClusterTestServer(t)
 	createTypedBucket(t, s, "Warned", ageFields(), "warn")
@@ -54,9 +53,9 @@ func TestWarnCountsOnAStandaloneNode(t *testing.T) {
 	requireCounterDeltas(t, "one mismatch in each mode", refusedBefore, acceptedBefore, 1, 1)
 }
 
-// TestOffChecksNothingAndKeepsTheDeclaration (spec §4.8): off stores every
-// write unchecked and counts nothing, and the declaration is still recorded
-// and described.
+// TestOffChecksNothingAndKeepsTheDeclaration: off stores every write
+// unchecked and counts nothing, and the declaration is still recorded and
+// described.
 func TestOffChecksNothingAndKeepsTheDeclaration(t *testing.T) {
 	s := newClusterTestServer(t)
 	createTypedBucket(t, s, "Loose", ageFields(), "off")
@@ -83,7 +82,7 @@ func warnLogServer(t *testing.T) (*Service, *syncBuffer) {
 	if err != nil {
 		t.Fatalf("creating server: %v", err)
 	}
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	return qs, logged
 }
 
@@ -98,10 +97,10 @@ func warnLines(logged *syncBuffer) []string {
 	return lines
 }
 
-// TestWarnLogLineIsAggregateHourlyAndNamesNoValue (spec §9.5, D-14): warn
-// logs one aggregate line an hour at most, naming at most five buckets and
-// never a value. No goroutine flushes it: the first counted mismatch after
-// the hour boundary does, and so does a shutdown.
+// TestWarnLogLineIsAggregateHourlyAndNamesNoValue: warn logs one aggregate
+// line an hour at most, naming at most five buckets and never a value. No
+// goroutine flushes it: the first counted mismatch after the hour boundary
+// does, and so does a shutdown.
 func TestWarnLogLineIsAggregateHourlyAndNamesNoValue(t *testing.T) {
 	start := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 	now := start

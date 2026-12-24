@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson/primitive"
 )
 
-// This file is the data half of the CLI's document reader (typed-fields spec
-// 7.2): relaxed Extended JSON, the rule `hoarddb ingest` already follows, so a
-// number or a wrapper means the same thing whichever text input carried it.
+// This file is the data half of the CLI's document reader: relaxed Extended
+// JSON, the rule `hoarddb ingest` already follows, so a number or a wrapper
+// means the same thing whichever text input carried it.
 
 // supportedWrappers is the order the usage errors list the wrappers in, and the
 // shape each one is checked against when a document is refused.

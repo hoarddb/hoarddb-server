@@ -101,8 +101,8 @@ type scramWindowRow struct {
 	RefusedBecause string `json:"refused_because,omitempty"`
 }
 
-// scramExchangeInput is one hoardDB row's fixed inputs (spec §7: default parameters; a 16-byte and a
-// 64-byte salt; a username with ',' and '=').
+// scramExchangeInput is one hoardDB row's fixed inputs (default parameters; a 16-byte and a 64-byte
+// salt; a username with ',' and '=').
 type scramExchangeInput struct {
 	name     string
 	username string
@@ -237,8 +237,8 @@ func scramExchange(input scramExchangeInput) (scramExchangeRow, error) {
 	}, nil
 }
 
-// scramWindowRows are the window's corners and the first value past each edge (spec §6.1: a client refuses a
-// challenge outside it).
+// scramWindowRows are the window's corners and the first value past each edge (a client refuses a challenge
+// outside it).
 func scramWindowRows() []scramWindowRow {
 	rows := []scramWindowRow{
 		{Name: "default parameters", Iterations: 3, MemoryKiB: 65536, Parallelism: 4, SaltLen: 16},

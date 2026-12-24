@@ -56,16 +56,16 @@ func containsPointer(candidate reflect.Type) bool {
 }
 
 // TestCatalogTableRecordHoldsNoPointerAndFitsTheSpec keeps a record a noscan
-// allocation of the size the spec measured (section 5.2): a pointer, a string
-// or a slice added to bucketRec would put every idle bucket back on the
-// collector's mark list, which is the bug this table exists to remove.
+// allocation of the size the spec measured: a pointer, a string or a slice
+// added to bucketRec would put every idle bucket back on the collector's mark
+// list, which is the bug this table exists to remove.
 func TestCatalogTableRecordHoldsNoPointerAndFitsTheSpec(t *testing.T) {
 	record := reflect.TypeFor[bucketRec]()
 	if containsPointer(record) {
 		t.Fatal("bucketRec holds a pointer-bearing field; a chunk of them would be scanned by every GC cycle")
 	}
 	if record.Size() > 88 {
-		t.Fatalf("bucketRec is %d bytes, the spec's measured size is 88", record.Size())
+		t.Fatalf("bucketRec is %d bytes, the measured size is 88", record.Size())
 	}
 }
 
@@ -360,8 +360,8 @@ func TestCatalogTableClaimAllocatesBounded(t *testing.T) {
 }
 
 // plainBucketBytesToday is what one plain bucket costs the registry today,
-// measured at 10,000 buckets in the catalog-density-2026-10-02 record:
-// the struct, its engine, its name and its share of the map.
+// measured at 10,000 buckets: the struct, its engine, its name and its share
+// of the map.
 const plainBucketBytesToday = 335
 
 // inMemoryDBBaselineBytes is what a database holding bucketCount plain buckets

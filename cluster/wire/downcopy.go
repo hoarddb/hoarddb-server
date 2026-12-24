@@ -25,7 +25,8 @@ func isDownCopy(table *cluster.SlotTable, rf int, slot uint16, id string) bool {
 // one of them: the reader would be sent to bring back the node that is answering, and that
 // node is running, waiting for the leader to commit it active, which Node.askActivation asks
 // for by itself. Saying "a node is down, bring it back" there names the wrong fix (BUG-1055),
-// so the declaration read and the four data-path refusals share this one text (BUG-1058).
+// so the declaration read, the four data-path refusals (BUG-1058) and the parked operation past its
+// deadline (BUG-1282) share this one text.
 // where is the slot as the site names it, and nothing is the site's sentence on what the
 // caller did not get.
 func downCopyText(where, self, nothing string) string {

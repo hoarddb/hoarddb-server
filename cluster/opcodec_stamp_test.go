@@ -9,13 +9,12 @@ import (
 	"testing"
 )
 
-// Storage-format slice A, unit F5: the record body is [class][flags][header:40][stamp?][form],
-// the client body is today's [class][header:40][form] byte for byte, and two decoders read
-// them.
+// The record body is [class][flags][header:40][stamp?][form], the client body is today's
+// [class][header:40][form] byte for byte, and two decoders read them.
 
 // opcodecClientGoldens are EncodeOp's bytes for opcodecEveryClass on the build before the
-// flags byte existed (6827a7b3a), one per class: the client body must never move. Update and
-// delete end in the one guard/return trailer byte (G1a), 0x00 when neither is used.
+// flags byte existed, one per class: the client body must never move. Update and delete end
+// in the one guard/return trailer byte, 0x00 when neither is used.
 var opcodecClientGoldens = map[byte]string{
 	OpInsert:    "0100000000000000290000000000000007000000000000000800000000000000030000000000000063507031000000000008020300000070310000020002000000060201000000000003000000051005000000",
 	OpUpdate:    "0200000000000000290000000000000007000000000000000800000000000000030000000000000063507031000000030100020000000510010000000200030000000009000400000002000900",

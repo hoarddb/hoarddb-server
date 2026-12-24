@@ -9,14 +9,14 @@ import (
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// TestACutThatReachesThreeLogsKeepsOnlyTheVouchedCommit builds on purpose the case T10
-// (TestStoreReopensAsAPrefix) reaches in 0 to 5 rounds of 200 and so cannot gate on (review R1 of
-// C1): the kill leaves several memtable logs whose commits are all above the marker, so the cut
-// shortens the first and removes the later ones. The flusher is held in front of its first
-// flush, so the rotated memtables wait in db.imm and their logs stay on disk, the only copy of
-// their commits; the image is the directory as of the kill. The reopened store holds the vouched
-// commit and nothing from the logs above it, and the report says the cut reached two logs or
-// more (the counters T10 reads).
+// TestACutThatReachesThreeLogsKeepsOnlyTheVouchedCommit builds on purpose the case
+// TestStoreReopensAsAPrefix reaches in 0 to 5 rounds of 200 and so cannot gate on: the kill
+// leaves several memtable logs whose commits are all above the marker, so the cut shortens the
+// first and removes the later ones. The flusher is held in front of its first flush, so the
+// rotated memtables wait in db.imm and their logs stay on disk, the only copy of their commits;
+// the image is the directory as of the kill. The reopened store holds the vouched commit and
+// nothing from the logs above it, and the report says the cut reached two logs or more (the
+// counters that test reads).
 func TestACutThatReachesThreeLogsKeepsOnlyTheVouchedCommit(t *testing.T) {
 	hold := &flushHold{}
 	defer badger.SetFlushTestHook(hold.hook)()

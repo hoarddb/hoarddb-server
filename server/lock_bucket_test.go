@@ -14,10 +14,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// writerPreambleSites are the writers of catalog-gc spec §5.4 rows 2 to 10,
-// and updateMultiple, which UpdateCtx's multi-document path hands its locked
-// bucket. The value says whether the function is a writer's entry, which must
-// call lockBucket, rather than a helper handed the bucket already locked.
+// writerPreambleSites are the writers to 10, and updateMultiple, which
+// UpdateCtx's multi-document path hands its locked bucket. The value says
+// whether the function is a writer's entry, which must call lockBucket,
+// rather than a helper handed the bucket already locked.
 var writerPreambleSites = map[string]bool{
 	"service.go:Server.InsertCtx":                     true,
 	"service.go:Server.BatchInsertCtx":                true,
@@ -49,10 +49,9 @@ func preambleCall(call *ast.CallExpr) string {
 	return ""
 }
 
-// TestLockBucketIsTheOnlyWriterPreamble is CG-12's structural proof: every
-// writer takes its bucket through lockBucket, and none resolves the bucket or
-// locks it by hand. Nine copies of the preamble are nine places to forget the
-// closed check; CG-13 changes what the check is, in one place.
+// TestLockBucketIsTheOnlyWriterPreamble: every writer takes its bucket
+// through lockBucket, and none resolves the bucket or locks it by hand. Nine
+// copies of the preamble are nine places to forget the closed check.
 func TestLockBucketIsTheOnlyWriterPreamble(t *testing.T) {
 	fileSet := token.NewFileSet()
 	files := make(map[string]bool)

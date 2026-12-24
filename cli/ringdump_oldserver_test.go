@@ -10,10 +10,10 @@ import (
 )
 
 // TestDumpRefusesAServerThatCannotAnswer: a server that does not know a request the dump
-// needs answers with one of three refusals (spec 2.1). Each one, on the first request the
-// dump makes (describe_node) and on a later one (show_databases), stops the run with exit 2,
-// no file, and the sentence that names the request, the server's release and the dump that
-// server can take, never the server's own text alone.
+// needs answers with one of three refusals. Each one, on the first request the dump makes
+// (describe_node) and on a later one (show_databases), stops the run with exit 2, no file,
+// and the sentence that names the request, the server's release and the dump that server can
+// take, never the server's own text alone.
 func TestDumpRefusesAServerThatCannotAnswer(t *testing.T) {
 	refusals := map[string]string{
 		"admin command": `cmd "describe_node" is not an admin command. Send one of show_databases, describe_database`,

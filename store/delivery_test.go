@@ -315,9 +315,9 @@ func sortedCopy(numbers []int) []int {
 	return sorted
 }
 
-// TestClaimMovesEntriesUnderALeaseAndPopSkipsThem (CA-1, CA-2): a claim of 3
-// from 5 moves them under 'e'; the count and the 0x04 range drop by 3, Pending
-// counts them, and a pop of 5 takes the two left, the 4th and 5th in pop order.
+// TestClaimMovesEntriesUnderALeaseAndPopSkipsThem: a claim of 3 from 5 moves
+// them under 'e'; the count and the 0x04 range drop by 3, Pending counts them,
+// and a pop of 5 takes the two left, the 4th and 5th in pop order.
 func TestClaimMovesEntriesUnderALeaseAndPopSkipsThem(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -345,8 +345,8 @@ func TestClaimMovesEntriesUnderALeaseAndPopSkipsThem(t *testing.T) {
 	}
 }
 
-// TestClaimTakesInPopOrderPerType (CA-1): fifo oldest first, lifo newest
-// first, heap highest priority first with ties in entry-id order.
+// TestClaimTakesInPopOrderPerType: fifo oldest first, lifo newest first, heap
+// highest priority first with ties in entry-id order.
 func TestClaimTakesInPopOrderPerType(t *testing.T) {
 	want := map[invariantKind][]int{invariantFIFO: {0, 1, 2}, invariantLIFO: {5, 4, 3}, invariantHeap: {0, 1, 2}}
 	for _, s := range deliverySubjects(t) {
@@ -462,9 +462,9 @@ func TestClaimNStopShortKeepsWhatWasTaken(t *testing.T) {
 	}
 }
 
-// TestClaimOf100x64KiBCommitsShort (CA-4): 100 entries of 64 KiB do not fit one
-// delivery budget, so the claim stops short and commits, on Badger at the
-// floor memtable.
+// TestClaimOf100x64KiBCommitsShort: 100 entries of 64 KiB do not fit one
+// delivery budget, so the claim stops short and commits, on Badger at the floor
+// memtable.
 func TestClaimOf100x64KiBCommitsShort(t *testing.T) {
 	for _, s := range badgerDeliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -489,10 +489,10 @@ func bigStore() *kvfault.Store {
 	return store
 }
 
-// TestClaimOfAnEntryAboveTheHardCapIsRefusedByName (§4.4 Edge 2): a 5 MB entry
-// at the front is refused by name, nothing claimed, the mark moved; behind a
-// small entry the walk stops short before it. A heap element whose value is
-// under the cap and whose footprint with its id is over it is refused too.
+// TestClaimOfAnEntryAboveTheHardCapIsRefusedByName: a 5 MB entry at the front
+// is refused by name, nothing claimed, the mark moved; behind a small entry
+// the walk stops short before it. A heap element whose value is under the cap
+// and whose footprint with its id is over it is refused too.
 func TestClaimOfAnEntryAboveTheHardCapIsRefusedByName(t *testing.T) {
 	const big = 5_000_000
 	for _, kind := range []invariantKind{invariantFIFO, invariantLIFO, invariantHeap} {
@@ -544,10 +544,10 @@ func TestClaimOfAnEntryAboveTheHardCapIsRefusedByName(t *testing.T) {
 	})
 }
 
-// TestClaimOfAHeapEntryWithALongIDIsRefusedByName (§4.4 Edge 2, Badger at the
-// floor): a 12 KiB id is refused at the front and ends the walk behind a small
-// element; a 64,970-byte id, pushable but whose 'e' key would pass Badger's key
-// limit, is refused by name and never fails the apply.
+// TestClaimOfAHeapEntryWithALongIDIsRefusedByName (Badger at the floor): a 12
+// KiB id is refused at the front and ends the walk behind a small element; a
+// 64,970-byte id, pushable but whose 'e' key would pass Badger's key limit, is
+// refused by name and never fails the apply.
 func TestClaimOfAHeapEntryWithALongIDIsRefusedByName(t *testing.T) {
 	for _, idLen := range []int{12 << 10, 64_970} {
 		t.Run(fmt.Sprintf("id of %d bytes/front", idLen), func(t *testing.T) {
@@ -688,8 +688,8 @@ func TestClaimNReadsOnlyTheEntryNamespace(t *testing.T) {
 	}
 }
 
-// TestAckDeletesExactlyTheLeasesEntries (CA-9): an ack with no item ids
-// removes every entry of its lease and nothing of another lease.
+// TestAckDeletesExactlyTheLeasesEntries: an ack with no item ids removes
+// every entry of its lease and nothing of another lease.
 func TestAckDeletesExactlyTheLeasesEntries(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -716,8 +716,8 @@ func TestAckDeletesExactlyTheLeasesEntries(t *testing.T) {
 	}
 }
 
-// TestAckWithItemIDsLeavesTheRestUnderTheLease (CA-9): an ack naming one item
-// removes that one and leaves the rest under the lease, with its count lowered.
+// TestAckWithItemIDsLeavesTheRestUnderTheLease: an ack naming one item removes
+// that one and leaves the rest under the lease, with its count lowered.
 func TestAckWithItemIDsLeavesTheRestUnderTheLease(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -748,7 +748,7 @@ func TestAckWithItemIDsLeavesTheRestUnderTheLease(t *testing.T) {
 	}
 }
 
-// TestAckWithDuplicateItemIDsCountsEachOnce (§4.3 view rule): the 'e' Gets read
+// TestAckWithDuplicateItemIDsCountsEachOnce (the view rule): the 'e' Gets read
 // the snapshot, so an id named twice must be counted once.
 func TestAckWithDuplicateItemIDsCountsEachOnce(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
@@ -769,10 +769,10 @@ func TestAckWithDuplicateItemIDsCountsEachOnce(t *testing.T) {
 	}
 }
 
-// TestAckOfALeaseOfAnotherBucketIsUnknown (CA-9, CA-21): an 'h' key whose tag
-// is not this bucket's, planted in this bucket's own range, answers unknown and
-// changes nothing. Another bucket's lease, and a lease of a dropped and
-// recreated bucket of the name, are pins: their headers are not in this range.
+// TestAckOfALeaseOfAnotherBucketIsUnknown: an 'h' key whose tag is not this
+// bucket's, planted in this bucket's own range, answers unknown and changes
+// nothing. Another bucket's lease, and a lease of a dropped and recreated
+// bucket of the name, are pins: their headers are not in this range.
 func TestAckOfALeaseOfAnotherBucketIsUnknown(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name+"/planted foreign tag", func(t *testing.T) {
@@ -832,8 +832,8 @@ func TestAckOfALeaseOfAnotherBucketIsUnknown(t *testing.T) {
 	})
 }
 
-// TestExtendMovesOnlyTheDeadline (CA-11): the 'e' keys stay, the 'd' key
-// moves and the 'h' header carries the new deadline.
+// TestExtendMovesOnlyTheDeadline: the 'e' keys stay, the 'd' key moves and
+// the 'h' header carries the new deadline.
 func TestExtendMovesOnlyTheDeadline(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -867,8 +867,8 @@ func TestExtendMovesOnlyTheDeadline(t *testing.T) {
 	}
 }
 
-// TestLeaseIDIsComposedInTheApply (CA-13): two copies with the same payload and
-// state compose the same 20 bytes; a different incarnation changes the tag.
+// TestLeaseIDIsComposedInTheApply: two copies with the same payload and state
+// compose the same 20 bytes; a different incarnation changes the tag.
 func TestLeaseIDIsComposedInTheApply(t *testing.T) {
 	for _, kind := range []invariantKind{invariantFIFO, invariantLIFO, invariantHeap} {
 		t.Run(kind.String(), func(t *testing.T) {
@@ -915,8 +915,8 @@ func setIncarnation(t testing.TB, s *deliverySubject, incarnation uint64) {
 	}
 }
 
-// TestLeaseClockClearsWithTheLastLease (§4.8): the lease clock is the
-// effective now while a lease is out, and 0 once the last one is acked.
+// TestLeaseClockClearsWithTheLastLease: the lease clock is the effective now
+// while a lease is out, and 0 once the last one is acked.
 func TestLeaseClockClearsWithTheLastLease(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1100,10 +1100,10 @@ func (r *deliveryRun) deadVerb() error {
 	return err
 }
 
-// TestDeliveryStateInvariants is claim-ack-spec §3.3's invariants, reachability
-// among them, after every step of a seeded sequence of push, pop, PopN,
-// delete, claim, ack, release, extend, expiry and dead-lettering on every
-// engine, checked by walking the range, not by reading the counters.
+// TestDeliveryStateInvariants is the invariants, reachability among them, after
+// every step of a seeded sequence of push, pop, PopN, delete, claim, ack,
+// release, extend, expiry and dead-lettering on every engine, checked by
+// walking the range, not by reading the counters.
 func TestDeliveryStateInvariants(t *testing.T) {
 	steps := 10_000
 	if testing.Short() || raceEnabled {
@@ -1202,7 +1202,7 @@ func firstInPopOrder(kind invariantKind, pushed, n int) []int {
 	return order
 }
 
-// TestPopReturnsExpiredLeasesFirst (CA-3): every entry under an expired lease,
+// TestPopReturnsExpiredLeasesFirst: every entry under an expired lease,
 // Entries 0: the pop's own apply returns them and takes one; the empty check
 // comes after the return step.
 func TestPopReturnsExpiredLeasesFirst(t *testing.T) {
@@ -1226,7 +1226,7 @@ func TestPopReturnsExpiredLeasesFirst(t *testing.T) {
 	}
 }
 
-// TestClaimOnAQueueWhoseEntriesAreAllUnderExpiredLeasesReturnsThem (CA-3).
+// TestClaimOnAQueueWhoseEntriesAreAllUnderExpiredLeasesReturnsThem.
 func TestClaimOnAQueueWhoseEntriesAreAllUnderExpiredLeasesReturnsThem(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1257,11 +1257,11 @@ func TestPushDoesNotRunTheReturnStep(t *testing.T) {
 	}
 }
 
-// TestPopInTheApplyThatReturnsTakesTheReturnedEntriesFirst (CA-5, on Badger): a
-// fifo of 10, claim 0 to 2, pop 3 to 5, the lease expires; one pop takes 0 and
-// Head ends at 1. A walk of the snapshot alone takes 6 and leaves 0 to 2
-// stranded below Head with every count agreeing. lifo and heap rows take their
-// own front.
+// TestPopInTheApplyThatReturnsTakesTheReturnedEntriesFirst (on Badger): a fifo
+// of 10, claim 0 to 2, pop 3 to 5, the lease expires; one pop takes 0 and Head
+// ends at 1. A walk of the snapshot alone takes 6 and leaves 0 to 2 stranded
+// below Head with every count agreeing. lifo and heap rows take their own
+// front.
 func TestPopInTheApplyThatReturnsTakesTheReturnedEntriesFirst(t *testing.T) {
 	for _, s := range badgerDeliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1286,8 +1286,8 @@ func TestPopInTheApplyThatReturnsTakesTheReturnedEntriesFirst(t *testing.T) {
 	}
 }
 
-// TestClaimInTheApplyThatReturnsSeesTheReturnedEntries (CA-5): the returned
-// entries are claimed again by the apply that returns them, with deliveries 2.
+// TestClaimInTheApplyThatReturnsSeesTheReturnedEntries: the returned entries
+// are claimed again by the apply that returns them, with deliveries 2.
 func TestClaimInTheApplyThatReturnsSeesTheReturnedEntries(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1318,10 +1318,10 @@ func (s *deliverySubject) pushHeapTwin(n int) {
 	}
 }
 
-// TestTwoReturnsToOneHeapKeyInOneApplyCollide (CA-5, CA-8): A is claimed, its
-// twin A' is pushed and claimed under a second lease, and one apply returns
-// both: the first goes back, the second finds the key the first just wrote,
-// through the overlay, and dies collided.
+// TestTwoReturnsToOneHeapKeyInOneApplyCollide: A is claimed, its twin A' is
+// pushed and claimed under a second lease, and one apply returns both: the
+// first goes back, the second finds the key the first just wrote, through the
+// overlay, and dies collided.
 func TestTwoReturnsToOneHeapKeyInOneApplyCollide(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 1)
@@ -1345,8 +1345,8 @@ func TestTwoReturnsToOneHeapKeyInOneApplyCollide(t *testing.T) {
 	s.invariants()
 }
 
-// TestExpiredLeaseReturnsFIFO (§4.6): a returned fifo entry is again the
-// oldest, ahead of everything pushed since.
+// TestExpiredLeaseReturnsFIFO: a returned fifo entry is again the oldest,
+// ahead of everything pushed since.
 func TestExpiredLeaseReturnsFIFO(t *testing.T) {
 	s := newDeliverySubject(t, invariantFIFO, kvfault.New())
 	s.push(0, 5)
@@ -1360,8 +1360,8 @@ func TestExpiredLeaseReturnsFIFO(t *testing.T) {
 	s.invariants()
 }
 
-// TestExpiredLeaseReturnsLIFO (§4.6): a returned lifo entry goes below
-// everything pushed since, in its original stack order.
+// TestExpiredLeaseReturnsLIFO: a returned lifo entry goes below everything
+// pushed since, in its original stack order.
 func TestExpiredLeaseReturnsLIFO(t *testing.T) {
 	s := newDeliverySubject(t, invariantLIFO, kvfault.New())
 	s.push(0, 5)
@@ -1375,8 +1375,8 @@ func TestExpiredLeaseReturnsLIFO(t *testing.T) {
 	s.invariants()
 }
 
-// TestExpiredLeaseReturnsHeap (§4.6): a returned heap element takes its place
-// by priority.
+// TestExpiredLeaseReturnsHeap: a returned heap element takes its place by
+// priority.
 func TestExpiredLeaseReturnsHeap(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 5)
@@ -1413,12 +1413,11 @@ func wallSubject(t *testing.T, kind invariantKind, entries int) *deliverySubject
 // wall it must not walk is about 20,000 delete markers.
 const maxVisitsOfAReturnedRun = 1_000
 
-// TestPopAfterReturnedEntriesDoesNotWalkTheWall (§4.3 A-3, §4.6, CA-6): 30,000
-// entries, claim 100, pop 19,900, the lease returns, pop the 100: the taking
-// apply and the next pop each visit O(100) stored versions, not the ~20,000
-// delete markers between the returned run and the cursor. The split row returns
-// half the run in an earlier apply (the snapshot side) and half in the taking
-// apply (the overlay side).
+// TestPopAfterReturnedEntriesDoesNotWalkTheWall: 30,000 entries, claim 100, pop
+// 19,900, the lease returns, pop the 100: the taking apply and the next pop
+// each visit O(100) stored versions, not the ~20,000 delete markers between the
+// returned run and the cursor. The split row returns half the run in an earlier
+// apply (the snapshot side) and half in the taking apply (the overlay side).
 func TestPopAfterReturnedEntriesDoesNotWalkTheWall(t *testing.T) {
 	for _, kind := range []invariantKind{invariantFIFO, invariantLIFO} {
 		for _, split := range []bool{false, true} {
@@ -1473,7 +1472,7 @@ func (s *deliverySubject) claimReturnCycle(n int, now int64) (Claim, LeaseResult
 	return claim, s.returnDue(now + 2*testLeaseMs)
 }
 
-// TestDeliveriesCountsEachReturn (CA-7): 1, 2, 3 across three expiries.
+// TestDeliveriesCountsEachReturn: 1, 2, 3 across three expiries.
 func TestDeliveriesCountsEachReturn(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1490,9 +1489,9 @@ func TestDeliveriesCountsEachReturn(t *testing.T) {
 	}
 }
 
-// TestReturnedCountCostsNothingWhenNoneReturned (CA-7): a bucket whose
-// entries were claimed and acked but never returned has no 'c' key, no
-// returned field, and pays no 'c' lookup.
+// TestReturnedCountCostsNothingWhenNoneReturned: a bucket whose entries were
+// claimed and acked but never returned has no 'c' key, no returned field, and
+// pays no 'c' lookup.
 func TestReturnedCountCostsNothingWhenNoneReturned(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1523,9 +1522,9 @@ func TestReturnedCountCostsNothingWhenNoneReturned(t *testing.T) {
 	}
 }
 
-// TestHeapPushOverAReturnedKeyDropsItsCount (§4.10): a push over a returned
-// element replaces it with one that was never delivered, so its 'c' record
-// goes, and the next claim delivers it with deliveries 1.
+// TestHeapPushOverAReturnedKeyDropsItsCount: a push over a returned element
+// replaces it with one that was never delivered, so its 'c' record goes, and
+// the next claim delivers it with deliveries 1.
 func TestHeapPushOverAReturnedKeyDropsItsCount(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 1)
@@ -1544,8 +1543,8 @@ func TestHeapPushOverAReturnedKeyDropsItsCount(t *testing.T) {
 	s.invariants()
 }
 
-// TestPopOfAReturnedEntryDeletesItsCount (§4.10): a pop of a returned entry
-// takes its 'c' record with it, from an earlier apply and from its own.
+// TestPopOfAReturnedEntryDeletesItsCount: a pop of a returned entry takes its
+// 'c' record with it, from an earlier apply and from its own.
 func TestPopOfAReturnedEntryDeletesItsCount(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name+"/returned earlier", func(t *testing.T) {
@@ -1573,8 +1572,8 @@ func TestPopOfAReturnedEntryDeletesItsCount(t *testing.T) {
 	}
 }
 
-// TestKthReturnDeadLetters (§4.7, CA-8): at the 5th return the entry goes to
-// the dead list, not the queue.
+// TestKthReturnDeadLetters: at the 5th return the entry goes to the dead
+// list, not the queue.
 func TestKthReturnDeadLetters(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1602,9 +1601,8 @@ func TestKthReturnDeadLetters(t *testing.T) {
 	}
 }
 
-// TestHeapReturnCollisionDeadLettersCollided (§4.7): an element whose key a
-// pushed twin holds when it comes back is dead-lettered collided; the twin
-// stays.
+// TestHeapReturnCollisionDeadLettersCollided: an element whose key a pushed
+// twin holds when it comes back is dead-lettered collided; the twin stays.
 func TestHeapReturnCollisionDeadLettersCollided(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 1)
@@ -1620,8 +1618,8 @@ func TestHeapReturnCollisionDeadLettersCollided(t *testing.T) {
 	s.invariants()
 }
 
-// TestHeapCollisionTwiceKeepsBothDeadEntries (§4.7, A-5): one origin suffix
-// dies twice; the dead sequence keeps both dead entries.
+// TestHeapCollisionTwiceKeepsBothDeadEntries: one origin suffix dies twice;
+// the dead sequence keeps both dead entries.
 func TestHeapCollisionTwiceKeepsBothDeadEntries(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, kvfault.New())
 	s.push(0, 1)
@@ -1637,7 +1635,7 @@ func TestHeapCollisionTwiceKeepsBothDeadEntries(t *testing.T) {
 	s.invariants()
 }
 
-// TestAckAfterDeadlineAnswersExpired (CA-9): an ack after the deadline answers
+// TestAckAfterDeadlineAnswersExpired: an ack after the deadline answers
 // expired and acknowledges nothing, including for a lease the return step,
 // bounded by a small budget, has not reached in that apply.
 func TestAckAfterDeadlineAnswersExpired(t *testing.T) {
@@ -1663,10 +1661,10 @@ func TestAckAfterDeadlineAnswersExpired(t *testing.T) {
 	}
 }
 
-// TestAckOfALeaseTheReturnStepReturnedInThisApplyAnswersExpired (§4.3 view
-// rule, R-1): an ack late by any margin, with the full budget, has its own
-// lease returned by its own return step, and the header Get reads the
-// snapshot, so it answers expired, not unknown.
+// TestAckOfALeaseTheReturnStepReturnedInThisApplyAnswersExpired (the view
+// rule): an ack late by any margin, with the full budget, has its own lease
+// returned by its own return step, and the header Get reads the snapshot, so
+// it answers expired, not unknown.
 func TestAckOfALeaseTheReturnStepReturnedInThisApplyAnswersExpired(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1709,8 +1707,8 @@ func TestDoubleAckBeforeAndAfterTheOriginalDeadline(t *testing.T) {
 	}
 }
 
-// TestUnknownLeaseAckStillReturnsExpiredLeases (CA-3, CA-9): the ack of an
-// unknown lease is an in-band answer, so the apply commits the return step.
+// TestUnknownLeaseAckStillReturnsExpiredLeases: the ack of an unknown lease
+// is an in-band answer, so the apply commits the return step.
 func TestUnknownLeaseAckStillReturnsExpiredLeases(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1729,8 +1727,8 @@ func TestUnknownLeaseAckStillReturnsExpiredLeases(t *testing.T) {
 	}
 }
 
-// TestReleaseReturnsNowAndCountsTowardK (CA-10): released entries are available
-// at once and their next delivery counts the release.
+// TestReleaseReturnsNowAndCountsTowardK: released entries are available at once
+// and their next delivery counts the release.
 func TestReleaseReturnsNowAndCountsTowardK(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1756,8 +1754,8 @@ func TestReleaseReturnsNowAndCountsTowardK(t *testing.T) {
 	}
 }
 
-// TestExtendOfAnExpiredLeaseAnswersExpired (CA-11): an expired lease is not
-// revived; its entries are back in the queue.
+// TestExtendOfAnExpiredLeaseAnswersExpired: an expired lease is not revived;
+// its entries are back in the queue.
 func TestExtendOfAnExpiredLeaseAnswersExpired(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1776,10 +1774,10 @@ func TestExtendOfAnExpiredLeaseAnswersExpired(t *testing.T) {
 	}
 }
 
-// TestReturnStepNeverExceedsTheBatchBound (CA-4, Badger at the floor): two
-// leases of 100 entries of 40 KiB each, claimed under a raised budget as a
-// member before the floor might have, are each larger than the budget. Every
-// verb commits; the leases drain one per apply, the sooner deadline first.
+// TestReturnStepNeverExceedsTheBatchBound (Badger at the floor): two leases
+// of 100 entries of 40 KiB each, claimed under a raised budget as a member
+// before the floor might have, are each larger than the budget. Every verb
+// commits; the leases drain one per apply, the sooner deadline first.
 func TestReturnStepNeverExceedsTheBatchBound(t *testing.T) {
 	for _, s := range badgerDeliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1806,9 +1804,9 @@ func TestReturnStepNeverExceedsTheBatchBound(t *testing.T) {
 	}
 }
 
-// TestClaimReservesItsReturn (§4.4 C-1, Badger at the floor): a claim charges
-// each entry's return, so a lease filled to the budget returns in about half
-// of it. A small lease and a full one expire together and one apply returns
+// TestClaimReservesItsReturn (Badger at the floor): a claim charges each
+// entry's return, so a lease filled to the budget returns in about half of
+// it. A small lease and a full one expire together and one apply returns
 // both: the small one is the exempt unit, and the full one fits what is left
 // only because its claim reserved its return. Then the full one's entries go
 // round to K, back to 'c' each time and to 'x' at the last, every apply
@@ -1852,10 +1850,10 @@ func TestClaimReservesItsReturn(t *testing.T) {
 	}
 }
 
-// TestFirstUnitExemptionsDoNotStack (§4.4 Edge 1): when the return step
-// returns a large lease it is the apply's exempt unit, and a claim's own
-// large first entry must fit what is left: it stays, and the claim answers no
-// items with Returned above zero.
+// TestFirstUnitExemptionsDoNotStack: when the return step returns a large
+// lease it is the apply's exempt unit, and a claim's own large first entry
+// must fit what is left: it stays, and the claim answers no items with
+// Returned above zero.
 func TestFirstUnitExemptionsDoNotStack(t *testing.T) {
 	for _, kind := range []invariantKind{invariantFIFO, invariantLIFO, invariantHeap} {
 		t.Run(kind.String(), func(t *testing.T) {
@@ -1874,9 +1872,9 @@ func TestFirstUnitExemptionsDoNotStack(t *testing.T) {
 	}
 }
 
-// TestHardCapRefusalCommitsTheReturnStep (Q-2, A-12): a heap whose front
-// element is over the hard cap and which holds an expired lease: the claim is
-// refused by name and the expired lease is returned in the same apply.
+// TestHardCapRefusalCommitsTheReturnStep: a heap whose front element is over
+// the hard cap and which holds an expired lease: the claim is refused by name
+// and the expired lease is returned in the same apply.
 func TestHardCapRefusalCommitsTheReturnStep(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, bigStore())
 	s.push(10, 11)
@@ -1894,12 +1892,11 @@ func TestHardCapRefusalCommitsTheReturnStep(t *testing.T) {
 	s.invariants()
 }
 
-// TestClaimEntryHeadroomHoldsAtTheFloor (§4.4 Edge 2): a heap element with an
-// 8 KiB id whose delivery footprint is exactly
-// maxClaimEntryBytes goes round to its K-th return on Badger at the floor. Every
-// apply commits, and the most any one of them adds beyond maxClaimEntryBytes,
-// with Badger's per-key charge, is the headroom a claimed entry needs; it must
-// be at most 32 KiB (stop-and-ask 5).
+// TestClaimEntryHeadroomHoldsAtTheFloor: a heap element with an 8 KiB id whose
+// delivery footprint is exactly maxClaimEntryBytes goes round to its K-th return
+// on Badger at the floor. Every apply commits, and the most any one of them adds
+// beyond maxClaimEntryBytes, with Badger's per-key charge, is the headroom a
+// claimed entry needs; it must be at most 32 KiB.
 func TestClaimEntryHeadroomHoldsAtTheFloor(t *testing.T) {
 	s := newDeliverySubject(t, invariantHeap, openFloorBadger(t))
 	id := strings.Repeat("i", maxClaimIDBytes)
@@ -1954,12 +1951,12 @@ func TestClaimEntryHeadroomHoldsAtTheFloor(t *testing.T) {
 	}
 }
 
-// TestReleaseOverTheBudgetIsTheExemptUnit (§4.4): a release whose own lease
-// does not fit the whole budget is the apply's exempt unit, and the return step
-// returns nothing in that apply; an expired lease waits for the next verb. The
-// return step a release runs has no exempt unit of its own, which
-// TestReleaseNeverExceedsTheBatchBound pins for the case
-// where the release's lease does fit.
+// TestReleaseOverTheBudgetIsTheExemptUnit: a release whose own lease does not
+// fit the whole budget is the apply's exempt unit, and the return step returns
+// nothing in that apply; an expired lease waits for the next verb. The return
+// step a release runs has no exempt unit of its own, which
+// TestReleaseNeverExceedsTheBatchBound pins for the case where the release's
+// lease does fit.
 func TestReleaseOverTheBudgetIsTheExemptUnit(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -1981,12 +1978,11 @@ func TestReleaseOverTheBudgetIsTheExemptUnit(t *testing.T) {
 	}
 }
 
-// TestReleaseNeverExceedsTheBatchBound (claim-ack-spec §4.4 "Release asks the
-// return step to leave room"): the return step a release
-// runs has no exempt unit, so an expired lease whose entry is larger than what
-// the release leaves free stays out, and the release always fits the floor
-// batch. With the exemption the large entry was returned in the same apply as a
-// near-budget lease, and the release was refused as too large on every retry.
+// TestReleaseNeverExceedsTheBatchBound: the return step a release runs has no
+// exempt unit, so an expired lease whose entry is larger than what the release
+// leaves free stays out, and the release always fits the floor batch. With the
+// exemption the large entry was returned in the same apply as a near-budget
+// lease, and the release was refused as too large on every retry.
 func TestReleaseNeverExceedsTheBatchBound(t *testing.T) {
 	for _, s := range badgerDeliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -2030,10 +2026,9 @@ func TestReleaseNeverExceedsTheBatchBound(t *testing.T) {
 	}
 }
 
-// TestDeleteOfAReturnedEntryDropsItsCount (claim/ack build stop-and-ask 7): a
-// remover of a 0x04 key deletes the returned entry's 'c' record with it. The
-// seeded model deletes on queues only, so the heap's drop in
-// HeapStore.deleteWhere is pinned here.
+// TestDeleteOfAReturnedEntryDropsItsCount: a remover of a 0x04 key deletes
+// the returned entry's 'c' record with it. The seeded model deletes on queues
+// only, so the heap's drop in HeapStore.deleteWhere is pinned here.
 func TestDeleteOfAReturnedEntryDropsItsCount(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {
@@ -2067,12 +2062,12 @@ func TestDeleteOfAReturnedEntryDropsItsCount(t *testing.T) {
 	}
 }
 
-// TestAckOfALeaseTheForwardJumpGuardReturnedAnswersExpired (claim-ack-spec
-// §4.5, §4.11): a lease granted while the owner's clock was a day ahead has a
-// deadline further than MaxLeaseMs from a corrected now. The return step's
-// guard returns it in the ack's own apply, and the ack must answer expired. If
-// namedLease treated it as live, the ack would count its entries a second time
-// (acked 2 after the 2 returned).
+// TestAckOfALeaseTheForwardJumpGuardReturnedAnswersExpired: a lease granted
+// while the owner's clock was a day ahead has a deadline further than
+// MaxLeaseMs from a corrected now. The return step's guard returns it in the
+// ack's own apply, and the ack must answer expired. If namedLease treated it
+// as live, the ack would count its entries a second time (acked 2 after the 2
+// returned).
 func TestAckOfALeaseTheForwardJumpGuardReturnedAnswersExpired(t *testing.T) {
 	for _, s := range deliverySubjects(t) {
 		t.Run(s.name, func(t *testing.T) {

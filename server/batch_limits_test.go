@@ -26,8 +26,8 @@ func newSocialCountingServer(t *testing.T, users int) (*Server, *syncCountingKV)
 	return s, kv
 }
 
-// TestBatchGroupCommits is T-10 on one node: 21 pushes to 21 buckets cost
-// exactly one kv.Sync, and none under unsafe_ack_before_sync. Break: one
+// TestBatchGroupCommits: on one node, 21 pushes to 21 buckets cost exactly
+// one kv.Sync, and none under unsafe_ack_before_sync. Break: one
 // acknowledgeDurably per item, in series, gives 21.
 func TestBatchGroupCommits(t *testing.T) {
 	s, kv := newSocialCountingServer(t, 21)
@@ -48,9 +48,9 @@ func TestBatchGroupCommits(t *testing.T) {
 	}
 }
 
-// TestBatchSyncFailureMarksWrites is T-18: when the batch's one sync fails,
-// every write answered a success is answered unknown with the not-durable
-// text, and reads are unchanged.
+// TestBatchSyncFailureMarksWrites: when the batch's one sync fails, every
+// write answered a success is answered unknown with the not-durable text, and
+// reads are unchanged.
 func TestBatchSyncFailureMarksWrites(t *testing.T) {
 	s, kv := newSocialCountingServer(t, 2)
 	kv.failWith = errors.New("input/output error")
@@ -68,7 +68,7 @@ func TestBatchSyncFailureMarksWrites(t *testing.T) {
 	batchAnswerField(t, answers[1], "the read")
 }
 
-// TestBatchReplyBudget is T-15 on one node, at the smallest budget (1 MiB):
+// TestBatchReplyBudget, on one node, at the smallest budget (1 MiB):
 // (a) reads past the budget answer RESULT_TOO_LARGE with the budget and the
 // bytes charged before them, while the writes beside them are answered
 // applied; (b) keyed updates past the budget are applied and answered
@@ -168,7 +168,8 @@ func TestBatchReplyBudget(t *testing.T) {
 	})
 }
 
-// TestBatchReadsTakeQuerySlots is T-16 on one node.
+// TestBatchReadsTakeQuerySlots: a batch's reads count against the query
+// slots.
 func TestBatchReadsTakeQuerySlots(t *testing.T) {
 	t.Run("a read waits for a slot while its batch's writes run", func(t *testing.T) {
 		s := newSocialServer(t, 2)
@@ -248,10 +249,10 @@ func requireWithin(t *testing.T, limit time.Duration, what string, run func()) {
 	}
 }
 
-// TestBatchNodeWideItemBound is T-17: five concurrent batches of 100 items,
-// each item held at the apply hook, put at most 256 items in flight on the
-// node and at most 64 of any one batch. Break: drop the semaphore, and the
-// five windows put 320 in flight.
+// TestBatchNodeWideItemBound: five concurrent batches of 100 items, each item
+// held at the apply hook, put at most 256 items in flight on the node and at
+// most 64 of any one batch. Break: drop the semaphore, and the five windows
+// put 320 in flight.
 func TestBatchNodeWideItemBound(t *testing.T) {
 	const batches, perBatch = 5, 100
 	s := newSocialServer(t, batches*perBatch)
@@ -316,9 +317,9 @@ func TestBatchNodeWideItemBound(t *testing.T) {
 	}
 }
 
-// FuzzBatchDecode is T-12: arbitrary bytes and item arrays never panic the
-// decode, the write scan or the depth refusal, and a refusal is a batch
-// refusal with a code.
+// FuzzBatchDecode: arbitrary bytes and item arrays never panic the decode,
+// the write scan or the depth refusal, and a refusal is a batch refusal with
+// a code.
 func FuzzBatchDecode(f *testing.F) {
 	seed := func(v any) {
 		raw, err := bson.Marshal(v)

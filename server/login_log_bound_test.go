@@ -45,11 +45,9 @@ func TestLoginAttemptLogsAreBounded(t *testing.T) {
 	attempts := []struct {
 		name    string
 		request AuthRequest
-		peer    bool
 	}{
-		{"wrong password on the driver port", long, false},
-		{"protocol mismatch", mismatched, false},
-		{"user credentials on the internode port", long, true},
+		{"wrong password on the driver port", long},
+		{"protocol mismatch", mismatched},
 	}
 	for _, attempt := range attempts {
 		payload, err := bson.Marshal(attempt.request)
@@ -59,7 +57,7 @@ func TestLoginAttemptLogsAreBounded(t *testing.T) {
 		if len(payload) > transport.PreAuthFrameLength {
 			t.Fatalf("%s: payload is %d bytes, over the before-login limit the test means to stay under", attempt.name, len(payload))
 		}
-		sess := &transport.Session{RemoteAddr: "198.51.100.7:4000", Peer: attempt.peer}
+		sess := &transport.Session{RemoteAddr: "198.51.100.7:4000"}
 		ctx := transport.WithSession(context.Background(), sess)
 		answer, err := handleAuth(ctx, transport.NewFrame(transport.OpAuth, payload), am, s, logger)
 		if err != nil || answer.Opcode != transport.OpAuthFail {

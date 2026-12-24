@@ -9,10 +9,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestASessionRecallsItsOwnLinesAndKeepsNoHistoryOnDisk is the guard for the
-// owner's decision of 2026-10-11: the REPL recalls the lines typed in the
-// running session — Up and Down walk them — and nothing is read from or written
-// to disk.
+// TestASessionRecallsItsOwnLinesAndKeepsNoHistoryOnDisk guards one decision:
+// the REPL recalls the lines typed in the running session — Up and Down walk
+// them — and nothing is read from or written to disk.
 //
 // Both halves are asserted on one real session: a stub server, a terminal at
 // both ends, and a statement run twice, the second time by pressing Up. The

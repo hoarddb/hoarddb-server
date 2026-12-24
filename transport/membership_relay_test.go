@@ -46,7 +46,7 @@ func TestMembershipRelayMessagesRoundTripOnTheControlChannel(t *testing.T) {
 	}
 }
 
-// TestMembershipRelayLayoutIsThePlans pins the bytes of plan section 2.1.
+// TestMembershipRelayLayoutIsThePlans pins the bytes.
 func TestMembershipRelayLayoutIsThePlans(t *testing.T) {
 	raw, err := (MembershipRelay{RequestID: [16]byte{9}, Cmd: MembershipJoin, Witness: true, NodeID: "ab", DataAddr: "h:1"}).appendBody(nil)
 	if err != nil {

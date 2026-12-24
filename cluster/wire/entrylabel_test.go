@@ -7,9 +7,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestARingEntryCarriesNoLabelAndTheReaderStillNamesTheBucket (storage-format slice A, F6):
-// an owner's entry and a copy's entry carry an empty bucket label, and EntryBucketLabel
-// derives "<dbID>.<bucketID>" from the key's database id and the body's bucket id.
+// TestARingEntryCarriesNoLabelAndTheReaderStillNamesTheBucket: an owner's entry and a
+// copy's entry carry an empty bucket label, and EntryBucketLabel derives
+// "<dbID>.<bucketID>" from the key's database id and the body's bucket id.
 func TestARingEntryCarriesNoLabelAndTheReaderStillNamesTheBucket(t *testing.T) {
 	fx := newFixture(t)
 	fx.mustWrite(testSlot, "p1")

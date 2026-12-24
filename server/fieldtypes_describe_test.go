@@ -7,8 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// describe shows a declaration (typed-fields spec §8.3 "describe bucket's
-// shape", D-2, D-3; build doc TF-5 step 5.5).
+// describe shows a declaration.
 
 func TestFieldTypeTextPrintsTheCanonicalForm(t *testing.T) {
 	for _, printed := range []struct {

@@ -38,7 +38,7 @@ func TestFaultyLogCoversTheUnsyncedPath(t *testing.T) {
 	log.fault.failing.Store(false)
 
 	// The latency is charged once per write, at the flush: the append runs under the pair lock, and a
-	// delay there would serialise writers that the split exists to let share one flush (review min-1).
+	// delay there would serialise writers that the split exists to let share one flush.
 	const slow = 50 * time.Millisecond
 	log.fault.slowNanos.Store(int64(slow))
 	start := time.Now()

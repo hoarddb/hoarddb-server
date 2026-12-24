@@ -102,10 +102,10 @@ func TestRestoreOfAMaximumSizeElement(t *testing.T) {
 	})
 }
 
-// TestRestoreMemoryIsBoundedByOneFrame is a measurement (section 2.1): a dump much bigger than
-// a frame is restored through a transport that answers at once, and the test reports the most
-// heap the restore held above where it began. It asserts that the peak stays under a few frames
-// and nowhere near the size of the file, which is what holding a bucket would cost.
+// TestRestoreMemoryIsBoundedByOneFrame is a measurement: a dump much bigger than a frame is
+// restored through a transport that answers at once, and the test reports the most heap the
+// restore held above where it began. It asserts that the peak stays under a few frames and
+// nowhere near the size of the file, which is what holding a bucket would cost.
 func TestRestoreMemoryIsBoundedByOneFrame(t *testing.T) {
 	const entities, elementsPerEntity, elementBytes = 80, 4, 600 << 10
 	path := writeLargeRestoreDump(t, entities, 1, elementsPerEntity, elementBytes)
@@ -225,9 +225,8 @@ func TestRestoreMemoryBoundBitesWhenTheRestoreHoldsTheBucket(t *testing.T) {
 // scripted transport, which records the frames and so would hold the whole file.
 type frameDroppingTransport struct{ scripted *scriptedRestoreTransport }
 
-func (f *frameDroppingTransport) NextRequestID() [16]byte { return f.scripted.NextRequestID() }
-func (f *frameDroppingTransport) close() error            { return nil }
-func (f *frameDroppingTransport) Send(_ context.Context, ops []restoreOp, _ [16]byte) ([]ringDocAnswer, error) {
+func (f *frameDroppingTransport) close() error { return nil }
+func (f *frameDroppingTransport) Send(_ context.Context, ops []restoreOp, _ *ringFrame) ([]ringDocAnswer, error) {
 	return make([]ringDocAnswer, len(ops)), nil
 }
 
@@ -261,12 +260,11 @@ func writeManyBucketDump(t *testing.T, buckets int) string {
 	return filepath.Join(dir, "many.hoarddump")
 }
 
-// TestRestoreOneThousandBuckets is a measurement (section 2.1), size-gated: it restores a
-// dump of 1,000 buckets of one entity each into a fresh ring, asserts that every bucket and
-// entity is there, and reports the milliseconds per bucket of the whole restore and of the one
-// read each bucket costs before its create (DescribeBucket, the check that the name is free).
-// The figures are those of the host the test ran on and are published only with that host's
-// name.
+// TestRestoreOneThousandBuckets is a measurement, size-gated: it restores a dump of 1,000
+// buckets of one entity each into a fresh ring, asserts that every bucket and entity is there,
+// and reports the milliseconds per bucket of the whole restore and of the one read each bucket
+// costs before its create (DescribeBucket, the check that the name is free). The figures are
+// those of the host the test ran on and are published only with that host's name.
 func TestRestoreOneThousandBuckets(t *testing.T) {
 	if os.Getenv("RINGCLI_LARGE_TESTS") != "1" {
 		t.Skip("set RINGCLI_LARGE_TESTS=1")
@@ -313,7 +311,7 @@ func TestRestoreOneThousandBuckets(t *testing.T) {
 
 // TestRestoreRetainedBytesPerLinkedBucket is a measurement, size-gated: it reports what pass 2
 // and the applier keep in memory for each bucket that declares a link, for a bucket of 2 fields
-// and one of 8 (the shape of the rule 11 example), and asserts only that the cost stays under
+// and one of 8 (the shape of the full example), and asserts only that the cost stays under
 // 4 KiB a bucket. The page quotes these figures; they are heap bytes on the host that ran the
 // test, and grow with the number of fields.
 func TestRestoreRetainedBytesPerLinkedBucket(t *testing.T) {

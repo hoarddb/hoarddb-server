@@ -13,19 +13,18 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// The raw-byte index rebuild differential (bson-codec-spec 7.2, build doc
-// step 7a, path "index rebuild"). A rebuild walked every stored document of
-// the bucket and decoded it into a map to compute its entries, although an
-// entry reads only the index's own top-level fields. The oracle below is that
-// map path, copied from server/index_rebuild.go:(*Server).writeRebuiltEntries
-// as it stood before the move (next at bbf315c7). The tests run the oracle
-// and the server's rebuild over the same stored documents, one after the
-// other from a cleared range, and compare the documents walked, the
-// conflicts, the error, and every entry written.
+// The raw-byte index rebuild differential (path "index rebuild"). A rebuild
+// walked every stored document of the bucket and decoded it into a map to
+// compute its entries, although an entry reads only the index's own top-level
+// fields. The oracle below is that map path, copied from
+// server/index_rebuild.go:(*Server).writeRebuiltEntries as it stood before the
+// move. The tests run the oracle and the server's rebuild over the same stored
+// documents, one after the other from a cleared range, and compare the
+// documents walked, the conflicts, the error, and every entry written.
 //
 // store.EntryKey's input does not change (it still takes the map, now of the
-// indexed fields only), so TestEntryKeyMatchesTheMapInput is not needed (build
-// doc step 7a, index rebuild row).
+// indexed fields only), so TestEntryKeyMatchesTheMapInput is not needed (index
+// rebuild row).
 
 // oracleWriteRebuiltEntries is writeRebuiltEntries as it was.
 func (s *Server) oracleWriteRebuiltEntries(bucket *inMemoryBucket, targets []store.IndexSpec) (int, map[uint16]rebuildConflict, error) {
@@ -286,7 +285,7 @@ func writeStoredBytes(t *testing.T, s *Server, bucket *inMemoryBucket, key strin
 
 // BenchmarkRawPathIndexRebuild is a rebuild of one index over the 2,000
 // ten-field documents of the raw-path benchmarks, through the map path and
-// through the field read (bson-codec-spec 9.2: informational, not a gate).
+// through the field read (informational, not a gate).
 func BenchmarkRawPathIndexRebuild(b *testing.B) {
 	s := seedRawPathBench(b)
 	bucket, err := s.resolveBucket("bench", "docs")

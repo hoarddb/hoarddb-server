@@ -9,14 +9,14 @@ import (
 )
 
 // Claim/ack build step 16: ownership changes, snapshots, replay and the budget
-// on unequal members (claim-ack-spec 4.4, 6.2 to 6.5, 11.1). The delivery keys
-// travel because they are keys of the bucket's range, and the ten delivery
-// fields because they are fields of store.BucketState.
+// on unequal members. The delivery keys travel because they are keys of the
+// bucket's range, and the ten delivery fields because they are fields of
+// store.BucketState.
 
-// TestAckOfALeaseOfAnotherBucketIsUnknown is the recreated row (CA-21): a
-// bucket dropped and created again under its name has a new incarnation, so a
-// lease id of the old one answers unknown, even when a header under that id
-// is planted in the new range. Guard: skip the tag check in the store's lease
+// TestAckOfALeaseOfAnotherBucketIsUnknown is the recreated row: a bucket
+// dropped and created again under its name has a new incarnation, so a lease
+// id of the old one answers unknown, even when a header under that id is
+// planted in the new range. Guard: skip the tag check in the store's lease
 // lookup.
 func TestAckOfALeaseOfAnotherBucketIsUnknown(t *testing.T) {
 	s, _ := leaseServer(t)

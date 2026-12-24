@@ -82,7 +82,7 @@ func TestSettleNoEffectConsumesOnlyAReplayedRecordedFailure(t *testing.T) {
 
 // TestSettleNoEffectSettlesAReplayedRecordedFailure: quietly for an update of
 // one document, and for a filtered one with ErrNotReplayedOutOfOrder beneath
-// the mark (SA-27), the record settled either way.
+// the mark, the record settled either way.
 func TestSettleNoEffectSettlesAReplayedRecordedFailure(t *testing.T) {
 	replayed := ApplyInfo{Seq: 2, Replay: true, Record: true}
 	t.Run("quiet", func(t *testing.T) {

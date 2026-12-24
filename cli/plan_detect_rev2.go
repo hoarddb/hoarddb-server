@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// planVisibilityShapes is the predicate table of spec section 16.2: the word a
-// trace line carries, the reduction it earns, and whether the number of
-// containers per principal decides the fit.
+// planVisibilityShapes is the predicate table: the word a trace line carries,
+// the reduction it earns, and whether the number of containers per principal
+// decides the fit.
 var planVisibilityShapes = []struct {
 	Word, Reduction string
 	DecidedByFan    bool

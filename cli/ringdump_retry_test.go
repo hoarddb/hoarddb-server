@@ -49,8 +49,8 @@ func dumpRetryStub(t *testing.T) *dumpStub {
 	}
 }
 
-// dumpRetryOwnerDown and dumpRetryStateMoved are the two refusals a moving slot answers
-// (section 3.5): the ring says the slot moved, or that its owner is down.
+// dumpRetryOwnerDown and dumpRetryStateMoved are the two refusals a moving slot
+// answers: the ring says the slot moved, or that its owner is down.
 func dumpRetryOwnerDown() error {
 	return &ring.Error{Code: ringwire.CodeOwnerDown,
 		Message: "the node that owns this slot is down. Run 'nodes' to see the members, then run the command again."}
@@ -87,9 +87,8 @@ func dumpRetryCursorsFor(calls dumpStubCalls, key string) [][]byte {
 // List page are refused, and the second StoreList page of a field refuses once. Every
 // attempt that mattered was asked with the same cursor, the dump exits 0, and the records
 // after the header are those of the same stub without failures, for --parallel 1 and
-// --parallel 4: a worker retries its page the same way the serial path does (section 3.5,
-// section 3.2 item 7: a retry of a call that returned nothing, never a re-read of an
-// entity).
+// --parallel 4: a worker retries its page the same way the serial path does (a retry of a
+// call that returned nothing, never a re-read of an entity).
 func TestDumpRetriesAPageThatAnswersOwnerDown(t *testing.T) {
 	referenceDir := t.TempDir()
 	referencePath := filepath.Join(referenceDir, "reference.hoarddump")
@@ -183,7 +182,7 @@ func TestDumpRetriesAPageThatAnswersOwnerDown(t *testing.T) {
 
 // TestDumpStopsAfterFiveRefusedAttemptsOfAPage: a page the ring keeps refusing is asked
 // for exactly five times and then ends the run as a failure of its own class, writing
-// neither the final name nor a .partial file, and the line names the fix (section 3.5).
+// neither the final name nor a .partial file, and the line names the fix.
 func TestDumpStopsAfterFiveRefusedAttemptsOfAPage(t *testing.T) {
 	dumpShortRetryWait(t)
 	stub := dumpRetryStub(t)
@@ -228,10 +227,10 @@ func TestDumpStopsAfterFiveRefusedAttemptsOfAPage(t *testing.T) {
 // TestDumpDoesNotRetryOtherRefusals: a permission refusal and an error the ring did not
 // answer each end the run on the first attempt with their own exit class. A retry is only
 // for a page the ring refused because a slot moved, its owner is down, or the client's view
-// of the owner is stale (C2's retry set, cli/ringdump_retry.go:ringDumpPageRefusal).
+// of the owner is stale (the retry set, cli/ringdump_retry.go:ringDumpPageRefusal).
 //
-// The NOT_OWNER row this test used to carry was deleted in C2: the driver routes a keyed read
-// by its own view, so NOT_OWNER and STALE_EPOCH became retryable, and
+// The NOT_OWNER row this test used to carry is gone: the driver routes a keyed read by its
+// own view, so NOT_OWNER and STALE_EPOCH became retryable, and
 // TestC2APageRefusedNotOwnerOrStaleEpochIsRetried is the test that now owns them. Keeping the
 // row would assert the opposite of the card's contract.
 func TestDumpDoesNotRetryOtherRefusals(t *testing.T) {

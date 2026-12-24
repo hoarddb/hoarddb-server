@@ -7,8 +7,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestAStoreVerbThatDoesNotFitTheFieldNamesTheDatabaseBucketAndField: [rule 3: the refusal of a verb on a field
-// of the wrong store type names the database, bucket and field, the type the field is declared as, what the verb
+// TestAStoreVerbThatDoesNotFitTheFieldNamesTheDatabaseBucketAndField: [the refusal of a verb on a field of the
+// wrong store type names the database, bucket and field, the type the field is declared as, what the verb
 // takes, and the command that lists the bucket's fields].
 func TestAStoreVerbThatDoesNotFitTheFieldNamesTheDatabaseBucketAndField(t *testing.T) {
 	node, _ := u63Fresh(t)

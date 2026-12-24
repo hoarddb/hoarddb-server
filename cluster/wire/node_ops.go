@@ -16,13 +16,14 @@ const maxPeekCount = 100
 type fieldCall struct {
 	storeCall
 	engine store.FieldEngine
+	// pin is the dump snapshot a store list or count reads through; zero reads the live store.
+	pin pinRead
 }
 
 // engineType is the declared store type of the field, as a developer wrote it.
 func (c fieldCall) engineType() string { return c.engine.String() + "Store" }
 
-// verbStoreTypes is, per verb, the store types it takes (conventions section 9.1), worded
-// for a refusal.
+// verbStoreTypes is, per verb, the store types it takes, worded for a refusal.
 var verbStoreTypes = map[string]string{
 	"push": "a fifoStore, lifoStore or heapStore",
 	"pop":  "a fifoStore, lifoStore or heapStore",

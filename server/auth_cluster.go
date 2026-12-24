@@ -10,10 +10,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/clusterpepper"
 )
 
-// A cluster member's user store (ring user store spec 5.5, 6.3, 7.3): the rows of the cluster's
-// replicated table, installed by the table follower, checked under the cluster's password key.
-// Nothing is read from or written to users.json, and no path but the follower writes the
-// in-memory store. Rule 11: one atomic pointer per node; nothing per bucket, store or user.
+// A cluster member's user store: the rows of the cluster's replicated table, installed by the
+// table follower, checked under the cluster's password key. Nothing is read from or written to
+// users.json, and no path but the follower writes the in-memory store. Cost: one atomic
+// pointer per node; nothing per bucket, store or user.
 
 // clusterPasswordKey is where a cluster member's AuthManager takes the cluster's password key:
 // the ring node (wire.Node.PasswordKey). It answers an error with the case's rule 3 text when
@@ -31,9 +31,9 @@ var ErrUsersInCluster = errors.New("this node is a cluster member: its users liv
 	"(create_user, alter_user, drop_user, grant_role, revoke_role, as ringclient and current drivers send them). " +
 	"The hoarddb CLI's user statements do not reach them in this build. Nothing was changed")
 
-// ErrResetPasswordInCluster is the refusal of the offline reset on a cluster member (ring user
-// store spec 6.7): its users live in the cluster's replicated state, which a stopped node cannot
-// change, and it keeps no users.json.
+// ErrResetPasswordInCluster is the refusal of the offline reset on a cluster member: its users
+// live in the cluster's replicated state, which a stopped node cannot change, and it keeps no
+// users.json.
 var ErrResetPasswordInCluster = errors.New("--reset-password does not work on a cluster with more than one voter: users live in the cluster's replicated state, which a stopped node cannot change. " +
 	"Start the cluster, log in on any node as another administrator (an account with user-manager or root), and run 'alter user <name> password'. " +
 	"If no other administrator can log in, the cluster's users cannot be recovered offline: the reset works only on a cluster whose single voter is the node it runs on. See \"Keep two administrators\" in the user-management page")
@@ -77,11 +77,11 @@ var clusterOffMarkers = []struct{ file, description string }{
 // auth.token.key it never used.
 const ClusterOffLeftoverKeyFile = "auth.token.key"
 
-// RefuseClusterOffDirectory stops a start whose data directory a node without a cluster wrote
-// (cluster-always-on spec section 6, D4). That layout is neither read nor converted: its users
-// and its password key are in files this release has no use for, so serving beside them would
-// hide accounts the operator thinks exist. The text names the way out, a dump from the release
-// that wrote the directory and a restore here. It reads only; nothing is created or changed.
+// RefuseClusterOffDirectory stops a start whose data directory a node without a cluster wrote.
+// That layout is neither read nor converted: its users and its password key are in files this
+// release has no use for, so serving beside them would hide accounts the operator thinks exist.
+// The text names the way out, a dump from the release that wrote the directory and a restore
+// here. It reads only; nothing is created or changed.
 //
 // A directory that holds auth.cluster.pepper was a cluster member's, which a node without a
 // cluster never writes. Its auth.token.key is a harmless leftover: the function returns it as

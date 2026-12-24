@@ -25,8 +25,8 @@ func schemaOf(tb testing.TB, entries ...string) *bucketFieldTypes {
 	return &bucketFieldTypes{schema: &declaredSchema{fields: fields}}
 }
 
-// TestUndeclaredFieldsAreAccepted is spec §4.4: a declaration constrains the
-// fields it names and says nothing about the others.
+// TestUndeclaredFieldsAreAccepted: a declaration constrains the fields it
+// names and says nothing about the others.
 func TestUndeclaredFieldsAreAccepted(t *testing.T) {
 	declared := schemaOf(t, "Name string")
 	document := wireDecoded(t, bson.D{
@@ -41,7 +41,7 @@ func TestUndeclaredFieldsAreAccepted(t *testing.T) {
 }
 
 // TestNullAndMissingSatisfyOptionalAndFailRequiredInADocument is the document
-// half of spec §4.1 to §4.3.
+// half.
 func TestNullAndMissingSatisfyOptionalAndFailRequiredInADocument(t *testing.T) {
 	declared := schemaOf(t, "Name string", "Age int required", "Meta any required")
 	rows := []struct {
@@ -121,7 +121,7 @@ var benchFields = []struct {
 }
 
 // benchDocument is benchFields decoded the way a handler decodes a frame, so
-// its values are the wire's Go types and not a literal's (spec §9.4).
+// its values are the wire's Go types and not a literal's.
 func benchDocument(tb testing.TB) map[string]interface{} {
 	tb.Helper()
 	encoded := make(bson.D, 0, len(benchFields))
@@ -143,10 +143,10 @@ func benchSchema(tb testing.TB, fieldCount int) *bucketFieldTypes {
 
 var checkSink *typeMismatch
 
-// BenchmarkFieldTypeCheck is the checker's cost per document (spec §9.4):
-// undeclared is the nil test, the others declare 1, 5 and all 20 fields of a
-// wire-decoded 20-field document. The budget is 2 ns undeclared and 40 ns a
-// declared field (stop-and-ask SA-7).
+// BenchmarkFieldTypeCheck is the checker's cost per document: undeclared is
+// the nil test, the others declare 1, 5 and all 20 fields of a wire-decoded
+// 20-field document. The budget is 2 ns undeclared and 40 ns a declared
+// field.
 func BenchmarkFieldTypeCheck(b *testing.B) {
 	document := benchDocument(b)
 	b.Run("undeclared", func(b *testing.B) {
@@ -171,7 +171,7 @@ func BenchmarkFieldTypeCheck(b *testing.B) {
 	}
 }
 
-// gateNanoseconds is the undeclared check's budget (spec §9.1, D-22).
+// gateNanoseconds is the undeclared check's budget.
 const gateNanoseconds = 2.0
 
 // undeclaredCheckNanoseconds measures checkDocument on a bucket that declares
@@ -185,10 +185,10 @@ func undeclaredCheckNanoseconds(document map[string]interface{}) float64 {
 	return float64(measured.T.Nanoseconds()) / float64(measured.N)
 }
 
-// TestUndeclaredBucketPaysNothing is D-22: no allocation on the nil
-// declaration, and at most 2 ns. The time half is asserted without -race: the
-// detector instruments every call and a nil test then costs more than the
-// budget by itself.
+// TestUndeclaredBucketPaysNothing: no allocation on the nil declaration, and
+// at most 2 ns. The time half is asserted without -race: the detector
+// instruments every call and a nil test then costs more than the budget by
+// itself.
 func TestUndeclaredBucketPaysNothing(t *testing.T) {
 	document := benchDocument(t)
 	if allocations := minAllocs(7, 1000, func() { checkSink = checkDocument(undeclaredBucket, document) }); allocations != 0 {
@@ -202,10 +202,10 @@ func TestUndeclaredBucketPaysNothing(t *testing.T) {
 	}
 }
 
-// TestNameScanIsOutsideTheUndeclaredGate (deferred from TF-2): the E-18 scan
-// of every top-level key runs on every bucket, and it is a separate function
-// outside the 2 ns gate. On a 20-key document the undeclared check stays at
-// the gate while the scan, measured separately, costs far more.
+// TestNameScanIsOutsideTheUndeclaredGate: the E-18 scan of every top-level
+// key runs on every bucket, and it is a separate function outside the 2 ns
+// gate. On a 20-key document the undeclared check stays at the gate while the
+// scan, measured separately, costs far more.
 func TestNameScanIsOutsideTheUndeclaredGate(t *testing.T) {
 	if raceEnabled {
 		t.Skip("both costs are asserted without -race")
@@ -233,8 +233,8 @@ func TestNameScanIsOutsideTheUndeclaredGate(t *testing.T) {
 }
 
 // TestPushCreatedArrayIsCheckedOnTheFastPath: $push and $addToSet create a
-// missing array as []interface{} (spec §4.5.4), so an update's result holds
-// both array types, and the check of either allocates nothing.
+// missing array as []interface{}, so an update's result holds both array
+// types, and the check of either allocates nothing.
 func TestPushCreatedArrayIsCheckedOnTheFastPath(t *testing.T) {
 	declared := schemaOf(t, "Tags array")
 	for name, array := range map[string]interface{}{
@@ -252,7 +252,7 @@ func TestPushCreatedArrayIsCheckedOnTheFastPath(t *testing.T) {
 }
 
 // TestAnAcceptedDocumentAllocatesNothing: all twenty declared fields of a
-// wire-decoded document pass without an allocation (spec §4.5.4).
+// wire-decoded document pass without an allocation.
 func TestAnAcceptedDocumentAllocatesNothing(t *testing.T) {
 	document, declared := benchDocument(t), benchSchema(t, len(benchFields))
 	if mismatch := checkDocument(declared, document); mismatch != nil {

@@ -27,15 +27,15 @@ import (
 // hook is: third_party/badger/db_sync_order_linux_test.go:TestSyncCoversRotatedMemtableLogBeforeActive.
 // This file reproduces the node half on that image.
 //
-// State after the store fix of 2026-11-15 (DB.Sync syncs the rotated logs oldest first, then the
-// active one; the badger sync order patch decision): a power cut inside DB.Sync no longer
-// leaves this image, and the tests in Badger's package carry that. The image itself is still
-// reachable: the kernel's own writeback can write the newer log's pages before the older log's, with
-// or without a Sync in flight, and nothing orders that; a write error on the older log followed by a
-// restart leaves it too. The node half below is therefore still a defect, tracked as BUG-0827 (the
-// part BUG-0824 left open), and the test is skipped, not deleted: it is the failing test of
-// whichever fix closes that bug (a replay that does not trust a non-prefix store turns it green; a
-// sync at the rotation makes its image unreachable by writeback and retires it).
+// State after the store fix (DB.Sync syncs the rotated logs oldest first, then the active one; the
+// badger sync order patch decision): a power cut inside DB.Sync no longer leaves this image, and the
+// tests in Badger's package carry that. The image itself is still reachable: the kernel's own writeback
+// can write the newer log's pages before the older log's, with or without a Sync in flight, and nothing
+// orders that; a write error on the older log followed by a restart leaves it too. The node half below
+// is therefore still a defect, tracked as BUG-0827 (the part BUG-0824 left open), and the test is
+// skipped, not deleted: it is the failing test of whichever fix closes that bug (a replay that does not
+// trust a non-prefix store turns it green; a sync at the rotation makes its image unreachable by
+// writeback and retires it).
 
 // bug0824MemLogs lists the memtable logs of the node's store, oldest first.
 func bug0824MemLogs(t *testing.T, dir string) []string {

@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// rootRecord is a valid minimal record for round-trip and validation tests. It came here from the
-// users.json tests (deleted with the users.json store, cluster-always-on step A3): this file is its
-// only remaining user.
+// rootRecord is a valid minimal record for round-trip and validation tests. This file is its only
+// user.
 func rootRecord(username string) UserRecord {
 	return UserRecord{
 		Username: username,

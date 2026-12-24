@@ -20,9 +20,7 @@ import (
 //   - a bare canonical fingerprint (SHA256:<64 hex>), trusted for any host;
 //   - a mapped host:port=SHA256:<hex> entry, trusted only for that address.
 //
-// Mapped keys are registered under both the configured address and its derived
-// internode address, so a value written the way seed_nodes is written still
-// matches the address a dial actually uses. Nothing is paired positionally:
+// Nothing is paired positionally:
 // bare entries are a set and mapped entries are a map, so an unreachable or
 // reordered seed cannot silently retarget the trust.
 type FingerprintSet struct {
@@ -67,11 +65,6 @@ func NewFingerprintSet(expected []string, learned *KnownServers) (*FingerprintSe
 				return nil, fmt.Errorf("seed fingerprint for %s: %w", host, err)
 			}
 			fs.mapped[host] = fp
-			// The configured address is usually the ring address; the dial
-			// uses the internode address. Register both so either matches.
-			if internode, err := InternodePeerAddr(host); err == nil {
-				fs.mapped[internode] = fp
-			}
 			continue
 		}
 		fp, err := ParseFingerprint(entry)

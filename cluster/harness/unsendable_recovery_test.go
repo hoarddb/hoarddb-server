@@ -11,10 +11,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster/harness"
 )
 
-// TestACopyStalledOnAnUnsendableRecordIsRecoveredByReplaceNode (S6, BUG-0946): the recovery the limits page
-// gives for a copy stalled on a record that can never be sent. An oversize
-// record sits in the owner's log, so its copy stays behind; the copy's ring directory is removed
-// and replace-node brings it back, and it holds every acknowledged write. No per-bucket cost added.
+// TestACopyStalledOnAnUnsendableRecordIsRecoveredByReplaceNode (BUG-0946): the recovery the limits page
+// gives for a copy stalled on a record that can never be sent. An oversize record sits in the owner's log,
+// so its copy stays behind; the copy's ring directory is removed and replace-node brings it back, and it
+// holds every acknowledged write. No per-bucket cost added.
 func TestACopyStalledOnAnUnsendableRecordIsRecoveredByReplaceNode(t *testing.T) {
 	const (
 		database = "unsend"

@@ -55,6 +55,24 @@ func TestNoRefusalTextLeavesWithAPlaceholder(t *testing.T) {
 			}
 		})
 	}
+	// A field write the owner refuses names the database, the bucket and the field, and lists
+	// the declared scalars instead of printing "<field>" and "<declared>" with numeric ids
+	// (BUG-1188).
+	fieldTopo := &fakeTopology{committed: testEpoch, self: "n1", members: 3, dbRow: DatabaseInfo{Name: "app"}}
+	fieldSchema := &fakeSchema{name: "users", decl: machine.Declaration{Fields: machine.FieldTable{Entries: []machine.FieldEntry{{ID: 1, Type: "string", Name: "Name"}}}}}
+	fieldWriter := NewWriter(WriterConfig{Topology: fieldTopo, Schema: fieldSchema, Clock: fixedClock{}})
+	t.Run(cluster.CodeFieldType.String()+" from the writer", func(t *testing.T) {
+		err := fieldWriter.refusal(cluster.CodeFieldType, WriteRequest{Slot: 7, DBID: testDB, Op: cluster.Op{BucketID: testBucket, Fields: []cluster.FieldOp{{FieldID: 1}}}}, cluster.Position{}, nil)
+		text := u57refusal(t, err)
+		for _, want := range []string{"app.users", `field "Name"`, "declared: Name"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s from the writer says %q, want it to contain %q", cluster.CodeFieldType, text, want)
+			}
+		}
+		if strings.Contains(text, "<") {
+			t.Errorf("%s from the writer left a placeholder in its text: %q", cluster.CodeFieldType, text)
+		}
+	})
 }
 
 // TestTheBucketDroppingTextSaysTheSweepIsInProgress: the refusal is raised from the drop's
@@ -132,5 +150,62 @@ func TestTheNoQuorumTextNamesTheAgeOfTheLastRound(t *testing.T) {
 	writer := NewWriter(WriterConfig{Topology: topology, Schema: &fakeSchema{}, Clock: fixedClock{}, Lease: lease})
 	if got := u57refusal(t, writer.refusal(cluster.CodeNoQuorum, WriteRequest{Slot: 7, DBID: 1}, cluster.Position{}, nil)); got != want {
 		t.Errorf("the writer says %q, want %q", got, want)
+	}
+}
+
+// TestFieldTypeRefusalNamesOnlyWhatIsPasteable: the owner's FIELD_TYPE text lists the declared
+// scalars (never a store field), names a refused id that is declared by its name and type, and for
+// an id no live table holds (undeclared or retired) states the id as a clause with no '#' and no
+// 'alter bucket ... add' line it could not fill (BUG-1188).
+// [BREAK: the loop never picks the refused id; ignore guard ids; hardcode declared; treat every id as not live]
+func TestFieldTypeRefusalNamesOnlyWhatIsPasteable(t *testing.T) {
+	topo := &fakeTopology{committed: testEpoch, self: "n1", members: 3, dbRow: DatabaseInfo{Name: "app"}}
+	table := machine.FieldTable{
+		Entries: []machine.FieldEntry{
+			{ID: 2, Type: "string", Name: "Name"},
+			{ID: 3, Type: "int", Name: "Age"},
+			{ID: 4, Type: "fifoStore", Name: "Purchases"},
+		},
+		Retired: []machine.RetiredID{{ID: 7}},
+	}
+	schema := &fakeSchema{name: "users", decl: machine.Declaration{BucketID: testBucket, Fields: table}}
+	writer := NewWriter(WriterConfig{Topology: topo, Schema: schema, Clock: fixedClock{}})
+	fields := func(ids ...uint16) []cluster.FieldOp {
+		ops := make([]cluster.FieldOp, len(ids))
+		for i, id := range ids {
+			ops[i].FieldID = id
+		}
+		return ops
+	}
+	const declared = "declared: Name, Age)"
+	rows := []struct {
+		name string
+		op   cluster.Op
+		want []string
+	}{
+		{"declared then undeclared id in a write", cluster.Op{BucketID: testBucket, Fields: fields(2, 9)},
+			[]string{"field id 9 is not declared in app.users", declared}},
+		{"undeclared id only in the guard", cluster.Op{BucketID: testBucket, Fields: fields(2), Guard: []cluster.GuardTerm{{FieldID: 9}}},
+			[]string{"field id 9 is not declared in app.users", declared}},
+		{"retired id", cluster.Op{BucketID: testBucket, Fields: fields(3, 7)},
+			[]string{"field id 7 is not declared in app.users", declared}},
+		{"no field written", cluster.Op{BucketID: testBucket},
+			[]string{"field id unknown is not declared", declared}},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			text := u57refusal(t, writer.refusal(cluster.CodeFieldType, WriteRequest{Slot: 7, DBID: testDB, Op: row.op}, cluster.Position{}, nil))
+			for _, want := range row.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("says %q, want it to contain %q", text, want)
+				}
+			}
+			if strings.Contains(text, "#") || strings.Contains(text, "add #") || strings.Contains(text, "<") {
+				t.Errorf("says %q, want no '#' and no placeholder", text)
+			}
+			if strings.Contains(text, "Purchases") {
+				t.Errorf("says %q, want the store field left out of declared", text)
+			}
+		})
 	}
 }

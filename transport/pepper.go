@@ -7,11 +7,10 @@ import (
 	"log/slog"
 )
 
-// The cluster pepper hand-out (ring user store spec 5.3): a data member that holds no pepper asks a
-// member that does. Both kinds ride the control channel, whose admission is the proof of
-// membership (a pinned key for a committed member of this cluster); the identity channel, which
-// admits any pinned key, never carries them. The pepper's bytes exist on the wire only inside that
-// pinned TLS session.
+// The cluster pepper hand-out: a data member that holds no pepper asks a member that does. Both
+// kinds ride the control channel, whose admission is the proof of membership (a pinned key for a
+// committed member of this cluster); the identity channel, which admits any pinned key, never
+// carries them. The pepper's bytes exist on the wire only inside that pinned TLS session.
 
 const (
 	// KindPepperRequest is PEPPER_REQUEST: [nonce:16]. The asker's identity is the handshake's.

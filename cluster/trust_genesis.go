@@ -13,11 +13,11 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// The trust chain of a cluster (replication admission spec 4.4 and 4.5). The founder mints one
-// genesis record and signs it with the cluster's anchor key: that signature is the only thing the
-// anchor ever makes for admission. Every later change to who is a member, and with which key, is a
-// ledger entry signed by voters the entries before it establish (trust_ledger.go). A joiner that
-// holds nothing but the anchor's key id replays the two and ends with the keys of every member.
+// The trust chain of a cluster. The founder mints one genesis record and signs it with the
+// cluster's anchor key: that signature is the only thing the anchor ever makes for admission.
+// Every later change to who is a member, and with which key, is a ledger entry signed by voters
+// the entries before it establish (trust_ledger.go). A joiner that holds nothing but the anchor's
+// key id replays the two and ends with the keys of every member.
 
 // genesisVersion is the "v" field of a genesis record.
 const genesisVersion = 1
@@ -36,9 +36,9 @@ const (
 // trustKeyBytes is the size of the only key kind the ledger holds: ed25519.
 const trustKeyBytes = ed25519.PublicKeySize
 
-// TrustRow is the exact row an admission signs (spec 4.4): who the member is, where it is dialled
-// and the key every peer verifies its connections against. A signature over it cannot be lifted
-// onto another id, address, key or incarnation.
+// TrustRow is the exact row an admission signs: who the member is, where it is dialled and the
+// key every peer verifies its connections against. A signature over it cannot be lifted onto
+// another id, address, key or incarnation.
 type TrustRow struct {
 	ID string
 	// PublicKey is the member's own ed25519 key, the one its serving certificate carries.

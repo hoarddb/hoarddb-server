@@ -18,7 +18,7 @@ import (
 )
 
 // The tests of this file pin the guards of fetch-through that no other test could fail: each
-// one was a mutation of the review that left every test green.
+// one was a mutation that left every other test green.
 
 // TestDeclaredExpandChecksTheSessionMayReadTheFarBucket: [GUARD a declared reference is
 // authorized like a named one: a session that may not read the far bucket gets the generic

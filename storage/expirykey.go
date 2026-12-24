@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// The kind byte of an expiry key is the expiry spec's own numbering (§3.1), not a
+// The kind byte of an expiry key is the expiry spec's own numbering, not a
 // document class byte: a document class byte is an Op, and an expiry key is no op.
 const (
 	// ExpiryKindDocument names a bucket-form entry: the whole document leaves.

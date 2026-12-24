@@ -18,9 +18,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The read cache on a real cluster (read-cache build doc, S6): the pieces of the invalidation
-// that only a cluster has, the copy's apply, a reseed and a range that moves away. Each runs
-// with a document cache on every node.
+// The read cache on a real cluster: the pieces of the invalidation that only a cluster has,
+// the copy's apply, a reseed and a range that moves away. Each runs with a document cache on
+// every node.
 
 // cachedName is the name field of a document the harness's bucket declares.
 func cachedName(t *testing.T, doc wire.Document) string {

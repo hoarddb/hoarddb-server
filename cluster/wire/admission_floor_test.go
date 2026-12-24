@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// TestAnAdmissionFromABehindMemberDoesNotLowerTheFloor: [GUARD BUG-0877 review F4 (B): the floor
-// keeps the highest admitting state_seq; a second admit from a member at a lower state_seq leaves
-// it where it is, so the driver never judges states the first admitter had already passed].
-// BREAK: make noteAdmission store the last value instead of keeping the highest.
+// TestAnAdmissionFromABehindMemberDoesNotLowerTheFloor: [GUARD BUG-0877: the floor keeps the
+// highest admitting state_seq; a second admit from a member at a lower state_seq leaves it where
+// it is, so the driver never judges states the first admitter had already passed]. BREAK: make
+// noteAdmission store the last value instead of keeping the highest.
 func TestAnAdmissionFromABehindMemberDoesNotLowerTheFloor(t *testing.T) {
 	var parts clusterParts
 	parts.noteAdmission(40)
@@ -22,10 +22,10 @@ func TestAnAdmissionFromABehindMemberDoesNotLowerTheFloor(t *testing.T) {
 	}
 }
 
-// TestTheFloorIsRecordedBeforeTheAdmitOpensRaft: [GUARD BUG-0877 review F4 (A): on a node that holds
-// no cluster state the floor is recorded before Raft.Admit opens the Raft channel, so no entry can
-// apply (and no seeding pass judge it) before the floor exists; a node that holds state records no
-// floor and is still admitted]. BREAK: call admit before note in admitWithFloor.
+// TestTheFloorIsRecordedBeforeTheAdmitOpensRaft: [GUARD BUG-0877: on a node that holds no cluster
+// state the floor is recorded before Raft.Admit opens the Raft channel, so no entry can apply (and
+// no seeding pass judge it) before the floor exists; a node that holds state records no floor and is
+// still admitted]. BREAK: call admit before note in admitWithFloor.
 func TestTheFloorIsRecordedBeforeTheAdmitOpensRaft(t *testing.T) {
 	var parts clusterParts
 	var calls []string

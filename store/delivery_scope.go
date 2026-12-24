@@ -70,8 +70,8 @@ func (op *deliveryOp) returnCountKeyOf(entryKey []byte) []byte {
 
 // composeLease is the lease id of a claim: the bucket's tag-bound form, or, on
 // a field, the tag left zero because every key is already scoped by the bucket
-// id and the document (conventions section 9.1 fixes the wire form at 16 bytes,
-// which is the id without the tag).
+// id and the document (the wire form is 16 bytes, which is the id without the
+// tag).
 func (op *deliveryOp) composeLease(args ClaimArgs, deadline int64) [leaseIDBytes]byte {
 	if op.field != nil {
 		var lease [leaseIDBytes]byte

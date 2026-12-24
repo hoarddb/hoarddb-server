@@ -57,7 +57,7 @@ func TestAllocAssertionSurvivesBackgroundNoise(t *testing.T) {
 // anything decodes them, so it must not be recursive itself, must stop at the
 // bound however deep the input goes, and must refuse bytes it cannot follow
 // without trusting a length it has not checked. Every boundary validates
-// through validateAt (build step 7b), so these tests hold it.
+// through validateAt, so these tests hold it.
 
 // validateAtDepth is validateAt for a test that needs only its refusal.
 func validateAtDepth(raw []byte, limit int) error {

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
 // TestTheStopLogLinesNameTheFix: the lines of a stop that did not drain each carry a command in
@@ -13,13 +15,16 @@ import (
 func TestTheStopLogLinesNameTheFix(t *testing.T) {
 	facts := drainFacts{
 		node: "node-a", budget: 8 * time.Second, pairs: 7,
-		perCopy: map[string]int{"node-b": 7, "node-c": 2},
+		perCopy: map[string]int{"node-b": 7, "node-c": 2}, refusal: cluster.CodeStopping,
 	}
+	below := facts
+	below.refusal = cluster.CodeUnavailable
 	for name, tc := range map[string]struct {
 		line string
 		want []string
 	}{
 		"L1 draining":    {drainStartedLine(facts), []string{"7 pairs", "node-b", "1 other copy lacks", "STOPPING", "8000 ms"}},
+		"L1 below 8":     {drainStartedLine(below), []string{"7 pairs", "node-b", "refuses new writes with UNAVAILABLE until", "8000 ms"}},
 		"L2 progress":    {drainProgressLine(facts, 5*time.Second), []string{"7 pairs", "node-b lacks 7", "5 s left"}},
 		"L3 drained":     {drainedLine(facts, 1500*time.Millisecond), []string{"drained", "7 pairs", "1500 ms"}},
 		"L4 bound":       {drainBoundLine(facts), []string{"did not drain", "7 pairs", "node-b", "'status'", "Catch-up: 0 pairs behind", "node-a"}},

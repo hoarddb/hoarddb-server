@@ -31,13 +31,12 @@ func (s *bloomStore) walkFrom(opts storage.IterOptions, target []byte) []bloomPa
 	return pairs
 }
 
-// TestFilteredIterNeverLeavesItsPrefix is the prefix bloom spec's T10, the pin of I-5. A
-// filtered iterator leaves out the tables that hold no key under its prefix, and those tables
-// may hold the newest version of a neighbouring key: outside the prefix the iterator's merged
-// view is stale. So it must never yield a key outside its bounds, forward or in reverse,
-// wherever it is told to seek; and bounds widened after a constructor made them must lose the
-// filter, not read the neighbours stale.
-// Against: passing the filter with wider bounds.
+// TestFilteredIterNeverLeavesItsPrefix: a filtered walk ends with its prefix. A filtered
+// iterator leaves out the tables that hold no key under its prefix, and those tables may hold
+// the newest version of a neighbouring key: outside the prefix the iterator's merged view is
+// stale. So it must never yield a key outside its bounds, forward or in reverse, wherever it
+// is told to seek; and bounds widened after a constructor made them must lose the filter, not
+// read the neighbours stale. Against: passing the filter with wider bounds.
 func TestFilteredIterNeverLeavesItsPrefix(t *testing.T) {
 	store := openBloomStore(t, storage.OpenBadgerKVNoCompaction)
 	id := func(letter byte) []byte { return []byte{storage.TagString, letter, 0x00, 0x00} }

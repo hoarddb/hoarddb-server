@@ -13,7 +13,7 @@ import (
 const committedRoutingVectorsPath = "../../../clients/testdata/driver-vectors/ring-routing.json"
 
 // TestRoutingVectorsMatchTheCommittedFile: the committed file is exactly what the server's placement code and
-// the build document's plan rules produce at this commit.
+// the plan rules produce at this commit.
 func TestRoutingVectorsMatchTheCommittedFile(t *testing.T) {
 	if _, err := os.Stat(committedRoutingVectorsPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

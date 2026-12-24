@@ -1,6 +1,6 @@
 // Command gen-testvectors writes clients/testdata/driver-vectors/v1.json, the
 // frozen wire vectors every hoardDB driver is built against
-// (clients/handbook/testing.md section 1; the driver-go-build record Step 1).
+// (clients/handbook/testing.md section 1).
 //
 // It builds the ring vectors with the server's own encoders and checks them
 // against its decoders, and it drives a ring-mode server in this process for the
@@ -144,9 +144,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return err
 }
 
-// refuseURIVectors is the guard driver-spec section 4.1 asks for: the URI
-// vectors are hand-maintained, and a generator pointed at them is one
-// mistyped flag from destroying them.
+// refuseURIVectors is a guard: the URI vectors are hand-maintained, and a
+// generator pointed at them is one mistyped flag from destroying them.
 func refuseURIVectors(outDir string) error {
 	resolved, err := filepath.Abs(outDir)
 	if err != nil {

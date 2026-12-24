@@ -18,11 +18,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/internal/storeimage"
 )
 
-// The marker is two slots written in place (BUG-0860 option (c), slice S-3): an advance overwrites
-// the slot that does not hold the marker chosen at open, then makes it durable with one fdatasync;
-// no rename and no directory fsync. A torn or failed write of one slot leaves the other slot, the
-// marker before the advance, so the open falls back to it (I-6), and the cut discards what only
-// the torn advance vouched: the node replays it from its log.
+// The marker is two slots written in place (BUG-0860): an advance overwrites the slot that does
+// not hold the marker chosen at open, then makes it durable with one fdatasync; no rename and no
+// directory fsync. A torn or failed write of one slot leaves the other slot, the marker before the
+// advance, so the open falls back to it, and the cut discards what only the torn advance vouched:
+// the node replays it from its log.
 
 // markerSlotBytes is the size of one slot as the tests read the file: one filesystem block, so a
 // write of one never touches the other's block.
@@ -60,8 +60,8 @@ func markerFromBytes(t *testing.T, scratch string, raw []byte) (vouchedMarker, e
 // in-place write and one fdatasync of the marker file, with no rename, no fsync of a temporary
 // file and no fsync of the store directory, when no memtable log or value-log file was created
 // since the last directory fsync; red while the marker is replaced by rename (WriteFileDurably:
-// 100 advances made 100 renames and 100 directory fsyncs)]. The diagnosis of 2026-11-19 measured
-// the rename marker at 7.6 ms an advance on a quiet VM, about 3.9 advances per seeded pair.
+// 100 advances made 100 renames and 100 directory fsyncs)]. A diagnosis measured the rename
+// marker at 7.6 ms an advance on a quiet VM, about 3.9 advances per seeded pair.
 func TestAMarkerAdvanceRenamesNothingAndSyncsNoDirectory(t *testing.T) {
 	kv, dir := openVouchedForTest(t)
 	// The first advance fsyncs the directory once: the files Open created are not yet covered.
@@ -108,9 +108,9 @@ func TestAMarkerAdvanceRenamesNothingAndSyncsNoDirectory(t *testing.T) {
 // the advance, and the store opens with it: the cut discards the commit only the torn advance
 // vouched (the node replays it from its log); the next advance then overwrites the torn slot and
 // leaves the valid one; red while the marker is one record that a tear leaves damaged, and red
-// when the checksum leaves out the floor or the version (review of S-3, F-3: the CRC over 28 or 20
-// bytes)]. The advance moves both the version and the floor, so each of the slot's fields has bytes
-// a tear can mix. The bytes are a real advance's, before and after; only the tear is built.
+// when the checksum leaves out the floor or the version (the CRC over 28 or 20 bytes)]. The
+// advance moves both the version and the floor, so each of the slot's fields has bytes a tear can
+// mix. The bytes are a real advance's, before and after; only the tear is built.
 func TestEveryTearOfTheSlotBeingWrittenOpensWithTheOldMarker(t *testing.T) {
 	running := filepath.Join(t.TempDir(), "badger")
 	kv, err := openVouchedTestStore(running, vouchedTestTuning)
@@ -240,7 +240,7 @@ func requireEverySubsetTearReadsTheOldMarker(t *testing.T, before, after []byte,
 // TestTheBytesOfOneMarkerSlotAreFrozen: [GUARD one slot's 40 bytes, checksum included, are these:
 // the format on disk does not change by accident, and the checksum covers the magic, the format,
 // the sequence, the version and the floor, 36 bytes; red when the checksum covers fewer bytes or
-// another polynomial (review of S-3, F-3)]. The CRC-32C was computed outside Go as well.
+// another polynomial]. The CRC-32C was computed outside Go as well.
 func TestTheBytesOfOneMarkerSlotAreFrozen(t *testing.T) {
 	slot := vouchedSlot{vouchedMarker{version: 0x0102030405060708, floor: 0x1112131415161718}, 0x2122232425262728}
 	const want = "686462766f756368" + "00000002" + "2122232425262728" + "0102030405060708" + "1112131415161718" + "2985385d"
@@ -283,11 +283,11 @@ func TestAMarkerWithBothSlotsTornIsRefusedNamingTheFile(t *testing.T) {
 	equal(t, before, dirState(t, dir), "the refused open changed the directory")
 }
 
-// TestTheMarkerFileIsCreatedWithItsDirectoryEntrySynced is review R-2 item 2: [GUARD a first start
-// creates the marker file whole (a temporary file, its fsync, the rename, the store directory's
-// fsync) before Badger opens, so the file and its directory entry are durable before any data
-// file exists; red when the file is created in place or without the directory's fsync]. Every
-// later advance writes in place and needs no entry (TestAMarkerAdvanceRenamesNothingAndSyncsNoDirectory).
+// TestTheMarkerFileIsCreatedWithItsDirectoryEntrySynced: [GUARD a first start creates the marker file
+// whole (a temporary file, its fsync, the rename, the store directory's fsync) before Badger opens, so
+// the file and its directory entry are durable before any data file exists; red when the file is created
+// in place or without the directory's fsync]. Every later advance writes in place and needs no entry
+// (TestAMarkerAdvanceRenamesNothingAndSyncsNoDirectory).
 func TestTheMarkerFileIsCreatedWithItsDirectoryEntrySynced(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "badger")
 	var mu sync.Mutex
@@ -330,9 +330,9 @@ func TestTheMarkerFileIsCreatedWithItsDirectoryEntrySynced(t *testing.T) {
 // TestAnOpenOnOneWholeSlotWarnsNamingBothSlots: [GUARD an open that uses the one whole slot of the
 // marker while the other is not whole logs one WARN naming the marker, the slot it uses with its
 // sequence, version and floor, the other slot and what is wrong with it, and the operator's advice;
-// an open on two whole slots logs none; red while the fallback is silent (review of S-3, F-4)]. A
-// torn advance and media damage to the newer slot read the same, and the second discards
-// acknowledged commits the log does not hold: the operator must at least be told.
+// an open on two whole slots logs none; red while the fallback is silent]. A torn advance and media
+// damage to the newer slot read the same, and the second discards acknowledged commits the log does
+// not hold: the operator must at least be told.
 func TestAnOpenOnOneWholeSlotWarnsNamingBothSlots(t *testing.T) {
 	for _, row := range []struct {
 		name, state string

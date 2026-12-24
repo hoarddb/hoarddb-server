@@ -12,7 +12,7 @@ import (
 
 // requireAReadsText fails when a read's refusal leaves a placeholder in its text, speaks of
 // what was written, or does not say that nothing was returned: a refused read wrote nothing
-// (AGENTS.md rule 3, BUG-0787).
+// (BUG-0787).
 func requireAReadsText(t *testing.T, what, text string) {
 	t.Helper()
 	if strings.ContainsAny(text, "<>") {

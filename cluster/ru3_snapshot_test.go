@@ -10,13 +10,12 @@ import (
 	vendorbsoncore "go.mongodb.org/mongo-driver/x/bsonx/bsoncore"
 )
 
-// RU-3 acceptance tests for the snapshot of the cluster version (cluster-version spec 4.6, edit E2 of
-// the review): the encoder writes only the fields its version carries, the decoder refuses a field
-// above it and requires one at or below it, and both rules cover nested paths and not only the
-// top-level names. Each row names one item of a different family with a level above the state's,
-// because one flat rule over the top level would pass every test but the four families. No test in
-// this package runs in parallel: the table is a package variable a test swaps, so a later
-// t.Parallel() in package cluster would make it flaky.
+// Acceptance tests for the snapshot of the cluster version: the encoder writes only the fields its
+// version carries, the decoder refuses a field above it and requires one at or below it, and both
+// rules cover nested paths and not only the top-level names. Each row names one item of a different
+// family with a level above the state's, because one flat rule over the top level would pass every
+// test but the four families. No test in this package runs in parallel: the table is a package
+// variable a test swaps, so a later t.Parallel() in package cluster would make it flaky.
 
 // ru3SnapshotField is one item of the rule with the two states the tests need: zero, the Go zero
 // value the encoder must omit at a version below the item, and set, a value it must refuse there.
@@ -238,13 +237,13 @@ func TestADecoderRefusesASnapshotFieldItsVersionDoesNotCarry(t *testing.T) {
 	}
 }
 
-// TestADecoderRequiresASnapshotFieldItsVersionCarries pins the second half of the reader's rule
-// (spec 4.6, note section 1): a field at or below the snapshot's own cluster_version is required, so
-// a row with that element removed is refused as missing and the refusal names it; the very same
-// removal one version below the row is the form the encoder writes there and reads. Against: a
-// reader that defaults a carried field it does not find (a truncated or hand-built snapshot would
-// then restore witness false, db_id 0 or storage disk instead of stopping), which the second leg
-// alone cannot see because absence is legal below the row.
+// TestADecoderRequiresASnapshotFieldItsVersionCarries pins the second half of the reader's rule: a
+// field at or below the snapshot's own cluster_version is required, so a row with that element
+// removed is refused as missing and the refusal names it; the very same removal one version below
+// the row is the form the encoder writes there and reads. Against: a reader that defaults a carried
+// field it does not find (a truncated or hand-built snapshot would then restore witness false, db_id
+// 0 or storage disk instead of stopping), which the second leg alone cannot see because absence is
+// legal below the row.
 func TestADecoderRequiresASnapshotFieldItsVersionCarries(t *testing.T) {
 	for _, field := range ru3SnapshotFields() {
 		t.Run(field.item.Path, func(t *testing.T) {

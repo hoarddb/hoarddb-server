@@ -19,12 +19,12 @@ import (
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// The power-cut tests of buffered durability (build doc T1a to T1c). A buffered database acknowledges a
-// write before its log entry is fsynced, and applies it to the store at once. What a power cut leaves is
-// the store as the files were at the instant, and the log cut to what the last fsync covered. The
-// invariant: the store holds nothing the log does not, so after the restart every pair record's WALCursor
-// is at or below the log's last sequence, each client's surviving documents are a prefix of what it was
-// answered, and the next append is given a sequence above every recorded cursor.
+// The power-cut tests of buffered durability. A buffered database acknowledges a write before its log
+// entry is fsynced, and applies it to the store at once. What a power cut leaves is the store as the
+// files were at the instant, and the log cut to what the last fsync covered. The invariant: the store
+// holds nothing the log does not, so after the restart every pair record's WALCursor is at or below the
+// log's last sequence, each client's surviving documents are a prefix of what it was answered, and the
+// next append is given a sequence above every recorded cursor.
 
 // durableLog follows the node's log files at each fsync, so a test can build the log a power cut leaves:
 // the group commit's fsync flushes every byte in the file when it starts, so the sizes read as it starts
@@ -266,7 +266,8 @@ func (r *bufferedPowerCutRig) checkRestart(image string, clients []string, sent 
 	}
 }
 
-// TestABufferedPowerCutKeepsALogPrefixAndReusesNoCursor is T1a, T1b and T1c.
+// TestABufferedPowerCutKeepsALogPrefixAndReusesNoCursor: what survives a
+// power cut is a prefix of the log.
 func TestABufferedPowerCutKeepsALogPrefixAndReusesNoCursor(t *testing.T) {
 	sentOf := func(run *clientRun) func(string) []string {
 		return func(client string) []string {

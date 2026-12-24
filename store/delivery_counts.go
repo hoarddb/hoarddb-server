@@ -7,10 +7,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// DeliveryCounts is what a read of a queue or a heap reports beside its entries
-// (claim-ack-spec 8.1): how many entries are claimed, how many are dead, and
-// when the soonest lease ends. All of it comes from the one state document the
-// read already loaded, plus one seek when a lease exists.
+// DeliveryCounts is what a read of a queue or a heap reports beside its
+// entries: how many entries are claimed, how many are dead, and when the
+// soonest lease ends. All of it comes from the one state document the read
+// already loaded, plus one seek when a lease exists.
 type DeliveryCounts struct {
 	// Entries is the entries available to take: the number len() answers.
 	Entries int64
@@ -19,8 +19,8 @@ type DeliveryCounts struct {
 	// Dead is the entries on the dead list.
 	Dead int64
 	// NextDeadline is the soonest lease deadline in ms, 0 when no lease exists.
-	// The server compares it with its own clock to say expired (claim-ack-spec
-	// 8.2); a read never runs the return step.
+	// The server compares it with its own clock to say expired; a read never runs
+	// the return step.
 	NextDeadline int64
 }
 
@@ -67,13 +67,12 @@ func (h *HeapStore) Counts() (DeliveryCounts, error) {
 }
 
 // idleClaimOf reports whether a claim stamped at now would take nothing and
-// return nothing (claim-ack-spec 5.3), with the counts its answer carries: no
-// entry is available, and either no lease exists, or none has ended by
-// max(now, LeaseClock) and none lies beyond the forward-jump guard of
-// min(now, LeaseClock). The apply's effective now lies between the two
-// (effectiveNow), so whenever the logged claim would return a lease, by its
-// deadline or by the guard, this answers false. One state Get, and two 'd'
-// seeks when a lease exists.
+// return nothing, with the counts its answer carries: no entry is available,
+// and either no lease exists, or none has ended by max(now, LeaseClock) and
+// none lies beyond the forward-jump guard of min(now, LeaseClock). The
+// apply's effective now lies between the two (effectiveNow), so whenever the
+// logged claim would return a lease, by its deadline or by the guard, this
+// answers false. One state Get, and two 'd' seeks when a lease exists.
 func idleClaimOf(snap storage.KVSnapshot, slot uint16, databaseID, id uint64, now int64) (DeliveryCounts, bool, error) {
 	st, err := LoadBucketState(snap, slot, databaseID, id)
 	if err != nil {

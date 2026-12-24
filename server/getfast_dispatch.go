@@ -30,8 +30,7 @@ func handleGetFast(ctx context.Context, frame *transport.Frame, s *Server) (*tra
 	}
 
 	// A miss is a normal outcome, not an error: status carries it and the
-	// document region stays empty. See the tcp-protocol-spec record error
-	// codes.
+	// document region stays empty.
 	if !resp.Found {
 		return transport.NewFrameWithID(transport.OpGetFastResponse, frame.RequestID,
 			transport.MarshalGetFastResponse(transport.GetFastNotFound, nil)), nil

@@ -269,7 +269,8 @@ func sqlRefusalText(err error) string {
 	return strings.TrimRight(refusal.message, ".") + ". " + strings.TrimRight(refusal.fix, ".") + "."
 }
 
-// TestSQLInputLogRefusals checks R5 to R9 and R11 to R12 for their exact text.
+// TestSQLInputLogRefusals checks each refusal of the log input for its exact
+// text.
 func TestSQLInputLogRefusals(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {

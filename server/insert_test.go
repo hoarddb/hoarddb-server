@@ -122,7 +122,7 @@ func TestBTreeRangeUsesStoredKeys(t *testing.T) {
 // TestBucketStatsReportsLogicalSpace keeps reported bucket size honest: the
 // figure is the logical size of what was written, so a store's preallocated
 // files (hundreds of megabytes of sparse space) can never be counted as a
-// two-document bucket's size. Bytes and Path are empty (spec Q16).
+// two-document bucket's size. Bytes and Path are empty.
 func TestBucketStatsReportsLogicalSpace(t *testing.T) {
 	s := newTestServer(t)
 	createTypedTestBucket(t, s, "app", "users", BucketTypeHash)

@@ -3,27 +3,27 @@ package machine
 import "github.com/hoarddb/hoarddb-server/cluster"
 
 // Admission is everything the owner's ordering node knows when it admits one
-// operation (conventions §8). The caller reads the world and fills it in; Check
-// reads nothing else.
+// operation. The caller reads the world and fills it in; Check reads nothing
+// else.
 type Admission struct {
 	FromNode              bool
 	FrameEpoch, Committed uint64
 	ClientEpoch           uint64 // 0 = route it for me
-	Hold                  bool   // M4 says this pair is held
+	Hold                  bool   // the hold tracker says this pair is held
 	Rank1                 bool
 	LeaseValid            bool
 	// Lease is the lease decision LeaseValid was read from. Check does not read it: a refusal
 	// that names the lapse prints this decision's figures, never a second serve check's.
 	Lease LeaseDecision
 	// QuorumLost is true when this node has not confirmed a voter majority within the
-	// quorum bound (membership §8); it is ignored for a one-member cluster.
+	// quorum bound; it is ignored for a one-member cluster.
 	QuorumLost        bool
 	Members           int
 	Present           bool        // an admission entry exists (a cache entry, or the synthetic one)
 	Missing           bool        // the declaration fetch found no such bucket
 	Decl              Declaration // the entry this operation was admitted with, pending table included
-	Seen              int64       // the entry's schema_version_seen (conv §20)
-	Published         int64       // this owner's PUBLISHED schema_version, read at this instant (§20 step 6)
+	Seen              int64       // the entry's schema_version_seen
+	Published         int64       // this owner's PUBLISHED schema_version, read at this instant
 	ReAdmitted        bool        // the transparent re-admissions are spent (MaxReAdmissions of them happened)
 	PayloadBucketID   uint64
 	AdmittedVersion   int64 // the effective declaration version the operation carries (Formats 1)
@@ -65,14 +65,14 @@ type FenceResult struct {
 	DatabaseMoved bool
 }
 
-// MaxReAdmissions bounds the transparent re-admissions of one request (conv §8 check 4): each
-// follows a bump that left the request's own bucket alone, so several alters or drops of other
-// buckets in a row stay invisible to the client, and a database whose schema never stops
-// moving cannot keep a request refetching without end.
+// MaxReAdmissions bounds the transparent re-admissions of one request: each follows a bump
+// that left the request's own bucket alone, so several alters or drops of other buckets in a
+// row stay invisible to the client, and a database whose schema never stops moving cannot keep
+// a request refetching without end.
 const MaxReAdmissions = 4
 
-// Check is conventions §8's ordered checks 1, 2, 3, 3a, 4, 5, 6 and 6a. The first failing
-// check is the one reported, and a refusal changes no state.
+// Check is the ordered checks 1, 2, 3, 3a, 4, 5, 6 and 6a. The first failing check is the
+// one reported, and a refusal changes no state.
 func Check(a Admission) AdmissionResult {
 	if r, stop := checkEpoch(a); stop {
 		return r
@@ -136,8 +136,8 @@ func checkEpoch(a Admission) (AdmissionResult, bool) {
 // Fence is check 4 whole: the OWNER's schema fence, evaluated at admission and once more
 // under the pair lock immediately before the append, with Published re-read at that
 // instant. Nothing but the owner's ordering path may call it: a copy applying a record, a
-// replay, a catch-up and a seed drain evaluate no fence (conv §20), and there is no
-// apply-side variant in this package.
+// replay, a catch-up and a seed drain evaluate no fence, and there is no apply-side
+// variant in this package.
 func Fence(a Admission) FenceResult {
 	if a.Missing {
 		return FenceResult{Code: cluster.CodeNotFound}
@@ -146,7 +146,7 @@ func Fence(a Admission) FenceResult {
 		return FenceResult{Code: cluster.CodeBucketDropping}
 	}
 	if !a.Present {
-		// A cold owner fetches rather than refuses (conv §8 check 4); the fetch is the re-admit.
+		// A cold owner fetches rather than refuses; the fetch is the re-admit.
 		if !a.ReAdmitted {
 			return FenceResult{ReAdmit: true}
 		}
@@ -169,11 +169,18 @@ func Fence(a Admission) FenceResult {
 		}
 	}
 	for _, id := range a.WrittenFieldIDs {
-		if !writable(table, id) && !systemOnlyField(a.Decl.BucketID, id) && !systemWritable(a.Decl.BucketID, id) {
+		if !FieldWritable(table, a.Decl.BucketID, id) {
 			return FenceResult{Code: cluster.CodeFieldType}
 		}
 	}
 	return FenceResult{}
+}
+
+// FieldWritable is the schema fence's per-field rule (check 4): id is declared and live in table,
+// or is a field the _buckets system bucket takes without the compiled table naming it. The
+// owner's FIELD_TYPE text asks the same question to pick the id it names.
+func FieldWritable(table FieldTable, bucketID uint64, id uint16) bool {
+	return writable(table, id) || systemOnlyField(bucketID, id) || systemWritable(bucketID, id)
 }
 
 // SystemExpireField is the id of the expiry table in a _buckets document (declaration field 11). The
@@ -201,9 +208,9 @@ func writable(table FieldTable, id uint16) bool {
 	return false
 }
 
-// SystemView is the admission entry of the _buckets system bucket (conv §19): the compiled-in
-// declaration with seen = published, never fetched and never cached, so the seen and bucket id
-// clauses hold by construction and only the field-id check can refuse.
+// SystemView is the admission entry of the _buckets system bucket: the compiled-in declaration
+// with seen = published, never fetched and never cached, so the seen and bucket id clauses
+// hold by construction and only the field-id check can refuse.
 func SystemView(published int64) (Declaration, int64) {
 	return SystemDeclaration(), published
 }

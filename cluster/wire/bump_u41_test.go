@@ -35,9 +35,9 @@ func u41Node(t *testing.T) (*Node, uint64) {
 	return node, dbID
 }
 
-// TestBumpTouchesNoCacheEntry: applying a bump invalidates nothing eagerly (conv 20 step 3).
-// The cache keeps every entry, tagged with the version it was fetched at, and a lookup
-// finds the tag stale and refetches that one entry on its own use.
+// TestBumpTouchesNoCacheEntry: applying a bump invalidates nothing eagerly. The cache keeps
+// every entry, tagged with the version it was fetched at, and a lookup finds the tag stale
+// and refetches that one entry on its own use.
 func TestBumpTouchesNoCacheEntry(t *testing.T) {
 	node, dbID := u41Node(t)
 	ctx := context.Background()

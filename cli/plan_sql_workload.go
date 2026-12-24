@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// The caps of spec section 2: they bound the memory of any log.
+// The caps: they bound the memory of any log.
 const (
 	sqlShapeCap     = 5000
 	sqlSessionCap   = 4096
@@ -92,7 +92,7 @@ func newSQLWorkload(index *sqlSchemaIndex) *sqlWorkload {
 }
 
 // sqlUnderstoodLabels is the fixed list a statement that is not understood is
-// reported by; anything else is "other" and is never echoed (spec section 8).
+// reported by; anything else is "other" and is never echoed.
 var sqlUnderstoodLabels = []string{"select", "insert", "replace", "update", "delete", "with", "merge", "call", "copy"}
 
 func sqlLabelOf(word string) string {

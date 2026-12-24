@@ -13,8 +13,8 @@ import (
 
 // BenchmarkHashIndexedOverwrite is the index half of an overwrite in a hash
 // bucket with two indexes, on a ten-field document: the map path the store
-// used (oracleIndexDocument) and the field read it uses now (bson-codec-spec
-// 9.2: informational, not a gate).
+// used (oracleIndexDocument) and the field read it uses now (informational,
+// not a gate).
 func BenchmarkHashIndexedOverwrite(b *testing.B) {
 	document := func(version int) []byte {
 		encoded, err := bson.Marshal(map[string]interface{}{

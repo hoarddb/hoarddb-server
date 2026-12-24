@@ -212,8 +212,8 @@ func clientNameRefusal(opcode transport.Opcode, payload []byte) error {
 // and every field it declares.
 //
 // Exactly one name shape is exempt from the control-character rule: a part
-// name, collection ‖ 0x1F ‖ hex4(part), in a create that carries part_of (B7).
-// part and part_of on any other create are refused, so a client cannot make a
+// name, collection ‖ 0x1F ‖ hex4(part), in a create that carries part_of. part
+// and part_of on any other create are refused, so a client cannot make a
 // bucket that claims to be a part.
 func createNameRefusal(req CreateBucketRequest) error {
 	_, _, shaped := partNameParts(req.Name)
@@ -233,26 +233,6 @@ func createNameRefusal(req CreateBucketRequest) error {
 		return err
 	}
 	return checkFieldNameCharacters(req.Name, req.Options)
-}
-
-// restoreNameRefusal is the rule for a restore. A restore creates its database
-// and bucket through the same door a client's create uses, so a dump that
-// holds a name with a control character is refused for that bucket, before
-// anything is created or dropped. The dump's files are untouched, and its
-// documents can still be loaded under a printable name with ingest.
-func restoreNameRefusal(database, bucket string) error {
-	character, _, found := controlCharacterIn(database)
-	if !found {
-		character, _, found = controlCharacterIn(bucket)
-	}
-	if !found {
-		return nil
-	}
-	return &sentencedError{cause: errCreateInputRefused, message: fmt.Sprintf(
-		"Restore of bucket %s in database %s was refused: a name in it holds a control character (U+%04X), and hoardDB no longer creates names "+
-			"that a terminal acts on when it prints them. Nothing was changed. To keep the documents, load the dump's file into a bucket "+
-			"with a printable name: hoarddb ingest <dump dir>/<database>/<bucket>.bson --into <database>.<new name>",
-		echoName(bucket), echoName(database), character)}
 }
 
 // inertName is name as it is, or quoted and escaped when it holds a control

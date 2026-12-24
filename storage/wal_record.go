@@ -5,26 +5,26 @@ import (
 )
 
 const (
-	// walRecordVersion is byte 0 of every retained-log record: format 2 (storage-format
-	// spec §1.2). A record of another version is refused, never read, never migrated.
+	// walRecordVersion is byte 0 of every retained-log record: format 2. A record of
+	// another version is refused, never read, never migrated.
 	walRecordVersion byte = 0x02
 	// WALRecordHeaderLen is the fixed part of a record: the version, the 16-byte request
 	// id and the op index. The class is the log entry's own op byte and the body's first
 	// byte; the body's length is the entry's.
 	WALRecordHeaderLen = 1 + 16 + 1
 	// walRecordRequestIDOffset and walRecordOpIndexOffset: bytes 1 to 17 of the record are
-	// exactly the dedupe key's suffix requestID ‖ opIndex (conv §18), with no gap byte.
+	// exactly the dedupe key's suffix requestID ‖ opIndex, with no gap byte.
 	walRecordRequestIDOffset = 1
 	walRecordOpIndexOffset   = 17
 	// walRecordMinLen is the shortest record: the header, then the body's class and flags.
 	walRecordMinLen = WALRecordHeaderLen + 2
 )
 
-// WALRecord is one retained-log record (conv §9): what a catch-up streams and
-// what every copy applies without evaluating the schema fence. The body is the
-// record body byte for byte ([class][flags][header:40][stamp?][form]); the epoch
-// opener's prevEnd is in the body's payload header, not a field here. Class is
-// the entry's op byte, cross-checked against the body's first byte on decode.
+// WALRecord is one retained-log record: what a catch-up streams and what every
+// copy applies without evaluating the schema fence. The body is the record body
+// byte for byte ([class][flags][header:40][stamp?][form]); the epoch opener's
+// prevEnd is in the body's payload header, not a field here. Class is the
+// entry's op byte, cross-checked against the body's first byte on decode.
 type WALRecord struct {
 	Class     byte
 	OpIndex   byte
@@ -33,7 +33,7 @@ type WALRecord struct {
 }
 
 // WALRecordVersionError is DecodeWALRecord's refusal of a record of another version: a log
-// written by a build before v1.1's format, which nothing migrates (R1).
+// written by a build before v1.1's format, which nothing migrates.
 type WALRecordVersionError struct {
 	// Version is the byte as read.
 	Version byte
@@ -45,7 +45,7 @@ func (e *WALRecordVersionError) Error() string {
 }
 
 // WALRecordClassError is DecodeWALRecord's refusal of a record whose body's first byte is
-// not the entry's op byte: the two name the class once each and must agree (R2).
+// not the entry's op byte: the two name the class once each and must agree.
 type WALRecordClassError struct {
 	// Body is the body's first byte; Entry is the log entry's op byte.
 	Body, Entry byte

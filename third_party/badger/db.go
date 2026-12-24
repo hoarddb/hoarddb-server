@@ -68,6 +68,10 @@
  * Modified by the hoardDB project, 2026-12: a flush on disk calls the caller's
  * barrier (DB.SetFlushBarrier) before it builds its table, and so before the
  * MANIFEST can name it. See hoardDB/third_party/README.md.
+ *
+ * Modified by the hoardDB project, 2026-12: DB.ResidentBytes, the bytes an
+ * in-memory store holds (memtable arenas plus table sizes). See
+ * hoardDB/third_party/README.md.
  */
 
 package badger
@@ -2009,6 +2013,28 @@ func (db *DB) GetSequence(key []byte, bandwidth uint64) (*Sequence, error) {
 // is true, TableInfo objects also contain counts of keys for the tables.
 func (db *DB) Tables() []TableInfo {
 	return db.lc.getTableInfo()
+}
+
+// MaxValueBytes is the largest value one write may carry in an in-memory store. Opts().ValueThreshold
+// is lifted to MaxInt32 there so every value goes into the LSM tree, but Txn.modify still refuses a value
+// above the threshold the vlog was set up with (Badger's default, 1 MiB), so a caller that must refuse
+// before a write reads this, not Opts.
+func (db *DB) MaxValueBytes() int64 { return db.valueThreshold() }
+
+// ResidentBytes is what an in-memory store holds: the filled part of the active and immutable
+// memtables' arenas plus the uncompressed size of every table. DB.Size reports 0 in InMemory mode
+// (calculateSize returns at once), so hoardDB's memory-database cap reads this instead.
+func (db *DB) ResidentBytes() int64 {
+	memTables, release := db.getMemTables()
+	defer release()
+	var total int64
+	for _, mt := range memTables {
+		total += mt.sl.MemSize()
+	}
+	for _, info := range db.Tables() {
+		total += int64(info.UncompressedSize)
+	}
+	return total
 }
 
 // Levels gets the LevelInfo.

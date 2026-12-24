@@ -97,7 +97,7 @@ func TestAStalledDeclarationOwnerCannotHoldACopyForTheWholeCallTimeout(t *testin
 			}
 		}
 		if err != nil {
-			// pi F7: no declaration and no way to fetch it is a retryable refusal, never
+			// No declaration and no way to fetch it is a retryable refusal, never
 			// "ready": the copy cannot resolve the record's store fields without it.
 			if !strings.Contains(err.Error(), "Nothing was applied") || !strings.Contains(err.Error(), "could not fetch it") {
 				t.Fatalf("%s: SchemaReady with the declaration's owner stalled: %v, want the retryable refusal", asking, err)

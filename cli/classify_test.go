@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// wireCodeExpectations is written from the gap24-one-shot-spec record §6.1
-// and §6.2, not derived from the code under test: the name and class of each of
-// the eighteen non-zero wire codes (FIELD_TYPE from typed-fields spec §6.1, BATCH_TOO_LARGE from BUG-0467 G11, DOCUMENT_EXISTS from the document-placement build doc BD-1).
+// wireCodeExpectations is written by hand, not derived from the code under test: the name and class
+// of each of the eighteen non-zero wire codes (FIELD_TYPE, BATCH_TOO_LARGE from BUG-0467,
+// DOCUMENT_EXISTS).
 var wireCodeExpectations = []struct {
 	code  transport.ErrorCode
 	name  string
@@ -41,10 +41,10 @@ var wireCodeExpectations = []struct {
 	{0x12, "DOCUMENT_EXISTS", "refused", ExitRefused},
 }
 
-// TestErrorCodeMappingIsTotal (T8): every wire code and auth reason the
-// transport defines has a CLI name and class, and anything past them renders
-// in the CLI's own format. The codes are built from integers, not imported as
-// a list, so a code added to transport/errors.go without a CLI row fails here.
+// TestErrorCodeMappingIsTotal: every wire code and auth reason the transport
+// defines has a CLI name and class, and anything past them renders in the
+// CLI's own format. The codes are built from integers, not imported as a list,
+// so a code added to transport/errors.go without a CLI row fails here.
 func TestErrorCodeMappingIsTotal(t *testing.T) {
 	seenNames := map[string]transport.ErrorCode{}
 	for _, want := range wireCodeExpectations {
@@ -121,7 +121,7 @@ func TestErrorCodeMappingIsTotal(t *testing.T) {
 }
 
 // TestClassifyTable pins the class, code and exit of every kind of failure
-// that is not a plain wire code (spec §6.1 and §6.2).
+// that is not a plain wire code.
 func TestClassifyTable(t *testing.T) {
 	overloaded := &ServerError{Code: transport.ErrOverloaded, Message: "server at its connection limit"}
 	rows := []struct {

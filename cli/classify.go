@@ -10,7 +10,7 @@ import (
 )
 
 // errorInfo is what a failure means to a script: a class, a stable code, and
-// the exit number, per the gap24-one-shot-spec record §6.
+// the exit number.
 type errorInfo struct {
 	// Class matches Exit one to one ("usage", "refused", ...): see ExitClass.
 	Class string

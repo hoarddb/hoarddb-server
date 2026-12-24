@@ -20,8 +20,8 @@ import (
 	"github.com/hoarddb/hoarddb-bson/x/bsonx/bsoncore"
 )
 
-// The tests of cluster-version spec 11.1 (step 3a-1) that live in this package. Each names, in
-// its comment, the implementation it is shown against.
+// The cluster version tests that live in this package. Each names, in its comment,
+// the implementation it is shown against.
 
 // cvRange is a stub range: a build that runs versions lo to hi and writes lo.
 func cvRange(lo, hi uint8) *StateRange { return &StateRange{Min: lo, Max: hi, Writes: lo} }
@@ -63,10 +63,10 @@ func cvWantRefusal(t *testing.T, err error, code Code, words string) {
 	}
 }
 
-// TestTheClusterVersionIsTheSnapshotsSecondField (A1): the canonical document carries
-// cluster_version as an int32 directly after v, the decoder reads it back and refuses 0 and a value
-// above 255, and the open check reads it out of a snapshot whose later fields this build does not
-// know. Against: the field written last, where a later build's unknown field comes first.
+// TestTheClusterVersionIsTheSnapshotsSecondField: the canonical document carries cluster_version as
+// an int32 directly after v, the decoder reads it back and refuses 0 and a value above 255, and the
+// open check reads it out of a snapshot whose later fields this build does not know. Against: the
+// field written last, where a later build's unknown field comes first.
 func TestTheClusterVersionIsTheSnapshotsSecondField(t *testing.T) {
 	st := stateFull()
 	st.ClusterVersion = 7
@@ -123,7 +123,7 @@ func TestTheEncoderRefusesAStateWithNoClusterVersion(t *testing.T) {
 	}
 }
 
-// TestBootstrapSetsTheClusterVersionToTheBootstrappersMax (A2): a node that runs versions 1 to 3
+// TestBootstrapSetsTheClusterVersionToTheBootstrappersMax: a node that runs versions 1 to 3
 // bootstraps its cluster at 3, from the body, and a replica that applies the same BOOTSTRAP takes
 // the body's version, never its own. Against: the bootstrap at Min.
 func TestBootstrapSetsTheClusterVersionToTheBootstrappersMax(t *testing.T) {
@@ -143,9 +143,9 @@ func TestBootstrapSetsTheClusterVersionToTheBootstrappersMax(t *testing.T) {
 	}
 }
 
-// TestSetClusterVersionRefusals (A3): refusals 1, 2, 4 and 5 of 4.3, each leaving the state as it
-// was, and an accepted command that moves the version and state_seq but not the epoch. Against:
-// no from check.
+// TestSetClusterVersionRefusals: refusals 1, 2, 4 and 5 of 4.3, each leaving the state as it was,
+// and an accepted command that moves the version and state_seq but not the epoch. Against: no
+// from check.
 func TestSetClusterVersionRefusals(t *testing.T) {
 	levels := StateRange{Min: 1, Max: 5, Writes: 1}
 	base := cvState(t, 1, levels)
@@ -198,7 +198,7 @@ func TestSetClusterVersionRefusals(t *testing.T) {
 	}
 }
 
-// TestFinalizeMayJumpSeveralLevels (A4): from 1 to 5 is accepted when the build's Max is 5 or
+// TestFinalizeMayJumpSeveralLevels: from 1 to 5 is accepted when the build's Max is 5 or
 // more, and refused (refusal 3) when it is 4. Against: to == from + 1.
 func TestFinalizeMayJumpSeveralLevels(t *testing.T) {
 	wide := StateRange{Min: 1, Max: 5, Writes: 1}
@@ -256,9 +256,9 @@ func cvFinalize(r *Raft, from, to uint8) error {
 	return err
 }
 
-// TestANodeThatCannotRunTheNewVersionStopsOnTheEntry (A5): a follower whose build runs version 1
-// only applies a committed finalize to 2: refusal 3 at apply records a divergence whose reason, and
-// stop line, is the 4.4 text (finalized past this build, keep the data directory, exit 70), not the
+// TestANodeThatCannotRunTheNewVersionStopsOnTheEntry: a follower whose build runs version 1 only
+// applies a committed finalize to 2: refusal 3 at apply records a divergence whose reason, and stop
+// line, is the 4.4 text (finalized past this build, keep the data directory, exit 70), not the
 // generic text that says to run the proposer's build, and the leader, which runs 1 to 5, moves on.
 // Against: no build-max check (the follower takes version 2 and runs on); and refusal 3 as a plain
 // refusal (the stop line tells a release-1 operator to start the proposer's build).
@@ -328,13 +328,13 @@ func cvLogOutcomes(t *testing.T, r *Raft, levels StateRange) []error {
 	return outcomes
 }
 
-// TestASecondConcurrentFinalizeNeverReachesTheLogAsARefusal (A10, the M4 invariant): two
-// finalizes stamped at one state_seq both pass their dry runs (the FSM is held so the first has
-// not applied when the second is appended); the second meets STATE_MOVED at apply, is stamped
-// again, and its second dry run refuses it (refusal 1), so nothing is appended for it. Every
-// committed entry's outcome is accepted or STATE_MOVED and the node records no divergence.
-// Against: a refusal-1 check moved before the base_seq comparison (the second entry is then
-// refused CONFLICT at apply, which stops the node).
+// TestASecondConcurrentFinalizeNeverReachesTheLogAsARefusal: two finalizes stamped at one
+// state_seq both pass their dry runs (the FSM is held so the first has not applied when the
+// second is appended); the second meets STATE_MOVED at apply, is stamped again, and its second
+// dry run refuses it (refusal 1), so nothing is appended for it. Every committed entry's
+// outcome is accepted or STATE_MOVED and the node records no divergence. Against: a refusal-1
+// check moved before the base_seq comparison (the second entry is then refused CONFLICT at
+// apply, which stops the node).
 func TestASecondConcurrentFinalizeNeverReachesTheLogAsARefusal(t *testing.T) {
 	var hold sync.Mutex
 	held := make(chan struct{}, 1)
@@ -403,9 +403,9 @@ func TestASecondConcurrentFinalizeNeverReachesTheLogAsARefusal(t *testing.T) {
 	}
 }
 
-// TestRaftClusterVersionMovesOnlyWhenTheEntryApplies (A11): ClusterVersion is the applied
-// version: unchanged while a committed finalize is held before the FSM applies it, moved once it
-// applies, and set by a Restore. Against: reading the version from the proposal.
+// TestRaftClusterVersionMovesOnlyWhenTheEntryApplies: ClusterVersion is the applied version:
+// unchanged while a committed finalize is held before the FSM applies it, moved once it applies,
+// and set by a Restore. Against: reading the version from the proposal.
 func TestRaftClusterVersionMovesOnlyWhenTheEntryApplies(t *testing.T) {
 	held := make(chan struct{})
 	release := make(chan struct{})
@@ -448,10 +448,10 @@ type nopCloser struct{ *bytes.Reader }
 
 func (nopCloser) Close() error { return nil }
 
-// TestMinStateLevelIsThePreviousReleasesLevel (A9): with no release recorded every build is
-// [L, L]; once a release is recorded the build runs from that release's level, whatever number of
-// development levels lie between; the release build itself runs from the release before it.
-// Against: StateLevel - 1. The table's answer is raised to firstRollingLevel, which v1.2 shipped at.
+// TestMinStateLevelIsThePreviousReleasesLevel: with no release recorded every build is [L, L]; once
+// a release is recorded the build runs from that release's level, whatever number of development
+// levels lie between; the release build itself runs from the release before it. Against:
+// StateLevel - 1. The table's answer is raised to firstRollingLevel, which v1.2 shipped at.
 func TestMinStateLevelIsThePreviousReleasesLevel(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -488,7 +488,7 @@ func cvMarker(t *testing.T, dir string) string {
 	return string(raw)
 }
 
-// TestTheMarkerFollowsTheAppliedVersion (A17): the CLUSTER_VERSION marker is written after the
+// TestTheMarkerFollowsTheAppliedVersion: the CLUSTER_VERSION marker is written after the
 // BOOTSTRAP, after a SET_CLUSTER_VERSION and after a Restore that moves the version, survives the
 // node's close, and is never written for another kind; a marker one change behind still lets the
 // Apply check stop a build that cannot run the log. Against: no marker write on Restore.
@@ -546,11 +546,11 @@ func TestTheMarkerFollowsTheAppliedVersion(t *testing.T) {
 	}
 }
 
-// TestTheMarkerNeverMovesDown (A17, the replay half): the open restores its own older snapshot,
-// or replays a BOOTSTRAP below the version the marker records, on its way to the version the log
-// ends at; the marker keeps the higher version, since it is a lower bound of the final one and
-// moving it down would let a crash in the replay lose what it proved. Against: a rewrite whenever
-// the version differs from the marker's.
+// TestTheMarkerNeverMovesDown, on replay: the open restores its own older snapshot, or replays a
+// BOOTSTRAP below the version the marker records, on its way to the version the log ends at; the
+// marker keeps the higher version, since it is a lower bound of the final one and moving it down
+// would let a crash in the replay lose what it proved. Against: a rewrite whenever the version
+// differs from the marker's.
 func TestTheMarkerNeverMovesDown(t *testing.T) {
 	dir := t.TempDir()
 	if err := writeClusterVersionMarker(dir, 2); err != nil {
@@ -573,9 +573,9 @@ func TestTheMarkerNeverMovesDown(t *testing.T) {
 	}
 }
 
-// TestADirectoryAboveTheBuildsMaxIsRefusedInRestore (A6, the Restore half): a leader-sent snapshot
-// at a version above this build's Max stops the node with the 4.4 text in its no-release form and
-// leaves the state as it was. Against: the snapshot loads silently.
+// TestADirectoryAboveTheBuildsMaxIsRefusedInRestore: a leader-sent snapshot at a version above
+// this build's Max stops the node with the text that names no release and leaves the state as it
+// was. Against: the snapshot loads silently.
 func TestADirectoryAboveTheBuildsMaxIsRefusedInRestore(t *testing.T) {
 	fsm := &clusterFSM{levels: StateRange{Min: 1, Max: 1, Writes: 1}}
 	raw, err := EncodeSnapshot(cvState(t, 2, StateRange{Min: 1, Max: 2, Writes: 1}))
@@ -627,14 +627,14 @@ func TestALaterBuildsSnapshotAboveMaxIsRefusedWithTheVersionText(t *testing.T) {
 	}
 }
 
-// TestADirectoryBelowTheBuildsMinStartsFromTheLog (A7, the log-only variant, inverted by the owner
-// ruling of 2026-11-09): a directory whose only record of its version is the BOOTSTRAP at 1 in its
-// log, opened by a build whose range starts at 2, opens and runs. Every version a node holds locally
-// (its log, its snapshot, its marker) is at most the cluster's committed version, so a local value
-// below Min never proves the node is below the cluster: the cluster may have been finalized past it
-// while this node was down, and the leader's entries bring it up. The lower bound is judged only by
-// a holder of the committed version (step 3c's leader check). The range is a stub (this build's Min
-// is StateLevel). Against: the lower bound judged at the open's last local command.
+// TestADirectoryBelowTheBuildsMinStartsFromTheLog: a directory whose only record of its version is
+// the BOOTSTRAP at 1 in its log, opened by a build whose range starts at 2, opens and runs. Every
+// version a node holds locally (its log, its snapshot, its marker) is at most the cluster's
+// committed version, so a local value below Min never proves the node is below the cluster: the
+// cluster may have been finalized past it while this node was down, and the leader's entries bring
+// it up. The lower bound is judged only by a holder of the committed version, the leader. The range
+// is a stub (this build's Min is StateLevel). Against: the lower bound judged at the open's last
+// local command.
 func TestADirectoryBelowTheBuildsMinStartsFromTheLog(t *testing.T) {
 	dir := t.TempDir()
 	cfg := quickRaft(t, dir, "n1")
@@ -721,8 +721,8 @@ func TestALeaderSentSnapshotBelowMinRestores(t *testing.T) {
 }
 
 // cvUpgradeLeader is a leader whose build runs versions 1 to 3, its cluster at version 1. Its stub
-// Writes is 2, the version it writes once a finalize to 2 applies (step 3c makes Writes the applied
-// version), so the acceptor of a member reopened on a build that runs 2 to 3 admits its dial.
+// Writes is 2, the version it writes once a finalize to 2 applies (Writes is the applied version),
+// so the acceptor of a member reopened on a build that runs 2 to 3 admits its dial.
 func cvUpgradeLeader(t *testing.T) *Raft {
 	t.Helper()
 	return cvReopened(t, t.TempDir(), 3, func(cfg *RaftConfig) { cfg.StateRange = &StateRange{Min: 1, Max: 3, Writes: 2} })
@@ -828,11 +828,11 @@ func TestAJoinerAfterAFinalizeInstallsTheLeadersOlderSnapshot(t *testing.T) {
 	cvCaughtUp(t, joiner, 2)
 }
 
-// TestAJoinCheckedBeforeAFinalizeAndCommittedAfterIsRefused (A8): a joiner judged when the
-// cluster ran version 1, whose build runs version 1 only, registered after a finalize to 2: its
-// REGISTER_MEMBER is refused at the leader's dry run with text F8, no member row exists and no
-// registration reaches the log. Against: REGISTER_MEMBER without the range (the joiner becomes a
-// joining member that can never run the cluster's version).
+// TestAJoinCheckedBeforeAFinalizeAndCommittedAfterIsRefused: a joiner judged when the cluster
+// ran version 1, whose build runs version 1 only, registered after a finalize to 2: its
+// REGISTER_MEMBER is refused at the leader's dry run, no member row exists and no registration
+// reaches the log. Against: REGISTER_MEMBER without the range (the joiner becomes a joining
+// member that can never run the cluster's version).
 func TestAJoinCheckedBeforeAFinalizeAndCommittedAfterIsRefused(t *testing.T) {
 	leader := cvReopened(t, t.TempDir(), 5, nil)
 	if err := cvFinalize(leader, 1, 2); err != nil {
@@ -853,8 +853,8 @@ func TestAJoinCheckedBeforeAFinalizeAndCommittedAfterIsRefused(t *testing.T) {
 
 // TestTheOpenCheckReadsTheMarkerAndTheNewestSnapshot is the unit half of check 1: the larger of
 // the two is judged, a directory with neither is not, a refusal on the marker's version says it came
-// from the marker file and what a stale marker means (review finding 5), and a marker this build
-// did not write is refused naming the file.
+// from the marker file and what a stale marker means, and a marker this build did not write is
+// refused naming the file.
 func TestTheOpenCheckReadsTheMarkerAndTheNewestSnapshot(t *testing.T) {
 	levels := StateRange{Min: 2, Max: 3, Writes: 2}
 	empty := t.TempDir()
@@ -908,17 +908,17 @@ func TestTheOpenCheckReadsTheMarkerAndTheNewestSnapshot(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Move the file aside") {
 		t.Fatalf("a marker this build did not write gave %v", err)
 	}
-	// Typed, so the server exits 70 on it (review finding 20): restarting cannot fix the file.
+	// Typed, so the server exits 70 on it: restarting cannot fix the file.
 	var unreadable *ClusterVersionMarkerError
 	if !errors.As(err, &unreadable) || unreadable.Path != filepath.Join(broken, clusterVersionFile) || !strings.HasSuffix(err.Error(), "Exit code 70.") {
 		t.Fatalf("a marker this build did not write gave %T %v, want a *ClusterVersionMarkerError naming the file and ending with the exit code", err, err)
 	}
 }
 
-// TestAnOpenFailureKeepsBothErrorsMatchable (review finding 13): when a cluster version refusal
-// stopped the open, OpenRaft's error wraps both the refusal and the library's own error, so a
-// caller can match either with errors.Is or errors.As. Against: the second error formatted with
-// %v, which drops it from the chain.
+// TestAnOpenFailureKeepsBothErrorsMatchable: when a cluster version refusal stopped the open,
+// OpenRaft's error wraps both the refusal and the library's own error, so a caller can match
+// either with errors.Is or errors.As. Against: the second error formatted with %v, which drops
+// it from the chain.
 func TestAnOpenFailureKeepsBothErrorsMatchable(t *testing.T) {
 	fsm := &clusterFSM{}
 	refusal := &ClusterVersionError{Version: 3, Range: StateRange{Min: 1, Max: 2, Writes: 1}}
@@ -934,9 +934,9 @@ func TestAnOpenFailureKeepsBothErrorsMatchable(t *testing.T) {
 	}
 }
 
-// TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere (review S4-1): a BOOTSTRAP entry at a
-// version above this build's Max is refused with a text that does not claim a finalize happened,
-// and keeps the rest of 4.4's text.
+// TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere: a BOOTSTRAP entry at a version above
+// this build's Max is refused with a text that does not claim a finalize happened, and keeps the
+// rest of 4.4's text.
 func TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere(t *testing.T) {
 	levels := StateRange{Min: 1, Max: 1, Writes: 1}
 	var st ClusterState
@@ -952,11 +952,11 @@ func TestABootstrapAboveMaxSaysTheClusterWasBootstrappedThere(t *testing.T) {
 	}
 }
 
-// TestMinStateLevelNeverGoesBelowTheFirstRollingLevel (RU-1 T2): the floor applies to any table
-// and level, not only the build's own. v1.3 runs at 7 and must declare Min 7, though the table's
-// answer for it is 6 (v1.2): there is no v1.2 to v1.3 path, so no build reads level 6. From the
-// first release after 7 the table's answer is above the floor and wins (contract R10: one release
-// at a time).
+// TestMinStateLevelNeverGoesBelowTheFirstRollingLevel: the floor applies to any table and level,
+// not only the build's own. v1.3 runs at 7 and must declare Min 7, though the table's answer for
+// it is 6 (v1.2): there is no v1.2 to v1.3 path, so no build reads level 6. From the first
+// release after 7 the table's answer is above the floor and wins (an upgrade goes one release at
+// a time).
 func TestMinStateLevelNeverGoesBelowTheFirstRollingLevel(t *testing.T) {
 	released := []StateVersionRow{{1, "1.1"}, {2, ""}, {3, ""}, {4, ""}, {5, ""}, {6, "1.2"}}
 	cases := []struct {
@@ -980,11 +980,11 @@ func TestMinStateLevelNeverGoesBelowTheFirstRollingLevel(t *testing.T) {
 	}
 }
 
-// TestAMarkerThatCannotBeWrittenKeepsTheOldVersionPublishedAndIsRetried (RU-1 T10, M5): with
-// RaiseFormat failing, a finalize to 2 applies (the state is at 2) and the published version stays
-// at 1, so no writer gated on it picks the new vocabulary over markers that say the old one; the
-// next applied entry retries the raise and, once it succeeds, publishes 2. Against: the version
-// published before the markers are durable.
+// TestAMarkerThatCannotBeWrittenKeepsTheOldVersionPublishedAndIsRetried: with RaiseFormat failing,
+// a finalize to 2 applies (the state is at 2) and the published version stays at 1, so no writer
+// gated on it picks the new vocabulary over markers that say the old one; the next applied entry
+// retries the raise and, once it succeeds, publishes 2. Against: the version published before the
+// markers are durable.
 func TestAMarkerThatCannotBeWrittenKeepsTheOldVersionPublishedAndIsRetried(t *testing.T) {
 	var mu sync.Mutex
 	failing, raised := true, []uint8{}
@@ -1020,10 +1020,9 @@ func TestAMarkerThatCannotBeWrittenKeepsTheOldVersionPublishedAndIsRetried(t *te
 	}
 }
 
-// TestASnapshotAtAHigherVersionRaisesBothMarkersInOrder (RU-1 T13, M4 and M5): a Restore of a
-// snapshot at 7 on a directory at 6 writes CLUSTER_VERSION, then raises FORMAT, then publishes:
-// RaiseFormat sees the marker at 7 and the version still at 6. Against: the version published first,
-// or no raise on Restore.
+// TestASnapshotAtAHigherVersionRaisesBothMarkersInOrder: a Restore of a snapshot at 7 on a directory
+// at 6 writes CLUSTER_VERSION, then raises FORMAT, then publishes: RaiseFormat sees the marker at 7
+// and the version still at 6. Against: the version published first, or no raise on Restore.
 func TestASnapshotAtAHigherVersionRaisesBothMarkersInOrder(t *testing.T) {
 	dir := t.TempDir()
 	if err := writeClusterVersionMarker(dir, 6); err != nil {
@@ -1049,11 +1048,11 @@ func TestASnapshotAtAHigherVersionRaisesBothMarkersInOrder(t *testing.T) {
 	}
 }
 
-// TestALaggingMemberRaisesItsFormatWhenItCatchesUpOnTheBuildThatWroteIt (RU-1 T15, the catch-up
-// half; review F2): the behind-format refusal tells the operator of a member that was down through
-// a finalize to start the release that wrote its directory once. That release, on the same
-// directory, applies the finalize from the leader, and its two markers rise in order: CLUSTER_VERSION
-// to 2, then the format raise for 2, then 2 is published. The FORMAT file itself is cluster/wire's
+// TestALaggingMemberRaisesItsFormatWhenItCatchesUpOnTheBuildThatWroteIt: the behind-format refusal
+// tells the operator of a member that was down through a finalize to start the release that wrote its
+// directory once. That release, on the same directory, applies the finalize from the leader, and its
+// two markers rise in order: CLUSTER_VERSION to 2, then the format raise for 2, then 2 is published.
+// The FORMAT file itself is cluster/wire's
 // (TestALaggingMembersBehindFormatKeepsItsDirectoryAndNamesTheRelease), so the raise is recorded
 // here. Against: no raise on a version a member learns from the leader's log.
 func TestALaggingMemberRaisesItsFormatWhenItCatchesUpOnTheBuildThatWroteIt(t *testing.T) {

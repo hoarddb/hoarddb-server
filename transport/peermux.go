@@ -10,10 +10,9 @@ import (
 )
 
 // PeerMux splits the connections of one internode listener by the channel byte of the
-// HDPX handshake (conventions section 6.2), so a node keeps one port for all four
-// channels. It reads no more than the handshake's first six bytes; the connection is then
-// handed on with those bytes still unread, so each channel's server reads its own
-// handshake as before.
+// HDPX handshake, so a node keeps one port for all four channels. It reads no more than
+// the handshake's first six bytes; the connection is then handed on with those bytes
+// still unread, so each channel's server reads its own handshake as before.
 //
 // Cost: one accept goroutine for the mux, one short-lived goroutine per connection until
 // its channel byte arrives, and no state per peer, database or bucket.
@@ -23,6 +22,9 @@ type PeerMux struct {
 	peek   time.Duration
 	// pending holds one token per connection in the routing step.
 	pending chan struct{}
+	// perAddress counts the routing-step connections of each source address (an IPv6
+	// /64 is one address), so one address cannot take the whole step.
+	perAddress *AddressShare
 
 	wg        sync.WaitGroup
 	closeOnce sync.Once
@@ -60,7 +62,7 @@ func NewPeerMuxWithLimits(base net.Listener, limits PeerMuxLimits) *PeerMux {
 	if limits.PeekTimeout <= 0 {
 		limits.PeekTimeout = muxPeekTimeout
 	}
-	mux := &PeerMux{base: base, peek: limits.PeekTimeout, pending: make(chan struct{}, limits.MaxPending)}
+	mux := &PeerMux{base: base, peek: limits.PeekTimeout, pending: make(chan struct{}, limits.MaxPending), perAddress: NewAddressShare(max(2, limits.MaxPending/4))}
 	for channel := HandshakeChannelData; channel <= HandshakeChannelIdentity; channel++ {
 		mux.routes[channel] = &muxListener{addr: base.Addr(), conns: make(chan net.Conn), done: make(chan struct{}), wait: limits.PeekTimeout}
 	}
@@ -96,20 +98,29 @@ func (m *PeerMux) acceptLoop() {
 		if err != nil {
 			return
 		}
+		release, ok := m.perAddress.Admit(ShareKey(raw.RemoteAddr()))
+		if !ok {
+			markShed(raw)
+			_ = raw.Close() // best-effort: this address holds its share; a member identifies itself at once
+			continue
+		}
 		select {
 		case m.pending <- struct{}{}:
 		default:
+			release()
+			markShed(raw)
 			_ = raw.Close() // best-effort: the routing step is full; the peer redials after its backoff
 			continue
 		}
 		m.wg.Add(1)
-		go m.route(raw)
+		go m.route(raw, release)
 	}
 }
 
 // route reads the channel byte and hands the connection to that channel's listener.
-func (m *PeerMux) route(raw net.Conn) {
+func (m *PeerMux) route(raw net.Conn, release func()) {
 	defer m.wg.Done()
+	defer release()
 	defer func() { <-m.pending }()
 	if err := raw.SetReadDeadline(time.Now().Add(m.peek)); err != nil {
 		_ = raw.Close() // best-effort: the connection is unusable
@@ -118,6 +129,7 @@ func (m *PeerMux) route(raw net.Conn) {
 	reader := bufio.NewReaderSize(raw, HandshakeBytes+maxHandshakeNodeID)
 	head, err := reader.Peek(6)
 	if err != nil || head[5] < HandshakeChannelData || head[5] > HandshakeChannelIdentity {
+		countInternodeFailure(raw)
 		_ = raw.Close() // best-effort: not a hoardDB node, or silent
 		return
 	}
@@ -217,4 +229,41 @@ func ConnPublicKey(conn net.Conn) ed25519.PublicKey {
 		conn = inner.Unwrap()
 	}
 	return nil
+}
+
+// AddressShare counts held connections per source address and refuses one address more than
+// its share. Its map holds at most one entry per held connection, so it is bounded by the
+// holder's own connection cap (the mux's MaxPending, a channel's or the Raft stream's
+// MaxConns) and adds nothing per bucket.
+type AddressShare struct {
+	mu    sync.Mutex
+	limit int
+	held  map[string]int
+}
+
+// NewAddressShare holds at most limit connections for each source address.
+func NewAddressShare(limit int) *AddressShare {
+	return &AddressShare{limit: limit, held: make(map[string]int)}
+}
+
+// ShareKey is the source address an AddressShare counts a connection under: the remote host
+// without its port, with an IPv6 address reduced to its /64 as the client port's ledger does.
+func ShareKey(remote net.Addr) string { return ledgerKey(remoteHost(remote)) }
+
+// Admit takes one place for address, or reports false when it already holds its share. The
+// release it returns frees the place.
+func (a *AddressShare) Admit(address string) (release func(), ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.held[address] >= a.limit {
+		return nil, false
+	}
+	a.held[address]++
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.held[address]--; a.held[address] <= 0 {
+			delete(a.held, address)
+		}
+	}, true
 }

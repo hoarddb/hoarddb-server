@@ -11,12 +11,11 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
-	"github.com/hoarddb/hoarddb-server/cluster/machine"
 	"github.com/hoarddb/hoarddb-server/cluster/peer"
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The copy's own catch-up (BUG-0972 part B, the slot machine's T5 seam).
+// The copy's own catch-up (BUG-0972, the slot machine's T5 seam).
 //
 // A copy that is ready but not proven current learns it is behind only from its owner: the owner's
 // tail frame, or the pair's next write. When the owner cannot reach it (its first frame refused at
@@ -240,12 +239,12 @@ type catchUpJob struct {
 }
 
 // catchUpOwner is the queue's view of one owner whose pairs are handed out or failing. A run of a
-// pair whose owner does not answer costs a worker linkCallTimeout before it fails (the BUG-0926
-// guard), so once one run of an owner's pair fails, that owner's pairs wait: until retryAt none is
-// handed, and from then on one at a time, as a probe, until a run of one leaves it current. A silent
-// member that is not committed down therefore holds at most one worker, and the pairs of every
-// other owner keep draining. The view lives while a pair of the owner is handed or the owner is
-// failing: at most one per member.
+// pair whose owner does not answer costs a worker linkCallTimeout before it fails (the BUG-0926), so
+// once one run of an owner's pair fails, that owner's pairs wait: until retryAt none is handed, and
+// from then on one at a time, as a probe, until a run of one leaves it current. A silent member that
+// is not committed down therefore holds at most one worker, and the pairs of every other owner keep
+// draining. The view lives while a pair of the owner is handed or the owner is failing: at most one
+// per member.
 type catchUpOwner struct {
 	handed  int // pairs of this owner handed to the workers and not finished
 	failing bool
@@ -660,9 +659,9 @@ func (q *catchUpQueue) applied(key pairKey) cluster.Position {
 }
 
 // peerAnswered says whether err carries a peer's answer: an error frame from across the data
-// channel, a coded refusal, or a run the source kept answering without records (catchUpStallError,
-// review F1). Each proves the peer that sent it is alive, as Network.Call counts it; a deadline, a
-// dial or a reset connection does not.
+// channel, a coded refusal, or a run the source kept answering without records
+// (catchUpStallError). Each proves the peer that sent it is alive, as Network.Call counts it; a
+// deadline, a dial or a reset connection does not.
 func peerAnswered(err error) bool {
 	var frame *transport.WireError
 	var coded *cluster.Error
@@ -721,7 +720,7 @@ func (q *catchUpQueue) wait(entry *catchUpEntry, owner string) {
 
 // requeue puts the pair back after its backoff, which doubles up to BackoffMax. err is the run's
 // error: the pair is retried, and the error is kept for Stats rather than reported, because a run
-// that fails while a member is silent is the expected path, not news (the BUG-0926 guard).
+// that fails while a member is silent is the expected path, not news (the BUG-0926).
 func (q *catchUpQueue) requeue(entry *catchUpEntry, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -858,9 +857,13 @@ func (l nodeCatchUpLookups) copySet(key pairKey) (bool, bool) {
 	return true, ok && owner == l.n.cfg.NodeID
 }
 
+// ready reports whether this node admits the pair as a copy for a catch-up: a ready record, or no
+// record on a node that is not joining and has observed the committed state (recordSlots.Admits).
+// A returned copy with no record of a pair is behind until it has read its owner (L5), not caught
+// up because it has no ready record.
 func (l nodeCatchUpLookups) ready(key pairKey) bool {
-	record, found := l.n.cl.seeding.Load().recon.Record(key.slot, key.db)
-	return found && record.State == machine.SeedReady
+	parts := l.n.cl.seeding.Load()
+	return parts != nil && recordSlots{parts: parts}.Admits(key.slot, key.db)
 }
 
 func (l nodeCatchUpLookups) joining() bool { return l.n.cl.seeding.Load().joining.Load() }

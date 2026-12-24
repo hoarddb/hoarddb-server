@@ -56,9 +56,9 @@ func memtableLogs(dir string) (map[string]bool, error) {
 	return logs, nil
 }
 
-// TestTheMarkerMovesOnlyOnAReportedSync is T9: the marker moves only when a sync reported
-// success, after Badger's sync returned and before the success is reported, and never covers
-// a commit that returned after the version was read (I-4, I-6).
+// TestTheMarkerMovesOnlyOnAReportedSync: the marker moves only when a sync reported success,
+// after Badger's sync returned and before the success is reported, and never covers a commit
+// that returned after the version was read.
 func TestTheMarkerMovesOnlyOnAReportedSync(t *testing.T) {
 	t.Run("(a) a failed sync and a poisoned store leave the file", func(t *testing.T) {
 		kv, dir := openVouchedForTest(t)
@@ -254,11 +254,11 @@ func commitFill(kv *BadgerKV, prefix string) error {
 	return batch.Commit(false)
 }
 
-// TestTheFloorSampleIsReadInOrder is T13 (b)'s storage half: the floor written with a version
-// is the one sampled before that version was read. A hold released, and the synced sequence
-// moved up, after the version was read (inside AfterCapture) must not raise the floor the
-// marker carries with it, or a first write whose commit returned there would sit below the
-// floor of a marker that does not vouch it.
+// TestTheFloorSampleIsReadInOrder: the floor written with a version is the one sampled before
+// that version was read. A hold released, and the synced sequence moved up, after the version
+// was read (inside AfterCapture) must not raise the floor the marker carries with it, or a
+// first write whose commit returned there would sit below the floor of a marker that does not
+// vouch it.
 func TestTheFloorSampleIsReadInOrder(t *testing.T) {
 	kv, dir := openVouchedForTest(t)
 	var floor atomic.Uint64
@@ -277,9 +277,9 @@ func TestTheFloorSampleIsReadInOrder(t *testing.T) {
 
 // TestTheMarkerAdvancesItsFloorAlone: [GUARD a sync whose version equals the marker's and whose
 // sampled floor is higher writes the marker with that floor; red when the advance requires a
-// higher version] (review R-8, mutation M-b). Today a lower floor only costs more replay; once
-// retention truncates the log below the marker's floor (BUG-0829) it is what keeps the boot scan's
-// start honest. A lower or equal floor at the same version writes nothing.
+// higher version] (mutation M-b). Today a lower floor only costs more replay; once retention
+// truncates the log below the marker's floor (BUG-0829) it is what keeps the boot scan's start
+// honest. A lower or equal floor at the same version writes nothing.
 func TestTheMarkerAdvancesItsFloorAlone(t *testing.T) {
 	kv, dir := openVouchedForTest(t)
 	var floor atomic.Uint64

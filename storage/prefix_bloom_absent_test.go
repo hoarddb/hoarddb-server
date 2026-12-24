@@ -8,12 +8,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// TestAbsentPrefixSkipsTablesAndCounts is the prefix bloom spec's T3: for each rule, a read
-// of a prefix no table holds, while every table's key range covers it, opens no table: that
-// rule's Candidates and Skipped rise by the table count and the read finds nothing. The other
-// rule's counters and a second store in the same process do not move (the counters belong to
-// the instance).
-// Against: removing the probe.
+// TestAbsentPrefixSkipsTablesAndCounts: for each rule, a read of a prefix no table holds,
+// while every table's key range covers it, opens no table: that rule's Candidates and Skipped
+// rise by the table count and the read finds nothing. The other rule's counters and a second
+// store in the same process do not move (the counters belong to the instance). Against:
+// removing the probe.
 func TestAbsentPrefixSkipsTablesAndCounts(t *testing.T) {
 	const tables = 3
 	store := openBloomStore(t, storage.OpenBadgerKVNoCompaction)

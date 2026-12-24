@@ -49,11 +49,11 @@ func TestADivergedFSMAppliesNothingMore(t *testing.T) {
 	}
 }
 
-// TestAFlaggedNodeNeverRealignsItsCounterWithTheCluster is the G1 review's MINOR-6: a flagged node
-// that kept applying entries stamped at its frozen StateSeq would reach the cluster's counter
-// with a different state (the realigned node of section 3.3). A run of commands, each stamped
-// at the counter the node would have reached, must leave StateSeq and the state where the first
-// refusal froze them. Break: remove the short-circuit in Apply (the counter then climbs).
+// TestAFlaggedNodeNeverRealignsItsCounterWithTheCluster: a flagged node that kept applying
+// entries stamped at its frozen StateSeq would reach the cluster's counter with a different state
+// (the realigned node). A run of commands, each stamped at the counter the node would have
+// reached, must leave StateSeq and the state where the first refusal froze them. Break: remove the
+// short-circuit in Apply (the counter then climbs).
 func TestAFlaggedNodeNeverRealignsItsCounterWithTheCluster(t *testing.T) {
 	f, frozen := flaggedFSM(t)
 	before := fsmEncoded(t, f.state)

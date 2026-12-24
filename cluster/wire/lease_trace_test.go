@@ -22,10 +22,9 @@ func sumPhases(g gapRecord) time.Duration {
 	return total
 }
 
-// TestTheGapRecordAddsUp is spec lease-renewer-cadence O4, adapted for S2: since the renewer owns
-// the gap, it is the round, the paced wait and the loop's own work before the next tick. The phases
-// plus the unaccounted remainder are the gap between the two ticks, and the work after the wait is
-// pre-tick work, not unaccounted time.
+// TestTheGapRecordAddsUp: since the renewer owns the gap, it is the round, the paced wait and the
+// loop's own work before the next tick. The phases plus the unaccounted remainder are the gap
+// between the two ticks, and the work after the wait is pre-tick work, not unaccounted time.
 func TestTheGapRecordAddsUp(t *testing.T) {
 	var trace gapTrace
 	trace.tick(1000 * unit) // tick k: the gap that ends at the next tick starts here
@@ -85,7 +84,7 @@ func (c *scriptedClock) set(boot time.Duration) {
 	c.boot = boot
 }
 
-// TestTheWatchdogRecordsAFreeze is O7: a 120 ms jump between two wakes is a freeze with its wall
+// TestTheWatchdogRecordsAFreeze: a 120 ms jump between two wakes is a freeze with its wall
 // start, and an ordinary late wake is not. The timer channel carries nominal times throughout,
 // so a watchdog that trusted its timer would see nothing.
 func TestTheWatchdogRecordsAFreeze(t *testing.T) {
@@ -149,7 +148,7 @@ func TestTheLapseLineIsCappedAtTenASecond(t *testing.T) {
 	}
 }
 
-// TestTheLapseLineTemplate fixes the fixed template of spec section 6 item 6.
+// TestTheLapseLineTemplate fixes the fixed template.
 func TestTheLapseLineTemplate(t *testing.T) {
 	line := lapseLine{
 		Node: "n2", Role: "follower", Cause: "tick_gap", Began: time.Date(2026, 11, 17, 12, 0, 1, 250_000_000, time.UTC), Lasted: 140 * unit,
@@ -189,7 +188,7 @@ func TestTheRuntimeDeltasSeeAGCPause(t *testing.T) {
 }
 
 // TestTheMeasurementCostsAreSmall states what the measurement costs a node. It asserts only that
-// the per-step costs are small; the numbers go to the log for the build report.
+// the per-step costs are small; the numbers go to the log.
 func TestTheMeasurementCostsAreSmall(t *testing.T) {
 	deltas := newRuntimeDeltas()
 	deltas.read()

@@ -58,8 +58,8 @@ type EncryptionConfig struct {
 type ServerConfig struct {
 	// Listen is the ring identity base: the address peers are told to reach
 	// this node on, from which the internode port (port+1) is derived. It
-	// defaults to loopback (SEC-1), so a node in a multi-machine cluster must
-	// set it to an address its peers can dial (Validate refuses otherwise).
+	// defaults to loopback, so a node in a multi-machine cluster must set it to
+	// an address its peers can dial (Validate refuses otherwise).
 	Listen string `yaml:"listen" env:"HOARDDB_LISTEN"`
 	NodeID string `yaml:"node_id" env:"HOARDDB_NODE_ID"`
 	// NodeIDDefaulted is set by Load when no node id was configured and NodeID
@@ -91,29 +91,12 @@ type ServerConfig struct {
 	// with expired documents left starts the next pass at once rather than
 	// waiting for the next interval. Zero or less uses the default.
 	TTLSweepBudgetSeconds int `yaml:"ttl_sweep_budget_seconds" env:"HOARDDB_TTL_SWEEP_BUDGET_SECONDS"`
-	// DumpPinCeilingSeconds bounds how long a FIFO/LIFO bucket's compaction
-	// pin may be held for one dump (dump-restore-spec.md §16.3) before it is
-	// force-released and the dump fails loudly. Zero or unset falls back to
-	// the 5-minute default (server/dump.go's defaultDumpPinCeiling); a
-	// continuously-popped queue should be dumped in a maintenance window
-	// with this raised instead.
-	DumpPinCeilingSeconds int `yaml:"dump_pin_ceiling_seconds" env:"HOARDDB_DUMP_PIN_CEILING_SECONDS"`
 	// DiskHighWaterPct is the used-disk watermark (0-100) at or above which
 	// this node copies in no bucket it does not already hold, and votes
 	// against adding a cluster member: an mmap-backed write into a full disk
 	// crashes the node (SIGBUS) no matter how cleanly the error path handles
 	// it. Zero disables the guard.
 	DiskHighWaterPct int `yaml:"disk_high_water_pct" env:"HOARDDB_DISK_HIGH_WATER"`
-	// RestoreDiskHeadroomMultiplier bounds how much free disk space a restore
-	// requires before it starts writing one bucket (dump-restore-spec.md
-	// §9.1/§11/§19 A-15): the check is `free bytes >= multiplier * that
-	// bucket's raw dump bytes`, evaluated per bucket, before that bucket
-	// starts. The archived design used 1.2x (documents only); this defaults
-	// to 2.0x because a restore is a full write path — WAL, LSM compaction,
-	// index rebuild — not just the document bytes themselves. Zero or unset
-	// falls back to the 2.0 default (server/restore.go's
-	// defaultRestoreDiskHeadroomMultiplier).
-	RestoreDiskHeadroomMultiplier float64 `yaml:"restore_disk_headroom_multiplier" env:"HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER"`
 	// AutoRebalance is whether a membership change immediately starts moving
 	// data so every bucket's ring owner and replicas hold a copy. When false,
 	// the operator drives rebalancing explicitly (`migrate` per bucket or a
@@ -123,13 +106,12 @@ type ServerConfig struct {
 	// MaxPeerConns is the connection budget reserved for node-to-node
 	// (cluster) connections. It is separate from MaxConns so a client flood
 	// cannot starve replication: peer acceptance draws this budget and is
-	// never refused because the client budget is full (tcp-protocol-spec.md
-	// section 5 item 6).
+	// never refused because the client budget is full.
 	MaxPeerConns int `yaml:"max_peer_conns" env:"HOARDDB_MAX_PEER_CONNS"`
 }
 
 // QueryConfig bounds what one query may hold in memory while it builds its
-// answer (query-pipelining spec §3.2).
+// answer.
 type QueryConfig struct {
 	// MaxResultBytes is the result ceiling: the encoded bytes of the
 	// elements one query may retain — page documents, sort keys, distinct
@@ -144,23 +126,35 @@ type QueryConfig struct {
 	// on load.
 	Concurrency int `yaml:"concurrency" env:"HOARDDB_QUERY_CONCURRENCY"`
 	// PageLimitDefault is the page size a list or scan uses when the request
-	// names none, and PageLimitMax is the largest page a request may ask for
-	// (queries §3). Documents per page.
+	// names none, and PageLimitMax is the largest page a request may ask for.
+	// Documents per page.
 	PageLimitDefault int `yaml:"page_limit_default" env:"HOARDDB_QUERY_PAGE_LIMIT_DEFAULT"`
 	PageLimitMax     int `yaml:"page_limit_max" env:"HOARDDB_QUERY_PAGE_LIMIT_MAX"`
 	// NearestMaxElements is the most elements one nearest call scans in one store field; a field
 	// holding more is refused before any element is read. Clamped to 1..10000000 on load.
 	NearestMaxElements int `yaml:"nearest_max_elements" env:"HOARDDB_QUERY_NEAREST_MAX_ELEMENTS"`
+	// DumpSnapshotsMax is the most dump snapshots this node holds at once
+	// (query.dump_snapshots_max). Clamped to 1..64 on load.
+	DumpSnapshotsMax int `yaml:"dump_snapshots_max" env:"HOARDDB_QUERY_DUMP_SNAPSHOTS_MAX"`
+	// DumpSnapshotMaxAgeSeconds is the longest a dump snapshot lives
+	// (query.dump_snapshot_max_age_seconds). Clamped to 60..86400 on load.
+	DumpSnapshotMaxAgeSeconds int `yaml:"dump_snapshot_max_age_seconds" env:"HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_AGE_SECONDS"`
+	// DumpSnapshotIdleSeconds is how long a dump snapshot with no read and no keepalive lives
+	// (query.dump_snapshot_idle_seconds). Clamped to 10..3600 on load.
+	DumpSnapshotIdleSeconds int `yaml:"dump_snapshot_idle_seconds" env:"HOARDDB_QUERY_DUMP_SNAPSHOT_IDLE_SECONDS"`
+	// DumpSnapshotMaxWrites is the most write batches this node commits while one dump snapshot is
+	// held (query.dump_snapshot_max_writes). Clamped to 10000..100000000 on load.
+	DumpSnapshotMaxWrites int `yaml:"dump_snapshot_max_writes" env:"HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_WRITES"`
 }
 
-// TCPConfig configures the TCP driver listener (tcp-protocol-spec.md). It
-// serves language drivers over plain TLS sockets, using the shared frame
-// codec, auth gate and error semantics on a dedicated port.
+// TCPConfig configures the TCP driver listener. It serves language drivers
+// over plain TLS sockets, using the shared frame codec, auth gate and error
+// semantics on a dedicated port.
 type TCPConfig struct {
 	// Listen is the TCP+TLS listen address, deliberately outside the
 	// 4433-443x range cluster nodes use so a driver address is never
-	// confused with a node address. It defaults to loopback (SEC-1): set it
-	// to 0.0.0.0:7433 to accept drivers from other machines.
+	// confused with a node address. It defaults to loopback: set it to
+	// 0.0.0.0:7433 to accept drivers from other machines.
 	Listen string `yaml:"listen" env:"HOARDDB_TCP_LISTEN"`
 	// Advertise is the host:port a cluster member tells drivers to connect to,
 	// when that is not tcp.listen (a wildcard or loopback listen address, or an
@@ -189,12 +183,6 @@ type TCPConfig struct {
 	// PipelineBytes bounds the read-ahead pipelining window in bytes of
 	// in-flight frame payload. Clamped to 1..16 MiB on load.
 	PipelineBytes int `yaml:"pipeline_bytes" env:"HOARDDB_TCP_PIPELINE_BYTES"`
-	// InternodeListen overrides the internode TCP listen address. Empty
-	// derives it from Server.Listen (port+1: 4433 → 4434), which is also
-	// how peers derive the address of a member from its ring Addr. The
-	// internode listener is unconditional — it is the only way to reach a
-	// peer (see the quic-removal-decision record).
-	InternodeListen string `yaml:"internode_listen" env:"HOARDDB_TCP_INTERNODE_LISTEN"`
 }
 
 type TLSConfig struct {
@@ -211,10 +199,10 @@ type AuthConfig struct {
 	// password pepper of a one-voter node is derived under. Empty means the literal prefix only.
 	AuthDeploymentID string `yaml:"auth_deployment_id" env:"HOARDDB_AUTH_DEPLOYMENT_ID"`
 	// PasswordMinLength is the minimum accepted password length, named in the
-	// error when refused (spec 7).
+	// error when refused.
 	PasswordMinLength int `yaml:"password_min_length" env:"HOARDDB_PASSWORD_MIN_LENGTH"`
 	// AuthBootstrapRoot controls whether HOARDDB_ROOT_USER/_PASSWORD may seed
-	// an empty store (spec 7.1).
+	// an empty store.
 	AuthBootstrapRoot bool `yaml:"auth_bootstrap_root" env:"HOARDDB_AUTH_BOOTSTRAP_ROOT"`
 	// RequireRootPassword makes a first start with no supplied root password
 	// (HOARDDB_ROOT_PASSWORD or _FILE) a refusal instead of a prompt or a
@@ -287,9 +275,9 @@ type StorageConfig struct {
 	BadgerIndexCacheMB  int `yaml:"badger_index_cache_mb" env:"HOARDDB_BADGER_INDEX_CACHE_MB"`
 	BadgerNumCompactors int `yaml:"badger_num_compactors" env:"HOARDDB_BADGER_NUM_COMPACTORS"`
 
-	// DocumentCacheMB is the budget of the decoded document read cache, in megabytes, node-wide
-	// (read-cache spec §5). 0, the default, builds no cache. A value from 1 to 7, or below 0,
-	// stops the server from starting: an entry is capped at 32 KiB and a shard must hold several.
+	// DocumentCacheMB is the budget of the decoded document read cache, in megabytes, node-wide.
+	// 0, the default, builds no cache. A value from 1 to 7, or below 0, stops the server from
+	// starting: an entry is capped at 32 KiB and a shard must hold several.
 	DocumentCacheMB int `yaml:"document_cache_mb" env:"HOARDDB_DOCUMENT_CACHE_MB"`
 
 	// BadgerTableSync is how the store makes each new table file (a memtable
@@ -327,6 +315,12 @@ type StorageConfig struct {
 	// explicit value overrides for as long as it is set. The range is
 	// MinMemtableMB..MaxMemtableMB (Validate).
 	MemtableMB int `yaml:"memtable_mb" env:"HOARDDB_MEMTABLE_MB"`
+
+	// MemoryCapMB is the most the node's volatile store holds, in MiB: the documents of every
+	// memory database (storage: memory) on this node together. A write that would grow the store
+	// past it is refused and names this key. Zero means not set: the server then takes 25% of the
+	// machine's memory.
+	MemoryCapMB int `yaml:"memory_cap_mb" env:"HOARDDB_MEMORY_CAP_MB"`
 
 	// ReclaimKeysPerSecond is the budget of the node's one background
 	// reclaimer, which deletes the space of dropped buckets: stored versions
@@ -399,11 +393,9 @@ const MaxBlobBytesCeiling = transport.MaxFrameLength - BlobFrameReserve
 const DefaultMaxDocumentBytes = 24 << 20 // 24 MiB
 
 // MaxDocumentBytesCeiling is the largest MaxDocumentBytes a node accepts. A
-// document at the ceiling must fit a write frame, the replication frame that
-// carries it to a replica, and the dump window
-// (server/dump.go:maxDumpDocumentBytes) with their envelopes; 30 MiB leaves
-// 2 MiB of the 32 MiB frame for all of them, which
-// TestThirtyMiBDocumentReplicatesDumpsAndRestores measures. That holds for the
+// document at the ceiling must fit a write frame and the replication frame
+// that carries it to a replica, with their envelopes; 30 MiB leaves 2 MiB of
+// the 32 MiB frame for both. That holds for the
 // legacy single-engine server only. A ring node ignores this setting and refuses
 // a document over 16 MiB less 64 KiB (the peer message bound less its envelope),
 // so the ceiling must not be read as what a ring cluster can replicate (BUG-0946).
@@ -419,17 +411,15 @@ func DefaultConfig() *Config {
 	return &Config{
 		Debug: DebugConfig{PProfBlockRateNS: 1000000, PProfMutexFraction: 100},
 		Server: ServerConfig{
-			Listen:                        "127.0.0.1:4433",
-			MaxConns:                      1000,
-			MaxPeerConns:                  64,
-			ReplicationFactor:             1,
-			WALRetentionSeconds:           60,
-			TTLSweepSeconds:               60,
-			TTLSweepBudgetSeconds:         5,
-			DumpPinCeilingSeconds:         300,
-			DiskHighWaterPct:              85,
-			RestoreDiskHeadroomMultiplier: 2.0,
-			AutoRebalance:                 true,
+			Listen:                "127.0.0.1:4433",
+			MaxConns:              1000,
+			MaxPeerConns:          64,
+			ReplicationFactor:     1,
+			WALRetentionSeconds:   60,
+			TTLSweepSeconds:       60,
+			TTLSweepBudgetSeconds: 5,
+			DiskHighWaterPct:      85,
+			AutoRebalance:         true,
 			// The root user defaults to admin so a no-argument start still
 			// has an identity to bootstrap; the password is generated on
 			// first start when none is configured (see cmd/server).
@@ -444,7 +434,8 @@ func DefaultConfig() *Config {
 			PipelineFrames:      16,
 			PipelineBytes:       1 << 20,
 		},
-		Query:       QueryConfig{MaxResultBytes: 16 << 20, PageLimitDefault: 100, PageLimitMax: 10000, NearestMaxElements: 100_000},
+		Query: QueryConfig{MaxResultBytes: 16 << 20, PageLimitDefault: 100, PageLimitMax: 10000, NearestMaxElements: 100_000,
+			DumpSnapshotsMax: 4, DumpSnapshotMaxAgeSeconds: 1800, DumpSnapshotIdleSeconds: 60, DumpSnapshotMaxWrites: 2_000_000},
 		Cluster:     DefaultClusterConfig(),
 		Replication: DefaultReplicationConfig(),
 		TLS:         TLSConfig{Mode: "auto"},
@@ -506,6 +497,9 @@ func Load(yamlPath string) (*Config, error) {
 	if err := refuseRemovedAuthEnv(); err != nil {
 		return nil, err
 	}
+	if err := refuseRemovedTCPEnv(); err != nil {
+		return nil, err
+	}
 	if err := refuseSeedFingerprintsEnv(); err != nil {
 		return nil, err
 	}
@@ -545,10 +539,9 @@ func Load(yamlPath string) (*Config, error) {
 	if env := os.Getenv("HOARDDB_SEED_NODES"); env != "" {
 		cfg.HashRing.SeedNodes = strings.Split(env, ",")
 	}
-	// The start-up cluster check (E11) runs on every start, not only when the
-	// node has peers. The defaults pass it, so a single node with no cluster
-	// settings is unaffected, and the join path reuses the same function
-	// instead of a copy.
+	// The start-up cluster check runs on every start, not only when the node has
+	// peers. The defaults pass it, so a single node with no cluster settings is
+	// unaffected, and the join path reuses the same function instead of a copy.
 	if err := cfg.ValidateTimings(); err != nil {
 		return nil, err
 	}
@@ -559,6 +552,9 @@ func Load(yamlPath string) (*Config, error) {
 		return nil, err
 	}
 	if err := cfg.ValidateRetentionCheck(); err != nil {
+		return nil, err
+	}
+	if err := cfg.ValidateLogPolicy(); err != nil {
 		return nil, err
 	}
 	if err := cfg.ValidateStopDrain(); err != nil {
@@ -633,6 +629,11 @@ func (c *Config) Validate() error {
 
 	if err := validateMemtableMB(c.Storage.MemtableMB); err != nil {
 		return err
+	}
+
+	if c.Storage.MemoryCapMB < 0 {
+		return fmt.Errorf("storage.memory_cap_mb is %d and a size is 0 or more; 0 means 25%% of this machine's memory. "+
+			"Set storage.memory_cap_mb (or HOARDDB_MEMORY_CAP_MB) to a size in MiB, or remove it", c.Storage.MemoryCapMB)
 	}
 
 	if err := validateDocumentCacheMB(c.Storage.DocumentCacheMB); err != nil {
@@ -738,20 +739,7 @@ func applyEnvOverrides(cfg *Config) error {
 		}
 		*ptr = b
 	}
-	setFloat := func(ptr *float64, env string) {
-		v := os.Getenv(env)
-		if v == "" {
-			return
-		}
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			badVariables = append(badVariables, fmt.Errorf(
-				"%s=%q is not a number. Set it to a number such as 2.0, or unset it to keep the current value of %g",
-				env, v, *ptr))
-			return
-		}
-		*ptr = f
-	}
+
 	setString(&cfg.Server.Listen, "HOARDDB_LISTEN")
 	setString(&cfg.Server.NodeID, "HOARDDB_NODE_ID")
 	setString(&cfg.Storage.DataDir, "HOARDDB_DATA_DIR")
@@ -775,7 +763,6 @@ func applyEnvOverrides(cfg *Config) error {
 	setInt(&cfg.Debug.PProfBlockRateNS, "HOARDDB_PPROF_BLOCK_RATE_NS")
 	setInt(&cfg.Debug.PProfMutexFraction, "HOARDDB_PPROF_MUTEX_FRACTION")
 	setInt(&cfg.Server.ReplicationFactor, "HOARDDB_REPLICATION_FACTOR")
-	setInt(&cfg.Server.DumpPinCeilingSeconds, "HOARDDB_DUMP_PIN_CEILING_SECONDS")
 	setString(&cfg.Server.WriteConcern, "HOARDDB_WRITE_CONCERN")
 	setInt(&cfg.Server.MaxConns, "HOARDDB_MAX_CONNS")
 	setInt(&cfg.Server.MaxPeerConns, "HOARDDB_MAX_PEER_CONNS")
@@ -787,21 +774,18 @@ func applyEnvOverrides(cfg *Config) error {
 	setInt(&cfg.TCP.AuthMaxFails, "HOARDDB_TCP_AUTH_MAX_FAILS")
 	setInt(&cfg.TCP.PipelineFrames, "HOARDDB_TCP_PIPELINE_FRAMES")
 	setInt(&cfg.TCP.PipelineBytes, "HOARDDB_TCP_PIPELINE_BYTES")
-	setString(&cfg.TCP.InternodeListen, "HOARDDB_TCP_INTERNODE_LISTEN")
 	clampTCPConfig(cfg)
 	setInt(&cfg.Query.MaxResultBytes, "HOARDDB_QUERY_MAX_RESULT_BYTES")
 	setInt(&cfg.Query.Concurrency, "HOARDDB_QUERY_CONCURRENCY")
+	setInt(&cfg.Query.DumpSnapshotsMax, "HOARDDB_QUERY_DUMP_SNAPSHOTS_MAX")
+	setInt(&cfg.Query.DumpSnapshotMaxAgeSeconds, "HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_AGE_SECONDS")
+	setInt(&cfg.Query.DumpSnapshotIdleSeconds, "HOARDDB_QUERY_DUMP_SNAPSHOT_IDLE_SECONDS")
+	setInt(&cfg.Query.DumpSnapshotMaxWrites, "HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_WRITES")
 	clampQueryConfig(cfg)
 	setInt(&cfg.Server.WALRetentionSeconds, "HOARDDB_WAL_RETENTION_INTERVAL")
 	setInt(&cfg.Server.TTLSweepSeconds, "HOARDDB_TTL_SWEEP_SECONDS")
 	setInt(&cfg.Server.TTLSweepBudgetSeconds, "HOARDDB_TTL_SWEEP_BUDGET_SECONDS")
 	setInt(&cfg.Server.DiskHighWaterPct, "HOARDDB_DISK_HIGH_WATER")
-	setFloat(&cfg.Server.RestoreDiskHeadroomMultiplier, "HOARDDB_RESTORE_DISK_HEADROOM_MULTIPLIER")
-	if cfg.Server.RestoreDiskHeadroomMultiplier < 1.0 {
-		slog.Warn("clamping restore_disk_headroom_multiplier below 1.0x to the default",
-			"value", cfg.Server.RestoreDiskHeadroomMultiplier, "default", 2.0)
-		cfg.Server.RestoreDiskHeadroomMultiplier = 2.0
-	}
 	setBool(&cfg.Server.AutoRebalance, "HOARDDB_AUTO_REBALANCE")
 	setInt(&cfg.Storage.BadgerBlockCacheMB, "HOARDDB_BADGER_BLOCK_CACHE_MB")
 	setInt(&cfg.Storage.BadgerIndexCacheMB, "HOARDDB_BADGER_INDEX_CACHE_MB")
@@ -810,6 +794,7 @@ func applyEnvOverrides(cfg *Config) error {
 	setString(&cfg.Storage.BadgerTableSync, "HOARDDB_BADGER_TABLE_SYNC")
 	setString(&cfg.Storage.WALPreallocate, "HOARDDB_WAL_PREALLOCATE")
 	setInt(&cfg.Storage.MemtableMB, "HOARDDB_MEMTABLE_MB")
+	setInt(&cfg.Storage.MemoryCapMB, "HOARDDB_MEMORY_CAP_MB")
 	setInt(&cfg.Storage.ReclaimKeysPerSecond, "HOARDDB_RECLAIM_KEYS_PER_SECOND")
 	setBool(&cfg.Storage.UnsafeAckBeforeSync, "HOARDDB_UNSAFE_ACK_BEFORE_SYNC")
 	setInt(&cfg.Auth.AuthMaxDerivations, "HOARDDB_AUTH_MAX_DERIVATIONS")
@@ -833,17 +818,21 @@ func applyEnvOverrides(cfg *Config) error {
 	return errors.Join(badVariables...)
 }
 
+// rootPasswordFileEnv names the file the root password is read from. It is read by
+// hand, so it has no Config field and reaches the manifest through handReadKeys.
+const rootPasswordFileEnv = "HOARDDB_ROOT_PASSWORD_FILE"
+
 // applySecretFileOverrides implements the _FILE indirection:
 // an environment variable is readable through /proc/<pid>/environ, docker
 // inspect and most orchestrator manifests, while a path is readable only by
 // whoever can read the file. When both are set the file wins, with a warning
 // naming which value was used.
 func applySecretFileOverrides(cfg *Config) error {
-	path := os.Getenv("HOARDDB_ROOT_PASSWORD_FILE")
+	path := os.Getenv(rootPasswordFileEnv)
 	if path == "" {
 		return nil
 	}
-	value, err := readSecretFile("HOARDDB_ROOT_PASSWORD_FILE", path)
+	value, err := readSecretFile(rootPasswordFileEnv, path)
 	if err != nil {
 		return err
 	}
@@ -898,11 +887,10 @@ func clampConfigInt(name string, ptr *int, min, max int) {
 }
 
 // clampTCPConfig bounds the pipelining window to the ranges the TCP
-// listener can honour (spec section 6) and logs a warning naming the
-// clamped value, so an out-of-range number is visible instead of silently
-// accepted. The window is a server-enforced maximum: 1 frame is strict
-// lockstep and 64 frames / 16 MiB is the largest read-ahead the listener
-// will ever perform.
+// listener can honour and logs a warning naming the clamped value, so an
+// out-of-range number is visible instead of silently accepted. The window is
+// a server-enforced maximum: 1 frame is strict lockstep and 64 frames / 16
+// MiB is the largest read-ahead the listener will ever perform.
 func clampTCPConfig(cfg *Config) {
 	clampConfigInt("HOARDDB_TCP_PIPELINE_FRAMES", &cfg.TCP.PipelineFrames, 1, 64)
 	clampConfigInt("HOARDDB_PPROF_BLOCK_RATE_NS", &cfg.Debug.PProfBlockRateNS, 0, math.MaxInt32)
@@ -919,9 +907,8 @@ const (
 )
 
 // clampQueryConfig bounds the result ceiling. Its upper end is what keeps a
-// found query's frame under MaxFrameLength (spec §3.2 "The ceiling, by
-// derivation"): 24 MiB of elements leaves 8 MiB for the envelope and the
-// echoed names.
+// found query's frame under MaxFrameLength: 24 MiB of elements leaves 8 MiB
+// for the envelope and the echoed names.
 //
 // Concurrency 0 resolves to 2 × GOMAXPROCS, the server/auth.go precedent for
 // sizing a CPU-bound pool: a query's walk is BSON decode and filtering.
@@ -931,6 +918,10 @@ func clampQueryConfig(cfg *Config) {
 		cfg.Query.Concurrency = DefaultQueryConcurrency()
 	}
 	clampConfigInt("HOARDDB_QUERY_CONCURRENCY", &cfg.Query.Concurrency, 4, 256)
+	clampConfigInt("HOARDDB_QUERY_DUMP_SNAPSHOTS_MAX", &cfg.Query.DumpSnapshotsMax, 1, 64)
+	clampConfigInt("HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_AGE_SECONDS", &cfg.Query.DumpSnapshotMaxAgeSeconds, 60, 86400)
+	clampConfigInt("HOARDDB_QUERY_DUMP_SNAPSHOT_IDLE_SECONDS", &cfg.Query.DumpSnapshotIdleSeconds, 10, 3600)
+	clampConfigInt("HOARDDB_QUERY_DUMP_SNAPSHOT_MAX_WRITES", &cfg.Query.DumpSnapshotMaxWrites, 10_000, 100_000_000)
 }
 
 // DefaultQueryConcurrency is the query slot count when none is configured:
@@ -945,11 +936,9 @@ func DefaultQueryConcurrency() int {
 // Badger's write-ahead log file is 2 x the memtable and addressed with 32 bits,
 // so it breaks just under 2 GiB, and the node holds three memtables, each with
 // an arena of about 1.3 x its size, so 1 GiB is already about 3.9 GB of arena.
-// AutoMemtableMaxMB is the largest size a node chooses for itself: the owner
-// capped the automatic choice at 64 MiB on 2026-10-02 (release burn-down
-// 2026-09-30 §4d item 22) and raised the cap to 128 MiB on 2026-10-03 (item 23)
-// because 64 MiB measured about 14% less write throughput than 128 on a 16 GB
-// host. 256 to 1024 MiB are explicit only.
+// AutoMemtableMaxMB is the largest size a node chooses for itself: the cap was
+// 64 MiB first and is 128 MiB because 64 MiB measured about 14% less write
+// throughput than 128 on a 16 GB host. 256 to 1024 MiB are explicit only.
 const (
 	MinMemtableMB     = 32
 	MaxMemtableMB     = 1024
@@ -1028,8 +1017,7 @@ func validateTLS(tlsCfg TLSConfig) error {
 }
 
 // MinDocumentCacheMB is the smallest document cache budget that is not off: the cache is
-// split into 64 shards and an entry of up to 32 KiB must fit several times in one (read-cache
-// spec §5).
+// split into 64 shards and an entry of up to 32 KiB must fit several times in one.
 const MinDocumentCacheMB = 8
 
 // validateDocumentCacheMB refuses a document cache budget from 1 to MinDocumentCacheMB-1 or below

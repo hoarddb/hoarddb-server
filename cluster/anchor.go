@@ -9,11 +9,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The anchor key on the founder's disk (replication admission spec 4.14). The file holds the
-// private half, so it is written 0600 and, on a server that seals its credential files, sealed
-// like them (server: clusterAnchorCredential). It never enters a member row, the log or a
-// snapshot: the state holds the anchor's public key, inside the genesis record, and nothing else
-// of it.
+// The anchor key on the founder's disk. The file holds the private half, so it is written 0600
+// and, on a server that seals its credential files, sealed like them (server:
+// clusterAnchorCredential). It never enters a member row, the log or a snapshot: the state holds
+// the anchor's public key, inside the genesis record, and nothing else of it.
 
 // AnchorFileName is the anchor key's file in a node's data directory.
 const AnchorFileName = "cluster.anchor.key"

@@ -12,10 +12,8 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests for step 2 of the spread MVP (document placement spread MVP note, rev
-// 2.1, section 5 row 2): the router of keyed operations at every door, on a
-// node that does not route. The cluster's doors are in
-// spread_router_cluster_test.go.
+// Tests of router of keyed operations at every door, on a node that does not
+// route. The cluster's doors are in spread_router_cluster_test.go.
 
 // spreadNode is one node with no cluster (zero config), driven through its
 // client door, with a spread collection app.User.
@@ -227,12 +225,12 @@ func TestSpreadRoutesOnAZeroConfigNode(t *testing.T) {
 	}
 }
 
-// TestKeyedOpsOfAnUnbornPartAreNotFound is R3 at the zero-config door: a key
-// whose part is not created is answered not found by every keyed verb, from
-// the user's name, asking no part, marking nothing and creating nothing. An
+// TestKeyedOpsOfAnUnbornPartAreNotFound, at the zero-config door: a key whose
+// part is not created is answered not found by every keyed verb, from the
+// user's name, asking no part, marking nothing and creating nothing. An
 // orphan part of another incarnation that holds the key (an RF 1 router loss,
-// then a re-create, in section 2.2's words) is never read by key, and the
-// first insert into its part drops it and creates the part again (B4.2).
+// then a re-create, in the words) is never read by key, and the first insert
+// into its part drops it and creates the part again.
 func TestKeyedOpsOfAnUnbornPartAreNotFound(t *testing.T) {
 	n := newSpreadNode(t, map[string]interface{}{"stores": []interface{}{map[string]interface{}{"name": "Purchases", "engine": "fifoStore"}}})
 	template, err := n.s.loadSpreadTemplate("app", "User")
@@ -380,8 +378,8 @@ func TestPartCreateCarriesTheTemplateDeclaration(t *testing.T) {
 
 // TestClientCannotSetAdmittedOnUpdate: the admitted flag of an UPDATE is the
 // router's, for its own write of the born set, which the collection's typed
-// fields do not judge; a client that sets it is refused at the door (E-12),
-// as on a put.
+// fields do not judge; a client that sets it is refused at the door, as on a
+// put.
 func TestClientCannotSetAdmittedOnUpdate(t *testing.T) {
 	n := newSpreadNode(t, map[string]interface{}{"fields": []interface{}{map[string]interface{}{"name": "Age", "type": "int"}}})
 	if reply := n.send(transport.OpPut, InsertRequest{Database: "app", Bucket: "User", Key: "ada", Data: map[string]interface{}{"Age": 36}}); reply.Opcode == transport.OpError {

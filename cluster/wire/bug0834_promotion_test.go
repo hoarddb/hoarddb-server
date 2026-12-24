@@ -149,9 +149,9 @@ func TestANewOwnerTakesTheRetiredHoldersPosition(t *testing.T) {
 
 // TestAHolderAnsweringAnErrorMakesThePromotionWait: a holder whose pair is deferred behind its
 // log replay answers POSITION_QUERY with an error, not a position (the deferred-pair gate,
-// build/deferred-pair-gate, spec section 3 rows 1 to 5). That is no evidence that it holds
-// less: the promotion waits, and proceeds once it answers.
-// [GUARD: mutation 2, accept a retired answer but proceed past an error answer]
+// build/deferred-pair-gate). That is no evidence that it holds less: the promotion waits, and
+// proceeds once it answers. [GUARD: mutation 2, accept a retired answer but proceed past an
+// error answer]
 func TestAHolderAnsweringAnErrorMakesThePromotionWait(t *testing.T) {
 	held := cluster.Position{Epoch: 1, Seq: 7}
 	node, slot := bug0834NewOwner(t, bug0834Case{holders: []string{"A", "J", "R"}, rState: cluster.MemberActive})

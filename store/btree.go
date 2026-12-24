@@ -33,9 +33,9 @@ type BTreeEntry struct {
 
 // BTreeStore is a btree bucket on the node's shared store: its documents are
 // [s][id][0x01][EncodeComponent(user key)], so the store's own key order is
-// the btree's order, typed and order-preserving (shared-storage spec §3.2,
-// §3.8). Its versions are [s][id][0x02][encoded key] and its count lives in
-// the bucket's state document. It opens nothing.
+// the btree's order, typed and order-preserving. Its versions are
+// [s][id][0x02][encoded key] and its count lives in the bucket's state
+// document. It opens nothing.
 //
 // Every mutation goes through Apply under the bucket mutex the caller holds.
 // owed is the bucket's failed-apply carry, which the caller owns: it outlives
@@ -62,8 +62,8 @@ func (b *BTreeStore) documentPrefix() []byte {
 	return storage.Key(b.slot, b.databaseID, b.id, storage.NSDocuments)
 }
 
-// encodeUserKey is spec §3.8's encoding of a btree key, refused at write
-// time with the unindexable-value message.
+// encodeUserKey is the encoding of a btree key, refused at write time with
+// the unindexable-value message.
 func encodeUserKey(key interface{}) ([]byte, error) {
 	encoded, err := EncodeComponent(key)
 	if err != nil {
@@ -302,7 +302,7 @@ func (b *BTreeStore) deleteEncoded(info ApplyInfo, encodedKey []byte, layout Fie
 			return fmt.Errorf("deleting the document's version: %w", err)
 		}
 		// The owner is the encoded key itself: for a string key it is
-		// FieldOwnerPrefix's own bytes (nested buckets RD-2).
+		// FieldOwnerPrefix's own bytes.
 		owner := storage.Key(b.slot, b.databaseID, b.id, storage.NSFieldStore, encodedKey)
 		if payloads, err = deleteFieldStores(FieldWrite{Snap: snap, State: st, Batch: batch}, owner, layout); err != nil {
 			return fmt.Errorf("deleting the document's field stores: %w", err)
@@ -354,7 +354,7 @@ func (b *BTreeStore) GetVersion(key interface{}) (uint64, error) {
 
 // First returns the entry with the lowest key — a forward seek — or an empty
 // BTreeEntry for an empty bucket. Over mixed key types it is the lowest type
-// tag (spec §3.8).
+// tag.
 func (b *BTreeStore) First() (BTreeEntry, error) {
 	return b.edge(false)
 }
@@ -405,9 +405,8 @@ const maxRangePresize = 1024
 
 // BTreeRangeHook, when set, runs at the start of every Range call with its
 // arguments. The server's tests count the whole-bucket calls,
-// Range(nil, nil, 0), to prove a read path walks by callback instead
-// (query-pipelining spec T-6). Nil in production. Exported because the
-// server's tests set it.
+// Range(nil, nil, 0), to prove a read path walks by callback instead. Nil in
+// production. Exported because the server's tests set it.
 var BTreeRangeHook atomic.Pointer[func(low, high interface{}, limit int)]
 
 // Range returns the entries whose keys lie between low and high, both
@@ -416,7 +415,7 @@ var BTreeRangeHook atomic.Pointer[func(low, high interface{}, limit int)]
 // entries, so a page costs what the page holds rather than what the band
 // holds; zero or less returns the whole band. Two bounds of
 // different types are refused: order between types is fixed but means
-// nothing, and a scan never compares across them (spec §3.8).
+// nothing, and a scan never compares across them.
 //
 // Range is RangeEach collecting into a slice, so the two cannot disagree on
 // which entries a band holds. A caller that does not need the band at once
@@ -447,7 +446,7 @@ func (b *BTreeStore) Range(low, high interface{}, limit int) ([]BTreeEntry, erro
 // them: the key's display form and the stored bytes, which fn may keep. It
 // stops after limit entries when limit is positive, or at the first error
 // from fn, which it returns unwrapped: that error is the caller's own and
-// already worded for its client (query-pipelining spec §9 hazard 8).
+// already worded for its client.
 func (b *BTreeStore) RangeEach(low, high interface{}, limit int, fn func(key, value []byte) error) error {
 	return b.RangeEntries(low, high, limit, func(entry BTreeEntry) error { return fn(entry.Key, entry.Value) })
 }
@@ -524,7 +523,7 @@ func (b *BTreeStore) Len() (int64, error) {
 }
 
 // Recount counts the documents by walking the bucket's range: the audit path,
-// never the open path (spec §3.2). It changes nothing.
+// never the open path. It changes nothing.
 func (b *BTreeStore) Recount() (int64, error) {
 	return b.DocCount()
 }
@@ -574,8 +573,8 @@ func (b *BTreeStore) IterateDocuments(fn func(key, value []byte) error) error {
 }
 
 // DeleteAtPosition removes the pos-th entry in key order (0-indexed) by
-// walking pos entries — O(pos) (spec §3.3). It carries no WAL sequence: no
-// server path calls it.
+// walking pos entries — O(pos). It carries no WAL sequence: no server path
+// calls it.
 func (b *BTreeStore) DeleteAtPosition(pos int) error {
 	callReclaimVerbHook("btree DeleteAtPosition")
 	prefix := b.documentPrefix()

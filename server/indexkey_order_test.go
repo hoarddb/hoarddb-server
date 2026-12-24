@@ -13,9 +13,9 @@ import (
 )
 
 // TestIndexOrderMatchesCompareValues crosses every pair of values the scan
-// path can compare with the key encoding (index-parity-spec §3.4.1; T-23's
-// encoder half). An index whose order disagrees with compareValues answers a
-// query differently depending on whether the index or a scan served it.
+// path can compare with the key encoding. An index whose order disagrees with
+// compareValues answers a query differently depending on whether the index or
+// a scan served it.
 //
 // It lives in package server, not beside store/indexkey.go, because
 // compareValues and valuesEqual are unexported here and store cannot import
@@ -28,7 +28,7 @@ import (
 func TestIndexOrderMatchesCompareValues(t *testing.T) {
 	negativeZero := math.Copysign(0, -1)
 	values := []interface{}{
-		// numbers, every spelling and the boundaries §3.4.1 names
+		// numbers, every spelling and the boundaries
 		negativeZero, float64(0), int64(0), uint64(0), int32(0),
 		float64(-0.5), float32(-0.5), float64(0.5),
 		int(30), int8(30), int16(30), int32(30), int64(30), uint(30), uint8(30), uint16(30), uint32(30), uint64(30), float32(30), float64(30),

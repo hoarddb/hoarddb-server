@@ -9,9 +9,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// RingBatchRequest is one RING_BATCH payload (entry-ring-client-wire.md, "RING_BATCH"): one
-// client prologue and 1 to 255 write operations. The prologue is once because a frame is one
-// routing decision and one deadline budget.
+// RingBatchRequest is one RING_BATCH payload: one client prologue and 1 to 255 write
+// operations. The prologue is once because a frame is one routing decision and one deadline
+// budget.
 type RingBatchRequest struct {
 	// Prologue is the client prologue of the whole frame.
 	Prologue RingPrologue

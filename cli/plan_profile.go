@@ -12,7 +12,7 @@ import (
 // profileRefusal is one profiler document the converter does not turn into a
 // trace line. The reason names the operation or the construct, never a value
 // from the document: the dump may hold personal data, and the converter's
-// output must not (spec section 4.2, the trace is shape only).
+// output must not (the trace is shape only).
 type profileRefusal struct {
 	document int
 	reason   string

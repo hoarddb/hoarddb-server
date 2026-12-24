@@ -9,8 +9,8 @@ import (
 )
 
 // TestSeedingStatementsAreAvailableInRingMode: the three seeding statements run on a cluster
-// node since S4, so the grammar does not mark them and the help pages do not say otherwise.
-// [BREAK: leave Unavailable: true on one of the three forms in ringgrammar.go]
+// node, so the grammar does not mark them and the help pages do not say otherwise. [BREAK:
+// leave Unavailable: true on one of the three forms in ringgrammar.go]
 func TestSeedingStatementsAreAvailableInRingMode(t *testing.T) {
 	for _, verb := range []string{"status seeding", "seeding retry", "seeding forget"} {
 		found := false

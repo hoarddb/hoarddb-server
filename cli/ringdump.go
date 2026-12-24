@@ -14,12 +14,13 @@ import (
 	"time"
 
 	"github.com/hoarddb/hoarddb-go/ring"
+	"github.com/hoarddb/hoarddb-server/cluster"
 	"github.com/hoarddb/hoarddb-server/version"
 )
 
 // ringDumpNoDatabasesText is the refusal of a ring that holds no database the session may
-// see (section 3.2 item 1): an empty file would restore into nothing and look like a
-// backup, so the run stops before the writer opens.
+// see: an empty file would restore into nothing and look like a backup, so the run stops
+// before the writer opens.
 const ringDumpNoDatabasesText = `The ring on this server holds no databases that user %q may see. Check the user's permissions, or create one with 'create database <name>'.`
 
 // ringDumpDatabasePageSize is how many databases one ShowDatabases page asks for. The dump
@@ -42,7 +43,7 @@ func ringDefaultDumpName(now time.Time) string {
 
 // ringDumpUsage is the help text of the verb. The not-point-in-time statement and the
 // queue sentence are the constants every run prints, so the help cannot drift from what
-// the tool does (section 3.1, "What the tool prints", rev 7.1).
+// the tool does.
 func ringDumpUsage() string {
 	return fmt.Sprintf(`Usage: hoarddb dump [flags]
 
@@ -52,6 +53,9 @@ Check a file with 'hoarddb restore --verify <file>'; it needs no server.
 Restore a dump into an empty ring with 'hoarddb restore <file>'.
 
 %s
+
+A cluster that is not finalized to version 8 yet has no snapshots: the dump then reads each
+entity at its own moment, and says so. 'status upgrade' shows the cluster's version.
 
 %s
 
@@ -68,7 +72,7 @@ Examples:
   hoarddb dump --settle-queues --out upgrade.hoarddump
 
 Flags:
-`, dumpStartStatement, dumpQueueLeftOutLine)
+`, dumpSnapshotStartStatement, dumpQueueLeftOutLine)
 }
 
 // ringDumpEnv is what the verb touches outside its arguments, so a test can run it without
@@ -97,15 +101,15 @@ type ringDumpFlags struct {
 	databases  ringDumpDatabases
 	bucket     string
 	// jsonOut writes the one --json object to stdout: the summary of a run that wrote a
-	// file, or the failure object of one that did not (section 3.1).
+	// file, or the failure object of one that did not.
 	jsonOut bool
-	// parallel is how many entities of one List page are read at once (section 3.3). 1
-	// reads them one at a time, straight into the file, with no buffer.
+	// parallel is how many entities of one List page are read at once. 1 reads them
+	// one at a time, straight into the file, with no buffer.
 	parallel int
 	// members are the --member client addresses of cluster members that publish none.
 	members ringMemberAddresses
-	// settleQueues returns the messages of abandoned leases before each queue field is listed
-	// (spec 4.1). It writes to the ring, so it needs the writer role.
+	// settleQueues returns the messages of abandoned leases before the dump starts to
+	// read. It writes to the ring, so it needs the writer role.
 	settleQueues bool
 }
 
@@ -115,30 +119,35 @@ type dumpUsageError struct{ Message string }
 
 func (e *dumpUsageError) Error() string { return terminalSafeText(e.Message) }
 
-// RunRingDumpCommand implements the standalone 'hoarddb dump' verb on the ring. Progress
-// and every message go to stderr; --json's one object goes to stdout, so a script can read
-// the result without parsing the report. The exit code is the shared table of
-// cli/exitcodes.go.
-func RunRingDumpCommand(args []string) int {
+// dumpVerb implements the standalone 'hoarddb dump' verb on the ring. Progress and every
+// message go to stderr; --json's one object goes to stdout, so a script can read the result
+// without parsing the report. The exit code is the shared table of cli/exitcodes.go.
+func dumpVerb(inv Invocation, args []string) int {
 	installClientLogger(false)
 	// SIGINT and SIGTERM end the run alike; see verbStopContext.
-	ctx, stop := verbStopContext()
+	ctx, stop := verbStopContext(inv)
 	defer stop()
-	return runRingDump(ctx, args, ringDumpEnv{stdout: os.Stdout, stderr: os.Stderr})
+	return runRingDump(ctx, args, ringDumpEnv{stdout: inv.Stdout, stderr: inv.Stderr})
 }
 
+// verbJSONFormatVersion is the shape version of the --json object of dump, restore and
+// ingest. It is not the dump file's format version (dumpWriteFormatVersion): it changes only
+// when a key of these objects is renamed or removed, so a script can check it before reading.
+const verbJSONFormatVersion = 1
+
 // ringDumpJSON is the one object --json prints after the text lines of a run that wrote
-// its file (section 3.1, "What the tool prints").
+// its file.
 type ringDumpJSON struct {
-	File        string                  `json:"file"`
-	Databases   int64                   `json:"databases"`
-	Buckets     int64                   `json:"buckets"`
-	Entities    int64                   `json:"entities"`
-	Elements    int64                   `json:"elements"`
-	Consistency ringDumpJSONConsistency `json:"consistency"`
+	FormatVersion int                     `json:"format_version"`
+	File          string                  `json:"file"`
+	Databases     int64                   `json:"databases"`
+	Buckets       int64                   `json:"buckets"`
+	Entities      int64                   `json:"entities"`
+	Elements      int64                   `json:"elements"`
+	Consistency   ringDumpJSONConsistency `json:"consistency"`
 	// QueueMessagesLeftOut is true when the dump held a fifoStore or lifoStore field: the
 	// claimed and dead-lettered messages of such a field are in no list reply, so they are
-	// not in the file (section 3.1, rev 7). The text is the sentence the run printed.
+	// not in the file. The text is the sentence the run printed.
 	QueueMessagesLeftOut     bool   `json:"queue_messages_left_out,omitempty"`
 	QueueMessagesLeftOutText string `json:"queue_messages_left_out_text,omitempty"`
 	// Users is the source record's users word and how many accounts the file holds.
@@ -210,7 +219,7 @@ func runRingDumpWithSource(ctx context.Context, args []string, env ringDumpEnv, 
 		}
 		defer func() { _ = client.Close() }()
 		// Every member answers for the slots it owns, so the dump reads all of them (BUG-0903).
-		opened, err := openRingMembers(ctx, ringMemberDial{entry: client, options: options, addresses: flags.members, notice: env.stderr, verb: "dump"}, flags.databases)
+		opened, err := openRingMembers(ctx, ringMemberDial{entry: client, options: options, addresses: flags.members, verb: "dump"}, flags.databases)
 		if err != nil {
 			run := &ringDumpRun{ctx: ctx, stderr: inertWriter{env.stderr}, flags: flags}
 			return run.fail(env, err)
@@ -220,7 +229,7 @@ func runRingDumpWithSource(ctx context.Context, args []string, env ringDumpEnv, 
 		source, user = ringFanoutSource{ringClientSource: ringClientSource{client: client}, members: opened}, dialedUser
 	}
 	// Every call is guarded: a server of another release that does not know a request is
-	// refused by name, not with the server's own text (spec 2.1).
+	// refused by name, not with the server's own text.
 	source = ringDumpOldServerGuard{inner: source, versions: new(string)}
 	run := &ringDumpRun{
 		members:  members,
@@ -237,7 +246,7 @@ func runRingDumpWithSource(ctx context.Context, args []string, env ringDumpEnv, 
 // refuseRingDump prints a usage refusal and returns exit 1: a flag, an argument or a file
 // problem that ended the run before a file was written. It keeps its own text, because
 // running the same command again cannot fix a flag or an existing --out. Every failure
-// after the dial goes through ringDumpRun.fail instead (section 3.5).
+// after the dial goes through ringDumpRun.fail instead.
 func refuseRingDump(env ringDumpEnv, flags *ringDumpFlags, err error) int {
 	_, _ = fmt.Fprintf(env.stderr, "dump: %s\n", terminalSafeText(err.Error()))
 	if flags != nil && flags.jsonOut {
@@ -246,25 +255,33 @@ func refuseRingDump(env ringDumpEnv, flags *ringDumpFlags, err error) int {
 	return ExitUsage
 }
 
+// registerRingDumpFlags declares dump's flags on fs. It is its own function so that
+// `hoarddb help --json` walks the very flags the verb parses, and cannot list one the
+// verb does not read. now names the default --out file.
+func registerRingDumpFlags(fs *flag.FlagSet, now time.Time) *ringDumpFlags {
+	parsed := &ringDumpFlags{connection: registerConnectionFlags(fs), flagSet: fs}
+	// The ring pins a fingerprint (ringdial.go), which the legacy flag text still calls
+	// unsupported.
+	fs.Lookup("fingerprint").Usage = "pin a server's certificate fingerprint, SHA256:<64 hex>; each server prints its own when it starts. On a cluster the dump reads every member, so repeat it once per member (or pass -insecure for nodes you started yourself)"
+	fs.Var(&parsed.members, "member", ringMemberFlagUsage)
+	fs.BoolVar(&parsed.settleQueues, "settle-queues", false, "give back the messages of queue leases that ran out before the dump starts to read, so they are normally in the file (some may still be missing). Stop consumers first and wait out the longest lease. It writes to the ring (needs the writer role on every database) and costs one pass over the documents of every bucket with a queue field and one replicated write per queue field per round; for an upgrade run, not nightly backups")
+	fs.StringVar(&parsed.out, "out", ringDefaultDumpName(now), "the file to write; a plain name goes in the current directory")
+	fs.Var(&parsed.databases, "db", "dump only this database; repeat for more than one")
+	fs.StringVar(&parsed.bucket, "bucket", "", "dump only this bucket; needs exactly one --db")
+	// The --json object is written once, after the run: the summary of a file that was
+	// completed, or the failure object of one that was not.
+	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text summary on stderr")
+	fs.IntVar(&parsed.parallel, "parallel", ringDumpDefaultParallel, "how many entities of a bucket are read at once, from 1 to 64; for a database nobody writes to, the file is the same whatever the number")
+	return parsed
+}
+
 // parseRingDumpArgs reads the flags. An unknown flag, a value that does not parse and a
 // positional argument are all usage errors that end with the line naming the help.
 func parseRingDumpArgs(args []string, env ringDumpEnv) (*ringDumpFlags, error) {
 	var usage strings.Builder
 	fs := flag.NewFlagSet("hoarddb dump", flag.ContinueOnError)
 	fs.SetOutput(&usage)
-	parsed := &ringDumpFlags{connection: registerConnectionFlags(fs), flagSet: fs}
-	// The ring pins a fingerprint (ringdial.go), which the legacy flag text still calls
-	// unsupported.
-	fs.Lookup("fingerprint").Usage = "pin a server's certificate fingerprint, SHA256:<64 hex>; each server prints its own when it starts. On a cluster the dump reads every member, so repeat it once per member (or pass -insecure for nodes you started yourself)"
-	fs.Var(&parsed.members, "member", ringMemberFlagUsage)
-	fs.BoolVar(&parsed.settleQueues, "settle-queues", false, "give back the messages of queue leases that ran out before each queue field is read, so they are normally in the file (some may still be missing). Stop consumers first and wait out the longest lease. It writes to the ring (needs the writer role on every database) and costs one replicated write per queue field per round; for an upgrade run, not nightly backups")
-	fs.StringVar(&parsed.out, "out", ringDefaultDumpName(time.Now()), "the file to write; a plain name goes in the current directory")
-	fs.Var(&parsed.databases, "db", "dump only this database; repeat for more than one")
-	fs.StringVar(&parsed.bucket, "bucket", "", "dump only this bucket; needs exactly one --db")
-	// The --json object is written once, after the run: the summary of a file that was
-	// completed, or the failure object of one that was not (section 3.1).
-	fs.BoolVar(&parsed.jsonOut, "json", false, "print one JSON result object to stdout as well as the text summary on stderr")
-	fs.IntVar(&parsed.parallel, "parallel", ringDumpDefaultParallel, "how many entities of a bucket are read at once, from 1 to 64; for a database nobody writes to, the file is the same whatever the number. One reader holds up to about 170 MiB with maximum-size elements (measured), and the total is not linear in the number (8 readers measured about 290 MiB); a worst case at 64 was not measured")
+	parsed := registerRingDumpFlags(fs, time.Now())
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -283,7 +300,7 @@ func parseRingDumpArgs(args []string, env ringDumpEnv) (*ringDumpFlags, error) {
 }
 
 // validate applies the flag rules before anything is dialled: a bucket is scoped by exactly
-// one database (section 3.1).
+// one database.
 func (f *ringDumpFlags) validate() error {
 	if f.out == "" {
 		return &dumpUsageError{Message: "dump has no --out, so it has no file to write. Example: hoarddb dump --out app.hoarddump. Run 'hoarddb dump --help' for the flags and examples."}
@@ -313,7 +330,7 @@ type ringDumpRun struct {
 	user string
 	// heldQueueField is true once the run has written a bucket that declares a fifoStore or
 	// lifoStore field. Claimed and dead-lettered messages of such a field are in no list
-	// reply, so the closing lines say they are not in the file (section 3.1).
+	// reply, so the closing lines say they are not in the file.
 	heldQueueField bool
 	// parallel is how many entities of one List page are read at once, from the flag (3.3).
 	parallel int
@@ -326,24 +343,28 @@ type ringDumpRun struct {
 	members *ringMemberSet
 	// servers is every member the run reads, from describe_node, for the source record.
 	servers []dumpServer
+	// clusterVersion is the version the cluster runs, which decides whether it has dump snapshots.
+	clusterVersion int32
 	// leftOut is what the file does not carry, written in the totals record, printed at the
-	// end and repeated by every restore of the file (spec 3.2).
+	// end and repeated by every restore of the file.
 	leftOut leftOutList
 	// linkTargets are the buckets some written field links to that the run has not yet seen
-	// written, one entry per distinct target (spec 4.3); resolveLinks answers them.
+	// written, one entry per distinct target; resolveLinks answers them.
 	linkTargets map[linkBucketKey]struct{}
+	// session is the snapshot the run reads through, nil on a cluster below the version that has them.
+	session *dumpSession
 }
 
 // execute is the run after the dial: what the session may see, then the file. Every
-// failure ends in fail, which says no file was written and how to recover (section 3.5).
+// failure ends in fail, which says no file was written and how to recover.
 func (r *ringDumpRun) execute(env ringDumpEnv) int {
 	// The members are asked first, so a later refusal of an unknown request can name the
 	// release they run.
-	servers, err := r.source.DescribeServers(r.ctx)
+	servers, clusterVersion, err := r.source.DescribeServers(r.ctx)
 	if err != nil {
 		return r.fail(env, fmt.Errorf("reading which members the dump reads: %w", err))
 	}
-	r.servers = servers
+	r.servers, r.clusterVersion = servers, clusterVersion
 	if err := r.checkDatabases(); err != nil {
 		return r.fail(env, err)
 	}
@@ -397,20 +418,22 @@ func closingSentence(exit int) string {
 }
 
 // printJSON writes the one --json object of a completed run, after the text lines, so a
-// script gets the path, the counters and the consistency word in one read (section 3.1).
+// script gets the path, the counters and the consistency word in one read.
 func (r *ringDumpRun) printJSON(env ringDumpEnv) {
 	if !r.flags.jsonOut {
 		return
 	}
+	word, statement, _ := r.consistency()
 	object := ringDumpJSON{
-		File:      r.writer.finalPath,
-		Databases: r.counters.Databases,
-		Buckets:   r.counters.Buckets,
-		Entities:  r.counters.Entities,
-		Elements:  r.counters.Elements,
+		FormatVersion: verbJSONFormatVersion,
+		File:          r.writer.finalPath,
+		Databases:     r.counters.Databases,
+		Buckets:       r.counters.Buckets,
+		Entities:      r.counters.Entities,
+		Elements:      r.counters.Elements,
 		Consistency: ringDumpJSONConsistency{
-			Word:      dumpConsistencyWord,
-			Statement: dumpStartStatement,
+			Word:      word,
+			Statement: statement,
 		},
 	}
 	if r.heldQueueField {
@@ -424,9 +447,9 @@ func (r *ringDumpRun) printJSON(env ringDumpEnv) {
 
 // checkDatabases pages the databases the session may see and refuses the run before the
 // writer opens: a --db the session cannot see is a refusal that names what exists, and a
-// ring with no database at all is an error rather than an empty file (section 3.2 item 1).
-// It compares each listed name against the requested ones and keeps nothing else, so its
-// memory is the flag list and never the ring's size.
+// ring with no database at all is an error rather than an empty file. It compares each
+// listed name against the requested ones and keeps nothing else, so its memory is the flag
+// list and never the ring's size.
 func (r *ringDumpRun) checkDatabases() error {
 	wanted := make(map[string]bool, len(r.flags.databases))
 	for _, name := range r.flags.databases {
@@ -468,7 +491,7 @@ func (r *ringDumpRun) checkDatabases() error {
 
 // writeFile opens the file, writes the header, enumerates the databases and buckets
 // and completes the file. Any failure after the writer opened aborts it, so a cut-off
-// file never lies under the name an operator would restore from (section 3.5).
+// file never lies under the name an operator would restore from.
 func (r *ringDumpRun) writeFile() error {
 	directory := filepath.Dir(r.flags.out)
 	if info, statErr := os.Stat(directory); errors.Is(statErr, fs.ErrNotExist) {
@@ -481,28 +504,14 @@ func (r *ringDumpRun) writeFile() error {
 		return &dumpUsageError{Message: err.Error()}
 	}
 	r.writer = writer
-	// One spiller per run, beside the file it feeds (section 3.3): a spill file is then in
-	// the directory an operator already cleans up in, and the count never grows with the
-	// ring.
+	// One spiller per run, beside the file it feeds: a spill file is then in the directory
+	// an operator already cleans up in, and the count never grows with the ring.
 	r.spiller = newDumpSpiller(directory, filepath.Base(r.flags.out))
 	if dumpSpillerCreated != nil {
 		dumpSpillerCreated(r.spiller)
 	}
-	// The statement goes before the first progress line, and the end line repeats it after
-	// the last one (section 3.1, "What the tool prints").
-	_, _ = fmt.Fprintln(r.stderr, dumpStartStatement)
-	if err := r.writeHeader(); err != nil {
-		return r.abandon(err)
-	}
-	// The databases and buckets go between the header and the summary; the documents and
-	// store elements follow in the later steps of the slice (Da3 and Da4).
-	if err := r.enumerate(); err != nil {
-		return r.abandon(err)
-	}
-	if r.members != nil {
-		if err := r.members.checkUnchanged(r.ctx, "dump", r.flags.databases); err != nil {
-			return r.abandon(err)
-		}
+	if err := r.readRing(); err != nil {
+		return r.abandon(r.wordSnapshotEnded(err))
 	}
 	if err := r.resolveLinks(); err != nil {
 		return r.abandon(err)
@@ -514,6 +523,36 @@ func (r *ringDumpRun) writeFile() error {
 		return r.abandon(err)
 	}
 	r.printEnd()
+	return nil
+}
+
+// readRing writes every record that comes from the ring, through the dump's snapshot. The queues are
+// settled before it opens, because a message given back after it would not be in it.
+func (r *ringDumpRun) readRing() error {
+	if r.flags.settleQueues {
+		if err := r.settleQueues(); err != nil {
+			return err
+		}
+	}
+	if r.clusterVersion < int32(cluster.FeatureDumpSnapshot.Level) {
+		_, _ = fmt.Fprintf(r.stderr, ringDumpWithoutSnapshotFormat, r.clusterVersion)
+	} else if err := r.openSnapshot(); err != nil {
+		return err
+	}
+	defer r.closeSnapshot()
+	// The statement goes before the first progress line, and the end line repeats it after
+	// the last one.
+	_, statement, _ := r.consistency()
+	_, _ = fmt.Fprintln(r.stderr, statement)
+	if err := r.writeHeader(); err != nil {
+		return err
+	}
+	if err := r.enumerate(); err != nil {
+		return err
+	}
+	if r.members != nil {
+		return r.members.checkUnchanged(r.ctx, "dump", r.flags.databases)
+	}
 	return nil
 }
 
@@ -530,6 +569,7 @@ func (r *ringDumpRun) abandon(err error) error {
 // view it holds, which scope was asked for and the one consistency promise), and the source
 // record (the members read, whether the dump is whole, and what became of the accounts).
 func (r *ringDumpRun) writeHeader() error {
+	word, _, _ := r.consistency()
 	header := &dumpHeader{
 		T:           dumpKindHeader,
 		V:           dumpWriteFormatVersion,
@@ -537,7 +577,7 @@ func (r *ringDumpRun) writeHeader() error {
 		Tool:        dumpToolName(),
 		User:        r.user,
 		Scope:       ringDumpScope(r.flags.databases, r.flags.bucket),
-		Consistency: dumpConsistencyWord,
+		Consistency: word,
 	}
 	if err := r.writer.WriteRecord(header); err != nil {
 		return fmt.Errorf("writing the dump header: %w", err)
@@ -549,7 +589,7 @@ func (r *ringDumpRun) writeHeader() error {
 	}
 	if whole {
 		// A whole dump is the backup of a cluster, and its accounts are not in it: the file
-		// says so rather than letting a restore look complete (spec 3.2, the users entry).
+		// says so rather than letting a restore look complete (the users entry).
 		r.leftOut.add(leftOutUsers, leftOutUsersWhy, leftOutUsersFix, "")
 	}
 	return nil
@@ -566,7 +606,7 @@ func (r *ringDumpRun) writeTotals() error {
 }
 
 // ringDumpScope is the header's scope member: all, db:<name>, db:a,db:b for more than one
-// database, or db:<name>/bucket:<name> (section 3.1).
+// database, or db:<name>/bucket:<name>.
 func ringDumpScope(databases []string, bucket string) string {
 	if len(databases) == 0 {
 		return "all"
@@ -579,12 +619,13 @@ func ringDumpScope(databases []string, bucket string) string {
 
 // printEnd writes the closing lines: what the file does not hold (the databases the user
 // may not see), and the end
-// line that repeats the not-point-in-time statement with the counters.
+// line that repeats the start statement's promise with the counters.
 func (r *ringDumpRun) printEnd() {
 	_, _ = fmt.Fprintf(r.stderr, "Dumped what user %q may see. Databases that user may not see are not in this file.\n", r.user)
-	_, _ = fmt.Fprintf(r.stderr, dumpEndStatementFormat+"\n", r.writer.finalPath, r.counters.Entities, r.counters.Elements)
+	_, _, endFormat := r.consistency()
+	_, _ = fmt.Fprintf(r.stderr, endFormat+"\n", r.writer.finalPath, r.counters.Entities, r.counters.Elements)
 	// The list follows the end line: every entry the totals record holds, the queue sentence
-	// among them for a dump that holds a queue field (spec 4.5).
+	// among them for a dump that holds a queue field.
 	entries := r.leftOut.list()
 	if len(entries) == 0 {
 		_, _ = fmt.Fprintln(r.stderr, leftOutNothingLine)

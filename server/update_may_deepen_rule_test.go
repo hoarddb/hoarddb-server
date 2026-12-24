@@ -11,10 +11,10 @@ import (
 )
 
 // updateMayDeepen decides which update results are measured for depth. It was
-// a rule over the request's depth as the depth scan measured it; build step 9
-// asks Validate whether the request is deeper than a threshold instead (owner
-// ruling (a)). These tests hold the two to the same answer, with the request's
-// depth known from how its bytes were built rather than measured.
+// a rule over the request's depth as the depth scan measured it; Validate is
+// now asked whether the request is deeper than a threshold. These tests hold
+// the two to the same answer, with the request's depth known from how its
+// bytes were built rather than measured.
 
 // oldUpdateMayDeepenRule is updateMayDeepen as it was before step 9, over a
 // request of known depth: a request the scan refused (deeper than its request

@@ -14,10 +14,15 @@ import (
 // when it goes well, so a handover that took longer would cost more than the election it saves.
 const handOverElections = 4
 
-// HandOver gives Raft leadership to another voter before this node stops, so the nodes that
-// stay do not wait out a heartbeat timeout and an election with no lease (BUG-0998). It is a
-// no-op, with an empty successor, on a node that does not lead, has no other voter or cannot
-// reach a majority (nobody could be elected).
+// HandOver gives Raft leadership to another voter: before this node stops, so the nodes that stay
+// do not wait out a heartbeat timeout and an election with no lease (BUG-0998), and when its state
+// machine has stopped covering what the cluster committed (BUG-1200), so another voter can grant
+// leases. It is a no-op, with an empty successor, on a node that does not lead, has no other voter
+// or cannot reach a majority (nobody could be elected).
+//
+// Every wait on the library is bounded and ends at Close: the library answers its futures from its
+// main loop, which a full FSM queue blocks, and can leave a future unanswered at shutdown
+// (BUG-1172). So HandOver returns within its budget whatever the library does.
 //
 // It tries the voters the committed state does not hold down first, one at a time, until one
 // takes over or four election timeouts have passed. A voter is asked only after it answered a
@@ -34,15 +39,20 @@ func (r *Raft) HandOver() (successor string, err error) {
 	if r.raft == nil || !r.IsLeader() {
 		return "", nil
 	}
-	conf, err := r.configuration()
-	if err != nil {
+	election := r.electionTimeout()
+	var conf hraft.Configuration
+	if err := r.awaitLibrary(election, func() error {
+		var confErr error
+		conf, confErr = r.configuration()
+		return confErr
+	}); err != nil {
 		return "", fmt.Errorf("handing leadership over: %w", err)
 	}
 	targets := handOverOrder(conf, r.State(), r.cfg.NodeID)
 	if len(targets) == 0 {
 		return "", nil
 	}
-	if err := r.raft.VerifyLeader().Error(); err != nil {
+	if err := r.awaitLibrary(election, func() error { _, err := r.VerifyLeader(); return err }); err != nil {
 		// This node cannot reach a majority, so no other voter can be elected either: the last
 		// node of a ring that is being stopped whole is here. There is nobody to hand to.
 		return "", nil
@@ -52,10 +62,53 @@ func (r *Raft) HandOver() (successor string, err error) {
 			return r.stream.answers(target.Address, within)
 		},
 		transfer: func(target hraft.Server) error {
-			return r.raft.LeadershipTransferToServer(target.ID, target.Address).Error()
+			// The library's own transfer gives up after one election timeout; twice that is its
+			// answer's bound here.
+			return r.awaitLibrary(2*election, func() error {
+				return r.raft.LeadershipTransferToServer(target.ID, target.Address).Error()
+			})
 		},
 		release: func(target hraft.Server) { r.stream.dropDialed(target.Address) },
 	})
+}
+
+// TransferLeadershipForTest asks the library to hand leadership to voter id and waits for its
+// verdict. A test moves leadership to the node it means to hold with it; a server never calls it
+// (a stop uses HandOver). The library can answer an error after the transfer worked (BUG-0820), so
+// the caller judges by who leads, not by the error.
+func (r *Raft) TransferLeadershipForTest(id string) error {
+	conf, err := r.configuration()
+	if err != nil {
+		return fmt.Errorf("moving leadership to %s: %w", id, err)
+	}
+	for _, server := range conf.Servers {
+		if string(server.ID) == id {
+			if err := r.raft.LeadershipTransferToServer(server.ID, server.Address).Error(); err != nil {
+				return fmt.Errorf("moving leadership to %s: %w", id, err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("moving leadership to %s: it is not in the Raft configuration", id)
+}
+
+// awaitLibrary runs call, a wait on a library future, on a goroutine of its own and returns its
+// answer, or an error once within has passed or Close has started. The goroutine may stay parked
+// on a future the library never answers; it holds nothing but the future, and the buffered channel
+// lets it exit if answered.
+func (r *Raft) awaitLibrary(within time.Duration, call func() error) error {
+	answered := make(chan error, 1)
+	go func() { answered <- call() }()
+	timer := time.NewTimer(within)
+	defer timer.Stop()
+	select {
+	case err := <-answered:
+		return err
+	case <-timer.C:
+		return fmt.Errorf("%s: the Raft library did not answer within %s", r.cfg.NodeID, within)
+	case <-r.closing:
+		return fmt.Errorf("%s is closing", r.cfg.NodeID)
+	}
 }
 
 // handOverSteps are the three things a handover does to a voter. They are a struct so a test

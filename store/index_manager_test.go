@@ -143,8 +143,8 @@ func supportedTypesIn(t *testing.T, message string) string {
 	return rest[:end]
 }
 
-// TestIndexRefusalListsTheEncoderTypes (U3): the refusal a developer reads when
-// an indexed field holds a value no key can hold names exactly the types the
+// TestIndexRefusalListsTheEncoderTypes: the refusal a developer reads when an
+// indexed field holds a value no key can hold names exactly the types the
 // encoder accepts. Both lists come from the errors the write path returns, so a
 // type added to the encoder cannot be missing from the message.
 func TestIndexRefusalListsTheEncoderTypes(t *testing.T) {
@@ -162,10 +162,10 @@ func TestIndexRefusalListsTheEncoderTypes(t *testing.T) {
 	}
 }
 
-// TestEncoderAcceptedTypesAreIndexable (U3b): every type the encoder accepts is
-// an indexable value, so the write path never reaches the refusal that names a
-// value's BSON type. An ObjectID is the case that used to be the exception: U3
-// made it a key type, so an indexed field holding one gets an entry, and a
+// TestEncoderAcceptedTypesAreIndexable: every type the encoder accepts is an
+// indexable value, so the write path never reaches the refusal that names a
+// value's BSON type. An ObjectID is the case that used to be the exception: it
+// is a key type now, so an indexed field holding one gets an entry, and a
 // refusal naming "an ObjectID" could never be the message a developer reads.
 func TestEncoderAcceptedTypesAreIndexable(t *testing.T) {
 	accepted := []interface{}{

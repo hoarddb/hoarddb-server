@@ -1,8 +1,7 @@
 // Package transport implements hoardDB's TCP+TLS wire protocol.
 //
 // This file defines all opcodes and error codes used in the binary framing
-// protocol. See the tcp-protocol-spec record for the full wire format
-// specification.
+// protocol.
 package transport
 
 // Protocol version. Servers reject unknown major versions.
@@ -54,8 +53,8 @@ const (
 	OpBatchPut   Opcode = 0x20 // Batch insert (array of key-value pairs)
 	OpBatchPutOK Opcode = 0x21 // Batch insert response (per-key status)
 	// OpBatch carries many independent store-field and keyed-update requests,
-	// to any buckets, in one frame (batch-request spec §3); OpBatchOK answers
-	// it with one answer per item. A batch is not a transaction.
+	// to any buckets, in one frame; OpBatchOK answers it with one answer per
+	// item. A batch is not a transaction.
 	OpBatch   Opcode = 0x22 // Many independent requests in one frame
 	OpBatchOK Opcode = 0x23 // One answer per item of a BATCH, in item order
 	// OpBatchUpsert is OpBatchPut's replacing form: each document replaces the
@@ -71,14 +70,14 @@ const (
 
 	// Lease opcodes. One set for fifo, lifo and heap buckets: the server reads
 	// the type from the bucket, as it does for peek. Each answers with its own
-	// opcode (claim-ack-spec 9.1).
+	// opcode.
 	OpQueueClaim   Opcode = 0x34 // Claim entries under a lease
 	OpQueueAck     Opcode = 0x35 // Acknowledge a lease's entries
 	OpQueueRelease Opcode = 0x36 // Give a lease's entries back
 	OpQueueExtend  Opcode = 0x37 // Move a lease's deadline out
 
-	// Dead-letter opcodes (claim-ack-spec 9.1). DEAD_LIST is a read the owner
-	// serves; DEAD_RESTORE is sent by a restore, never by a client.
+	// Dead-letter opcodes. DEAD_LIST is a read the owner serves; DEAD_RESTORE is
+	// sent by a restore, never by a client.
 	OpDeadList    Opcode = 0x38 // List dead entries
 	OpDeadRequeue Opcode = 0x39 // Write dead entries back to the queue
 	OpDeadDiscard Opcode = 0x3A // Drop dead entries
@@ -127,8 +126,8 @@ const (
 	// OpAlterBucket changes a bucket's replication factor (alter bucket
 	// Sessions { replication_factor: 5 }): bucket DDL, logged by the bucket's
 	// owner and delivered on its replication stream to the bucket's sets before
-	// and after the change (bucket-replication-rev8-spec §3.2, §5). It is not
-	// read-only: a read-only opcode is never logged.
+	// and after the change. It is not read-only: a read-only opcode is never
+	// logged.
 	OpAlterBucket Opcode = 0x8E
 
 	// Cluster opcodes.
@@ -142,9 +141,8 @@ const (
 	OpClusterAdd     Opcode = 0x97 // Operator trigger to add a node (client-facing)
 	OpMigrate        Opcode = 0x98 // Operator trigger to pull a bucket to this node (client-facing)
 	OpClusterRemove  Opcode = 0x99 // Operator trigger to remove a node (client-facing)
-	// OpClusterProbe and OpClusterProbeReply carry the control channel of
-	// conventions section 6: one control message per frame, any epoch
-	// accepted (node-to-node).
+	// OpClusterProbe and OpClusterProbeReply carry the control channel: one
+	// control message per frame, any epoch accepted (node-to-node).
 	OpClusterProbe      Opcode = 0x9A
 	OpClusterProbeReply Opcode = 0x9B
 	OpConsistentGet     Opcode = 0x9C // Quorum read + read repair (client-facing)
@@ -162,10 +160,10 @@ const (
 	OpHealthCheck Opcode = 0xA3 // Node health and statistics
 	OpListNodes   Opcode = 0xA4 // List known cluster nodes
 
-	// Dump/restore opcodes (the dump-restore-spec record §10). Driver-facing,
-	// bucket-scoped, root-gated until opRules exists (server/dump.go). Restore
-	// handler bodies land in a later commit; the opcodes are reserved together
-	// because the archived spec's allocation is reused verbatim.
+	// Dump/restore opcodes. Driver-facing, bucket-scoped, root-gated until
+	// opRules exists (server/dump.go). Restore handler bodies land in a later
+	// commit; the opcodes are reserved together because the archived spec's
+	// allocation is reused verbatim.
 	OpDumpStart    Opcode = 0xA5 // client -> server: begin a bucket dump; reply: manifest
 	OpDumpChunk    Opcode = 0xA6 // client -> server: next chunk of a bucket dump
 	OpDumpDone     Opcode = 0xA7 // client -> server: acknowledge digest; server releases the pin
@@ -179,13 +177,13 @@ const (
 	OpStreamAck  Opcode = 0xB3 // Stream flow-control acknowledgment (server→client)
 	OpStreamEnd  Opcode = 0xB2 // Stream complete
 
-	// Read-path optimization opcodes. See docs/read-path-optimization-spec.md.
+	// Read-path optimization opcodes.
 	OpGetFast         Opcode = 0xC1 // Compact read request (database + bucket + key, binary-encoded)
 	OpGetFastResponse Opcode = 0xC2 // Compact read response (status byte + BSON document)
 
-	// User-management opcodes (the user-store-spec record 6.1). Driver
-	// mutations in 0xB5-0xBB are handled before cluster bucket routing and
-	// are served by the elected master; list/get are served by any node.
+	// User-management opcodes. Driver mutations in 0xB5-0xBB are handled before
+	// cluster bucket routing and are served by the elected master; list/get are
+	// served by any node.
 	OpUserCreate Opcode = 0xB5 // Create a user (name, derived credential, roles)
 	OpUserAlter  Opcode = 0xB6 // Replace a user's roles/enabled state
 	OpUserDrop   Opcode = 0xB7 // Drop a user (last-admin guard applies)
@@ -194,7 +192,7 @@ const (
 	OpUserGrant  Opcode = 0xBA // Add one {role, db} grant
 	OpUserRevoke Opcode = 0xBB // Remove one {role, db} grant
 
-	// Node-only auth-config replication (the user-store-spec record 5.3).
+	// Node-only auth-config replication.
 	OpAuthConfigPush Opcode = 0xC4 // Master to member: {term, version, config}
 	OpAuthConfigAck  Opcode = 0xC5 // Member to master: {term, version}
 
@@ -220,11 +218,11 @@ const (
 	// OpBucketInfo is one bucket's declaration: its type, its declared store
 	// field names, its replication factor and its entry count, read without
 	// walking a store, an index or an element (BUCKET_STATS does that). It
-	// sits beside OpDeclareStoreFields because 0x8F is reserved by
-	// the store-type-conversion-spec record.
+	// sits beside OpDeclareStoreFields because 0x8F is reserved for store type
+	// conversion.
 	OpBucketInfo Opcode = 0xD9
 
-	// The entry-ring client opcodes (entry-ring-client-wire.md section 1).
+	// The entry-ring client opcodes.
 
 	// OpRingList is a ListRequest (BSON); a read.
 	OpRingList Opcode = 0xDA
@@ -233,7 +231,7 @@ const (
 	// OpRingKeyed is a keyed request: client prologue, 40-byte header, one class form.
 	OpRingKeyed Opcode = 0xDC
 	// OpRingAdmin is one BSON admin command (create_database, create_bucket, describe_bucket,
-	// show_buckets; entry-ring-admin-wire.md). It is not a read: the catalog changes.
+	// show_buckets). It is not a read: the catalog changes.
 	OpRingAdmin Opcode = 0xDD
 	// OpRingTopology is a TopologyRequest (BSON); a read.
 	OpRingTopology Opcode = 0xDE
@@ -241,11 +239,11 @@ const (
 	OpRingReply Opcode = 0xDF
 	// OpRingBatch is a batch of write operations: one client prologue, a count byte, then
 	// that many RING_KEYED write bodies. It is not a read: it writes. It is answered by
-	// OpRingReply with one answer per operation (entry-ring-client-wire.md, "RING_BATCH").
+	// OpRingReply with one answer per operation.
 	OpRingBatch Opcode = 0xE0
 	// OpRingGetMany reads many documents in one frame: one client prologue, a count byte, then
 	// that many RING_KEYED get or get_fields bodies. It is a read. It is answered by OpRingReply
-	// with one answer per key in request order (entry-ring-multiget-spec.md).
+	// with one answer per key in request order.
 	OpRingGetMany Opcode = 0xE1
 )
 

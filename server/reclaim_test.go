@@ -26,8 +26,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Build doc Step 15: the reclaimer. T-05, T-15, T-26 (a)–(e), T-27 (a) and
-// (c), T-34, and SA-8's test of the escape hatch.
+// The reclaimer.
 
 // errReclaimCrash is what a hook returns to stop a lap where a crash would.
 var errReclaimCrash = errors.New("simulated crash inside the reclaimer")
@@ -214,11 +213,11 @@ func dropOrFail(t testing.TB, s *Server, database, bucket string) {
 	}
 }
 
-// TestReclaimIsBoundedInVisits is T-26(a): no batch exceeds the visit or the
-// byte bound, and visits plus unlinks stay within the budget in every 60 s
-// window — run on a dropped fifo whose head carries 10⁶ uncompacted pop
-// markers, where one step that walked the run would pass a per-batch count of
-// deletes while doing a million visits.
+// TestReclaimIsBoundedInVisits: no batch exceeds the visit or the byte bound,
+// and visits plus unlinks stay within the budget in every 60 s window — run
+// on a dropped fifo whose head carries 10⁶ uncompacted pop markers, where one
+// step that walked the run would pass a per-batch count of deletes while
+// doing a million visits.
 func TestReclaimIsBoundedInVisits(t *testing.T) {
 	const database = "app"
 
@@ -330,9 +329,8 @@ func TestReclaimIsBoundedInVisits(t *testing.T) {
 	})
 }
 
-// TestReclaimIsFair is T-26(b): one 10⁶-key bucket and 10³ small ones
-// pending, one batch per record per lap — every small record is gone before
-// the large one.
+// TestReclaimIsFair: one 10⁶-key bucket and 10³ small ones pending, one batch
+// per record per lap — every small record is gone before the large one.
 func TestReclaimIsFair(t *testing.T) {
 	const database, largeKeys, smallBuckets = "app", 1_000_000, 1_000
 	useReclaimClock(t, newFakeReclaimClock())
@@ -435,13 +433,13 @@ func writeLargeBlob(t *testing.T, s *Server, bucket, key string, fill byte) {
 	}
 }
 
-// TestReclaimBlobSurvivesPowerLoss is T-26(c): a dropped blob bucket's payload
-// files are unlinked before the batch that deletes their metadata commits, and
-// a power loss cut into that window — through the fault store, since a process
-// kill keeps the page cache — leaves neither a leaked file nor a stuck record,
-// and touches no live bucket's file. The orphan pass (Step 17) is off in
-// effect: a lap runs a tick, but every file here is younger than its grace
-// age, so nothing but the range reclaim can remove a leaked file for the test.
+// TestReclaimBlobSurvivesPowerLoss: a dropped blob bucket's payload files are
+// unlinked before the batch that deletes their metadata commits, and a power
+// loss cut into that window — through the fault store, since a process kill
+// keeps the page cache — leaves neither a leaked file nor a stuck record, and
+// touches no live bucket's file. The orphan pass is off in effect: a lap runs
+// a tick, but every file here is younger than its grace age, so nothing but
+// the range reclaim can remove a leaked file for the test.
 func TestReclaimBlobSurvivesPowerLoss(t *testing.T) {
 	useReclaimClock(t, newFakeReclaimClock())
 
@@ -462,11 +460,10 @@ func TestReclaimBlobSurvivesPowerLoss(t *testing.T) {
 		t.Cleanup(func() { afterUnlinkHook.Store(nil) })
 	}
 
-	// The power loss is the clause's own crash (spec T-26(c)). The process
-	// crash is what shows the order: a step that committed its deletes before
-	// unlinking would leave, after a crash at its first unlink, files whose
-	// metadata is already gone — which a power loss hides by discarding that
-	// unsynced commit.
+	// The power loss is the clause's own crash. The process crash is what shows
+	// the order: a step that committed its deletes before unlinking would leave,
+	// after a crash at its first unlink, files whose metadata is already gone —
+	// which a power loss hides by discarding that unsynced commit.
 	for _, crash := range []struct {
 		name      string
 		powerLoss bool
@@ -474,9 +471,9 @@ func TestReclaimBlobSurvivesPowerLoss(t *testing.T) {
 		t.Run(crash.name, func(t *testing.T) { reclaimBlobAcrossACrash(t, crashAtFirstUnlink, crash.powerLoss) })
 	}
 
-	// The negative proof of spec §5.2.2's durability rule: the same crash
-	// over a hide committed without its sync brings the bucket back, its
-	// metadata naming a file the reclaimer had already unlinked.
+	// The negative proof of the durability rule: the same crash over a hide
+	// committed without its sync brings the bucket back, its metadata naming a
+	// file the reclaimer had already unlinked.
 	t.Run("unsynced hide by hand brings the bucket back naming deleted files", func(t *testing.T) {
 		dataDir := t.TempDir()
 		kv := kvfault.New()
@@ -524,9 +521,9 @@ func TestReclaimBlobSurvivesPowerLoss(t *testing.T) {
 	})
 }
 
-// reclaimBlobAcrossACrash is T-26(c)'s synced arm: drop a blob bucket, crash
-// the reclaimer after its first unlink, restart, drain, and find no leaked
-// file, no stuck record, and the live neighbour's blob intact.
+// reclaimBlobAcrossACrash is the synced arm: drop a blob bucket, crash the
+// reclaimer after its first unlink, restart, drain, and find no leaked file,
+// no stuck record, and the live neighbour's blob intact.
 func reclaimBlobAcrossACrash(t *testing.T, crash func(*testing.T, *kvfault.Store, bool), powerLoss bool) {
 	dataDir := t.TempDir()
 	kv := kvfault.New()
@@ -575,9 +572,9 @@ func reclaimBlobAcrossACrash(t *testing.T, crash func(*testing.T, *kvfault.Store
 	}
 }
 
-// TestReclaimTouchesNoVerb is T-26(d): a dropped fifo and lifo are reclaimed
-// with the store's plain Delete and never through a queue verb, and leave no
-// key — the 0x05 state document included.
+// TestReclaimTouchesNoVerb: a dropped fifo and lifo are reclaimed with the
+// store's plain Delete and never through a queue verb, and leave no key — the
+// 0x05 state document included.
 func TestReclaimTouchesNoVerb(t *testing.T) {
 	const database = "app"
 	s := newTestServer(t)
@@ -712,9 +709,9 @@ func counterValue(t *testing.T, name string) float64 {
 	return 0
 }
 
-// TestReclaimAddsNoPerBucketSeries is T-26(e): the series count after 10 drops
-// equals the count after 10³ drops, snapshotted both mid-reclaim and after the
-// drain, and no label value names a dropped bucket or its id.
+// TestReclaimAddsNoPerBucketSeries: the series count after 10 drops equals the
+// count after 10³ drops, snapshotted both mid-reclaim and after the drain, and
+// no label value names a dropped bucket or its id.
 func TestReclaimAddsNoPerBucketSeries(t *testing.T) {
 	const database = "app"
 	s := newTestServer(t)
@@ -787,10 +784,10 @@ func TestReclaimAddsNoPerBucketSeries(t *testing.T) {
 	}
 }
 
-// TestReclaimResumesFromItsCursor is T-15: after a crash mid-reclaim, the
-// resume seeks to the record's persisted cursor and visits none of the markers
-// already written before it; the name is never served; the record is deleted
-// once the range is empty.
+// TestReclaimResumesFromItsCursor: after a crash mid-reclaim, the resume seeks
+// to the record's persisted cursor and visits none of the markers already
+// written before it; the name is never served; the record is deleted once the
+// range is empty.
 func TestReclaimResumesFromItsCursor(t *testing.T) {
 	const database, bucket, documents = "app", "resumed", 5_000
 	dataDir := t.TempDir()
@@ -878,9 +875,9 @@ func TestReclaimResumesFromItsCursor(t *testing.T) {
 	}
 }
 
-// TestIDNotReusedAfterReclaim is T-27(c): once a dropped bucket's record is
-// gone — nothing left in the store names its id — a restart and a create still
-// hand out a greater id.
+// TestIDNotReusedAfterReclaim: once a dropped bucket's record is gone —
+// nothing left in the store names its id — a restart and a create still hand
+// out a greater id.
 func TestIDNotReusedAfterReclaim(t *testing.T) {
 	dataDir := t.TempDir()
 	first := startCatalogServerAt(t, dataDir)
@@ -923,10 +920,10 @@ func insertDocuments(t *testing.T, s *Server, bucket string, count int) {
 	}
 }
 
-// TestDropReclaimsTheSlottedRange is T-34: a bucket whose recorded slot a hook
-// forced away from its name's slot is reclaimed under the recorded one. A
-// reclaimer that recomputes the slot from the names walks an empty range,
-// finds nothing, deletes the record, and leaves every key.
+// TestDropReclaimsTheSlottedRange: a bucket whose recorded slot a hook forced
+// away from its name's slot is reclaimed under the recorded one. A reclaimer
+// that recomputes the slot from the names walks an empty range, finds nothing,
+// deletes the record, and leaves every key.
 func TestDropReclaimsTheSlottedRange(t *testing.T) {
 	s := newTestServer(t)
 	forced := (storage.SlotOf(storage.PlacementKey("app", "forced", nil)) + 1) % storage.SlotCount
@@ -948,10 +945,9 @@ func TestDropReclaimsTheSlottedRange(t *testing.T) {
 	}
 }
 
-// TestDropPendingPrefixesTakesTheSlot is SA-8's test (Part A): the escape
-// hatch drops each pending record's [slot][id] prefix — the dropped bucket's
-// range empties, a live bucket in the same forced slot keeps every key, and no
-// record is deleted.
+// TestDropPendingPrefixesTakesTheSlot: the escape hatch drops each pending
+// record's [slot][id] prefix — the dropped bucket's range empties, a live
+// bucket in the same forced slot keeps every key, and no record is deleted.
 func TestDropPendingPrefixesTakesTheSlot(t *testing.T) {
 	s := newTestServer(t)
 	forced := (storage.SlotOf(storage.PlacementKey("app", "dropped", nil)) + 7) % storage.SlotCount
@@ -1087,17 +1083,16 @@ func pacedWriter(t *testing.T, handler transport.RequestHandler, buckets []strin
 	}
 }
 
-// TestDropUnderLoad is T-05, the acceptance test of spec §5.2: a writer at a
-// fixed rate on live buckets while 10⁴ small buckets are dropped at the
-// default budget. (a) The writer's error rate is exactly zero. (b) Its p99
-// against the same writer without drops is recorded, not asserted, until the
-// §2.7 record fixes the multiple (build doc SA-7). (c) Every range is empty and
-// every record gone within the budget's predicted drain time plus 50%. (d) A
-// drop's latency does not grow with the bucket's entry count. Exempt from the
-// pre-build clause (spec §13 item 2); long, so skipped under -short.
+// TestDropUnderLoad is the acceptance test: a writer at a fixed rate on live
+// buckets while 10⁴ small buckets are dropped at the default budget. (a) The
+// writer's error rate is exactly zero. (b) Its p99 against the same writer
+// without drops is recorded, not asserted. (c) Every range is empty and every
+// record gone within the budget's predicted drain time plus 50%. (d) A drop's
+// latency does not grow with the bucket's entry count. Exempt from the
+// pre-build clause; long, so skipped under -short.
 func TestDropUnderLoad(t *testing.T) {
 	if testing.Short() {
-		t.Skip("T-05 drops 10⁴ buckets under load; run it explicitly")
+		t.Skip("it drops 10⁴ buckets under load; run it explicitly")
 	}
 	const (
 		dropped, entries = 10_000, 10

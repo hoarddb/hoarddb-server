@@ -8,8 +8,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 )
 
-// The key layout of the node's shared store (entry-ring conventions §1): every
-// document key is
+// The key layout of the node's shared store: every document key is
 //
 //	[slot : 2 bytes BE][database id : 8 bytes BE][bucket id : 8 bytes BE][namespace : 1 byte] ‖ body
 //
@@ -29,7 +28,7 @@ const SlotCount = 8192
 // no slot's range: a slot-0 range scan cannot ship the catalog.
 const NodeRecordSlot uint16 = 0xFFFF
 
-// Namespaces inside a bucket's range (spec §3.1's table).
+// Namespaces inside a bucket's range (the table).
 const (
 	NSDocuments byte = 0x01
 	NSVersions  byte = 0x02
@@ -38,15 +37,15 @@ const (
 	NSState     byte = 0x05
 	NSBlobMeta  byte = 0x06
 	// NSFieldStore holds every store field of a document:
-	// encID ‖ fieldID:2 ‖ inner:1 ‖ … (entry-ring conventions §1).
+	// encID ‖ fieldID:2 ‖ inner:1 ‖ ….
 	NSFieldStore byte = 0x07
 	// NSDelivery holds a queue or heap bucket's leases, its claimed entries,
-	// the return counts of entries back in the queue, and its dead entries
-	// (claim-ack-spec.md §3). A bucket that never claims holds no key here.
+	// the return counts of entries back in the queue, and its dead entries. A
+	// bucket that never claims holds no key here.
 	NSDelivery byte = 0x0D
 	// NSDedupe holds the idempotency entry of one client operation,
 	// [requestID:16][opIndex:1], written in the same batch as the write it
-	// describes (entry-ring conventions §1, §18).
+	// describes.
 	NSDedupe byte = 0x0E
 )
 
@@ -55,27 +54,26 @@ const (
 // NodeRecordSlot), and every claim on a byte inside a bucket's range is:
 //
 //	0x01-0x07  the bucket namespaces above, on main
-//	0x08       local summaries (an unpublished design note on cross-bucket summaries,
-//	           Tier 1): a note only, nothing writes it
-//	0x0D       NSDelivery (claim-ack-spec.md §3.1)
-//	0x0E       NSDedupe (entry-ring conventions §1)
-//	0x11       NSExpiry (expiry spec §3.1)
+//	0x08       reserved for local summaries of cross-bucket queries: nothing writes it
+//	0x0D       NSDelivery
+//	0x0E       NSDedupe
+//	0x11       NSExpiry
 //
 // A user bucket never holds 0x09 to 0x0C, and the constants below stay out of
 // the bucket block; TestBucketNamespacesAreDistinct reads both blocks.
 const (
 	NSCatalog byte = 0x01
 	NSReclaim byte = 0x08
-	// NSExpiry holds the node's one expiry queue, ordered by time (expiry spec §3.1).
+	// NSExpiry holds the node's one expiry queue, ordered by time.
 	NSExpiry    byte = 0x11
 	NSAllocator byte = 0x09
 	// NSMaterialize holds one record per bucket id reserved for a migrated
 	// range whose catalog entry has not committed yet.
 	NSMaterialize byte = 0x0A
 	// NSBlobRegistry holds the one record that says this node has had a blob
-	// key registry, keys/blobs.wrapped (at-rest encryption spec §4.2.1 g). It
-	// holds no key material. A start that finds the record and no registry
-	// refuses instead of minting a registry whose keys open no existing blob.
+	// key registry, keys/blobs.wrapped. It holds no key material. A start that
+	// finds the record and no registry refuses instead of minting a registry
+	// whose keys open no existing blob.
 	NSBlobRegistry byte = 0x0B
 	// NSReplication holds the node's replication records, one record kind per
 	// first byte of the key after the namespace, and none of them may be used
@@ -96,25 +94,27 @@ const (
 	// TestEveryReplicationRecordKindIsUniqueAndListed finds it.
 	NSReplication byte = 0x0C
 	// NSSeedState holds the per-(slot, database) seed record: absent, seeding,
-	// ready, retired or retiring (entry-ring conventions §12). It sits in the
-	// node block, so a range delete over a document scope never reaches it.
+	// ready, retired or retiring. It sits in the node block, so a range delete
+	// over a document scope never reaches it.
 	NSSeedState byte = 0x0F
+	// NSHoldFacts holds the node's one hold facts record: its covered epoch and
+	// the members it is waiting for. One key for the whole node, never per pair,
+	// database or bucket.
+	NSHoldFacts byte = 0x10
 )
 
 // AwaitingRecordKind is the NSReplication kind of the record a bucket's owner
 // keeps for each member an increase of the bucket's replication factor newly
-// places, until that member's copy is seeded (bucket-replication-rev8-spec
-// §3.3): 'a' ‖ PlacementKey(database, bucket) ‖ uvarint(len(member)) ‖ member.
-// Every key of the kind starts with the database, so one prefix scan finds a
-// database's records.
+// places, until that member's copy is seeded: 'a' ‖ PlacementKey(database,
+// bucket) ‖ uvarint(len(member)) ‖ member. Every key of the kind starts with
+// the database, so one prefix scan finds a database's records.
 const AwaitingRecordKind byte = 'a'
 
 // NeedsCopyRecordKind is the NSReplication kind of the record a member keeps
 // when an increase of a bucket's replication factor places it and it holds
-// nothing of the bucket, until its copy lands or a later change un-places it
-// (bucket-replication-rev8-spec §3.3): 'n' ‖ PlacementKey(database, bucket).
-// Every key of the kind starts with the database, so one prefix scan finds a
-// database's records.
+// nothing of the bucket, until its copy lands or a later change un-places it:
+// 'n' ‖ PlacementKey(database, bucket). Every key of the kind starts with the
+// database, so one prefix scan finds a database's records.
 const NeedsCopyRecordKind byte = 'n'
 
 // badgerReservedPrefix is the prefix Badger reserves for its own keys
@@ -208,11 +208,11 @@ func Key(slot uint16, databaseID, bucketID uint64, ns byte, rest ...[]byte) []by
 // slot, database id, bucket id and the namespace byte. What follows is the key's body.
 const ScopeNamespaceLen = 19
 
-// The ids of the two prefix rules of the table bloom filter (prefix bloom spec §3.1). An id
-// is written into every table built under its rule and names the function below that hashed
-// the table's prefixes: a change to a function, or to the key layout, that moves one output
-// needs a new id and a ring format bump, or a reader skips a table that holds its keys.
-// TestPrefixLenFunctions freezes the outputs.
+// The ids of the two prefix rules of the table bloom filter. An id is written into every
+// table built under its rule and names the function below that hashed the table's prefixes:
+// a change to a function, or to the key layout, that moves one output needs a new id and a
+// ring format bump, or a reader skips a table that holds its keys. TestPrefixLenFunctions
+// freezes the outputs.
 const (
 	DocumentPrefixRule uint32 = 1
 	StorePrefixRule    uint32 = 2
@@ -239,13 +239,13 @@ func StorePrefixLen(key []byte) int {
 	return end + 2
 }
 
-// DocumentIdentity is the one definition of which document a key belongs to (read-cache spec
-// §3): for a header or scalar key (NSDocuments) or a store-field key (NSFieldStore) inside a
-// slot, the xxHash64 of the 18-byte scope and the encoded _id_ that follows the namespace
-// byte, which is skipped so the two namespaces of one document hash alike; Store is set for
-// the store-field namespace. Every other key (node records, a bucket's delivery or dedupe
-// keys, an index) has no document identity and returns false. The header key of a document,
-// which is its bare document prefix, is a document key.
+// DocumentIdentity is the one definition of which document a key belongs to: for a header or
+// scalar key (NSDocuments) or a store-field key (NSFieldStore) inside a slot, the xxHash64
+// of the 18-byte scope and the encoded _id_ that follows the namespace byte, which is
+// skipped so the two namespaces of one document hash alike; Store is set for the store-field
+// namespace. Every other key (node records, a bucket's delivery or dedupe keys, an index)
+// has no document identity and returns false. The header key of a document, which is its
+// bare document prefix, is a document key.
 func DocumentIdentity(key []byte) (CommitKey, bool) {
 	if end := ruleComponentEnd(key, NSDocuments); end != 0 {
 		return CommitKey{Hash: identityHash(key, end)}, true

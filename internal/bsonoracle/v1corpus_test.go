@@ -183,12 +183,12 @@ func decodeRecordWithBoth[T any](t *testing.T, position int, record V1Record) (v
 	return vendorResult, libraryResult, true
 }
 
-// TestV1CorpusDecodesIdentically is the other half of spec 9.1 row 6: the
-// documents the v1.0 server wrote must decode to the same values with the
-// library as with the vendor, as a D and as a map, which are the two shapes
-// the server reads stored documents into. Validate passing is not enough: a
-// codec that reads a stored byte differently would hand the swapped server
-// other data than the v1.0 server stored.
+// TestV1CorpusDecodesIdentically is the other half: the documents the v1.0
+// server wrote must decode to the same values with the library as with the
+// vendor, as a D and as a map, which are the two shapes the server reads
+// stored documents into. Validate passing is not enough: a codec that reads a
+// stored byte differently would hand the swapped server other data than the
+// v1.0 server stored.
 func TestV1CorpusDecodesIdentically(t *testing.T) {
 	records, err := V1Corpus()
 	if err != nil {

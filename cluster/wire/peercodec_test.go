@@ -239,8 +239,8 @@ func TestAForwardCarryingAClaimSinkIsRefused(t *testing.T) {
 	}
 }
 
-// TestAForwardedEpochFenceNeverReachesAClient: EPOCH_FENCED is node-to-node only
-// (membership 7); the forwarder shows its caller STALE_EPOCH with the fix.
+// TestAForwardedEpochFenceNeverReachesAClient: EPOCH_FENCED is node-to-node
+// only; the forwarder shows its caller STALE_EPOCH with the fix.
 func TestAForwardedEpochFenceNeverReachesAClient(t *testing.T) {
 	fenced := &cluster.Error{Code: cluster.CodeEpochFenced, Message: "refused WRITE from n1 at epoch 4: this node is at epoch 5"}
 	got := clientFacing(fenced, "n3")
@@ -292,6 +292,42 @@ func TestTheWriteAndAckDecodersSurvive100kMutations(t *testing.T) {
 			if err == nil && !bytes.Equal(again, mutated) {
 				t.Fatalf("%s accepted %x and re-encoded it as %x", tc.name, mutated, again)
 			}
+		}
+	}
+}
+
+// TestCatchUpReqBodyDecodesBothFormsAndRefusesTheRest (BUG-1027): 24 bytes is the form of a sender below
+// cluster version 8 (kind unstated); 25 bytes carries the kind, 1 or 2; any other length or kind is a
+// peer refusal that names the kinds.
+func TestCatchUpReqBodyDecodesBothFormsAndRefusesTheRest(t *testing.T) {
+	old := EncodeCatchUpReqBody(CatchUpRequest{From: cluster.Position{Epoch: 3, Seq: 1}, FromCursor: 9})
+	if len(old) != 24 {
+		t.Fatalf("the old form is %d bytes, want 24", len(old))
+	}
+	req, err := DecodeCatchUpReqBody(old)
+	if err != nil || req.Kind != CatchUpKindUnstated || req.FromCursor != 9 {
+		t.Fatalf("the 24-byte form decoded to %+v, %v, want kind unstated and cursor 9", req, err)
+	}
+	for _, kind := range []CatchUpKind{CatchUpKindCopy, CatchUpKindShort} {
+		req, err := DecodeCatchUpReqBody(append(append([]byte{}, old...), byte(kind)))
+		if err != nil || req.Kind != kind || req.FromCursor != 9 {
+			t.Errorf("the 25-byte form with kind %d decoded to %+v, %v", kind, req, err)
+		}
+	}
+	for _, kind := range []CatchUpKind{CatchUpKindCopy, CatchUpKindShort} {
+		stray := append(append([]byte{}, old...), byte(kind), 0)
+		if _, err := DecodeCatchUpReqBody(stray); err == nil {
+			t.Errorf("a body with kind %d and a stray byte after it was accepted", kind)
+		}
+	}
+	for _, kind := range []byte{0, 3, 255} {
+		if _, err := DecodeCatchUpReqBody(append(append([]byte{}, old...), kind)); err == nil || !strings.Contains(err.Error(), "kind") {
+			t.Errorf("a 25-byte body with kind %d decoded with %v, want a refusal naming the kinds", kind, err)
+		}
+	}
+	for _, size := range []int{0, 23, 26} {
+		if _, err := DecodeCatchUpReqBody(make([]byte, size)); err == nil {
+			t.Errorf("a %d-byte body was accepted", size)
 		}
 	}
 }

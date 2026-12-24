@@ -19,8 +19,8 @@ import (
 
 // fullReadAnswer is the reference the windowed read must equal: serveCatchUp's answer as one
 // forward read of the pair's records from the log's first retained record, the shape it had before
-// R-1 (BUG-0980), over this build's readPairRecords. On the logs it is compared on (no discarded
-// record of the pair) that read returns what the read before R-1 returned.
+// BUG-0980's fix, over this build's readPairRecords. On the logs it is compared on (no discarded
+// record of the pair) that read returns what the read before the fix returned.
 func fullReadAnswer(r *Replicator, req CatchUpRequest) (CatchUpChunk, error) {
 	key := pairKey{req.Slot, req.DB}
 	chunk := CatchUpChunk{SourceAppended: r.appendedPos(key)}
@@ -37,7 +37,7 @@ func fullReadAnswer(r *Replicator, req CatchUpRequest) (CatchUpChunk, error) {
 		return CatchUpChunk{}, fmt.Errorf("serving a catch-up of slot %d from %s: %w", req.Slot, req.From, err)
 	}
 	if len(read.records) == 0 {
-		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended)
+		return CatchUpChunk{}, r.belowHorizon(req, chunk.SourceAppended, false)
 	}
 	verdict, err := r.firstRecordFollows(req, held, read.records[0])
 	if err != nil {
@@ -45,7 +45,7 @@ func fullReadAnswer(r *Replicator, req CatchUpRequest) (CatchUpChunk, error) {
 	}
 	switch verdict {
 	case frontUnproved:
-		return CatchUpChunk{}, r.belowHorizon(req, read.records[0].Pos)
+		return CatchUpChunk{}, r.belowHorizon(req, read.records[0].Pos, true)
 	case frontDivergent:
 		return CatchUpChunk{SourceAppended: chunk.SourceAppended, Divergent: true}, nil
 	}
@@ -210,9 +210,9 @@ var discardedShapes = []discardedShape{
 		source.committed.Store(u32Epoch + 1)
 		return live, discarded
 	}},
-	// The next two are the review's (2026-11-30, F1): a discarded tail that reaches the source's
-	// appended position, or runs past it, before the live records at those positions. A read that
-	// stops at the first record at or past that position answers the discarded run as caught up.
+	// The next two: a discarded tail that reaches the source's appended position, or runs past
+	// it, before the live records at those positions. A read that stops at the first record at or
+	// past that position answers the discarded run as caught up.
 	{"a discarded tail reaching the appended position, then a seed gap, then the live history", func(t *testing.T, source *u32Node, held uint64, fill func(int)) ([]cluster.Position, []cluster.Position) {
 		return discardedThenLive(source, held, held+5, fill)
 	}},
@@ -256,15 +256,14 @@ func discardedThenLive(source *u32Node, held, discardedTo uint64, fill func(int)
 	return live, discarded
 }
 
-// TestAWindowedAnswerOverADiscardedTailNeverLeavesARequesterWronglyCurrent (review F2, required):
-// a source's log can hold records of the pair that a reset discarded. On logs of three such shapes,
-// with first windows of 1 to 10 entries and other pairs' entries between, a real requester
-// (Replicator.CatchUp, which applies each chunk through applyChunk) catches up, and afterwards it is
-// in one of these states: current, at the source's live tail, holding every live position and no
-// discarded record; reset (divergent or below the horizon, ErrResetAndSeed); or stopped by an error
-// with nothing discarded applied and nothing marked current. It is never current otherwise, and
-// outside a reset it never holds a discarded record.
-// [BREAK: drop the cross-window order check of 5.3 step 3]
+// TestAWindowedAnswerOverADiscardedTailNeverLeavesARequesterWronglyCurrent: a source's log can hold
+// records of the pair that a reset discarded. On logs of three such shapes, with first windows of 1
+// to 10 entries and other pairs' entries between, a real requester (Replicator.CatchUp, which
+// applies each chunk through applyChunk) catches up, and afterwards it is in one of these states:
+// current, at the source's live tail, holding every live position and no discarded record; reset
+// (divergent or below the horizon, ErrResetAndSeed); or stopped by an error with nothing discarded
+// applied and nothing marked current. It is never current otherwise, and outside a reset it never
+// holds a discarded record. [BREAK: drop the cross-window order check of 5.3 step 3]
 func TestAWindowedAnswerOverADiscardedTailNeverLeavesARequesterWronglyCurrent(t *testing.T) {
 	const held = 3
 	for _, shape := range discardedShapes {
@@ -373,13 +372,12 @@ func (c *checkingLink) CatchUp(ctx context.Context, peer string, req CatchUpRequ
 	return chunk, nil
 }
 
-// TestACatchUpServedWhileTheOwnerAppends (review F2, required, -race): the appended position and the
-// anchor are read without one lock. A writer appends to the pair and to another pair, making each
-// record's position appended before it moves the pair's tail cursor (the order of the write path),
-// while four requesters catch up over and over. Every chunk is a consecutive run from the
-// requester's position, none claims caught up below the appended position it reports, nobody is
-// reset, and each requester ends at the writer's last position.
-// [BREAK: stop window 1 at the anchor instead of the log's end]
+// TestACatchUpServedWhileTheOwnerAppends (-race): the appended position and the anchor are read
+// without one lock. A writer appends to the pair and to another pair, making each record's position
+// appended before it moves the pair's tail cursor (the order of the write path), while four
+// requesters catch up over and over. Every chunk is a consecutive run from the requester's position,
+// none claims caught up below the appended position it reports, nobody is reset, and each requester
+// ends at the writer's last position. [BREAK: stop window 1 at the anchor instead of the log's end]
 func TestACatchUpServedWhileTheOwnerAppends(t *testing.T) {
 	const records = 150
 	source, _ := windowSource(t, 0, nil)

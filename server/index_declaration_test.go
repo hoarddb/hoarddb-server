@@ -116,10 +116,10 @@ func requireRefused(t *testing.T, what string, resp *CreateBucketResponse, want 
 	}
 }
 
-// TestUnknownIndexKeyIsRefused is §4 F-2(e): a key the parser does not know
-// was ignored, so {field: "Email", unique: true} built a plain index and the
-// create reported success. Every unknown key is refused, naming it and the
-// keys that are accepted.
+// TestUnknownIndexKeyIsRefused: a key the parser does not know was ignored,
+// so {field: "Email", unique: true} built a plain index and the create
+// reported success. Every unknown key is refused, naming it and the keys that
+// are accepted.
 func TestUnknownIndexKeyIsRefused(t *testing.T) {
 	s := newTestServer(t)
 	resp := declareIndexes(t, s, "painted", []interface{}{map[string]interface{}{"field": "Email", "colour": "red"}})
@@ -127,9 +127,8 @@ func TestUnknownIndexKeyIsRefused(t *testing.T) {
 		"colour", "fields", "field", "name", "unique", "expire_after_seconds")
 }
 
-// TestTTLIndexRefusesUnique (spec §10): a TTL index is not unique — a unique
-// index whose documents expire out from under it is a promise that lapses on
-// a timer (spec §6.1).
+// TestTTLIndexRefusesUnique: a TTL index is not unique — a unique index whose
+// documents expire out from under it is a promise that lapses on a timer.
 func TestTTLIndexRefusesUnique(t *testing.T) {
 	s := newTestServer(t)
 	resp := declareIndexes(t, s, "sessions", []interface{}{map[string]interface{}{
@@ -195,7 +194,7 @@ func TestDuplicateIndexDeclarationIsRefused(t *testing.T) {
 // TestIndexDeclarationRefusesADottedPath: an index on a path was
 // accepted, read a top-level key literally named "a.b", indexed every document
 // as null, and a unique one refused distinct values as duplicates. Every form
-// of declaration that names a path is refused with E-17 before anything is
+// of declaration that names a path is refused (E-17) before anything is
 // created.
 func TestIndexDeclarationRefusesADottedPath(t *testing.T) {
 	for _, declared := range []interface{}{

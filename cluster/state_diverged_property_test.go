@@ -31,15 +31,15 @@ func joinNonvoter(t *testing.T, leader *Raft, id string) (*Raft, RaftConfig) {
 	return node, cfg
 }
 
-// TestAConsistentClusterNeverFiresATrigger is the property test of the detection rule (spec test
-// 7): a leader and two followers on one build, commands drawn at random (valid, refused by the
-// FSM's own rules, stamped fresh, stale and ahead), proposed concurrently with a restamp after
+// TestAConsistentClusterNeverFiresATrigger is the property test of the detection rule: a leader
+// and two followers on one build, commands drawn at random (valid, refused by the FSM's own
+// rules, stamped fresh, stale and ahead), proposed concurrently with a restamp after
 // STATE_MOVED, snapshots taken at random points and a follower restarted from its snapshot. The
 // real ProposeContext dry run sits in front of the log, so a refusal is returned to the proposer
-// and never committed, and no node records a divergence.
-// Break one: append one command stamped StateSeq+1 by a raw append (r.raft.Apply), bypassing the
-// dry run; every node then sees an ahead stamp and records a divergence. Break two: remove the
-// dry run; a restamped stale CREATE_DATABASE id then commits and every node refuses it CONFLICT.
+// and never committed, and no node records a divergence. Break one: append one command stamped
+// StateSeq+1 by a raw append (r.raft.Apply), bypassing the dry run; every node then sees an
+// ahead stamp and records a divergence. Break two: remove the dry run; a restamped stale
+// CREATE_DATABASE id then commits and every node refuses it CONFLICT.
 func TestAConsistentClusterNeverFiresATrigger(t *testing.T) {
 	seed := uint64(time.Now().UnixNano())
 	t.Logf("seed %d", seed)
@@ -154,14 +154,13 @@ func TestAConsistentClusterNeverFiresATrigger(t *testing.T) {
 	}
 }
 
-// TestLeaderChangesNeverFireATrigger is the leader-change half of the property test (G1 review
-// MINOR-5): three voters, concurrent proposals through whichever node leads, stamped from the
-// applied state of any node (a follower can be ahead of a new leader), repeated leadership
-// transfers and periodic snapshots. The dry run's barrier path and the ahead-stamp mapping are
-// what keep a healthy cluster from recording a divergence. Break: remove the dry run from
-// ProposeContext (a stale-stamped refusal then commits and every node records it).
+// TestLeaderChangesNeverFireATrigger is the leader-change half of the property test: three
+// voters, concurrent proposals through whichever node leads, stamped from the applied state of
+// any node (a follower can be ahead of a new leader), repeated leadership transfers and
+// periodic snapshots. The dry run's barrier path and the ahead-stamp mapping are what keep a
+// healthy cluster from recording a divergence. Break: remove the dry run from ProposeContext
+// (a stale-stamped refusal then commits and every node records it).
 func TestLeaderChangesNeverFireATrigger(t *testing.T) {
-	t.Skip("BUG-0887: Raft.Close can hang in hashicorp/raft v1.8.0 when a pipelined replication stream stops decoding under leadership changes; skipped during the feature freeze (owner 2026-11-21), to be fixed after release")
 	first := openOrFail(t, quickRaft(t, t.TempDir(), "n1"))
 	second := c5Join(t, first, "n2")
 	third := c5Join(t, first, "n3")

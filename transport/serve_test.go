@@ -25,8 +25,7 @@ func (h *gateTestHandler) handle(ctx context.Context, frame *Frame) (*Frame, err
 	h.calls++
 	if frame.Opcode == OpAuth {
 		// The real server sets identity from the record it verified; the
-		// gate enforces that an AUTH_OK without one does not authenticate
-		// (spec 3.7).
+		// gate enforces that an AUTH_OK without one does not authenticate.
 		if sess, ok := SessionFromContext(ctx); ok {
 			sess.SetIdentity(Identity{Username: "test"})
 		}
@@ -127,7 +126,7 @@ func TestServeFrameAuthMarksSession(t *testing.T) {
 
 // TestServeFrameAuthOKWithoutIdentityRefused pins the invariant: an AUTH_OK
 // with no identity must not authenticate the session and must answer with an
-// INTERNAL OpError (spec 3.7, acceptance 9.5).
+// INTERNAL OpError (acceptance 9.5).
 func TestServeFrameAuthOKWithoutIdentityRefused(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	sess := &Session{}
@@ -154,11 +153,11 @@ func TestServeFrameAuthOKWithoutIdentityRefused(t *testing.T) {
 	}
 }
 
-// TestServeFramePingInline verifies PING is answered by the gate itself,
-// even before AUTH, and never reaches the handler.
+// TestServeFramePingInline verifies PING on a logged-in session is answered
+// by the gate itself and never reaches the handler.
 func TestServeFramePingInline(t *testing.T) {
 	h := &gateTestHandler{}
-	resp, err := serveViaGate(t, &Session{}, NewFrame(OpPing, nil), h)
+	resp, err := serveViaGate(t, &Session{Authenticated: true}, NewFrame(OpPing, nil), h)
 	if err != nil {
 		t.Fatalf("ServeFrame(PING): %v", err)
 	}
@@ -186,11 +185,11 @@ func TestServeFrameHandlerErrorReturned(t *testing.T) {
 }
 
 // TestSessionIdentityIsAnImmutableSnapshot verifies the guarantee Identity
-// offers instead of copying (spec 3.7, acceptance 9.6; BUG-0098): SetIdentity
-// copies its argument, publishes the whole identity atomically, and never
-// mutates one already published, so a value a reader holds across a refresh
-// does not change and costs no copy to obtain. A caller must not modify the
-// returned slices; the copy on read is what BUG-0098 removed, and
+// offers instead of copying (acceptance 9.6; BUG-0098): SetIdentity copies
+// its argument, publishes the whole identity atomically, and never mutates
+// one already published, so a value a reader holds across a refresh does not
+// change and costs no copy to obtain. A caller must not modify the returned
+// slices; the copy on read is what BUG-0098 removed, and
 // TestSessionIdentityReadDoesNotAllocate is the other half of this pair.
 func TestSessionIdentityIsAnImmutableSnapshot(t *testing.T) {
 	sess := &Session{}
@@ -241,12 +240,11 @@ func TestSessionIdentityReadDoesNotAllocate(t *testing.T) {
 	}
 }
 
-// TestSessionIdentityReadIsRaceFreeUnderConcurrentRefresh is the -race half of
-// spec 3.7 acceptance 9.6: PipelineFrames dispatches admitted frames
-// concurrently, so a token refresh can replace the identity while other
-// goroutines read it for the authorization gate and audit attribution. Every
-// read must see one whole identity — never a username from one refresh beside
-// roles from another.
+// TestSessionIdentityReadIsRaceFreeUnderConcurrentRefresh is the -race half
+// acceptance 9.6: PipelineFrames dispatches admitted frames concurrently, so a
+// token refresh can replace the identity while other goroutines read it for
+// the authorization gate and audit attribution. Every read must see one whole
+// identity — never a username from one refresh beside roles from another.
 func TestSessionIdentityReadIsRaceFreeUnderConcurrentRefresh(t *testing.T) {
 	generation := func(n int) Identity {
 		name := "user-" + strconv.Itoa(n)

@@ -20,9 +20,8 @@ import (
 // Seeder fills one database with the population the release gate compares: every scalar
 // type, unusual ids, all six store fields with aggregates, a store past one list page, a
 // link, empty, field-less and store-only buckets, expiry in the future, and enough
-// documents to page across every member. It is the review's population
-// (dump-complete-review-2026-11-23, seed/main.go), cut to what a 1.1.0 server stores and a
-// dump must carry; the queue leases and the accounts are dispatches B and C.
+// documents to page across every member. It is cut to what a 1.1.0 server stores and a
+// dump must carry; it holds no queue leases and no accounts.
 type Seeder struct {
 	Client   *ringclient.Client
 	Database string
@@ -38,7 +37,7 @@ type Seeder struct {
 }
 
 // errBlobAccepted is a blob write the ring accepted: a payload a dump does not carry.
-var errBlobAccepted = errors.New("the ring accepted a write into a blobStore field, and dump format 2 does not carry blob payloads (the ring dump-complete spec section 3.3)")
+var errBlobAccepted = errors.New("the ring accepted a write into a blobStore field, and dump format 2 does not carry blob payloads")
 
 // Seed writes the population and returns how many documents each bucket holds, by
 // "<database>.<bucket>", sorted by name in Expectations. A create that fails stops it.

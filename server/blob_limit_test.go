@@ -138,9 +138,9 @@ func requireBlobRefusalCode(t *testing.T, frame *transport.Frame) {
 }
 
 // requireBlobBucketPutRefusal fails unless frame is the refusal of a PUT into
-// the blob bucket named bucket (build doc BD-7): INVALID_ARGUMENT, naming the
-// verb that writes a blob bucket, and never the advice to use a blob bucket
-// or the document limit.
+// the blob bucket named bucket: INVALID_ARGUMENT, naming the verb that writes
+// a blob bucket, and never the advice to use a blob bucket or the document
+// limit.
 func requireBlobBucketPutRefusal(t *testing.T, frame *transport.Frame, bucket string) {
 	t.Helper()
 	message := wireRefusal(t, frame)
@@ -156,10 +156,9 @@ func requireBlobBucketPutRefusal(t *testing.T, frame *transport.Frame, bucket st
 }
 
 // A blob bucket is written with put (BLOB_WRITE), which replaces; a document
-// PUT into one is refused whatever its size (document-placement spec §6.3,
-// build doc BD-7), a small one by the handler and one over the cap at the
-// door, and nothing is stored. The cap itself is BLOB_WRITE's
-// (TestBlobAtTheCapIsAcceptedAndOneByteOverIsRefused).
+// PUT into one is refused whatever its size, a small one by the handler and
+// one over the cap at the door, and nothing is stored. The cap itself is
+// BLOB_WRITE's (TestBlobAtTheCapIsAcceptedAndOneByteOverIsRefused).
 func TestDocumentPutIntoABlobBucketIsRefused(t *testing.T) {
 	const capBytes = 1 << 20
 	s, handler := blobLimitServer(t, capBytes)
@@ -239,7 +238,7 @@ func TestBlobFieldElementContentIsCapped(t *testing.T) {
 // (BUG-0225): with the cap raised above the document limit, a BLOB_WRITE the
 // cap allows is accepted, and a hash-bucket put of the same size is still held
 // to the document limit. A document PUT into the blob bucket is refused as a
-// blob-bucket PUT at any size (BD-7), never with the advice that a large value
+// blob-bucket PUT at any size, never with the advice that a large value
 // belongs in a blob bucket.
 func TestBlobBucketPutIsHeldToTheBlobCapNotTheDocumentLimit(t *testing.T) {
 	const blobBucketAdvice = "belongs in a blob bucket"

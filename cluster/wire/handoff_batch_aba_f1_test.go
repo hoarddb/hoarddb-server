@@ -1,18 +1,16 @@
 package wire
 
 import (
-	"context"
 	"testing"
 
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgainWithManyPairs is review R3's F1 test (adopted
-// from the reviewer's probe): 100 pairs, more than the workers, so it does not depend on which pairs
-// a worker read before the batch returned. Inside B's batch, B's answer moves ahead to 6:9, every
-// entry is freed by READY and re-created at epoch 7 (its gen starts again) and B proves its stop. No
-// pair may open on B's epoch-5 batch answer.
-// [BREAK: in positionBatch.answer, drop the check that the entry is the one planned]
+// TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgainWithManyPairs: 100 pairs, more than the
+// workers, so it does not depend on which pairs a worker read before the batch returned. Inside B's
+// batch, B's answer moves ahead to 6:9, every entry is freed by READY and re-created at epoch 7 (its
+// gen starts again) and B proves its stop. No pair may open on B's epoch-5 batch answer. [BREAK: in
+// positionBatch.answer, drop the check that the entry is the one planned]
 func TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgainWithManyPairs(t *testing.T) {
 	state := u33State(5, 3, u33Active("A", "B", "C"))
 	table := cluster.BuildTable(state)
@@ -24,7 +22,7 @@ func TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgainWithManyPairs(t *testin
 		}
 	}
 	node := newU33Node("A")
-	link := &hookLink{u33Link: node.link, hookPeer: "B"}
+	link := &hookLink{u33Link: node.link, hookPeer: "B", finished: make(chan struct{})}
 	node.h = NewHandoff(HandoffConfig{Self: "A", Pairs: node.pairs, Link: link, CatchUp: node.catch, Drain: node.drain, Clock: node.clock, Retry: u33Retry})
 	node.h.OnEpoch(state)
 	for _, slot := range owned {
@@ -50,7 +48,7 @@ func TestABatchAnswerIsNotUsedForAPairFreedAndOpenedAgainWithManyPairs(t *testin
 			t.Errorf("STOPPED from B: %v", err)
 		}
 	}
-	_ = node.h.Tick(context.Background())
+	tickPastHook(t, node, link)
 	opened, wrong := 0, 0
 	for _, slot := range owned {
 		if target, known := node.h.CachedTarget(slot, u33DB); known && target != ahead {

@@ -31,20 +31,27 @@ type SlotScannerConfig struct {
 	// Schema gives the declaration that names a document's fields.
 	Schema Schema
 	// Gate admits the slots of a call's mask on this node, one decision with the keyed
-	// read: ownership, holds, the lease and the schema (conv §15).
+	// read: ownership, holds, the lease and the schema.
 	Gate *ReadGate
 	// WallMillis is the clock a document's expire time is compared against; nil takes the
-	// system clock. The owner's clock is the only one a scan has (expiry spec 3.2).
+	// system clock. The owner's clock is the only one a scan has.
 	WallMillis func() int64
 	// CorruptKeyAdvice is added to a CORRUPT_KEY refusal: the advice for this node's kind
 	// (ringDirAdvice). Empty adds none.
 	CorruptKeyAdvice string
+	// CatchUp brings this node up to the cluster's committed schema before a filter name its
+	// declaration lacks is refused (BUG-1191): the owner may simply be behind an acknowledged alter.
+	// It is given the database's id and the names that word a failure. Nil never catches up.
+	CatchUp func(ctx context.Context, dbID uint64, db, bucket string) error
+	// Pins is the node's dump snapshot registry a pinned page goes through; nil, or a nil
+	// registry, refuses every pinned page as an unknown snapshot.
+	Pins func() *DumpPins
 }
 
-// SlotScanner answers SLOT_LIST and SLOT_COUNT from this node's own Badger (queries
-// section 2). It holds no state between calls: nothing per bucket, per slot or per
-// cursor. A call costs one iterator Seek per slot in its mask plus the keys of the
-// documents it reads.
+// SlotScanner answers SLOT_LIST and SLOT_COUNT from this node's own Badger. It
+// holds no state between calls: nothing per bucket, per slot or per cursor. A call
+// costs one iterator Seek per slot in its mask plus the keys of the documents it
+// reads.
 type SlotScanner struct{ cfg SlotScannerConfig }
 
 // NewSlotScanner returns a scanner.
@@ -63,13 +70,13 @@ type scanPlan struct {
 	table        machine.FieldTable
 	filter       []scanFilterTerm
 	// project is the scalar field ids a body keeps, ascending; nil keeps every field and
-	// also reads every store state (U87).
+	// also reads every store state.
 	project []uint16
 	// need is the scalar field ids the walk must read the value of: the projection and the
 	// filter's fields. nil reads every field.
 	need []uint16
 	// expireField is the datetime field the bucket expires at, 0 when it declares none; a
-	// document whose value is at or before nowMillis is absent to the scan (expiry spec 3.2).
+	// document whose value is at or before nowMillis is absent to the scan.
 	expireField uint16
 	nowMillis   int64
 }
@@ -107,16 +114,19 @@ func scanError(code cluster.Code, cond cluster.Condition, args map[string]string
 	return &cluster.Error{Code: code, Message: code.Text(cond, args)}
 }
 
+// staleScan is the STALE_EPOCH of a scan sent under an epoch other than this node's committed one.
+func (s *SlotScanner) staleScan(db, bucketID, seen uint64) *cluster.Error {
+	return scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, map[string]string{
+		"db": strconv.FormatUint(db, 10), "bucket": strconv.FormatUint(bucketID, 10), "e": strconv.FormatUint(s.cfg.Topology.Committed(), 10),
+		"e_seen": strconv.FormatUint(seen, 10), "slot": "of the mask", "owner": s.cfg.Topology.Self(),
+	})
+}
+
 // admit fences the call on the epoch, then hands the mask to the read gate, which decides
 // ownership, holds and the lease for every slot the way a keyed read does.
 func (s *SlotScanner) admit(ctx context.Context, epoch, db, bucketID uint64, mask *cluster.SlotMask) error {
-	committed := s.cfg.Topology.Committed()
-	ids := map[string]string{"db": strconv.FormatUint(db, 10), "bucket": strconv.FormatUint(bucketID, 10), "e": strconv.FormatUint(committed, 10)}
-	if epoch != committed {
-		ids["e_seen"] = strconv.FormatUint(epoch, 10)
-		ids["slot"] = "of the mask"
-		ids["owner"] = s.cfg.Topology.Self()
-		return scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, ids)
+	if committed := s.cfg.Topology.Committed(); epoch != committed {
+		return s.staleScan(db, bucketID, epoch)
 	}
 	if _, ok := s.cfg.Topology.Database(db); !ok {
 		// The scan names databases by id, so the text may not: the entry node knows the names and
@@ -153,21 +163,67 @@ func (s *SlotScanner) plan(db, bucketID uint64, filter []byte, mask cluster.Slot
 	if err != nil {
 		return scanPlan{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf("the filter is not a BSON document: %v", err)}
 	}
+	dbName, bucketName := strconv.FormatUint(db, 10), strconv.FormatUint(bucketID, 10)
+	if row, ok := s.cfg.Topology.Database(db); ok && row.Name != "" {
+		dbName = row.Name
+	}
+	if view.Name != "" {
+		bucketName = view.Name
+	}
 	for _, element := range elements {
+		wanted := element.Value()
+		typed := append([]byte{byte(wanted.Type)}, wanted.Value...)
 		entry, found := entryNamed(table, element.Key())
 		if !found || isStoreType(entry.Type) {
-			return scanPlan{}, scanError(cluster.CodeFieldType, cluster.CondFieldNotDeclared, map[string]string{
-				"field": element.Key(), "db": strconv.FormatUint(db, 10), "bucket": strconv.FormatUint(bucketID, 10),
-				"declared": declaredScalars(table),
-			})
+			refusal := fieldNotDeclared(dbName, bucketName, table, element.Key(), typed)
+			if !found {
+				// Only a missing name can be a lag: a store field stays one after the node catches up.
+				return scanPlan{}, &undeclaredName{refusal: refusal, dbID: db, db: dbName, bucket: bucketName}
+			}
+			return scanPlan{}, refusal
 		}
-		wanted := element.Value()
-		plan.filter = append(plan.filter, scanFilterTerm{fieldID: entry.ID, want: append([]byte{byte(wanted.Type)}, wanted.Value...)})
+		plan.filter = append(plan.filter, scanFilterTerm{fieldID: entry.ID, want: typed})
 		if plan.need != nil {
 			plan.need = append(plan.need, entry.ID)
 		}
 	}
 	return plan, nil
+}
+
+// scanPlanRequest is what planCurrent plans: the call's bucket, filter, mask and projection, and the epoch
+// it was admitted under.
+type scanPlanRequest struct {
+	db, bucketID uint64
+	filter       []byte
+	mask         cluster.SlotMask
+	project      []uint16
+	epoch        uint64
+}
+
+// planCurrent is plan for a call that may meet an owner that is behind: a filter name the declaration
+// lacks catches this node up with the cluster's committed schema, reads the declaration again (an entry
+// older than the published version is fetched anew) and plans once more. One catch-up per call. A name
+// still undeclared after that is refused without the tag. The epoch is checked again after the wait,
+// because the catch-up applies membership changes too and the mask was admitted before it (BUG-1191).
+func (s *SlotScanner) planCurrent(ctx context.Context, req scanPlanRequest) (scanPlan, error) {
+	plan, err := s.plan(req.db, req.bucketID, req.filter, req.mask, req.project)
+	var tag *undeclaredName
+	if !errors.As(err, &tag) || s.cfg.CatchUp == nil {
+		return plan, bareRefusal(err)
+	}
+	if err := s.cfg.CatchUp(ctx, tag.dbID, tag.db, tag.bucket); err != nil {
+		return scanPlan{}, err
+	}
+	if s.cfg.Topology.Committed() != req.epoch {
+		return scanPlan{}, s.staleScan(req.db, req.bucketID, req.epoch)
+	}
+	if s.cfg.Schema.View(req.db, req.bucketID).Stale {
+		if err := s.cfg.Schema.Refetch(ctx, req.db, req.bucketID); err != nil {
+			return scanPlan{}, codedLookup(fmt.Errorf("reading the declaration of %s.%s after the node caught up: %w", tag.db, tag.bucket, err))
+		}
+	}
+	plan, err = s.plan(req.db, req.bucketID, req.filter, req.mask, req.project)
+	return plan, bareRefusal(err)
 }
 
 func entryNamed(table machine.FieldTable, name string) (machine.FieldEntry, bool) {
@@ -366,8 +422,8 @@ func walkSlot(iter storage.KVIterator, plan scanPlan, slot uint16, after []byte,
 
 // corruptKey is CORRUPT_KEY for a key whose id component does not decode. The text names the
 // damage; advice is what this node's operator should do (ringDirAdvice for a member or a single
-// node), added here because the shared text cannot know the node's kind (store-vouched-cut review
-// R-1). An empty advice adds nothing.
+// node), added here because the shared text cannot know the node's kind. An empty advice adds
+// nothing.
 func corruptKey(bucketID uint64, rest []byte, cause error, advice string) error {
 	tag := "00"
 	if len(rest) > 0 {
@@ -389,26 +445,81 @@ func (s *SlotScanner) List(ctx context.Context, req cluster.SlotListRequest) (cl
 	if req.Want < 1 {
 		return cluster.SlotListReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf("a sub-scan wants %d documents, and it must want at least 1", req.Want)}
 	}
+	if req.Pinned() {
+		return s.pinnedPage(ctx, req, true)
+	}
 	if err := s.admit(ctx, req.Epoch, req.DBID, req.BucketID, &req.Mask); err != nil {
 		return cluster.SlotListReply{}, err
 	}
-	return s.page(ctx, req)
+	return s.page(ctx, req, nil)
 }
 
 // ListAdmitted is List for a caller that admitted the same mask with Admit and pages
 // through it: the page repeats only the epoch fence, which is one comparison, instead of
-// admitting every slot of the mask again.
+// admitting every slot of the mask again. A pinned page is the exception: its caller does not
+// admit, and the page admits the whole mask after the pin is acquired.
 func (s *SlotScanner) ListAdmitted(ctx context.Context, req cluster.SlotListRequest) (cluster.SlotListReply, error) {
 	if req.Want < 1 {
 		return cluster.SlotListReply{}, &cluster.Error{Code: cluster.CodeInvalidArgument, Message: fmt.Sprintf("a sub-scan wants %d documents, and it must want at least 1", req.Want)}
 	}
-	if committed := s.cfg.Topology.Committed(); req.Epoch != committed {
-		return cluster.SlotListReply{}, scanError(cluster.CodeStaleEpoch, cluster.CondStaleEpoch, map[string]string{
-			"db": strconv.FormatUint(req.DBID, 10), "bucket": strconv.FormatUint(req.BucketID, 10), "e": strconv.FormatUint(committed, 10),
-			"e_seen": strconv.FormatUint(req.Epoch, 10), "slot": "of the mask", "owner": s.cfg.Topology.Self(),
-		})
+	fence := func() error {
+		if committed := s.cfg.Topology.Committed(); req.Epoch != committed {
+			return s.staleScan(req.DBID, req.BucketID, req.Epoch)
+		}
+		return nil
 	}
-	return s.page(ctx, req)
+	if req.Pinned() {
+		return s.pinnedPage(ctx, req, false)
+	}
+	if err := fence(); err != nil {
+		return cluster.SlotListReply{}, err
+	}
+	return s.page(ctx, req, nil)
+}
+
+// pinnedPage is one page read through the dump snapshot req names: the pin is acquired, then the
+// mask is admitted (pinnedAdmit), the page is read from the pin's snapshot with expiry judged at
+// its open, and the pin is confirmed before the page is answered. fromMember is a SLOT_LIST from
+// another member, whose entry checked the user; the entry's own page checks req.User.
+func (s *SlotScanner) pinnedPage(ctx context.Context, req cluster.SlotListRequest, fromMember bool) (cluster.SlotListReply, error) {
+	pinned, err := pinFor(pinsOf(s.cfg.Pins), s.cfg.Topology.Self(), ReadRequest{DBID: req.DBID, Snapshot: req.Snapshot, User: req.User, FromNode: fromMember})
+	if err != nil {
+		return cluster.SlotListReply{}, err
+	}
+	defer pinned.done()
+	if err := s.pinnedAdmit(ctx, req, pinned); err != nil {
+		return cluster.SlotListReply{}, err
+	}
+	reply, err := s.page(ctx, req, pinned.snapshot)
+	if err != nil {
+		return cluster.SlotListReply{}, err
+	}
+	if err := pinned.confirm(); err != nil {
+		return cluster.SlotListReply{}, err
+	}
+	return reply, nil
+}
+
+// pinnedAdmit admits a pinned page's mask after its pin was acquired. A hold is refused through
+// the pin, which ends it, and is never the gate's retryable hold refusal: the hold's exit moves
+// the release count and would end the pin anyway. AdmitMask does not say which refusal is a
+// hold, so on a refusal the mask is walked again slot by slot, up to the first slot refused or
+// held; a refusal the walk cannot place on a hold is returned as AdmitMask gave it.
+func (s *SlotScanner) pinnedAdmit(ctx context.Context, req cluster.SlotListRequest, pinned readPin) error {
+	err := s.admit(ctx, req.Epoch, req.DBID, req.BucketID, &req.Mask)
+	if err == nil || s.cfg.Topology.Committed() != req.Epoch {
+		return err
+	}
+	for slot, found := nextMasked(&req.Mask, 0); found; slot, found = nextMasked(&req.Mask, slot+1) {
+		verdict, admitErr := s.cfg.Gate.Admit(ctx, ReadRequest{Slot: slot, DBID: req.DBID, BucketID: req.BucketID, ID: "(any document of the slot)", Hop: 1})
+		if admitErr != nil {
+			return err
+		}
+		if verdict.Held {
+			return pinned.held(slot, req.DBID)
+		}
+	}
+	return err
 }
 
 // Admit is the admission List runs before its first page, for a caller that pages with
@@ -418,13 +529,18 @@ func (s *SlotScanner) Admit(ctx context.Context, epoch, db, bucketID uint64, mas
 }
 
 // page reads one page of an admitted call.
-func (s *SlotScanner) page(ctx context.Context, req cluster.SlotListRequest) (cluster.SlotListReply, error) {
-	plan, err := s.plan(req.DBID, req.BucketID, req.Filter, req.Mask, req.Fields)
+func (s *SlotScanner) page(ctx context.Context, req cluster.SlotListRequest, pinned storage.KVSnapshot) (cluster.SlotListReply, error) {
+	plan, err := s.planCurrent(ctx, scanPlanRequest{db: req.DBID, bucketID: req.BucketID, filter: req.Filter, mask: req.Mask, project: req.Fields, epoch: req.Epoch})
 	if err != nil {
 		return cluster.SlotListReply{}, err
 	}
-	snapshot := s.cfg.KV.NewSnapshot()
-	defer snapshot.Discard()
+	snapshot := pinned
+	if snapshot == nil {
+		snapshot = s.cfg.KV.NewSnapshot()
+		defer snapshot.Discard()
+	} else if plan.expireField != 0 {
+		plan.nowMillis = readWall(snapshot, s.cfg.WallMillis)
+	}
 	var reply cluster.SlotListReply
 	var size int64
 	err = s.walk(ctx, snapshot, plan, req.ResumeSlot, req.ResumeID, func(doc scannedDoc) (bool, error) {
@@ -460,7 +576,7 @@ func (s *SlotScanner) Count(ctx context.Context, req cluster.SlotCountRequest) (
 	if err := s.admit(ctx, req.Epoch, req.DBID, req.BucketID, &req.Mask); err != nil {
 		return 0, err
 	}
-	plan, err := s.plan(req.DBID, req.BucketID, req.Filter, req.Mask, nil)
+	plan, err := s.planCurrent(ctx, scanPlanRequest{db: req.DBID, bucketID: req.BucketID, filter: req.Filter, mask: req.Mask, epoch: req.Epoch})
 	if err != nil {
 		return 0, err
 	}

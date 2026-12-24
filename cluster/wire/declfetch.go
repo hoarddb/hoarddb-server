@@ -15,7 +15,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// systemBucketName is the _buckets system bucket, whose declaration is compiled in (conv 19).
+// systemBucketName is the _buckets system bucket, whose declaration is compiled in.
 const systemBucketName = "_buckets"
 
 // entryOverheadBytes is what a cached entry costs beyond its stored document: the Entry and
@@ -58,14 +58,19 @@ func (e *declHolderError) refusal() *cluster.Error {
 	})}
 }
 
-// silentHolderRefusal is the refusal of a failed declaration read whose holder did not answer.
+// silentHolderRefusal is the refusal of a failed declaration read whose holder did not answer, or answered
+// from a schema version below the asker's for as long as the asker could wait.
 // found is false for every other failure, which keeps the text its own path gives it.
 func silentHolderRefusal(failed error) (refusal *cluster.Error, found bool) {
 	var silent *declHolderError
-	if !errors.As(failed, &silent) {
-		return nil, false
+	if errors.As(failed, &silent) {
+		return silent.refusal(), true
 	}
-	return silent.refusal(), true
+	var behind *declOwnerBehindError
+	if errors.As(failed, &behind) {
+		return behind.refusal(), true
+	}
+	return nil, false
 }
 
 // unanswered is the error of a keyed read that member did not complete. A member that answered
@@ -91,10 +96,30 @@ type DeclarationRead struct {
 	// (BUG-1062). A client's read leaves it false, because a client has no budget to park.
 	// It never crosses the wire: only the node that owns the slot waits.
 	WaitOnHold bool
+	// InPairSection says the caller holds a pair's lock (a one-shot read: the boot replay, the apply,
+	// check 6a). A miss of this node's own store is then judged without the Handoff, whose lock is
+	// held while pair locks are taken, and the pair's first touch is made after the read (BUG-1332).
+	// It never crosses the wire: the owner's handler holds no pair lock.
+	InPairSection bool
 }
 
-// DeclarationReader is the keyed read of conv 20: one seek at the slot's owner, assigning
-// no position. The node that owns the slot reads its own Badger through the same method.
+// VouchedRead is the answer of a vouched declaration read: the document, and the schema version the
+// owner had published when it read, which is what makes the document safe to cache.
+type VouchedRead struct {
+	Stored  map[uint16][]byte
+	Found   bool
+	Vouched int64
+}
+
+// VouchedDeclarationReader is the read of a declaration that is cached: the owner answers at the version
+// it vouches for, and below asked it answers at once with Found false. A reader that cannot vouch
+// answers with machine.NoVouch.
+type VouchedDeclarationReader interface {
+	ReadVouched(ctx context.Context, owner cluster.Member, read DeclarationRead, asked int64) (VouchedRead, error)
+}
+
+// DeclarationReader is the keyed read: one seek at the slot's owner, assigning no
+// position. The node that owns the slot reads its own Badger through the same method.
 type DeclarationReader interface {
 	// ReadDeclaration returns the stored field values (field id to bsonType and value) of the
 	// declaration document, or found false when there is none.
@@ -111,7 +136,10 @@ type FetcherConfig struct {
 	DatabaseName func(dbID uint64) (string, bool)
 	// Published is this node's published schema_version of a database, read at the call.
 	Published func(dbID uint64) int64
-	Cache     machine.CacheConfig
+	// Vouching reports whether the cluster carries the vouched declaration read, read at the call. Nil
+	// is a node below it: every fetch is the plain read and its entry carries machine.NoVouch.
+	Vouching func() bool
+	Cache    machine.CacheConfig
 }
 
 // DeclCacheStats are the cache's aggregate counters. Every field is a plain number: there is
@@ -122,8 +150,11 @@ type DeclCacheStats struct {
 	Bytes   int64
 	// Hits served without a round trip; Fetches are keyed reads issued; Collapsed are misses
 	// that joined a fetch already in flight; Discarded are fetches that raced a bump;
-	// NotCached are fetches the cache refused to keep (dropping, over the size limit).
-	Hits, Fetches, Collapsed, Discarded, NotCached uint64
+	// NotCached are fetches the cache refused to keep (dropping, over the size limit). Unvouched are
+	// answers of an owner that had published a schema version below the asker's (BUG-1050), or refused to
+	// vouch for a pair it has not proven current (BUG-1177); the leader
+	// of a fetch asks again after each, so one slow owner counts once per ask.
+	Hits, Fetches, Collapsed, Discarded, NotCached, Unvouched uint64
 }
 
 // flightKey is the single-flight key: the cache's own key.
@@ -141,9 +172,9 @@ type flight struct {
 	forgotten bool
 }
 
-// Fetcher is the declaration cache with its single-flight fill (conv 20). The cache is the
-// machine's CacheState, so the bounds, LRU order and never-cached rules are the machine's;
-// the Fetcher adds the keyed read, the single flight and the lock. Its cost is bounded by
+// Fetcher is the declaration cache with its single-flight fill. The cache is the machine's
+// CacheState, so the bounds, LRU order and never-cached rules are the machine's; the
+// Fetcher adds the keyed read, the single flight and the lock. Its cost is bounded by
 // cluster.decl_cache_entries and cluster.decl_cache_bytes per node and is zero per bucket
 // that is not cached: nothing here scales with the bucket count.
 type Fetcher struct {
@@ -152,6 +183,8 @@ type Fetcher struct {
 	cache   machine.CacheState
 	flights map[flightKey]*flight
 	stats   DeclCacheStats
+	// vouching is set by the first fetch that asked the vouched question (startVouching).
+	vouching bool
 }
 
 // NewFetcher returns an empty Fetcher.
@@ -196,9 +229,9 @@ func (f *Fetcher) Lookup(ctx context.Context, dbID uint64, name string, publishe
 		f.cache.Apply(machine.FetchIssued{DBID: dbID, Name: name, At: published}, f.cfg.Cache)
 		f.mu.Unlock()
 
-		entry, err := f.fetch(ctx, dbID, name)
+		entry, vouched, err := f.fetchAt(ctx, dbID, name, mine)
 		entry.Seen = published
-		f.finish(key, mine, entry, err)
+		f.finish(key, mine, entry, vouched, err)
 		return mine.entry, mine.err
 	}
 }
@@ -224,7 +257,7 @@ func (f *Fetcher) join(ctx context.Context, running *flight, published int64) (e
 
 // finish ends flight mine: it stores the entry under the machine's rules, publishes the
 // result to the waiters and counts what the cache refused.
-func (f *Fetcher) finish(key flightKey, mine *flight, entry machine.Entry, err error) {
+func (f *Fetcher) finish(key flightKey, mine *flight, entry machine.Entry, vouched int64, err error) {
 	f.mu.Lock()
 	delete(f.flights, key)
 	switch {
@@ -235,7 +268,7 @@ func (f *Fetcher) finish(key flightKey, mine *flight, entry machine.Entry, err e
 		mine.entry = entry
 	default:
 		current := f.cfg.Published(key.dbID)
-		decision := f.cache.Apply(machine.Fetched{Entry: entry, IssuedAt: mine.at, Published: current}, f.cfg.Cache)
+		decision := f.cache.Apply(machine.Fetched{Entry: entry, IssuedAt: mine.at, Published: current, Vouched: vouched}, f.cfg.Cache)
 		switch {
 		case decision.Store:
 		case mine.at != current:
@@ -253,7 +286,7 @@ func (f *Fetcher) finish(key flightKey, mine *flight, entry machine.Entry, err e
 // will rewrite it. It decodes with the swept bitmap (field 6) so a read-modify-write of a
 // dropping declaration keeps its drop progress; swept is nil when the document has none.
 func (f *Fetcher) Read(ctx context.Context, dbID uint64, name string) (decl machine.Declaration, swept []byte, found bool, err error) {
-	stored, found, err := f.readStored(ctx, dbID, name, true)
+	stored, found, err := f.readStored(ctx, dbID, name, readForDDL)
 	if err != nil || !found {
 		return machine.Declaration{}, nil, false, err
 	}
@@ -264,12 +297,57 @@ func (f *Fetcher) Read(ctx context.Context, dbID uint64, name string) (decl mach
 	return decl, swept, true, nil
 }
 
-// fetch is the keyed read of one declaration, decoded and sized.
+// fetchAt is the read behind a flight: the vouched read when the cluster carries it, else the plain
+// one with machine.NoVouch. It is the only read whose entry is stored.
+func (f *Fetcher) fetchAt(ctx context.Context, dbID uint64, name string, leading *flight) (machine.Entry, int64, error) {
+	if f.startVouching(leading) {
+		return f.fetchVouched(ctx, dbID, name, leading.at)
+	}
+	entry, err := f.fetch(ctx, dbID, name)
+	return entry, machine.NoVouch, err
+}
+
+// fetch is the plain (sub-kind 1) keyed read of one declaration, decoded and sized. Nothing it
+// returns may be cached unless the cluster has not reached the vouched read's level.
 func (f *Fetcher) fetch(ctx context.Context, dbID uint64, name string) (machine.Entry, error) {
-	stored, found, err := f.readStored(ctx, dbID, name, false)
+	stored, found, err := f.readStored(ctx, dbID, name, readPlain)
 	if err != nil {
 		return machine.Entry{}, err
 	}
+	return f.decodeEntry(dbID, name, stored, found)
+}
+
+// fetchInSection is fetch for a caller that holds a pair's lock (DeclarationRead.InPairSection).
+func (f *Fetcher) fetchInSection(ctx context.Context, dbID uint64, name string) (machine.Entry, error) {
+	stored, found, err := f.readStored(ctx, dbID, name, readInSection)
+	if err != nil {
+		return machine.Entry{}, err
+	}
+	return f.decodeEntry(dbID, name, stored, found)
+}
+
+// readKind says who makes a keyed read of a declaration document, which decides what a miss of this
+// node's own store does (DeclarationRead.WaitOnHold, DeclarationRead.InPairSection).
+type readKind uint8
+
+const (
+	// readPlain is a client's read: a miss that cannot be vouched for is refused at once.
+	readPlain readKind = iota
+	// readForDDL is the read inside create, alter and drop bucket: it waits on the pair's hold.
+	readForDDL
+	// readInSection is the read of a caller that holds a pair's lock.
+	readInSection
+)
+
+// stamp sets on read what kind asks for.
+func (k readKind) stamp(read *DeclarationRead) {
+	read.WaitOnHold = k == readForDDL
+	read.InPairSection = k == readInSection
+}
+
+// decodeEntry decodes and sizes the stored document of a declaration read; found false is the
+// bucket's absence.
+func (f *Fetcher) decodeEntry(dbID uint64, name string, stored map[uint16][]byte, found bool) (machine.Entry, error) {
 	if !found {
 		return machine.Entry{}, fmt.Errorf("%w: bucket %q does not exist in database %d. Run 'show buckets' to list what exists, or 'create bucket %s in <db> { <Field> string }' to create it",
 			ErrBucketNotFound, name, dbID, name)
@@ -286,23 +364,28 @@ func (f *Fetcher) fetch(ctx context.Context, dbID uint64, name string) (machine.
 }
 
 // readStored routes the keyed read to the owner of the declaration's slot.
-func (f *Fetcher) readStored(ctx context.Context, dbID uint64, name string, waitOnHold bool) (map[uint16][]byte, bool, error) {
-	encID, err := store.EncodeComponent(name)
-	if err != nil {
-		return nil, false, fmt.Errorf("encoding bucket name %q: %w", name, err)
-	}
-	owner, read, err := f.route(dbID, encID)
+func (f *Fetcher) readStored(ctx context.Context, dbID uint64, name string, kind readKind) (map[uint16][]byte, bool, error) {
+	owner, read, err := f.routeDeclaration(dbID, name)
 	if err != nil {
 		return nil, false, err
 	}
 	f.countFetch()
-	read.WaitOnHold = waitOnHold
+	kind.stamp(&read)
 	stored, found, err := f.cfg.Reader.ReadDeclaration(ctx, owner, read)
 	if err != nil {
 		warnOwnerUnsure(err, owner, read)
 		return nil, false, f.unanswered(owner, read, fmt.Sprintf("the declaration of bucket %q", name), err)
 	}
 	return stored, found, nil
+}
+
+// routeDeclaration finds the owner of the _buckets document of the bucket called name.
+func (f *Fetcher) routeDeclaration(dbID uint64, name string) (cluster.Member, DeclarationRead, error) {
+	encID, err := store.EncodeComponent(name)
+	if err != nil {
+		return cluster.Member{}, DeclarationRead{}, fmt.Errorf("encoding bucket name %q: %w", name, err)
+	}
+	return f.route(dbID, encID)
 }
 
 // countFetch counts a keyed read at the moment it is issued, after routing succeeded.
@@ -314,6 +397,15 @@ func (f *Fetcher) countFetch() {
 
 // readName is the keyed read of the reverse-index document that maps a bucket id to its name.
 func (f *Fetcher) readName(ctx context.Context, dbID, bucketID uint64) (string, bool, error) {
+	return f.readNameAs(ctx, dbID, bucketID, readPlain)
+}
+
+// readNameInSection is readName for a caller that holds a pair's lock (DeclarationRead.InPairSection).
+func (f *Fetcher) readNameInSection(ctx context.Context, dbID, bucketID uint64) (string, bool, error) {
+	return f.readNameAs(ctx, dbID, bucketID, readInSection)
+}
+
+func (f *Fetcher) readNameAs(ctx context.Context, dbID, bucketID uint64, kind readKind) (string, bool, error) {
 	var raw [8]byte
 	binary.BigEndian.PutUint64(raw[:], bucketID)
 	encID, err := store.EncodeComponent(raw[:])
@@ -324,6 +416,7 @@ func (f *Fetcher) readName(ctx context.Context, dbID, bucketID uint64) (string, 
 	if err != nil {
 		return "", false, err
 	}
+	kind.stamp(&read)
 	name, found, err := f.cfg.Reader.ReadBucketName(ctx, owner, read)
 	if err != nil {
 		warnOwnerUnsure(err, owner, read)
@@ -460,7 +553,7 @@ func (f *Fetcher) Stats() DeclCacheStats {
 }
 
 // Forget drops every entry of a dropped database and keeps its in-flight fetches from
-// storing anything (conv 20). It is one pass over the bounded cache, off the write path.
+// storing anything. It is one pass over the bounded cache, off the write path.
 func (f *Fetcher) Forget(dbID uint64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

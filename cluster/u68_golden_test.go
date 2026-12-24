@@ -60,5 +60,5 @@ var u68Golden = map[string]string{
 	"voters-on":         "adeb5c11c402245ce1e9a688e5ef57f33175aa59fb017a682a89c00fba10eda9",
 	"voters-off":        "bd79637cdde845b0db517336e85fb3e34266cdad391de8547d83282a3e9bc5ca",
 	"state-full":        "d4684a17935f66ee613f3388d6fce56f03b5a9cad26a2ae4f4712c894378e0f7",
-	"state-given-order": "d4684a17935f66ee613f3388d6fce56f03b5a9cad26a2ae4f4712c894378e0f7",
+	"state-given-order": "4a9357d1ad9d6c79c80d5cfed31c9026a99d88634d4df278436335743c639f7c",
 }

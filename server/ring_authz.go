@@ -75,7 +75,7 @@ var ringLegacyOpcode = map[wire.RingClass]transport.Opcode{
 	wire.RingClassReplaceNode: transport.OpClusterAdd,
 	// Seeding is a property of the node, not of a database. The status lists what the node is
 	// pulling, which the node listing (cluster-manager) also shows; retry and forget act on
-	// pulls, as the legacy migrate does (cluster-manager). All three are ruled by
+	// pulls, as the legacy migrate does (cluster-manager). All three are judged by
 	// authorizeUnscoped, which asks the legacy rule for ActionClusterAdmin on "*".
 	wire.RingClassSeedingStatus: transport.OpListNodes,
 	wire.RingClassSeedingRetry:  transport.OpMigrate,
@@ -83,10 +83,12 @@ var ringLegacyOpcode = map[wire.RingClass]transport.Opcode{
 	// alter_database raises the copies of a database on every member: node-wide spend, so the
 	// legacy migrate's rule, cluster-manager on every database.
 	wire.RingClassAlterDatabase: transport.OpMigrate,
+	// The dump snapshot commands are reads of the database's moment: any role that reads may open,
+	// keep alive or close a dump session, so the class stands for RING_LIST's legacy search rule.
+	wire.RingClassDumpSnapshot: transport.OpSearch,
 	// The user commands stand for the legacy user opcodes, which opRules gives user-manager with no
-	// database; all seven are ruled by authorizeUnscoped (ring_authz_users.go). This reads the
-	// legacy table and adds no legacy opcode; the ring authorization table (legacy-deletion-build.md
-	// 3.2, merge A) replaces it.
+	// database; all seven are judged by authorizeUnscoped (ring_authz_users.go). This reads the
+	// legacy table and adds no legacy opcode.
 	wire.RingClassCreateUser:   transport.OpUserCreate,
 	wire.RingClassAlterUser:    transport.OpUserAlter,
 	wire.RingClassDropUser:     transport.OpUserDrop,
@@ -117,9 +119,7 @@ type ringAuthorizer struct{ server *Server }
 
 // Authorize applies the grants frozen on the session at AUTH, as the legacy gate does,
 // with the differences a ring request needs: a context with no session is refused, not
-// waved through, and a session on the internode listener is refused whatever it holds,
-// because members forward client work inside a replication push and never as a ring
-// frame. An empty access.Database asks whether any grant of the session carries the
+// waved through. An empty access.Database asks whether any grant of the session carries the
 // action. The error is logged and audited here (denial text, deduplicated) and is never
 // shown to the client, which gets the handler's one PERMISSION_DENIED text.
 func (a ringAuthorizer) Authorize(ctx context.Context, access wire.RingAccess) error {
@@ -137,6 +137,9 @@ func (a ringAuthorizer) Authorize(ctx context.Context, access wire.RingAccess) e
 	}
 	if access.Class == wire.RingClassFinalize {
 		return a.authorizeRootOnly(ctx)
+	}
+	if access.Class == wire.RingClassAlterCluster {
+		return a.authorizeRingUnscoped(ctx, ActionClusterAdmin)
 	}
 	if op, seeding := ringSeedingOpcode(access.Class); seeding {
 		return a.authorizeUnscoped(ctx, ActionClusterAdmin, op)
@@ -170,15 +173,33 @@ func (a ringAuthorizer) Authorize(ctx context.Context, access wire.RingAccess) e
 	return &sentencedError{message: message, cause: ErrPermissionDenied}
 }
 
+// ReadableDatabases implements wire.RingDatabaseSelector: it filters the databases on which the
+// session holds class's action without recording a denial for each one it cannot use. The class
+// must be database-scoped; an unknown or unscoped class yields none.
+func (a ringAuthorizer) ReadableDatabases(ctx context.Context, class wire.RingClass, databases []string) []string {
+	action, err := ringAction(class)
+	if err != nil {
+		return nil
+	}
+	identity, err := ringIdentity(ctx)
+	if err != nil {
+		return nil
+	}
+	readable := make([]string, 0, len(databases))
+	for _, database := range databases {
+		if identityAllows(identity, action, database) {
+			readable = append(readable, database)
+		}
+	}
+	return readable
+}
+
 // ringIdentity is the authenticated identity of the session in ctx. A context with no
-// session is refused, not waved through, and so is a session on the internode listener.
+// session is refused, not waved through.
 func ringIdentity(ctx context.Context) (transport.Identity, error) {
 	sess, ok := transport.SessionFromContext(ctx)
 	if !ok || sess == nil {
 		return transport.Identity{}, errors.New("ring request without a session: refusing it (default deny)")
-	}
-	if sess.Peer {
-		return transport.Identity{}, errNotAClusterMember
 	}
 	identity, ok := sess.Identity()
 	if !ok {
@@ -193,7 +214,7 @@ func ringIdentity(ctx context.Context) (transport.Identity, error) {
 // or logged here; a session with no session or identity sees none.
 func (a ringAuthorizer) mayListDatabase(ctx context.Context, database string) error {
 	sess, ok := transport.SessionFromContext(ctx)
-	if !ok || sess == nil || sess.Peer {
+	if !ok || sess == nil {
 		return errors.New("show_databases without a client session: listing nothing")
 	}
 	identity, ok := sess.Identity()
@@ -203,12 +224,12 @@ func (a ringAuthorizer) mayListDatabase(ctx context.Context, database string) er
 	return nil
 }
 
-// authorizeTopology is the rule of RING_TOPOLOGY (owner, 2026-10-31): any authenticated
-// session may read the members and the table, so the ask that names no database needs only
-// an identity. A database name is tenant information: the ask that names one is answered
-// yes by identityHoldsGrantOn, the one rule show_databases and the legacy list of databases
-// share, so they can never disagree. A "no" is a filter, not a denial, so it is
-// neither audited nor logged.
+// authorizeTopology is the rule of RING_TOPOLOGY: any authenticated session may read the
+// members and the table, so the ask that names no database needs only an identity. A
+// database name is tenant information: the ask that names one is answered yes by
+// identityHoldsGrantOn, the one rule show_databases and the legacy list of databases share,
+// so they can never disagree. A "no" is a filter, not a denial, so it is neither audited
+// nor logged.
 func authorizeTopology(ctx context.Context, access wire.RingAccess) error {
 	identity, err := ringIdentity(ctx)
 	if err != nil {
@@ -225,7 +246,7 @@ func authorizeTopology(ctx context.Context, access wire.RingAccess) error {
 
 // authorizeIdentity is the rule of describe_node: the legacy health request carries no action
 // and no scope ("status stays open to every user"), so any session with an identity may ask,
-// and a context with no session, no identity or on the internode listener may not. The facts
+// and a context with no session or no identity may not. The facts
 // it returns name no database, bucket, user or other node's address.
 func authorizeIdentity(ctx context.Context) error {
 	_, err := ringIdentity(ctx)

@@ -14,7 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The receiver side of seeding, composed into a networked Node (T3).
+// The receiver side of seeding, composed into a networked Node.
 //
 // # What a node holds, and when a pair serves
 //
@@ -24,7 +24,7 @@ import (
 // "seeding", and the replicator acks a pushed write for it AckNotApplied, which the owner
 // does not count (replicate_apply.go). A seeding copy therefore never acknowledges a write.
 //
-// # One record shape, every data member reconciles (seeding S0; SPEC-GAP T3-1 closed)
+// # One record shape, every data member reconciles
 //
 // Every pair of a cluster node has a seed record: the write path moves it through
 // Reconciler.ApplyAdvance, the boot loader rewrites the 32-byte position records of earlier
@@ -32,8 +32,7 @@ import (
 // for a write or a pushed record on an active node through recordSlots.Admits, and given
 // the interim record by the first reconcile pass. The driver runs for every data member:
 // a joiner reconciles its placing set, an active member its copy set (an absent in-target
-// pair is written ready empty until S3b's bits say otherwise), a witness nothing
-// (seeding-completion plan §0.2 and §0.3).
+// pair is written ready empty until S3b's bits say otherwise), a witness nothing.
 //
 // # Cost
 //
@@ -57,7 +56,7 @@ type seedParts struct {
 	// joining is whether this node's member row says joining, as of the last look at the
 	// cluster state; observed says there has been one. Until then a pair with no record is
 	// absent, not ready: a restarted joiner must not answer POSITION_QUERY ready, ack a write
-	// applied, or pass the activation gate for pairs it never pulled (T3 review F3).
+	// applied, or pass the activation gate for pairs it never pulled.
 	joining  atomic.Bool
 	observed atomic.Bool
 	// passes is how many reconcile passes the driver has finished; SeedPasses reads it.
@@ -73,6 +72,42 @@ type seedParts struct {
 	// latch is whether the committed state is known to be applied (cluster.LoadLatch, the rule
 	// the server's replay gate shares through Raft.StateLoaded).
 	latch cluster.LoadLatch
+
+	// horizonMu guards horizon. It is a leaf lock of its own, apart from mu (which guards lastSeq
+	// for SeedPassedSeq): nothing is called while it is held.
+	horizonMu sync.Mutex
+	// horizon names, for a pair whose catch-up was answered LOG_BELOW_HORIZON, the member that
+	// answered, which is where the pair's seed goes when no copy can give it (BUG-1195). An entry
+	// is one pair key and one member id, and lives while the pair is held and seeding.
+	horizon map[pairKey]string
+}
+
+// noteHorizon records the member that answered a pair's catch-up below its horizon; an empty
+// source removes the entry.
+func (s *seedParts) noteHorizon(slot uint16, db uint64, source string) {
+	s.horizonMu.Lock()
+	defer s.horizonMu.Unlock()
+	key := pairKey{slot, db}
+	if source == "" {
+		delete(s.horizon, key)
+		return
+	}
+	if s.horizon == nil {
+		s.horizon = map[pairKey]string{}
+	}
+	s.horizon[key] = source
+}
+
+// horizonSource is the member noteHorizon recorded for the pair, "" when none.
+func (s *seedParts) horizonSource(slot uint16, db uint64) string {
+	s.horizonMu.Lock()
+	defer s.horizonMu.Unlock()
+	return s.horizon[pairKey{slot, db}]
+}
+
+// forgetHorizon removes the pair's entry.
+func (s *seedParts) forgetHorizon(slot uint16, db uint64) {
+	s.noteHorizon(slot, db, "")
 }
 
 // stateLoaded says whether a pass may run against the committed state; the rule is
@@ -181,11 +216,10 @@ func (s *seedParts) signal() {
 type recordSlots struct{ parts *seedParts }
 
 // State implements SlotStates: the record's own state, and SlotAbsent when the node holds no
-// record, on every node (seeding-completion plan §0.2, the owner's O3). The born-ready
-// shortcut that answered ready here for a pair with no record is gone, so POSITION_REPLY
-// never says ready at 0:0 for a pair the node does not hold; the admission it gave lives
-// in Admits. The read gate, the joiner's own readiness check (selfPairsReady)
-// and the handoff's position evidence read this state.
+// record, on every node. The born-ready shortcut that answered ready here for a pair with no
+// record is gone, so POSITION_REPLY never says ready at 0:0 for a pair the node does not
+// hold; the admission it gave lives in Admits. The read gate, the joiner's own readiness
+// check (selfPairsReady) and the handoff's position evidence read this state.
 func (r recordSlots) State(slot uint16, db uint64) machine.SlotState {
 	if record, found := r.parts.recon.Record(slot, db); found {
 		return machine.SlotState(record.State)
@@ -206,11 +240,11 @@ func (r recordSlots) RetiredIntact(slot uint16, db uint64) bool {
 
 // Admits says whether a write or a pushed record for the pair may be applied here: a ready
 // record admits, and so does no record on a node that is not joining and has observed the
-// cluster state, which is the admission the born-ready shortcut gave (plan §0.2; decisions
-// §16 item 45). A joiner holds nothing it has not pulled, and a node that has not seen the
-// state cannot say it is not joining, so neither admits an absent pair. Its two callers are
-// the Writer's NotReady seam (Node.peers) and the replicator's Ready (replicaReady); the
-// advancer then judges a record-less pair against the target set (Reconciler.ApplyAdvance).
+// cluster state, which is the admission the born-ready shortcut gave. A joiner holds
+// nothing it has not pulled, and a node that has not seen the state cannot say it is not
+// joining, so neither admits an absent pair. Its two callers are the Writer's NotReady seam
+// (Node.peers) and the replicator's Ready (replicaReady); the advancer then judges a
+// record-less pair against the target set (Reconciler.ApplyAdvance).
 func (r recordSlots) Admits(slot uint16, db uint64) bool {
 	switch r.State(slot, db) {
 	case machine.SlotReady:
@@ -235,8 +269,8 @@ func positionState(state machine.SlotState) uint8 {
 }
 
 // seedSink hands the Reconciler's actions to the puller, the bit report to the reporter, the
-// gate actions to the gate, which runs a pass when kicked, and a catch-up (T5) to the copy
-// catch-up queue, which judges the pair and takes it only when it wants one (BUG-0972 part B).
+// gate actions to the gate, which runs a pass when kicked, and a catch-up to the copy catch-up
+// queue, which judges the pair and takes it only when it wants one (BUG-0972 part B).
 type seedSink struct{ node *Node }
 
 // Do implements ActionSink.
@@ -275,21 +309,28 @@ func (n *Node) newSeedParts(applier Applier, window machine.WindowConfig) *seedP
 	opt := c.opts.Seed.withDefaults()
 	parts := newSeedPartsFor(nil, n.raft.State(), n.cfg.NodeID)
 	parts.dropQueue, parts.report = c.repl.DropCopyQueue, c.report
+	var seedStore Store = n.stores
+	if wrap := c.opts.SeedStore; wrap != nil {
+		seedStore = wrap(seedStore)
+	}
 	parts.recon = NewReconciler(Config{
-		NodeID: n.cfg.NodeID, Store: n.kv, Clock: wallClockNow{}, State: raftState{n: n}, Sink: seedSink{node: n}, Pairs: n.pairs,
+		NodeID: n.cfg.NodeID, Store: seedStore, Clock: wallClockNow{}, State: raftState{n: n}, Sink: seedSink{node: n}, Pairs: n.pairs,
 		Current:     func(slot uint16, db uint64) bool { return c.repl.IsCurrent(slot, db) },
 		Deferred:    func(slot uint16, db uint64) bool { return n.own.isDeferred(slot, db) }, // n.own is set after these parts are built
 		PairReset:   func(slot uint16, db uint64) { n.own.Forget(slot, db) },
 		WindowBytes: int64(opt.WindowBytes),
 		Diverged:    n.raft.IsDiverged,
 		Floor:       n.floor,
+
+		ClusterVersion: n.raft.ClusterVersion,
 	})
 	parts.puller = NewPuller(PullerConfig{
-		Self: n.cfg.NodeID, Recon: parts.recon, KV: n.kv, Options: c.opts.Seed, Call: n.dialSeed,
-		Committed: func() uint64 { return n.topology.Committed() },
-		StateSeq:  func() uint64 { return uint64(n.raft.StateSeq()) },
-		Sources:   n.seedSources,
-		OnReady:   n.pairReady,
+		Self: n.cfg.NodeID, Recon: parts.recon, KV: n.stores, Options: c.opts.Seed, Call: n.dialSeed,
+		Committed:  func() uint64 { return n.topology.Committed() },
+		StateSeq:   func() uint64 { return uint64(n.raft.StateSeq()) },
+		Sources:    n.seedSources,
+		OnReady:    n.pairReady,
+		OnDropLeft: parts.forgetHorizon,
 		DeriveExpiry: func(ctx context.Context, slot uint16, db uint64) error {
 			return n.retire.RebuildExpiry(ctx, slot, db)
 		},
@@ -316,7 +357,7 @@ func newSeedPartsFor(recon *Reconciler, state cluster.ClusterState, id string) *
 // replicaReady is the replicator's Ready: a pushed write is applied only to a pair the node
 // admits (a ready record, or none on an active node that has observed the state), so a
 // replicated write to a record-less copy is applied instead of answered AckNotApplied until
-// the first reconcile pass writes the copy's interim record (plan §0.2, the reconciler's R1).
+// the first reconcile pass writes the copy's interim record.
 func replicaReady(slots recordSlots) func(slot uint16, db uint64) bool {
 	return slots.Admits
 }
@@ -351,24 +392,74 @@ func (s raftState) State() cluster.ClusterState { return s.n.raft.State() }
 // StateSeq is the committed state_seq without the copy State makes.
 func (s raftState) StateSeq() int64 { return s.n.raft.StateSeq() }
 
-// seedSources lists the nodes a pair may be pulled from: the owner first, then the other
-// copies that are not down, never this node.
-func (n *Node) seedSources(slot uint16, db uint64) []string {
+// seedSourceView is what seedSourceList decides from: the pair's owner and live copies, and, for a pair
+// reset on the horizon, the member its catch-up chose and the holders that may answer.
+type seedSourceView struct {
+	Self, Owner   string
+	OwnerKnown    bool
+	Copies        []string
+	Holders       []string
+	HorizonSource string
+}
+
+// seedSourceList lists the nodes a pair may be pulled from: the owner first, then the other copies,
+// never this node. Only when that leaves nobody, the member the pair's catch-up was answered below
+// the horizon by is listed alone, if it is still a holder: it is the member that has every record
+// the catch-up asked for, and the door of a retired holder serves the owner its whole range
+// (BUG-1195). A down owner stays in the list: it is the source, and the horizon source is not.
+func seedSourceList(view seedSourceView) []string {
 	var sources []string
-	if owner, ok := n.ownerOf(slot, db); ok && owner != n.cfg.NodeID {
-		sources = append(sources, owner)
+	if view.OwnerKnown && view.Owner != view.Self {
+		sources = append(sources, view.Owner)
 	}
-	for _, id := range n.copiesOf(slot, db) {
+	for _, id := range view.Copies {
 		if !slices.Contains(sources, id) {
 			sources = append(sources, id)
 		}
 	}
+	if len(sources) == 0 && view.HorizonSource != "" && view.HorizonSource != view.Self && slices.Contains(view.Holders, view.HorizonSource) {
+		return []string{view.HorizonSource}
+	}
 	return sources
 }
 
+// seedSources is the puller's Sources for a pair.
+func (n *Node) seedSources(slot uint16, db uint64) []string {
+	view := seedSourceView{Self: n.cfg.NodeID, Copies: n.copiesOf(slot, db)}
+	view.Owner, view.OwnerKnown = n.ownerOf(slot, db)
+	if sources := seedSourceList(view); len(sources) > 0 {
+		return sources
+	}
+	parts := n.cl.seeding.Load()
+	view.HorizonSource = parts.horizonSource(slot, db)
+	if view.HorizonSource == "" {
+		return nil
+	}
+	record, found := parts.recon.Record(slot, db)
+	if found && record.State == machine.SeedSeeding {
+		view.Holders = n.handoff.Holders(slot, db)
+	}
+	sources := seedSourceList(view)
+	if len(sources) == 0 {
+		// The entry names nobody that can serve now (the pair is not seeding, or the member is no
+		// longer a holder): the next catch-up of the hold records it again if it is still true.
+		parts.forgetHorizon(slot, db)
+	}
+	return sources
+}
+
+// noteHorizon is the replicator's OnHorizon. The replicator is built before the seeding parts are
+// stored, so an answer in that window is dropped: the next catch-up of the hold gets it again.
+func (n *Node) noteHorizon(slot uint16, db uint64, source string) {
+	if parts := n.cl.seeding.Load(); parts != nil {
+		parts.noteHorizon(slot, db, source)
+	}
+}
+
 // pairReady runs once when a pull made a pair ready: the declaration-driven sweeps rerun
-// for the pair (seeding section 4 step 10) and the read side may now serve it.
+// for the pair and the read side may now serve it.
 func (n *Node) pairReady(slot uint16, db uint64) {
+	n.cl.seeding.Load().forgetHorizon(slot, db)
 	if err := n.retire.RerunOnReady(slot, db); err != nil {
 		n.cl.report(fmt.Errorf("rerunning the sweeps of slot %d of database %d after its seed: %w", slot, db, err))
 	}
@@ -404,14 +495,14 @@ func (n *Node) runSeedDriver(ctx context.Context) {
 	}
 }
 
-// driveSeeding runs one reconcile pass if the state moved, for every data member (plan
-// §0.3): a joiner's first pass resumes its records or reconciles from its joining commit, as
-// before; a member that is not joining runs OnStateSeq from its first pass, on the records
-// LoadRecords loaded in Node.open (Reconciler.load refuses a second load, so OnBoot is not
-// that pass and stays test-only); a witness holds no data and runs none. Until the first
-// pass a reseed is delayed, not wrong: the machine's world is unknown and the horizon row
-// answers nothing. The driver's context is passed into the pass, which checks it per
-// slot, so a closing node stops a pass at the next slot (BUG-0998).
+// driveSeeding runs one reconcile pass if the state moved, for every data member: a joiner's
+// first pass resumes its records or reconciles from its joining commit, as before; a member
+// that is not joining runs OnStateSeq from its first pass, on the records LoadRecords loaded
+// in Node.open (Reconciler.load refuses a second load, so OnBoot is not that pass and stays
+// test-only); a witness holds no data and runs none. Until the first pass a reseed is
+// delayed, not wrong: the machine's world is unknown and the horizon row answers nothing.
+// The driver's context is passed into the pass, which checks it per slot, so a closing node
+// stops a pass at the next slot (BUG-0998).
 func (n *Node) driveSeeding(ctx context.Context) error {
 	// First, before stateLoaded: a node that refused a committed entry holds a frozen state, and
 	// a pass against it retires the pairs of every database that state lacks, which with
@@ -454,7 +545,7 @@ func (n *Node) driveSeeding(ctx context.Context) error {
 		return nil
 	}
 	if hook := n.cl.opts.BeforeSeedPass; hook != nil {
-		hook(ctx)
+		hook(ctx, seq)
 	}
 	var err error
 	switch seedPassFor(self, first, parts.recon.HasRecords()) {
@@ -531,8 +622,8 @@ const (
 
 // seedPassFor decides the pass for self, on its first wake or a later one, holding records
 // or none: a witness holds no data (cluster/fsm.go keeps it out of every ranked set), a
-// restarting joiner resumes (T3-2: never a forced reset), a joiner's first pass is its
-// joining commit's, and every other member and every later pass is OnStateSeq.
+// restarting joiner resumes (never a forced reset), a joiner's first pass is its joining
+// commit's, and every other member and every later pass is OnStateSeq.
 func seedPassFor(self cluster.Member, first, hasRecords bool) seedPass {
 	switch {
 	case self.Witness:
@@ -665,7 +756,7 @@ func (n *Node) SeedingPairs() int {
 type ReseedHooks struct {
 	// BeforeReset runs before the attempt is written, for a pair whose record is ready. A
 	// non-nil error aborts the reseed: the record stays ready and nothing is written, and the
-	// copy's next catch-up, answered the horizon again, retries (plan §1.2 step 3).
+	// copy's next catch-up, answered the horizon again, retries.
 	BeforeReset func(ctx context.Context, slot uint16, db uint64) error
 }
 
@@ -698,11 +789,11 @@ func (n *Node) ReseedPair(slot uint16, db uint64) error {
 	return parts.reseed(n.cl.ctx, slot, db, ReseedHorizon)
 }
 
-// reseed is the whole of a reseed (plan §1.2): the hook first, while the record is still
-// ready; then the horizon row, which writes the attempt and makes the pair not ready in one
-// critical section; then the copy queue dropped and the pull queued. A pair with no record,
-// or one the row leaves alone (seeding, retired, retiring), is a no-op: it has nothing to
-// rebuild, and the call is not an error.
+// reseed is the whole of a reseed: the hook first, while the record is still ready; then
+// the horizon row, which writes the attempt and makes the pair not ready in one critical
+// section; then the copy queue dropped and the pull queued. A pair with no record, or one
+// the row leaves alone (seeding, retired, retiring), is a no-op: it has nothing to rebuild,
+// and the call is not an error.
 func (s *seedParts) reseed(ctx context.Context, slot uint16, db uint64, cause ReseedCause) error {
 	record, found := s.recon.Record(slot, db)
 	if !found {
@@ -742,9 +833,9 @@ func (n *Node) PositionOn(ctx context.Context, id string, slot uint16, db uint64
 
 // seedAwareAdvancer is the Writer's PairAdvancer on a networked node: every pair moves
 // through the Reconciler, so its record is always a seed record that says where the pair is
-// (seeding-completion plan §0.2; LocalAdvancer and its 32-byte record stay on a single node).
-// A pair whose record is seeding, retired or retiring orders nothing and replays nothing; a
-// pair with no record is the Reconciler's caller-dependent case (ApplyAdvance).
+// (LocalAdvancer and its 32-byte record stay on a single node). A pair whose record is
+// seeding, retired or retiring orders nothing and replays nothing; a pair with no record is
+// the Reconciler's caller-dependent case (ApplyAdvance).
 type seedAwareAdvancer struct {
 	recon *Reconciler
 }
@@ -801,7 +892,7 @@ func (a seedAwareAdvancer) Recordless(slot uint16, db uint64) bool {
 // PrepareLocked implements PipelineAdvancer for an owner write's first section, which holds the pair's
 // lock: the checks Advance makes before its stage, without the wait for a busy pair, which the caller
 // makes outside the lock. The floor hold of a pair with no cursor is taken here, once the checks passed:
-// Reconciler.PrepareAdvanceLocked receives no pair (store-vouched-cut-build.md §2, review edit F7).
+// Reconciler.PrepareAdvanceLocked receives no pair.
 func (a seedAwareAdvancer) PrepareLocked(pair *cluster.Pair, slot uint16, db uint64) (bool, bool, error) {
 	if record, found := a.recon.Record(slot, db); found && record.State != machine.SeedReady {
 		return false, false, errNothingStaged

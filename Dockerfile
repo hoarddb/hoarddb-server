@@ -94,9 +94,8 @@ USER hoarddb
 WORKDIR /data
 
 # 7433 is the client/driver port (config.DefaultConfig().TCP.Listen), and
-# `docker run -p 7433:7433` is all a single node needs. 4434 (the port of
-# HOARDDB_LISTEN plus one) is the node-to-node listener, which every node
-# binds. Every node is a cluster member and binds its peer listener on 4433
+# `docker run -p 7433:7433` is all a single node needs. Every node is a
+# cluster member and binds its peer listener on 4433
 # (HOARDDB_CLUSTER_LISTEN, by default HOARDDB_LISTEN); 4433 is not listed
 # because peers reach it on the network the nodes share, not through a
 # published port. Publish it only when a node outside your Docker network
@@ -104,6 +103,6 @@ WORKDIR /data
 # The metrics endpoint (9433, on by default inside the image) is not listed
 # either: a container's `-p` reaches any port a process binds, and publishing it
 # is the operator's decision.
-EXPOSE 7433 4434
+EXPOSE 7433
 
 ENTRYPOINT ["hoarddb-server"]

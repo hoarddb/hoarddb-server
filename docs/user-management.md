@@ -97,7 +97,7 @@ Run the reset on that node, with the same configuration and data directory the s
 uses (and the same keystore options when encryption at rest is on):
 
 ```
-hoarddb-server -reset-password root
+hoarddb-server -reset-password admin
 ```
 
 It asks for the new password twice, without echo, and changes it through the cluster's
@@ -154,9 +154,7 @@ What the modes mean:
 
 - Encryption at rest is **per node** and **off by default**. It is decided when a node's data
   directory is first started and cannot be switched afterwards.
-- `on` and `require` behave the same.
-- An encrypted node seals `blob` payload files too: content of 64 KiB and over is written to
-  encrypted files, and smaller content is stored inside the node's encrypted store.
+- `require` seals exactly as `on` does, and also checks the structure of the node's own ring store before it opens it (every table carries a key id, the key registry refuses an empty key); a store that fails the check is refused. It does not look at other nodes.
 - A `dump` is plaintext whatever the mode.
 - There is no key-rotation command. The node master can be exported and imported with
   `hoarddb-server -export-key <file>` and `-import-key <file>` while the server is stopped.
@@ -198,13 +196,13 @@ three places:
 ```
 # 1. The two lines that follow the statement in the script (a piped session
 #    cannot prompt, so it reads the next two lines of the same input).
-printf 'create user alice roles [writer@app]\nalice-s3cret-pw\nalice-s3cret-pw\nexit\n' | hoardDB
+printf 'create user alice roles [writer@app]\nalice-s3cret-pw\nalice-s3cret-pw\nexit\n' | hoarddb
 
 # 2. One line after the statement, with --password-stdin.
-printf 'create user alice roles [writer@app]\nalice-s3cret-pw\nexit\n' | hoardDB --password-stdin
+printf 'create user alice roles [writer@app]\nalice-s3cret-pw\nexit\n' | hoarddb --password-stdin
 
 # 3. A 0600 file, for a password that must not appear in the script.
-echo 'create user alice roles [writer@app]' | hoardDB --password-file /run/secrets/alice.pw
+echo 'create user alice roles [writer@app]' | hoarddb --password-file /run/secrets/alice.pw
 ```
 
 A script that leaves out the password lines has its next statements read as the
@@ -222,10 +220,10 @@ because it may be a password; remove it from the script.
 There is no `--password` flag on any user command: a password on a command line
 is visible in `ps` and shell history, and a pre-hashed credential is an
 offline-crackable artifact of a password people reuse. The server never receives
-the plaintext on this path — the CLI derives the Argon2id credential locally and sends
-only the salt, the derived value and the parameters, from which the server computes the
-two values it stores and masks them under its password key before storing.
-Because the server never sees the password, the CLI applies the server's minimum
+the plaintext on this path — the CLI derives the Argon2id key locally, makes the
+RFC 5802 `stored_key` and `server_key` from it, and sends `scram-argon2id` with the
+salt and those two keys, which the server masks under its password key before
+storing. Because the server never sees the password, the CLI applies the server's minimum
 length (`HOARDDB_PASSWORD_MIN_LENGTH`, which the server reports at login) and
 refuses a shorter password, naming the minimum, before it sends anything.
 
@@ -241,19 +239,19 @@ bound to a database: `writer@app` grants read and write on `app`. Use `db:
 
 | Role | Grants | Covers |
 | --- | --- | --- |
-| `reader` | reader | get, exists, count, list, search, btree scans, blob read |
-| `writer` | reader + writer | put, insert, update, delete, batch put, blob write, queue/heap mutations |
-| `db-manager` | reader + writer + db-manager | create/drop bucket, index changes, bucket stats, retention |
+| `reader` | reader | get, count, list, peek, store reads (`get`, `list`, `count`, `nearest`, aggregates, lease `get`), btree scans, `show buckets`, `describe bucket` |
+| `writer` | reader + writer | reader plus insert, update, upsert, delete and store mutations (`push`, `pop`, `put`, `claim`, `ack`, `release`) |
+| `db-manager` | reader + writer + db-manager | reader + writer plus create database, create/alter/drop bucket (fields, links, expiry) |
 | `user-manager` | user-manager | create/alter/drop users, grants, password changes, within its own roles (below) |
-| `cluster-manager` | cluster-manager | node add/remove, rebalance, migration, gossip, `nodes` |
-| `backup-operator` | backup-operator (+ reader) | dump/backup, including buckets it cannot read directly |
-| `restore-operator` | restore-operator | restore/import |
-| `root` | everything, all databases | the bootstrap administrator |
+| `cluster-manager` | cluster-manager | join, promote, replace-node, `status upgrade`, `alter database`, seeding status/retry/forget, `nodes` |
+| `backup-operator` | backup-operator (+ reader) | `dump`, including buckets it cannot read directly |
+| `restore-operator` | restore-operator | `restore` |
+| `root` | everything, all databases | the bootstrap administrator, including `finalize to <n>` |
 
 Two notes on scope. **A role only applies to the database it was granted on**:
 `writer@app` + `reader@logs` can write `app` and cannot write `logs`. A user
 with no grant on a database is refused there. And **user and cluster
-administration are store-wide in v1** — the database in a `user-manager` or
+administration are store-wide** — the database in a `user-manager` or
 `cluster-manager` grant is not used to narrow the action.
 
 **A `user-manager` works within its own roles.** Unless it also holds `root@*`,
@@ -443,14 +441,13 @@ _, err = client.CreateUser(ctx, "ada", password,
 
 ## Reading a refusal
 
-A permission refusal names the user, the missing action, the resource, the roles
-the user actually holds, and the command that fixes it:
+A permission refusal says that nothing was done, which role the command needs, and
+the statement an administrator runs to grant it. It does not say whether the
+database exists, so an account cannot probe for names it may not see:
 
 ```
 [h]oardDB> create database other
-CLI error: create database "other": server error (5): permission denied: user "alice" lacks "db-manager" on "other"
-       alice's roles: reader@app
-       ask an administrator to run: grant role db-manager@other to alice
+CLI error: PERMISSION_DENIED: this session cannot run that command: the database does not exist on this node, or the user holds no role on it that allows the command. Nothing was done. Creating a database or a bucket needs the db-manager role on the database; describing or listing buckets needs reader. Ask an administrator to run 'grant role <db-manager or reader>@<database> to <user>' if the user should have access
 ```
 
 Repeated identical refusals reach the audit log once per minute with a count of

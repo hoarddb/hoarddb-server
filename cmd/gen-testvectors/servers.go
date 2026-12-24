@@ -251,7 +251,6 @@ func startInProcess(ctx context.Context, workDir string, p profile, key nodeKey,
 	cfg.Server.NodeID = "vectors-node"
 	cfg.Server.Listen = "127.0.0.1:" + strconv.Itoa(ringPort)
 	cfg.TCP.Listen = "127.0.0.1:" + strconv.Itoa(driverPort)
-	cfg.TCP.InternodeListen = "127.0.0.1:" + strconv.Itoa(ringPort+1)
 	cfg.Metrics.Enabled = false
 	cfg.Audit.Enabled = false
 	cfg.Logging.Output = logFile.Name()
@@ -322,7 +321,8 @@ func (s *inProcessServer) stop() {
 	}
 }
 
-// waitForPing dials until the server answers PING (served before AUTH).
+// waitForPing dials until the server answers PING. Before a login the answer is NOT_AUTHENTICATED,
+// which is enough: any frame shows the server is serving its driver listener.
 func waitForPing(ctx context.Context, target endpoint) error {
 	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error

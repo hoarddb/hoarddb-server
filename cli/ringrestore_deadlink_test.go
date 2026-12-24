@@ -43,9 +43,9 @@ func deadLinkStub(t *testing.T) *dumpStub {
 	}
 }
 
-// TestDumpReportsALinkWhoseTargetWasDropped is T13: a field whose of is <unavailable>, or
-// names a bucket of the dump's scope that the file does not hold, is named under dead-link
-// with the end line; a link to a bucket the file does hold is not. Exit stays 0.
+// TestDumpReportsALinkWhoseTargetWasDropped: a field whose of is <unavailable>, or names a
+// bucket of the dump's scope that the file does not hold, is named under dead-link with
+// the end line; a link to a bucket the file does hold is not. Exit stays 0.
 func TestDumpReportsALinkWhoseTargetWasDropped(t *testing.T) {
 	stub := deadLinkStub(t)
 	outPath := filepath.Join(t.TempDir(), "dead.hoarddump")
@@ -90,7 +90,7 @@ func verifiableLinkDump(t *testing.T, mutate func(user, post *dumpBucket)) strin
 	return writeVerifyTestDump(t, records, counts)
 }
 
-// TestVerifyRefusesALinkToABucketNotInTheFile is T13: verify runs restore's link check with no
+// TestVerifyRefusesALinkToABucketNotInTheFile: verify runs restore's link check with no
 // server. A target the file neither holds nor reports as dead fails it (on 1.1 it printed
 // Verified); a field the file reports dead, or an <unavailable> one, passes.
 func TestVerifyRefusesALinkToABucketNotInTheFile(t *testing.T) {
@@ -138,9 +138,9 @@ func TestRestorePassTwoReadsTheDeadLinksBeforeAnyCreate(t *testing.T) {
 	}
 }
 
-// TestRestoreCreatesADeadLinkedFieldWithoutItsLink is T13, on real servers: Room.Members is of
-// User, User is dropped, the dump says so, and the restore makes Members a hashStore with no
-// link and every element back, prints one line for it and exits 0.
+// TestRestoreCreatesADeadLinkedFieldWithoutItsLink, on real servers: Room.Members is of User,
+// User is dropped, the dump says so, and the restore makes Members a hashStore with no link
+// and every element back, prints one line for it and exits 0.
 func TestRestoreCreatesADeadLinkedFieldWithoutItsLink(t *testing.T) {
 	sourceAddr, source := newRingDriverHost(t)
 	targetAddr, target := newRingDriverHost(t)

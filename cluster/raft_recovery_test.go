@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// divergedFollower is the setup of the F5 recovery tests: a healthy leader, a follower whose
+// divergedFollower is the setup of the recovery tests: a healthy leader, a follower whose
 // build does not read storage (the hide hook), the leader's CREATE_DATABASE with storage that
 // diverges the follower, and manyAfter more commands (each accepted by the leader, each
 // refused by the frozen follower). The follower is then closed with its directory kept.
@@ -81,16 +81,15 @@ func (d *divergedFollower) reopen(t *testing.T) *Raft {
 	return openOrFail(t, cfg)
 }
 
-// TestARestartOnTheFixedBuildAfter128EntriesCatchesUp is test 17, part one (mixed-build spec
-// 6.2, failure mode 3): a follower that fail-stopped on a refused entry, with 130 more entries
-// committed after it (past the library's snapshot threshold of 128), is restarted on the build
-// that wrote the log. No snapshot of the frozen state exists (Snapshot was refused), so the
-// retained log still holds the refused entry; the restart replays it, applies it, catches up to
-// the leader's state exactly and serves, with nothing lost and no flag. The leader is forced to
-// compact its own log first so the catch-up cannot lean on the leader's copy of the old entries.
-// Break: persist the divergence across restarts (the restarted node would stay flagged and
-// LogApplied false), or let a flagged node snapshot (the refused entry is compacted and the
-// restart is frozen).
+// TestARestartOnTheFixedBuildAfter128EntriesCatchesUp is test 17, part one (failure mode 3): a
+// follower that fail-stopped on a refused entry, with 130 more entries committed after it (past
+// the library's snapshot threshold of 128), is restarted on the build that wrote the log. No
+// snapshot of the frozen state exists (Snapshot was refused), so the retained log still holds
+// the refused entry; the restart replays it, applies it, catches up to the leader's state
+// exactly and serves, with nothing lost and no flag. The leader is forced to compact its own log
+// first so the catch-up cannot lean on the leader's copy of the old entries. Break: persist the
+// divergence across restarts (the restarted node would stay flagged and LogApplied false), or
+// let a flagged node snapshot (the refused entry is compacted and the restart is frozen).
 func TestARestartOnTheFixedBuildAfter128EntriesCatchesUp(t *testing.T) {
 	d := openDivergedFollower(t, 130)
 	if err := d.leader.TakeSnapshot(); err != nil {

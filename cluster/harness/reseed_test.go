@@ -40,14 +40,13 @@ func reseedIDsInOneSlot(t *testing.T, seed string, count int) []string {
 	return ids
 }
 
-// TestACopyDownPastTheWindowReseedsAndServes is the evidence storage-format F7 asks for before
-// log truncation may ship (seeding-completion plan §1.7): a copy that stays a member but stops
-// hearing the owner's data pushes falls past the owner's log, is answered LOG_BELOW_HORIZON,
-// resets its pair, pulls it again, and then serves every document and confirms new writes.
-// The cut is one channel in one direction, so the copy stays active in the committed state.
-// [BREAK 1: make CatchUp swallow the horizon answer: the final write stays applied_degraded]
-// [BREAK 2: truncate the owner's log again after the reseed's registration: the test then
-// meets SEED_RESTART 1 and a fresh cut, not a hole]
+// TestACopyDownPastTheWindowReseedsAndServes is the evidence that a log may be cut: a copy
+// that stays a member but stops hearing the owner's data pushes falls past the owner's log, is
+// answered LOG_BELOW_HORIZON, resets its pair, pulls it again, and then serves every document
+// and confirms new writes. The cut is one channel in one direction, so the copy stays active
+// in the committed state. [BREAK 1: make CatchUp swallow the horizon answer: the final write
+// stays applied_degraded] [BREAK 2: truncate the owner's log again after the reseed's
+// registration: the test then meets SEED_RESTART 1 and a fresh cut, not a hole]
 func TestACopyDownPastTheWindowReseedsAndServes(t *testing.T) {
 	started := time.Now()
 	c := proofSetup(t, harness.Options{Seed: wire.SeedOptions{ChunkEntries: 2}})

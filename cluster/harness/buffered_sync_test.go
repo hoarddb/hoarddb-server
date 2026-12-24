@@ -14,13 +14,13 @@ import (
 
 const syncDB, syncBucket = "load", "Box"
 
-// TestAKillAfterSyncDatabaseLosesNoAnsweredWrite is T2: three nodes, a buffered database loaded through
-// every node, sync_database through another, then each node killed in turn and restarted, and every id
+// TestAKillAfterSyncDatabaseLosesNoAnsweredWrite: three nodes, a buffered database loaded through every
+// node, sync_database through another, then each node killed in turn and restarted, and every id
 // answered before the sync is read back through a node that did not write it. The sync must have reached
-// every member (synced_nodes 3), which is what a kill of any one of them relies on.
-// Against: a sync that answers without asking the peers, one that counts only itself, and a restart that
-// forgets an answered write. (The harness kill is a process death, not a power cut: it keeps the page
-// cache, so the loss a missing fsync causes is the rig leg's to show, kill -9 on the test VMs.)
+// every member (synced_nodes 3), which is what a kill of any one of them relies on. Against: a sync that
+// answers without asking the peers, one that counts only itself, and a restart that forgets an answered
+// write. (The harness kill is a process death, not a power cut: it keeps the page cache, so the loss a
+// missing fsync causes is for a test that runs kill -9 on real machines to show.)
 func TestAKillAfterSyncDatabaseLosesNoAnsweredWrite(t *testing.T) {
 	c := harness.NewCluster(t, 3, harness.Options{NoDetection: true})
 	leader := c.Node(c.AwaitLeader(10 * time.Second))
@@ -73,7 +73,11 @@ func TestAKillAfterSyncDatabaseLosesNoAnsweredWrite(t *testing.T) {
 	for _, id := range answered {
 		var last error
 		for range 20 {
-			if _, last = reader.Get(proofCtx(t), syncDB, syncBucket, id); last == nil || !harness.IsTransientRefusal(last) {
+			last = harness.RetryThroughDeclarationHold(func() error {
+				_, err := reader.Get(proofCtx(t), syncDB, syncBucket, id)
+				return err
+			})
+			if last == nil || !harness.IsTransientRefusal(last) {
 				break
 			}
 			c.AwaitLeases(30 * time.Second)

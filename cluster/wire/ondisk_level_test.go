@@ -25,11 +25,10 @@ const onDiskGolden = "testdata/ondisk-vocabulary.txt"
 
 // onDiskLines is what a node writes to disk that the replicated state's goldens do not see: the
 // ring FORMAT marker, the op-record flag bits and the declaration fields the decoder accepts.
-// A change to any of them is a change to an on-disk format, which StateLevel counts (mixed-build
-// spec 13.6), so it must come with a bump.
-// constLines reads the integer constants of a Go source file whose names match, as "name value"
-// lines in name order. The values are read from the source, not from a list kept here, so a new
-// namespace byte or a changed format number changes the golden.
+// A change to any of them is a change to an on-disk format, which StateLevel counts, so it must
+// come with a bump. constLines reads the integer constants of a Go source file whose names
+// match, as "name value" lines in name order. The values are read from the source, not from a
+// list kept here, so a new namespace byte or a changed format number changes the golden.
 func constLines(t *testing.T, path string, match func(name string) bool) []string {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -97,14 +96,22 @@ func onDiskLines(t *testing.T) []string {
 	}
 	lines = append(lines, "declaration_fields "+strings.Join(accepted, " "))
 	// Each is a format number or a key namespace a node writes to disk. Scratch proof: change
-	// fieldTableFormat, dedupeEntryFormat or seedRecordVersion, or add an NS byte, and this is red.
+	// fieldTableFormat, dedupeEntryFormat, seedRecordVersion, seedRecordFlagRetiredIntact,
+	// holdFactsRecordVersion, holdWaitFlagExhausted or holdWaitNumbersBytes, or add an NS byte, and this is red.
 	for _, line := range constLines(t, "../../store/declaration.go", func(name string) bool { return name == "fieldTableFormat" }) {
 		lines = append(lines, "store "+line)
 	}
 	for _, line := range constLines(t, "dedupe_wire.go", func(name string) bool { return name == "dedupeEntryFormat" }) {
 		lines = append(lines, "wire "+line)
 	}
-	for _, line := range constLines(t, "seedrecord.go", func(name string) bool { return name == "seedRecordVersion" }) {
+	for _, line := range constLines(t, "seedrecord.go", func(name string) bool {
+		return name == "seedRecordVersion" || name == "seedRecordFlagRetiredIntact"
+	}) {
+		lines = append(lines, "wire "+line)
+	}
+	for _, line := range constLines(t, "holdfacts.go", func(name string) bool {
+		return name == "holdFactsRecordVersion" || name == "holdWaitFlagExhausted" || name == "holdWaitNumbersBytes"
+	}) {
 		lines = append(lines, "wire "+line)
 	}
 	// Scratch proof for each: change the constant and this is red. They are the bytes a node
@@ -124,6 +131,9 @@ func onDiskLines(t *testing.T) []string {
 		{"store", "../../store/aggregatekey.go", func(name string) bool { return name == "InnerAggregate" }},
 		{"storage", "../../storage/expirykey.go", func(name string) bool {
 			return strings.HasPrefix(name, "ExpiryKind") || name == "expiryBodyHead" || name == "expiryElementTail"
+		}},
+		{"storage", "../../storage/wal_header_checked.go", func(name string) bool {
+			return name == "WALSegmentHeaderLen" || strings.HasPrefix(name, "walV3")
 		}},
 		{"wire", "peercodec.go", func(name string) bool { return strings.HasPrefix(name, "forward") }},
 		{"wire", "fieldforward.go", func(name string) bool { return strings.HasPrefix(name, "FieldOp") }},
@@ -171,6 +181,7 @@ func TestOnDiskGoldenRecordsTheHiddenFormats(t *testing.T) {
 		"opTrailerGuard", "opTrailerReturn", "pendingExpireMarker", "aggregateTableFormat",
 		"referenceEntryBytes", "indexTableFormat", "InnerAggregate", "ExpiryKindElement",
 		"expiryBodyHead", "forwardFlagTruncated", "forwardReadField", "FieldOpAggregate",
+		"WALSegmentHeaderLen", "walV3FlagFormat3",
 	} {
 		if !strings.Contains(text, " "+name+" ") {
 			t.Errorf("the on-disk golden does not record %s: a change to it would pass the build without a state level bump", name)

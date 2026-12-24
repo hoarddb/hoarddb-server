@@ -11,11 +11,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// TestResultTooLargeErrorCarriesItsFields is W-2 and W-3 end to end through
-// errorFrame: a result-too-large error wrapped twice, the way a walk's error
-// reaches a handler through BTreeStore.IterateDocuments' "iterating key %q:"
-// and an executor's own context, decodes to code 14 with both optional fields,
-// and its message is the typed error's own text with no wrap prefix.
+// TestResultTooLargeErrorCarriesItsFields, end to end through errorFrame: a
+// result-too-large error wrapped twice, the way a walk's error reaches a
+// handler through BTreeStore.IterateDocuments' "iterating key %q:" and an
+// executor's own context, decodes to code 14 with both optional fields, and
+// its message is the typed error's own text with no wrap prefix.
 func TestResultTooLargeErrorCarriesItsFields(t *testing.T) {
 	refused := &resultTooLargeError{
 		query:     "find() on app.events",
@@ -62,9 +62,9 @@ func TestResultTooLargeErrorCarriesItsFields(t *testing.T) {
 	}
 }
 
-// TestErrorFrameOmitsResultFieldsForOtherErrors: W-3's fields appear only
-// with RESULT_TOO_LARGE, so every other error frame keeps today's two-field
-// shape.
+// TestErrorFrameOmitsResultFieldsForOtherErrors: the result fields appear
+// only with RESULT_TOO_LARGE, so every other error frame keeps today's
+// two-field shape.
 func TestErrorFrameOmitsResultFieldsForOtherErrors(t *testing.T) {
 	frame := errorFrame(transport.NewFrame(transport.OpScan, nil), bucketNotFoundErr("app", "events"))
 	var fields bson.M
@@ -78,7 +78,7 @@ func TestErrorFrameOmitsResultFieldsForOtherErrors(t *testing.T) {
 	}
 }
 
-// TestResultTooLargeMessages holds W-2's three shapes: each names the query,
+// TestResultTooLargeMessages holds the three shapes: each names the query,
 // the ceiling and the fix.
 func TestResultTooLargeMessages(t *testing.T) {
 	cases := []struct {

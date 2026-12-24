@@ -16,14 +16,14 @@ import (
 // HeapStore is a priority queue on the node's shared store: an element is the
 // key [s][id][0x04][inverted priority : 8][entry id], so the store's own key
 // order is highest priority first, and its count is the bucket's state
-// document (shared-storage spec §3.3). There is no in-memory heap: Peek is a
-// seek to the first key, Pop is that seek plus a delete in one batch, and
-// opening a heap costs nothing instead of an O(entries) rebuild.
+// document. There is no in-memory heap: Peek is a seek to the first key, Pop
+// is that seek plus a delete in one batch, and opening a heap costs nothing
+// instead of an O(entries) rebuild.
 //
 // Every mutation goes through Apply under the bucket mutex the caller holds,
 // never beneath the mark on replay (Keyed false: a failed heap operation
-// changes what every later one sees, spec §4.4, SA-27). owed is the bucket's
-// failed-apply carry, which the caller owns: it outlives the engine (Carry).
+// changes what every later one sees). owed is the bucket's failed-apply
+// carry, which the caller owns: it outlives the engine (Carry).
 //
 // A verb added to this engine later must call ReclaimVerbHook in the same
 // change.
@@ -51,19 +51,19 @@ func NewHeapStore(kv storage.KV, slot uint16, databaseID, id uint64, owed *OwedA
 // Carry is the bucket's failed-apply carry the store was built with.
 func (h *HeapStore) Carry() *OwedApplies { return h.owed }
 
-// invertedPriority is the key form of a priority, highest first — spec §3.3
-// rev 5.2.2, verbatim. The XOR with 1<<63 flips the sign bit, making
-// two's-complement big-endian order match numeric order for all int64 values;
-// the complement then reverses that order, so a forward seek from the start
-// of [s][id][0x04] reaches the highest priority. Two earlier forms are struck
-// in the spec with their arithmetic: uint64(math.MaxInt64-priority) ^ (1<<63)
-// overflows for every negative priority, and uint64(priority) ^ (1<<63) alone
-// pops the lowest first.
+// invertedPriority is the key form of a priority, highest first. The XOR with
+// 1<<63 flips the sign bit, making two's-complement big-endian order match
+// numeric order for all int64 values; the complement then reverses that
+// order, so a forward seek from the start of [s][id][0x04] reaches the
+// highest priority. Two earlier forms are struck in the spec with their
+// arithmetic: uint64(math.MaxInt64-priority) ^ (1<<63) overflows for every
+// negative priority, and uint64(priority) ^ (1<<63) alone pops the lowest
+// first.
 func invertedPriority(priority int64) uint64 {
 	return ^(uint64(priority) ^ (1 << 63))
 }
 
-// priorityOf inverts invertedPriority over the whole int64 domain (spec §3.3).
+// priorityOf inverts invertedPriority over the whole int64 domain.
 func priorityOf(inverted uint64) int64 {
 	return int64(^inverted ^ (1 << 63))
 }
@@ -132,8 +132,8 @@ func preparePush(h *HeapStore, priority int64, value interface{}) (pendingPush, 
 // priority and id is overwritten, not added twice, so a replayed or
 // re-delivered push does not grow the heap. An overwrite of an element that
 // had been returned to the heap drops its 'c' record: the new element has
-// never been delivered (claim-ack-spec §4.10). The record is looked up only
-// while the bucket counts a returned element.
+// never been delivered. The record is looked up only while the bucket counts
+// a returned element.
 func putElements(snap storage.KVSnapshot, st *BucketState, batch storage.KVBatch, pushes []pendingPush) error {
 	written := make(map[string][]byte, len(pushes))
 	for _, push := range pushes {
@@ -228,7 +228,7 @@ func (h *HeapStore) firstElement(snap storage.KVSnapshot) ([]byte, []byte, error
 // PopItem removes and returns the BSON-encoded value of the highest-priority
 // entry — the seek and the delete in one batch with the state. Returns nil,
 // nil for an empty heap. A heap whose state counts entries its range does not
-// hold is ErrQueueCursorLost, as its peek is, never empty (pop-n spec A-4).
+// hold is ErrQueueCursorLost, as its peek is, never empty.
 func (h *HeapStore) PopItem(info ApplyInfo) ([]byte, error) {
 	var popped []byte
 	if _, err := h.PopN(info, 1, 0, func(entry []byte) error {
@@ -361,10 +361,9 @@ func (h *HeapStore) Extend(info ApplyInfo, args LeaseArgs, leaseMs int64) (Lease
 }
 
 // DeadList lists dead entries from after (exclusive) in key order, highest priority first, in dead order within one key, from
-// one snapshot with no apply and no lock (claim-ack-spec §4.12). It stops at
-// limit, or when visit returns ErrStopShort, and answers the last id listed when
-// more remain. stoppedShort is true when visit ended the list; a nil next
-// without it is a complete list (see deadList).
+// one snapshot with no apply and no lock. It stops at limit, or when visit returns ErrStopShort, and answers
+// the last id listed when more remain. stoppedShort is true when visit ended the list; a nil next without it is
+// a complete list (see deadList).
 func (h *HeapStore) DeadList(limit int, after []byte, visit func(DeadRecord) error) (next []byte, stoppedShort bool, err error) {
 	callReclaimVerbHook("heap dead list")
 	next, stoppedShort, err = deadList(h.kv.NewSnapshot(), storage.BucketRef{Slot: h.slot, DatabaseID: h.databaseID, BucketID: h.id}, limit, after, visit)
@@ -375,8 +374,8 @@ func (h *HeapStore) DeadList(limit int, after []byte, visit func(DeadRecord) err
 }
 
 // Requeue writes the selected dead entries back to their origin with their
-// return count reset (claim-ack-spec §4.12). A heap key that a live element holds is
-// refused for that entry, by name.
+// return count reset. A heap key that a live element holds is refused for that
+// entry, by name.
 func (h *HeapStore) Requeue(info ApplyInfo, sel DeadSelector) (DeadMove, error) {
 	callReclaimVerbHook("heap requeue")
 	move, err := deadMove(h, info, sel, true)
@@ -386,7 +385,7 @@ func (h *HeapStore) Requeue(info ApplyInfo, sel DeadSelector) (DeadMove, error) 
 	return move, nil
 }
 
-// Discard deletes the selected dead entries (claim-ack-spec §4.12).
+// Discard deletes the selected dead entries.
 func (h *HeapStore) Discard(info ApplyInfo, sel DeadSelector) (DeadMove, error) {
 	callReclaimVerbHook("heap discard")
 	move, err := deadMove(h, info, sel, false)
@@ -396,8 +395,7 @@ func (h *HeapStore) Discard(info ApplyInfo, sel DeadSelector) (DeadMove, error) 
 	return move, nil
 }
 
-// RestoreDead writes one dead entry from a dump (claim-ack-spec §4.12, §7.3),
-// after validating it.
+// RestoreDead writes one dead entry from a dump, after validating it.
 func (h *HeapStore) RestoreDead(info ApplyInfo, record DeadRecord) error {
 	callReclaimVerbHook("heap restore dead")
 	if err := restoreDead(h, info, record); err != nil {
@@ -537,8 +535,8 @@ func heapEntryDocument(suffix, value []byte) ([]byte, error) {
 }
 
 // DeleteAtPosition removes the pos-th entry in priority order (0 = highest)
-// by walking pos live entries from the first key — O(pos) (spec §3.3). It
-// carries no WAL sequence: no server path calls it.
+// by walking pos live entries from the first key — O(pos). It carries no WAL
+// sequence: no server path calls it.
 func (h *HeapStore) DeleteAtPosition(pos int) error {
 	callReclaimVerbHook("heap DeleteAtPosition")
 	return h.deleteWhere(func(walked int, _ []byte) bool { return walked == pos },
@@ -547,8 +545,8 @@ func (h *HeapStore) DeleteAtPosition(pos int) error {
 
 // DeleteAtID removes the entry with the given entry id by walking the heap's
 // range until the key's entry id matches — O(entries), because the key leads
-// with the priority, never the id (spec §3.3). It carries no WAL sequence: no
-// server path calls it.
+// with the priority, never the id. It carries no WAL sequence: no server path
+// calls it.
 func (h *HeapStore) DeleteAtID(entryID string) error {
 	callReclaimVerbHook("heap DeleteAtID")
 	suffix := []byte(entryID)
@@ -575,8 +573,7 @@ func (h *HeapStore) deleteWhere(match func(walked int, key []byte) bool, notFoun
 				if err := removeElement(st, batch, removedKey, value); err != nil {
 					return err
 				}
-				// A returned element's 'c' record goes with it (claim/ack
-				// build stop-and-ask 7).
+				// A returned element's 'c' record goes with it.
 				if st.Returned > 0 {
 					_, err = dropStoredReturnCount(opScope{snap: snap, st: st, batch: batch}, returnCountKeyOf(removedKey))
 				}

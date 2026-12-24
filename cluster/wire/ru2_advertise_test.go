@@ -11,10 +11,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// RU-2 acceptance tests in this package (the ru2-note record): what a node advertises on the
-// identity channel and in its handshake follows the cluster version it applied (contract R1), the
-// join refusal of a joiner more than one release newer (R6, cluster-version spec 7.6, worded for a
-// build without the finalize statement), and the v1.2 refusal, which RU-2 must leave as it is.
+// Acceptance tests of the advertised range: what a node advertises on the identity channel and
+// in its handshake follows the cluster version it applied, the join refusal of a joiner more
+// than one release newer (worded for a build without the finalize statement), and the v1.2
+// refusal, which stays as it is.
 
 // ru2Persona is the stand-in for the next release, {L, L+1}, declaring Writes L (its Min): what it
 // advertises must come from the version it applied, never from this field.
@@ -27,13 +27,13 @@ func ru2PersonaRows() map[uint8]int {
 	return ru1Rows(map[uint8]int{cluster.StateLevel + 1: ringFormat + 1})
 }
 
-// TestANodeAdvertisesTheVersionItApplied (R1, the wire half; after the version moved, and across a
+// TestANodeAdvertisesTheVersionItApplied (the wire half; after the version moved, and across a
 // restart): a fresh one-voter stand-in for the next release bootstraps its own cluster at its Max,
 // L+1, which is the state a finalized cluster is in. The range it holds joiners to and answers
 // identity requests with (Node.stateRange) and the range its handshake carries (Node.hello) both
 // write L+1; reopened on the same directory, the replay brings back the same answer, because it is
-// derived from the applied version and nothing of RU-2's is stored. Against: the declared override
-// read as it stands (Writes L), the case a node that bootstrapped at L+1 then admits only peers that
+// derived from the applied version and nothing else is stored. Against: the declared override read
+// as it stands (Writes L), the case a node that bootstrapped at L+1 then admits only peers that
 // accept L.
 func TestANodeAdvertisesTheVersionItApplied(t *testing.T) {
 	level := cluster.StateLevel
@@ -71,17 +71,16 @@ func ru2AwaitVersion(t *testing.T, node *Node, version uint8) {
 	}
 }
 
-// TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut (the join refusal of R6, worded so the
-// operator can act on it unaided): a joiner whose oldest version is above the cluster's cannot act at
-// it, and the text says why (a cluster moves one release at a time) and names the two fixes: bring
-// the cluster up one release at a time until it runs the joiner's Min, or start the joiner on a build
-// that runs the cluster's version. The same words hold for a joiner two releases ahead ({9, 10} at
-// 7), where naming a single upgrade would be a skip. The release is named when the table records one
-// and left out when it does not. The text quotes only 'join <node>@<addr>': this build has no
-// finalize statement, so it names the step without quoting a command (TestOneGrammarForEveryQuotedFix
-// in ./cli). Against: today's "a newer build cannot join an older cluster" branch, which tells the
-// operator to upgrade every member to the joiner's build, a release the cluster cannot reach in one
-// step.
+// TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut (the join refusal, worded so the operator can
+// act on it unaided): a joiner whose oldest version is above the cluster's cannot act at it, and the
+// text says why (a cluster moves one release at a time) and names the two fixes: bring the cluster up
+// one release at a time until it runs the joiner's Min, or start the joiner on a build that runs the
+// cluster's version. The same words hold for a joiner two releases ahead ({9, 10} at 7), where naming
+// a single upgrade would be a skip. The release is named when the table records one and left out when
+// it does not. The text quotes only 'join <node>@<addr>': this build has no finalize statement, so it
+// names the step without quoting a command (TestOneGrammarForEveryQuotedFix in ./cli). Against:
+// today's "a newer build cannot join an older cluster" branch, which tells the operator to upgrade
+// every member to the joiner's build, a release the cluster cannot reach in one step.
 func TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut(t *testing.T) {
 	const id, addr = "n4", "n4-host:7000"
 	leader := cluster.StateRange{Min: 7, Max: 7, Writes: 7}
@@ -90,7 +89,7 @@ func TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut(t *testing.T) {
 			"and this cluster runs version 7%s. A cluster moves one release at a time: "+
 			"upgrade every member to the next release and finalize the cluster ('status upgrade', 'finalize to <n>'), one release at a time, until it runs version %d, "+
 			"or start n4 on a build whose state_range includes 7 (hoarddb-server -v prints state_range on each), "+
-			"then run 'join n4@n4-host:7000' again.", lo, hi, released, lo)
+			"then run 'join n4@n4-host:7000 --key-id <key id>' again.", lo, hi, released, lo)
 	}
 	for _, tc := range []struct {
 		name    string
@@ -115,12 +114,12 @@ func TestAJoinerMoreThanOneReleaseNewerIsToldBothWaysOut(t *testing.T) {
 	}
 }
 
-// TestTheNextReleaseStillRefusesAV12DirectoryAtTheMarker (guard, green before RU-2): the stand-in
-// for the next release, which runs this release's level and the one above, refuses a ring directory
-// hoardDB 1.2 wrote at the FORMAT marker with the v1.2 text and touches nothing, as this build does
-// (TestV12RingDirectoryRefusedAtTheMarker). RU-2 changes what a node advertises, not which formats it
-// opens: a v1.2 directory never reaches the hold or the join rule. Against: a dynamic range that
-// widened the formats a node reads to its Writes or below its Min.
+// TestTheNextReleaseStillRefusesAV12DirectoryAtTheMarker (guard): the stand-in for the next release,
+// which runs this release's level and the one above, refuses a ring directory hoardDB 1.2 wrote at
+// the FORMAT marker with the v1.2 text and touches nothing, as this build does
+// (TestV12RingDirectoryRefusedAtTheMarker). The advertised range changes what a node advertises, not
+// which formats it opens: a v1.2 directory never reaches the hold or the join rule. Against: a
+// dynamic range that widened the formats a node reads to its Writes or below its Min.
 func TestTheNextReleaseStillRefusesAV12DirectoryAtTheMarker(t *testing.T) {
 	dir := v12Dir(t)
 	before := treeDigest(t, dir)

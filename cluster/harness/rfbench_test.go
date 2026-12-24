@@ -7,10 +7,10 @@ package harness_test
 // the protocol). It prints one JSON line per leg prefixed RFBENCH. It found BUG-0745.
 // Knobs: RFBENCH_N inserts per leg (300), RFBENCH_CONC concurrent writers (16),
 // RFBENCH_REPS repetitions (7, rfDefaultReps), RFBENCH_SAMEPAIR=1 puts every id of a leg in
-// one ring slot, so one pair takes every write (the hot-entity case of
-// the entry ring pair lock across fsync spec section 9). Unset or 0 spreads the ids over
-// the owner's slots as before. Legs with it set carry "same_pair":true in their RFBENCH line.
-// With HOARDDB_RFGATE=1 it also fails when RF 2 concurrent throughput is under the floor below, or when any RF 2 write was confirmed by fewer than 2 copies. Never run the gate with -race.
+// one ring slot, so one pair takes every write (the hot-entity case). Unset or 0 spreads the ids over the
+// owner's slots as before. Legs with it set carry "same_pair":true in their RFBENCH line. With HOARDDB_RFGATE=1
+// it also fails when RF 2 concurrent throughput is under the floor below, or when any RF 2 write was confirmed
+// by fewer than 2 copies. Never run the gate with -race.
 
 import (
 	"encoding/json"
@@ -52,9 +52,9 @@ type rfLeg struct {
 	SamePair     bool    `json:"same_pair,omitempty"`
 }
 
-// The done-suite limits (the replication done suite spec). The gate is 0.4x, a
-// number measured over five runs of the 7-repetition median (0.43x to 0.60x on the test host), and that 0.5x stays as the
-// goal: the median straddled 0.5x from run to run, so a 0.5x gate would fail about two runs in five for no reason.
+// The done-suite limits. The gate is 0.4x, a number measured over five runs of the 7-repetition median (0.43x
+// to 0.60x on the test host), and that 0.5x stays as the goal: the median straddled 0.5x from run to run, so a
+// 0.5x gate would fail about two runs in five for no reason.
 const rfConcurrentThroughputFloor = 0.4
 
 // rfDefaultReps is 7, not 3: RF 1 concurrent throughput swings between runs (18,000 to 47,000

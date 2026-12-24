@@ -12,9 +12,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// Build doc Step 16: drop database is one record, expanded in the background;
-// catalog load reads the pending database drops first; a create over an entry
-// not yet expanded converts it. T-28(a), both halves, and N-10.
+// Drop database is one record, expanded in the background; catalog load reads
+// the pending database drops first; a create over an entry not yet expanded
+// converts it.
 
 // holdExpansion makes the expander refuse every bucket from the n-th on, as a
 // crash would stop it there, and reports when it first refused. Clear it with
@@ -88,11 +88,11 @@ type placedBucket struct {
 	id         uint64
 }
 
-// TestDropDatabaseSurvivesACrashMidExpansion is T-28(a)'s first half: a
-// database of 10³ buckets is dropped, the expander is stopped half-way, and the
-// node restarts. Every bucket is not found, no write to one is accepted, and a
-// database re-created under the name is empty and served. Then the expander
-// finishes: every old range is emptied, and the database record goes.
+// TestDropDatabaseSurvivesACrashMidExpansion: a database of 10³ buckets is
+// dropped, the expander is stopped half-way, and the node restarts. Every
+// bucket is not found, no write to one is accepted, and a database re-created
+// under the name is empty and served. Then the expander finishes: every old
+// range is emptied, and the database record goes.
 func TestDropDatabaseSurvivesACrashMidExpansion(t *testing.T) {
 	const database, buckets = "app", 1_000
 	dataDir := t.TempDir()
@@ -173,11 +173,11 @@ func TestDropDatabaseSurvivesACrashMidExpansion(t *testing.T) {
 	}
 }
 
-// TestCreateOverAnUnexpandedEntryConverts is T-28(a)'s second half on one
-// node: with the expansion held, re-creating the database succeeds, and a
-// create bucket over a name whose old entry the expander has not reached is
-// empty — and once the reclaimer runs, the old id's range is reclaimed rather
-// than left with nothing pointing at it.
+// TestCreateOverAnUnexpandedEntryConverts, on one node: with the expansion
+// held, re-creating the database succeeds, and a create bucket over a name
+// whose old entry the expander has not reached is empty — and once the
+// reclaimer runs, the old id's range is reclaimed rather than left with
+// nothing pointing at it.
 func TestCreateOverAnUnexpandedEntryConverts(t *testing.T) {
 	const database = "app"
 	s := newTestServer(t)
@@ -216,10 +216,10 @@ func TestCreateOverAnUnexpandedEntryConverts(t *testing.T) {
 	}
 }
 
-// TestStaleDatabasePointerSeesTheDrop is N-10: a reader that fetched the
-// database before it was dropped, and takes its lock after, finds the bucket
-// gone rather than reading a range the expander may already have handed to
-// the reclaimer.
+// TestStaleDatabasePointerSeesTheDrop: a reader that fetched the database
+// before it was dropped, and takes its lock after, finds the bucket gone
+// rather than reading a range the expander may already have handed to the
+// reclaimer.
 func TestStaleDatabasePointerSeesTheDrop(t *testing.T) {
 	const database = "app"
 	s := newTestServer(t)

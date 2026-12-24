@@ -2,11 +2,11 @@ package transport
 
 import "sync"
 
-// ConnLimiter enforces the server-wide connection caps (spec 5.6) with
-// split budgets: client connections draw on MaxConns and peer (node-to-node)
-// connections draw on the reserved MaxPeerConns budget. The split is what
-// keeps a driver flood on the client port from starving replication — a
-// peer connection is never refused because the client budget is full.
+// ConnLimiter enforces the server-wide connection caps with split budgets:
+// client connections draw on MaxConns and peer (node-to-node) connections
+// draw on the reserved MaxPeerConns budget. The split is what keeps a driver
+// flood on the client port from starving replication — a peer connection is
+// never refused because the client budget is full.
 //
 // The same limiter instance is shared by both TCP listeners (driver and
 // internode) so they cannot disagree about the ceiling they are enforcing.

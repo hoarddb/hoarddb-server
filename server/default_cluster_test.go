@@ -13,10 +13,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// defaultStartConfig is the configuration a no-argument start runs, as the code defaults give it
-// (cluster-always-on spec 7.4, step A2a): nothing here sets Cluster.Enabled, because the default
-// is the thing under test. Only the data directory, the node id and the addresses are the test's
-// own, so two tests on one host do not share ports.
+// defaultStartConfig is the configuration a no-argument start runs, as the code defaults give
+// it: nothing here sets Cluster.Enabled, because the default is the thing under test. Only the
+// data directory, the node id and the addresses are the test's own, so two tests on one host do
+// not share ports.
 func defaultStartConfig(t *testing.T, peerListen, driverListen string) *config.Config {
 	t.Helper()
 	cfg := config.DefaultConfig()
@@ -28,9 +28,9 @@ func defaultStartConfig(t *testing.T, peerListen, driverListen string) *config.C
 	return cfg
 }
 
-// TestDefaultStartIsAOneMemberClusterWithNoUsersFile (A2a-1): the default configuration starts a
-// cluster of one node: one committed member, membership commands wired, root logs in, and the
-// old single-node files are never created.
+// TestDefaultStartIsAOneMemberClusterWithNoUsersFile: the default configuration starts a cluster
+// of one node: one committed member, membership commands wired, root logs in, and the old
+// single-node files are never created.
 func TestDefaultStartIsAOneMemberClusterWithNoUsersFile(t *testing.T) {
 	ports := reserveNodePorts(t)
 	cfg := defaultStartConfig(t, ports.ringAddr, ports.driverAddr)
@@ -39,7 +39,7 @@ func TestDefaultStartIsAOneMemberClusterWithNoUsersFile(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 	t.Cleanup(func() { _ = qs.Stop() })
-	qs.driverListener, qs.internodeListener = ports.driver, ports.internode
+	qs.driverListener = ports.driver
 	if err := qs.BootstrapUsers("root", rootTestPassword, true, "HOARDDB_ROOT_PASSWORD"); err != nil {
 		t.Fatalf("BootstrapUsers: %v", err)
 	}
@@ -73,9 +73,9 @@ func TestDefaultStartIsAOneMemberClusterWithNoUsersFile(t *testing.T) {
 	}
 }
 
-// TestAContainerStyleWildcardStartComesUp (A2a-5): wildcard listeners, no advertise and no seeds,
-// on the default configuration: the node starts and commits a loopback address on the peer
-// listener's own port (a cluster-off node commits an ephemeral one).
+// TestAContainerStyleWildcardStartComesUp: wildcard listeners, no advertise and no seeds, on the
+// default configuration: the node starts and commits a loopback address on the peer listener's
+// own port (a cluster-off node commits an ephemeral one).
 func TestAContainerStyleWildcardStartComesUp(t *testing.T) {
 	wildcard := ringClusterWildcardPeerPort(t)
 	_, port, err := net.SplitHostPort(wildcard.addr)

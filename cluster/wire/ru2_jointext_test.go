@@ -7,7 +7,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestTheJoinRefusalNamesTheAppliedVersionNotTheLeadersWrites (note backlog m1): the text says "this
+// TestTheJoinRefusalNamesTheAppliedVersionNotTheLeadersWrites: the text says "this
 // cluster runs version <V>" from the version the leader applied, not from the Writes of its range,
 // which is Min when the leader holds a version below it. Against: reading Leader.Writes.
 func TestTheJoinRefusalNamesTheAppliedVersionNotTheLeadersWrites(t *testing.T) {

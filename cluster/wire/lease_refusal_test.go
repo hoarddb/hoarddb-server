@@ -47,8 +47,8 @@ func (f *fakeLease) lapseOnce(d *machine.LeaseDecision) {
 	f.decision.Store(d)
 }
 
-// TestAWriteRefusedForALapsedLeaseFillsItsFigures is spec lease-renewer-cadence O2 (BUG-0751): the
-// refusal carries the refused decision's own time, not a second serve check's.
+// TestAWriteRefusedForALapsedLeaseFillsItsFigures (BUG-0751): the refusal carries the refused
+// decision's own time, not a second serve check's.
 func TestAWriteRefusedForALapsedLeaseFillsItsFigures(t *testing.T) {
 	fx := newFixture(t)
 	fx.topo.setMembers(3)
@@ -60,7 +60,7 @@ func TestAWriteRefusedForALapsedLeaseFillsItsFigures(t *testing.T) {
 	requireFigures(t, lapseRefusalText(t, err))
 }
 
-// TestAReadRefusedForALapsedLeaseFillsItsFigures is O3 (the lease half of BUG-0787).
+// TestAReadRefusedForALapsedLeaseFillsItsFigures (the lease half of BUG-0787).
 func TestAReadRefusedForALapsedLeaseFillsItsFigures(t *testing.T) {
 	world := newU36World(t)
 	world.fx.topo.stepDownMs = 2000
@@ -70,4 +70,69 @@ func TestAReadRefusedForALapsedLeaseFillsItsFigures(t *testing.T) {
 	world.fx.lease.lapseOnce(lapsedDecision())
 	_, err := world.get("p1")
 	requireFigures(t, lapseRefusalText(t, err))
+}
+
+// noHandoffTargets is a Handoff cache that never holds a target.
+type noHandoffTargets struct{}
+
+func (noHandoffTargets) CachedTarget(uint16, uint64) (cluster.Position, bool) {
+	return cluster.Position{}, false
+}
+
+// TestLeaseLapsedNamesStepDownThroughTheHandoffTarget is BUG-1138: the ring hands the writer and
+// read gate a topology wrapped by WithHandoffTarget, and the wrapper must not hide step_down_ms.
+func TestLeaseLapsedNamesStepDownThroughTheHandoffTarget(t *testing.T) {
+	topo := WithHandoffTarget(&fakeTopology{stepDownMs: 2000}, noHandoffTargets{})
+	args := map[string]string{}
+	fillLeaseLapsed(args, *lapsedDecision(), time.Second, topo, false)
+	if got := args["step_down_ms"]; got != "2000" {
+		t.Fatalf("step_down_ms through the handoff wrapper = %q, want \"2000\"", got)
+	}
+}
+
+// neverHeldDecision is a lease this node has not been granted since it started.
+func neverHeldDecision() *machine.LeaseDecision {
+	return &machine.LeaseDecision{Refusal: cluster.CodeLeaseLapsed, Cause: machine.LapseNeverHeld}
+}
+
+// requireNeverHeldText checks a refusal of a node never granted a lease: it says so and what to
+// do, not that the node "stopped serving 1 ms ago" under a step_down_ms it may not know yet.
+func requireNeverHeldText(t *testing.T, text, nothing string) {
+	t.Helper()
+	if strings.ContainsAny(text, "<>") {
+		t.Errorf("the refusal still holds a placeholder: %s", text)
+	}
+	for _, want := range []string{"has not yet been granted a lease since it started", nothing, "Retry in a moment", "run 'nodes'"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the refusal does not say %q: %s", want, text)
+		}
+	}
+	for _, wrong := range []string{"stopped serving", "ms ago", "step_down_ms"} {
+		if strings.Contains(text, wrong) {
+			t.Errorf("the refusal of a never-held lease says %q: %s", wrong, text)
+		}
+	}
+}
+
+// TestAWriteRefusedBeforeTheFirstGrantSaysSo: a just-started node refuses a write as never granted.
+// [BREAK: give LapseNeverHeld the lapsed text again]
+func TestAWriteRefusedBeforeTheFirstGrantSaysSo(t *testing.T) {
+	fx := newFixture(t)
+	fx.topo.setMembers(3)
+	fx.topo.dbRow.Name = "app"
+	fx.schema.name = "users"
+	fx.lease.lapseOnce(neverHeldDecision())
+	_, err := fx.write(testSlot, "p1")
+	requireNeverHeldText(t, lapseRefusalText(t, err), "Nothing was written")
+}
+
+// TestAReadRefusedBeforeTheFirstGrantSaysSo is the read's half.
+func TestAReadRefusedBeforeTheFirstGrantSaysSo(t *testing.T) {
+	world := newU36World(t)
+	world.fx.topo.dbRow.Name = "app"
+	world.fx.schema.name = "users"
+	world.fx.mustWrite(world.slot, "p1")
+	world.fx.lease.lapseOnce(neverHeldDecision())
+	_, err := world.get("p1")
+	requireNeverHeldText(t, lapseRefusalText(t, err), "Nothing was returned")
 }

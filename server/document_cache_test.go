@@ -14,8 +14,7 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// The document read cache's configuration, metrics and cost at a large bucket count (read-cache
-// spec §5, §6; build doc S5).
+// The document read cache's configuration, metrics and cost at a large bucket count.
 
 // TestDocumentCacheDefaultsOff: with nothing set the node gets no cache, so zero config runs the
 // read path it ran before the cache existed.

@@ -13,14 +13,14 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The buffered window is the node's side of durability: buffered (buffered-durability spec 3.2). A
-// write to a buffered database is appended to the node's one log unsynced and answered without waiting
-// for the fsync; one flusher per node fsyncs the log every bufferedFlushInterval. Because the log is
-// shared, any fsync covers a prefix of it, buffered entries included. The invariant the whole design
-// rests on: nothing becomes durable in the store, or is reported to a peer, before the log entries it
-// depends on are durable. barrier is how the store, a position answer and a seed cut keep it.
+// The buffered window is the node's side of durability: buffered. A write to a buffered database is
+// appended to the node's one log unsynced and answered without waiting for the fsync; one flusher per
+// node fsyncs the log every bufferedFlushInterval. Because the log is shared, any fsync covers a prefix
+// of it, buffered entries included. The invariant the whole design rests on: nothing becomes durable in
+// the store, or is reported to a peer, before the log entries it depends on are durable. barrier is how
+// the store, a position answer and a seed cut keep it.
 //
-// Rule 11: per node one goroutine and one ticker, started by the first buffered acknowledgement, one
+// Cost: per node one goroutine and one ticker, started by the first buffered acknowledgement, one
 // mutex, two words and the ids of the buffered databases written since the last covering flush; nothing
 // per bucket or per store, no metric per database.
 
@@ -58,7 +58,8 @@ type bufferedWindow struct {
 	started, stopped bool
 	stopCh           chan struct{}
 	wg               sync.WaitGroup
-	// reported is set by the first R14 line: it is logged once per process (one window per node).
+	// reported is set by the first lost-writes line: it is logged once per process (one window
+	// per node).
 	reported bool
 	// poisoned is set by the first failed fsync while the window holds buffered writes. From then on
 	// acknowledge answers wait: a write appended after the report lies above the range it named, so it
@@ -76,7 +77,8 @@ type bufferedObservers struct {
 	Unsynced func(seconds float64)
 }
 
-// newBufferedWindow builds the window over log. names turns a database id into the name R14 prints.
+// newBufferedWindow builds the window over log. names turns a database id into the name the
+// lost-writes line prints.
 func newBufferedWindow(log Appender, node string, names func(db uint64) string, observers bufferedObservers) *bufferedWindow {
 	return &bufferedWindow{
 		log: log, node: node, names: names, observers: observers,
@@ -207,8 +209,9 @@ func (b *bufferedWindow) barrier() error {
 }
 
 // failed counts one failed flush and, once per process and only when acknowledged writes are not on
-// disk, logs R14 naming the range and the databases that may have lost writes. The log is poisoned by
-// the failed fsync itself (storage.WAL.waitForSync), so the node refuses every later write.
+// disk, logs the lost-writes line: the range and the databases that may have lost writes. The log is
+// poisoned by the failed fsync itself (storage.WAL.waitForSync), so the node refuses every later
+// write.
 func (b *bufferedWindow) failed(cause error) {
 	b.mu.Lock()
 	if b.poisoned || !b.used.Load() {
@@ -264,9 +267,9 @@ func (b *bufferedWindow) stop() {
 	b.wg.Wait()
 }
 
-// databaseNameForReport is the name R14 prints for a database id; the id when the node's topology does
-// not know it (it cannot be missing for a database a buffered write was acknowledged to, so this is
-// only for a report written while the node is opening or closing).
+// databaseNameForReport is the name the lost-writes line prints for a database id; the id when the
+// node's topology does not know it (it cannot be missing for a database a buffered write was
+// acknowledged to, so this is only for a report written while the node is opening or closing).
 func (n *Node) databaseNameForReport(db uint64) string {
 	if n.topology != nil {
 		if name, found := n.topology.DatabaseName(db); found {

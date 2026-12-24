@@ -15,7 +15,7 @@ import (
 // group). Before the start-up umask, the data directory was 0775 and Badger's
 // *.vlog, *.mem and DISCARD files were 0664; none of them may carry a group or
 // other bit now. The node is a one-node cluster, the only layout this release
-// starts (cluster-always-on spec 7.3, step A3-cmd).
+// starts.
 func TestServerFilesAreOwnerOnlyUnderALooseUmask(t *testing.T) {
 	binary := buildServerBinary(t)
 	dataDir := filepath.Join(t.TempDir(), "data")

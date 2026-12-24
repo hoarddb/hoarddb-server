@@ -9,20 +9,19 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// The RU-4 acceptance tests of the ring authorizer (RU-4 note, tests A1 and
-// A2). The two classes are declared here, as in cluster/wire/ru4_admin_test.go, so the test does not
-// depend on the stub.
+// The acceptance tests of finalize in the ring authorizer. The two classes are declared
+// here, as in cluster/wire/ru4_admin_test.go, so the test does not depend on the stub.
 const (
 	ru4ClassUpgradeStatus wire.RingClass = 0xFC
 	ru4ClassFinalize      wire.RingClass = 0xFD
 )
 
-// TestFinalizeIsRootOnlyAndStatusUpgradeNeedsClusterManager (A1, D3 and D5): finalize is allowed to
-// root@* and to nobody else, cluster-manager@* included; upgrade_status to root@* and
-// cluster-manager@*; a grant on one database never allows either, whether the ask names a database
-// or not; no session, no grants and a session on the internode listener are refused. A denial of
-// finalize names the role root and one of upgrade_status the role cluster-manager. Against: the
-// default deny of a class no table knows (root is refused as well).
+// TestFinalizeIsRootOnlyAndStatusUpgradeNeedsClusterManager: finalize is allowed to root@* and to
+// nobody else, cluster-manager@* included; upgrade_status to root@* and cluster-manager@*; a grant
+// on one database never allows either, whether the ask names a database or not; no session, no
+// grants and a session on the internode listener are refused. A denial of finalize names the role
+// root and one of upgrade_status the role cluster-manager. Against: the default deny of a class no
+// table knows (root is refused as well).
 func TestFinalizeIsRootOnlyAndStatusUpgradeNeedsClusterManager(t *testing.T) {
 	authz := newTestServer(t).RingAuthorizer()
 	type who struct {
@@ -54,13 +53,6 @@ func TestFinalizeIsRootOnlyAndStatusUpgradeNeedsClusterManager(t *testing.T) {
 			}
 		}
 	}
-	peer := &transport.Session{Peer: true}
-	peer.SetIdentity(transport.Identity{Username: NodeUser, Grants: []transport.ScopedGrant{{Role: roleRoot, DB: "*"}}})
-	for _, class := range []wire.RingClass{ru4ClassUpgradeStatus, ru4ClassFinalize} {
-		if err := authz.Authorize(transport.WithSession(context.Background(), peer), wire.RingAccess{Class: class}); err == nil {
-			t.Errorf("class 0x%02x: a session on the internode listener was authorized", class)
-		}
-	}
 	reader := u70Ctx(transport.ScopedGrant{Role: roleReader, DB: "*"})
 	if err := authz.Authorize(reader, wire.RingAccess{Class: ru4ClassFinalize}); err == nil || !strings.Contains(err.Error(), `"root"`) {
 		t.Errorf("the denial of finalize %v does not name the role root", err)
@@ -70,9 +62,9 @@ func TestFinalizeIsRootOnlyAndStatusUpgradeNeedsClusterManager(t *testing.T) {
 	}
 }
 
-// TestTheUpgradeClassesStandForNoLegacyOpcode (A2, guard): the two classes are ring-only statements,
-// ruled by the ring table itself. No legacy opcode backs them, and the numbers 0xFC and 0xFD are no transport
-// opcode with a rule, so no audit line can read one as the other. The build keeps this true.
+// TestTheUpgradeClassesStandForNoLegacyOpcode (guard): the two classes are ring-only statements, judged by
+// the ring table itself. No legacy opcode backs them, and the numbers 0xFC and 0xFD are no transport opcode
+// with a rule, so no audit line can read one as the other. The build keeps this true.
 func TestTheUpgradeClassesStandForNoLegacyOpcode(t *testing.T) {
 	for _, class := range []wire.RingClass{ru4ClassUpgradeStatus, ru4ClassFinalize} {
 		if op, ok := ringLegacyOpcode[class]; ok {

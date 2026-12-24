@@ -11,10 +11,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/transport"
 )
 
-// Tests for the router gate across a BATCH (spread MVP note, rev 2.1, section
-// 2.3 and row 5 of section 5): the gate is taken once per BATCH at a router,
-// shared, held until its last item ends, never re-entered, and never taken
-// while a fence is held or while an answer from another node is awaited.
+// Tests for the router gate across a BATCH: the gate is taken once per BATCH
+// at a router, shared, held until its last item ends, never re-entered, and
+// never taken while a fence is held or while an answer from another node is
+// awaited.
 
 // spreadBatchNode is a zero-config node with app.User spread, a Feed store,
 // and documents doc-0 to doc-<count-1>.

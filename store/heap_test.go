@@ -104,8 +104,8 @@ func TestHeapPushItemBatchDeduplicates(t *testing.T) {
 
 // TestHeapNegativePrioritiesOrder: the inverted-priority key orders every
 // int64, negatives included, highest first — the XOR with 1<<63 makes
-// two's-complement order numeric and the complement reverses it (spec §3.3
-// rev 5.2.2), so the pop's forward seek takes the highest.
+// two's-complement order numeric and the complement reverses it, so the pop's
+// forward seek takes the highest.
 func TestHeapNegativePrioritiesOrder(t *testing.T) {
 	heap, _ := openTestHeap(t)
 	for _, priority := range []int64{-1, 3, -5, 0} {
@@ -135,7 +135,7 @@ func TestHeapNegativePrioritiesOrder(t *testing.T) {
 // TestHeapPriorityKeyRoundTripsAndDescends: the stated inverse recovers every
 // priority, the int64 extremes included, and the key's unsigned order is
 // descending priority, so a dump re-attaches the priority an entry had and a
-// forward seek meets the highest first (spec §3.3 rev 5.2.2).
+// forward seek meets the highest first.
 func TestHeapPriorityKeyRoundTripsAndDescends(t *testing.T) {
 	ascending := []int64{math.MinInt64, math.MinInt64 + 1, -1 << 40, -5, -1, 0, 1, 3, 1 << 40, math.MaxInt64 - 1, math.MaxInt64}
 	for i, priority := range ascending {
@@ -220,7 +220,7 @@ func TestHeapPeekNIsHighestPriorityFirst(t *testing.T) {
 }
 
 // TestHeapPeekNReadsNoValuePastN also decided that PeekItem stays a separate
-// one-seek read: see the build report.
+// one-seek read.
 func TestHeapPeekNReadsNoValuePastN(t *testing.T) {
 	for _, n := range []int{1, 3} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {

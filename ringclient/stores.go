@@ -13,7 +13,7 @@ import (
 const (
 	defaultPageLimit = 100
 	// maxPeekCount is the most elements a peek or a pop reads: the server's pop limit cap,
-	// which is the contract (build SPEC-GAP U85-4). A store list page may be 1000.
+	// which is the contract. A store list page may be 1000.
 	maxPeekCount = 100
 	// maxElementKey is the longest element key or heap entry id.
 	maxElementKey = 1024

@@ -4,8 +4,8 @@ import "fmt"
 
 func roomID(rank int) string { return fmt.Sprintf("r%d", rank) }
 
-// chatSchema is section 2.2: rooms and users each hold one side of the membership, and the
-// Member bucket is the Membership bucket across the kind.
+// chatSchema: rooms and users each hold one side of the membership, and the Member bucket
+// is the Membership bucket across the kind.
 func chatSchema() []BucketDecl {
 	return []BucketDecl{
 		{Name: "Room", Fields: decl("Name", "string", "Messages", "fifoStore", "Members", "hashStore")},

@@ -15,10 +15,9 @@ import (
 // the CLI refuses. A developer copies what the documentation shows, gets a
 // refusal, and has no reason to doubt the documentation.
 //
-// The existing claims gate (website/scripts/claims-check.sh, Leg 2) covers the
-// plain bucket form only. Its pattern is
-// `db\.[A-Za-z_][A-Za-z0-9_.]*\.[a-z_]+\(`, which matches `db.Users.find(` and
-// none of the 112 store-field forms in the user docs, because those carry a
+// The website's own claims check covers the plain bucket form only. Its pattern
+// is `db\.[A-Za-z_][A-Za-z0-9_.]*\.[a-z_]+\(`, which matches `db.Users.find(`
+// and none of the 112 store-field forms in the user docs, because those carry a
 // bracketed document key; and its verb list is grepped from cli/handlers.go,
 // while the store-field verbs live in cli/declare.go. Every defect this file
 // guards was a store-field form. So the store-field half is checked here, in
@@ -44,8 +43,8 @@ import (
 var ringModePages = map[string]bool{
 	"getting-started.md": true, "data-types.md": true,
 	"howto.md": true, "cluster-add-a-node.md": true, "howto-agent-memory.md": true, "howto-chat.md": true, "howto-ledger.md": true, "howto-social.md": true, "howto-video.md": true,
-	// Rewritten for ring mode on 2026-11-19; their runnable examples are executed by
-	// TestStoreTypesPageExamplesRun and TestRingPageExamplesRun.
+	// Their runnable examples are executed by TestStoreTypesPageExamplesRun and
+	// TestRingPageExamplesRun.
 	"store-types.md": true, "indexes.md": true, "large-files.md": true, "replication.md": true,
 	"limitations.md": true, "user-management.md": true, "plan.md": true, "limits.md": true,
 	// Ring statement `db.users["ada"].get()` on the ingest page, flagged by the verb walk
@@ -134,10 +133,9 @@ func documentArgument(line string) (call, document string, ok bool) {
 // TestTheCaseStudyPassesDocumentsNotBareWords pins BUG-0714: the property-sage case study's "Each
 // copy is an extra write" block showed `push(expense)`, a variable name from the application, which
 // the CLI refuses with "could not read document expense". The page was archived out of the live
-// user docs and only the private repository keeps it, so ringModePages cannot carry it: that walk
-// reads the live pages and only `[h]oardDB>` prompt lines, of which the page has none. This reads
-// the archived page and asks the CLI's own document reader about the document every store-field
-// call on it passes.
+// user docs and is not published, so ringModePages cannot carry it: that walk reads the live pages
+// and only `[h]oardDB>` prompt lines, of which the page has none. This reads the archived page and
+// asks the CLI's own document reader about the document every store-field call on it passes.
 func TestTheCaseStudyPassesDocumentsNotBareWords(t *testing.T) {
 	body := repofile.ReadPrivate(t, "docs/user/completed/case-study-property-sage.md")
 	calls := 0

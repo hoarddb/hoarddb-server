@@ -5,11 +5,12 @@ import (
 )
 
 // CheckAlterRF is the one rule of a change of database's replication factor to rf, applied by the
-// state machine at apply time and by the node before it proposes (for the same text). Raise only (owner
-// ruling 2026-11-23): a lower factor is refused, an equal one is accepted and changes nothing. A raise
-// is refused for a memory or a buffered database above one copy; below 3 voters; above the active data members
-// (conventions section 4: active, not a witness); while any member is down or leaving, or joining with a committed SEEDED bit on a database at replication factor 2 or more (a joiner that holds no such pair does not block it: BUG-0933); and
-// while a copy of the factor in force still lacks its committed SEEDED bit. A refusal changes nothing.
+// state machine at apply time and by the node before it proposes (for the same text). Raise only: a lower
+// factor is refused, an equal one is accepted and changes nothing. A raise is refused for a memory or a
+// buffered database above one copy; below 3 voters; above the active data members (active, not a witness);
+// while any member is down or leaving, or joining with a committed SEEDED bit on a database at replication
+// factor 2 or more (a joiner that holds no such pair does not block it: BUG-0933); and while a copy of the
+// factor in force still lacks its committed SEEDED bit. A refusal changes nothing.
 func CheckAlterRF(state ClusterState, database Database, rf int) error {
 	current := int(database.RF)
 	switch {

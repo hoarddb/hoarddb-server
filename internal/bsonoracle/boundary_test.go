@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-// The dependency boundary of bson-codec-spec 9.3 and build doc step 6d. The
-// vendor (go.mongodb.org/mongo-driver) may be imported in exactly three places:
-// bench/, _test.go files using the 9.1 oracle, and this package, which only
-// _test.go files import. Gate 4 is TestNoProductionPackageImportsTheShim in
-// importers_test.go. The gates are written to fail on the tree before the step
-// 6 swap, where every server package imports the vendor.
+// The dependency boundary. The vendor (go.mongodb.org/mongo-driver) may be
+// imported in exactly three places: the benchmarks, _test.go files using the
+// oracle, and this package, which only _test.go files import. Gate 4 is
+// TestNoProductionPackageImportsTheShim in importers_test.go. The gates are
+// written to fail on the tree before the swap, where every server package
+// imports the vendor.
 
 const vendorModulePath = "go.mongodb.org/mongo-driver"
 
@@ -27,8 +27,8 @@ func isShimPath(importPath string) bool {
 	return importPath == shimImportPath || strings.HasPrefix(importPath, shimImportPath+"/")
 }
 
-// outsideTheBoundaryScope is the part of the module spec 9.3 lets reach the
-// vendor: bench/... and the oracle shim with its subpackages.
+// outsideTheBoundaryScope is the part of the module that may reach the
+// vendor: the benchmarks and the oracle shim with its subpackages.
 func outsideTheBoundaryScope(importPath string) bool {
 	return importPath == "github.com/hoarddb/hoarddb-server/bench" || strings.HasPrefix(importPath, "github.com/hoarddb/hoarddb-server/bench/") || isShimPath(importPath)
 }
@@ -82,14 +82,14 @@ func vendorPathsIn(importPaths []string) []string {
 // TestBinariesLinkNoVendor is gate 1, the one that carries the weight: the
 // vendor is in neither binary's dependency list, and `go version -m` of the two
 // built binaries lists no vendor module. go.mod keeps the vendor in any case,
-// for bench/.
+// for the benchmarks.
 func TestBinariesLinkNoVendor(t *testing.T) {
 	dependencyList := strings.Fields(goList(t, append([]string{"-deps", "-f", "{{.ImportPath}}"}, shippedBinaries...)...))
 	if len(dependencyList) < 100 {
 		t.Fatalf("go list -deps listed %d packages; the check would pass over a truncated list", len(dependencyList))
 	}
 	for _, vendorPath := range vendorPathsIn(dependencyList) {
-		t.Errorf("go list -deps %s reaches %s. A binary must link the hoarddb-bson library, not the MongoDB driver (bson-codec-spec 9.3 gate 1)", strings.Join(shippedBinaries, " "), vendorPath)
+		t.Errorf("go list -deps %s reaches %s. A binary must link the hoarddb-bson library, not the MongoDB driver", strings.Join(shippedBinaries, " "), vendorPath)
 	}
 
 	binaryDirectory := t.TempDir()
@@ -115,9 +115,9 @@ func TestBinariesLinkNoVendor(t *testing.T) {
 	}
 }
 
-// TestProductionPackagesReachNoVendor is gate 2: go list -deps without -test,
-// so only non-test files count, of every package except bench/... and the shim
-// reaches no vendor path.
+// TestProductionPackagesReachNoVendor: go list -deps without -test, so only
+// non-test files count, of every package except the shim (and bench/..., when
+// present) reaches no vendor path.
 func TestProductionPackagesReachNoVendor(t *testing.T) {
 	checked := 0
 	for _, listedOne := range listModulePackages(t) {
@@ -126,7 +126,7 @@ func TestProductionPackagesReachNoVendor(t *testing.T) {
 		}
 		checked++
 		for _, vendorPath := range vendorPathsIn(listedOne.Deps) {
-			t.Errorf("production package %s reaches %s. Import github.com/hoarddb/hoarddb-bson/bson instead (bson-codec-spec 9.3 gate 2)", listedOne.ImportPath, vendorPath)
+			t.Errorf("production package %s reaches %s. Import github.com/hoarddb/hoarddb-bson/bson instead", listedOne.ImportPath, vendorPath)
 		}
 	}
 	if checked < 10 {
@@ -174,14 +174,14 @@ func TestTestImportsReachVendorOnlyThroughTheOracle(t *testing.T) {
 		}
 		checked++
 		for _, unaliased := range unaliasedVendorImportsInTestFiles(t, listedOne) {
-			t.Errorf("test package %s imports %s without a vendor* alias. Use hoarddb-bson, or alias it vendorbson and compare through internal/bsonoracle (bson-codec-spec 9.3 gate 3)", listedOne.ImportPath, unaliased)
+			t.Errorf("test package %s imports %s without a vendor* alias. Use hoarddb-bson, or alias it vendorbson and compare through internal/bsonoracle", listedOne.ImportPath, unaliased)
 		}
 		for _, testImport := range append(append([]string{}, listedOne.TestImports...), listedOne.XTestImports...) {
 			if isShimPath(testImport) || isVendorPath(testImport) {
 				continue
 			}
 			if reached := vendorPathsIn(append([]string{testImport}, depsOf[testImport]...)); len(reached) > 0 {
-				t.Errorf("test package %s imports %s, which reaches %s. A test may reach the vendor only through internal/bsonoracle or its own vendor*-aliased import (bson-codec-spec 9.3 gate 3)", listedOne.ImportPath, testImport, reached[0])
+				t.Errorf("test package %s imports %s, which reaches %s. A test may reach the vendor only through internal/bsonoracle or its own vendor*-aliased import", listedOne.ImportPath, testImport, reached[0])
 			}
 		}
 	}

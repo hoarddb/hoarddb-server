@@ -25,31 +25,16 @@ type ringPeerPort struct {
 	listener net.Listener
 }
 
-// ringClusterPeerPort reserves a loopback address for the peer listener and keeps it bound, with
-// the next port free: that is the internode listener the node derives from this address. A test
-// hands the listener to the service, which serves on it instead of binding the address again.
+// ringClusterPeerPort reserves a loopback address for the peer listener and keeps it bound. A
+// test hands the listener to the service, which serves on it instead of binding the address again.
 func ringClusterPeerPort(t *testing.T) ringPeerPort {
 	t.Helper()
-	for range 50 {
-		peer, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr, ok := peer.Addr().(*net.TCPAddr)
-		if !ok {
-			t.Fatalf("peer listener address %T is not a TCP address", peer.Addr())
-		}
-		next, nextErr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", itoa(addr.Port+1)))
-		if nextErr != nil {
-			_ = peer.Close()
-			continue
-		}
-		_ = next.Close()
-		t.Cleanup(func() { _ = peer.Close() })
-		return ringPeerPort{addr: addr.String(), listener: peer}
+	peer, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("no two adjacent free loopback ports")
-	return ringPeerPort{}
+	t.Cleanup(func() { _ = peer.Close() })
+	return ringPeerPort{addr: peer.Addr().String(), listener: peer}
 }
 
 // TestRingClusterPeerPortStaysHeldUntilTheServerStarts: the peer port a cluster test reserves is
@@ -195,16 +180,13 @@ func ringClusterTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// The two cluster-off guards this file used to carry were deleted with their subject: A2a refuses
-// cluster.enabled false (cluster-always-on spec section 6) and A4 deletes the cluster-off start, so
-// neither TestRingClusterZeroConfigBindsNoPeerListener (server.listen unbound) nor
-// TestRingNodeWarnsThatTCPAdvertiseWaitsForACluster (tcp.advertise unused without a cluster) can be
-// built from a configuration this release starts. The peer listener a one-node cluster binds at
-// server.listen is pinned by TestRingClusterEnabledBindsTheDefaultPeerAddress below.
+// There is no cluster-off case here: this release does not start one. The peer listener a one-node
+// cluster binds at server.listen is pinned by TestRingClusterEnabledBindsTheDefaultPeerAddress
+// below.
 
 // TestRingClusterEnabledBindsTheDefaultPeerAddress: [GUARD cluster.listen empty binds
 // server.listen: a key no member holds is refused once the node has founded its cluster, its own
-// key is not; the legacy internode listener stays at port+1; Stop closes the peer listener].
+// key is not; Stop closes the peer listener].
 func TestRingClusterEnabledBindsTheDefaultPeerAddress(t *testing.T) {
 	peer := ringClusterPeerPort(t)
 	qs := ringClusterService(t, peer, nil, nil)
@@ -222,11 +204,6 @@ func TestRingClusterEnabledBindsTheDefaultPeerAddress(t *testing.T) {
 	if err := ringClusterRead(t, peer.addr, filepath.Join(t.TempDir(), "stranger")); ringClusterTimeout(err) || err == nil {
 		t.Fatalf("a key no member holds got past the peer listener (read error %v)", err)
 	}
-	internode := qs.internodeTCPLn.Addr().String()
-	host, port, _ := net.SplitHostPort(peer.addr)
-	if want := net.JoinHostPort(host, itoa(atoiPort(port)+1)); internode != want {
-		t.Fatalf("the legacy internode listener moved to %s, want %s", internode, want)
-	}
 	if err := qs.Stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,14 +211,6 @@ func TestRingClusterEnabledBindsTheDefaultPeerAddress(t *testing.T) {
 		_ = conn.Close()
 		t.Fatal("the peer listener outlived Stop")
 	}
-}
-
-func atoiPort(port string) int {
-	n := 0
-	for _, digit := range port {
-		n = n*10 + int(digit-'0')
-	}
-	return n
 }
 
 // TestRingClusterAdvertisesTheConfiguredAddress: [GUARD the committed data address is
@@ -317,33 +286,115 @@ func TestRingNodeConfigCarriesTheClusterKeys(t *testing.T) {
 // configured is not told it waits to be joined; a node that just minted a cluster is told so once].
 func TestRingStartNoticeSaysOnlyWhatIsTrue(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		joining   bool
-		members   int
-		stateSeq  int64
-		wantTopic string
+		name       string
+		joining    bool
+		minted     bool
+		members    int
+		seeds      int
+		wantTopic  string
+		wantAdvice bool
 	}{
-		{"waiting to be joined", true, 0, 0, "serves its peers only once a member admits it"},
-		{"joined member restarts", true, 3, 40, ""},
-		{"fresh bootstrap", false, 1, 1, "started a new cluster"},
-		{"bootstrap node restarts", false, 1, 25, ""},
+		{"waiting to be joined", true, false, 0, 1, "serves its peers only once a member admits it", true},
+		{"joined member restarts", true, false, 3, 1, "", false},
+		{"fresh bootstrap", false, true, 1, 0, "started a new cluster", false},
+		{"fresh bootstrap with seeds", false, true, 1, 1, "started a new cluster", true},
+		{"bootstrap node restarts", false, false, 1, 0, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notice, fix := ringStartNotice(tc.joining, tc.members, tc.stateSeq, "node-d", "192.0.2.4:4433")
+			notice, fix, _ := ringStartNotice(tc.joining, tc.minted, tc.members, tc.seeds, "node-d", "192.0.2.4:4433")
 			if tc.wantTopic == "" && (notice != "" || fix != "") {
 				t.Fatalf("notice %q, fix %q, want none", notice, fix)
 			}
-			if tc.wantTopic != "" && (!strings.Contains(notice, tc.wantTopic) || !strings.Contains(fix, "hash_ring.seed_nodes")) {
-				t.Fatalf("notice %q, fix %q, want the %q notice naming hash_ring.seed_nodes", notice, fix, tc.wantTopic)
+			if tc.wantTopic != "" && !strings.Contains(notice, tc.wantTopic) {
+				t.Fatalf("notice %q, want the %q notice", notice, tc.wantTopic)
 			}
-			// BUG-0870 guard: the node cannot tell a new node from a member that lost its data, so the
-			// fix names the statement for the first and the truth for the second.
+			if got := strings.Contains(fix, "hash_ring.seed_nodes"); got != tc.wantAdvice {
+				t.Fatalf("fix %q names hash_ring.seed_nodes=%v, want %v", fix, got, tc.wantAdvice)
+			}
+			if !tc.wantAdvice && fix != "" {
+				t.Fatalf("fix %q, want no join advice", fix)
+			}
+			// BUG-0870: the node cannot tell a new node from a member that lost its data, so the fix
+			// names the statement for the first and the truth for the second.
 			if tc.joining && tc.wantTopic != "" {
-				for _, want := range []string{"'join node-d@192.0.2.4:4433'", "if node-d was a member that lost its data", "keep the ring directory you moved aside", "'replace-node node-d --with node-d@192.0.2.4:4433'"} {
+				for _, want := range []string{"'join node-d@192.0.2.4:4433 --key-id <key id>'", "if node-d was a member that lost its data", "keep the ring directory you moved aside", "'replace-node node-d --with node-d@192.0.2.4:4433 --key-id <key id>'"} {
 					if !strings.Contains(fix, want) {
 						t.Errorf("fix %q lacks %q", fix, want)
 					}
 				}
+			}
+		})
+	}
+}
+
+// TestRingStartNoticeLevelFollowsSeeds: [BUG-1214 a first start with no seeds logs the
+// new-cluster line at INFO without the join advice; a start with seeds configured that still
+// mints a cluster warns with the advice].
+func TestRingStartNoticeLevelFollowsSeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		joining    bool
+		minted     bool
+		members    int
+		seeds      int
+		wantLevel  slog.Level
+		wantNotice bool
+		wantAdvice bool
+	}{
+		{"no seeds", false, true, 1, 0, slog.LevelInfo, true, false},
+		{"seeds configured, still minted", false, true, 1, 1, slog.LevelWarn, true, true},
+		{"waiting to be joined", true, false, 0, 1, slog.LevelWarn, true, true},
+		{"joined member restarts", true, false, 3, 1, slog.LevelInfo, false, false},
+		{"bootstrap node restarts", false, false, 1, 0, slog.LevelInfo, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notice, fix, level := ringStartNotice(tc.joining, tc.minted, tc.members, tc.seeds, "node-d", "192.0.2.4:4433")
+			if level != tc.wantLevel {
+				t.Errorf("level = %v, want %v (notice %q, fix %q)", level, tc.wantLevel, notice, fix)
+			}
+			if got := notice != ""; got != tc.wantNotice {
+				t.Errorf("notice %q present=%v, want %v", notice, got, tc.wantNotice)
+			}
+			if got := strings.Contains(fix, "hash_ring.seed_nodes"); got != tc.wantAdvice {
+				t.Errorf("fix %q names hash_ring.seed_nodes=%v, want %v", fix, got, tc.wantAdvice)
+			}
+			if !tc.wantAdvice && fix != "" {
+				t.Errorf("fix %q, want no join advice", fix)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name       string
+		selfSeed   bool
+		wantLevel  string
+		wantAdvice bool
+	}{
+		{"no seeds", false, "level=INFO", false},
+		{"seeds configured, still minted", true, "level=WARN", true},
+	} {
+		t.Run("logged/"+tc.name, func(t *testing.T) {
+			peer := ringClusterPeerPort(t)
+			var logs ringClusterBuffer
+			qs := ringClusterService(t, peer, &logs, func(cfg *config.Config) {
+				if tc.selfSeed {
+					cfg.HashRing.SeedNodes = []string{"node-a@" + peer.addr}
+				}
+			})
+			ringClusterStart(t, qs)
+			var line string
+			for _, candidate := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(candidate, "started a new cluster") {
+					line = candidate
+				}
+			}
+			if line == "" {
+				t.Fatalf("the start logged no new-cluster line:\n%s", logs.String())
+			}
+			if !strings.Contains(line, tc.wantLevel) {
+				t.Errorf("new-cluster line is %q, want %s", line, tc.wantLevel)
+			}
+			if got := strings.Contains(line, "hash_ring.seed_nodes"); got != tc.wantAdvice {
+				t.Errorf("new-cluster line %q names hash_ring.seed_nodes=%v, want %v", line, got, tc.wantAdvice)
 			}
 		})
 	}
@@ -372,7 +423,7 @@ func TestRingClusterPublishesTheClientAddress(t *testing.T) {
 // the start and the message names tcp.advertise and the host rule].
 func TestRingClusterRefusesAnAdvertiseOnAnotherHost(t *testing.T) {
 	// The listener binds every interface so the start reaches the host rule below: on a loopback
-	// listener the A1a advertise refusal (BUG-1092) answers first, and this test would assert a
+	// listener the advertise refusal (BUG-1092) answers first, and this test would assert a
 	// refusal it was not written for.
 	qs := ringClusterService(t, ringClusterWildcardPeerPort(t), nil, func(cfg *config.Config) {
 		cfg.Cluster.Advertise = "node-a.example.test:4433"

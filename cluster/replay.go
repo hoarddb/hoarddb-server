@@ -13,7 +13,7 @@ import (
 const replayBatchBytes = 1 << 20
 
 // Cursor is a node-local WAL sequence: the number AppendFrom returned for a
-// record, which the pair record stores so a replay can seek (conv §9).
+// record, which the pair record stores so a replay can seek.
 type Cursor uint64
 
 // LogReader is the part of storage.WAL a replay reads through. *storage.WAL
@@ -27,7 +27,7 @@ type LogReader interface {
 // WALRecord is one retained-log record with the pair, position and cursor of
 // its log entry: what a replay hands the apply. The apply is deterministic
 // and evaluates no schema fence, because the record carries the declaration
-// version the owner used (conv §9).
+// version the owner used.
 type WALRecord struct {
 	storage.WALRecord
 	Slot   uint16
@@ -38,7 +38,7 @@ type WALRecord struct {
 
 // Replayer replays the node's one retained log into the pairs' stores after a
 // restart and says when a pair may serve. Badger may be behind the log, so a
-// pair serves nothing until its replay reaches the log tail (write §3.3).
+// pair serves nothing until its replay reaches the log tail.
 type Replayer struct {
 	log     LogReader
 	applied func(slot uint16, db uint64) Position
@@ -53,6 +53,9 @@ type Replayer struct {
 func NewReplayer(log LogReader, applied func(slot uint16, db uint64) Position) *Replayer {
 	return &Replayer{log: log, applied: applied}
 }
+
+// Log is the log the replayer reads.
+func (r *Replayer) Log() LogReader { return r.log }
 
 // Replay reads the log from the cursor to the tail it has when Replay starts
 // and calls fn for each record its pair has not applied yet, in log order. A
@@ -109,7 +112,7 @@ func (r *Replayer) deliver(entry storage.WALEntry, until Position, fn func(WALRe
 	}
 	pos := Position(logged)
 	// Every record the replay reads is decoded, applied or not: a log of another format
-	// must stop the open at the first record read (R1), and a fully applied log would
+	// must stop the open at the first record read, and a fully applied log would
 	// otherwise be skipped record by record without one being looked at.
 	record, err := storage.DecodeWALRecord(entry.Op, entry.Data)
 	if err != nil {
@@ -124,12 +127,11 @@ func (r *Replayer) deliver(entry storage.WALEntry, until Position, fn func(WALRe
 	return nil
 }
 
-// ReplayRecordError is the replay's refusal of one record (storage-format spec §1.6): R1, a
-// record of another version, or R2, a record that cannot be trusted. Its text names the sequence
-// and what the record holds, names no other build, and gives no advice on the directory:
-// whether moving it aside or starting empty is safe depends on whether the node is a cluster
-// member, which the replayer does not know, so the ring node adds the advice (store-vouched-cut
-// review R-1).
+// ReplayRecordError is the replay's refusal of one record: a record of another version, or a
+// record that cannot be trusted. Its text names the sequence and what the record holds, names
+// no other build, and gives no advice on the directory: whether moving it aside or starting
+// empty is safe depends on whether the node is a cluster member, which the replayer does not
+// know, so the ring node adds the advice.
 type ReplayRecordError struct {
 	Seq  uint64 // the log sequence of the record
 	Text string // what was refused
@@ -143,12 +145,12 @@ func (e *ReplayRecordError) Error() string { return e.Text + ": " + e.Err.Error(
 func (e *ReplayRecordError) Unwrap() error { return e.Err }
 
 // replayRecordRefusal wraps what stopped the replay at one record. A record of another
-// version is R1 and a record that cannot be trusted (its body's class differs from the
-// entry's, or its flags carry a bit this build does not know) is R2 (storage-format spec
-// §1.6): each names the sequence, because the open turns it into the node's refusal and
-// nothing else explains it to the operator. Neither names another build: none was released
-// and the fix is the advice the node adds. R2 does not call the log
-// damaged: the record was decoded after the log's checksum passed, so it was written that way.
+// version, and a record that cannot be trusted (its body's class differs from the entry's, or
+// its flags carry a bit this build does not know): each names the sequence, because the open
+// turns it into the node's refusal and nothing else explains it to the operator. Neither
+// names another build: none was released and the fix is the advice the node adds. The
+// untrusted-record text does not call the log damaged: the record was decoded after the log's
+// checksum passed, so it was written that way.
 func replayRecordRefusal(seq uint64, slot uint16, pos Position, err error) error {
 	var version *storage.WALRecordVersionError
 	if errors.As(err, &version) {

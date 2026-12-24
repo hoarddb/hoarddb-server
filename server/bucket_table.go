@@ -7,9 +7,9 @@ import (
 
 // bucketTable is a database's registry of buckets by name, and the only door
 // to it. Inside is a catalogTable: a bucket is a pointer-free record in a
-// chunk that never moves (catalog-gc spec §5.2), so an idle bucket is nothing
-// the collector traces. No method hands out the inside, and no caller ranges
-// over it under its own lock except through each.
+// chunk that never moves, so an idle bucket is nothing the collector traces.
+// No method hands out the inside, and no caller ranges over it under its own
+// lock except through each.
 //
 // Every method except scan and scanRecords expects the caller to hold the
 // lock named by guard (the owning inMemoryDB's mu): read for get, count and
@@ -24,7 +24,7 @@ type bucketTable struct {
 // heldRecord is a record and the epoch it was found under. A holder that
 // locks the record later compares the epoch under the record's mutex: a slot
 // is reused once its bucket is dropped, and the epoch is what tells a stale
-// holder that the record now names another bucket (spec §5.3).
+// holder that the record now names another bucket.
 type heldRecord struct {
 	rec   *bucketRec
 	epoch uint32
@@ -116,7 +116,7 @@ func (t *bucketTable) each(visit func(name string, held heldRecord)) {
 // whole walk is visited exactly once; one created or dropped during it may be
 // visited or not. A visitor that needs more than a name asks for the bucket
 // by name afterwards. A step is one record chunk, at most maxRecordChunk
-// names (spec §5.4's scan contract).
+// names (the scan contract).
 func (t *bucketTable) scan(visit func(names []string)) {
 	t.records.scan(t.guard, visit)
 }

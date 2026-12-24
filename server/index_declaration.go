@@ -23,9 +23,9 @@ var indexObjectKeys = []string{"fields", "field", "type", "name", "unique", "exp
 // each index declared with type "range", which is accepted and discarded.
 //
 // Nothing is ignored: a key the parser does not know is refused, because an
-// ignored {unique: true} built a plain index and the create reported success
-// (build doc §4 F-2(e)). A declaration of something this release does not
-// build is refused with the reason, never built as something else.
+// ignored {unique: true} built a plain index and the create reported success.
+// A declaration of something this release does not build is refused with the
+// reason, never built as something else.
 //
 // A []store.IndexSpec is a catalogued declaration on its way back to a bucket
 // (indexOptions): it is taken as recorded. No client request decodes into that
@@ -221,11 +221,10 @@ func indexFieldList(object map[string]interface{}) ([]store.IndexKeyPart, error)
 	return parts, nil
 }
 
-// pathIndexError is E-17: an index declared on a path (typed-fields spec
-// §4.9.7). Every index reads a top-level field by its literal name,
-// so an index on Address.City would index every document as null and its
-// unique form would refuse distinct values. prepareBucketLocked names the
-// bucket.
+// pathIndexError: an index declared on a path. Every index reads a top-level
+// field by its literal name, so an index on Address.City would index every
+// document as null and its unique form would refuse distinct values.
+// prepareBucketLocked names the bucket.
 type pathIndexError struct {
 	field, bucket string
 }
@@ -256,10 +255,10 @@ func topLevelCopyName(field string) string {
 }
 
 // indexesAPath reports whether an index names a field no index can read: a
-// path. Create refuses one (E-17); one recorded before the refusal is kept in
-// the catalog and published with the bucket's indexes, so every encoder
-// writes it back, but it is unusable: no index manager, planner, unique check,
-// TTL sweep, rebuild or dump sees it (spec §4.9.7).
+// path. Create refuses one; one recorded before the refusal is kept in the
+// catalog and published with the bucket's indexes, so every encoder writes it
+// back, but it is unusable: no index manager, planner, unique check, TTL
+// sweep, rebuild or dump sees it.
 func indexesAPath(spec store.IndexSpec) bool {
 	for _, part := range spec.Fields {
 		if strings.ContainsAny(part.Field, ".[]") {
@@ -346,7 +345,7 @@ func indexExpiry(object map[string]interface{}, label string) (*store.TTLSpec, e
 }
 
 // refuseUnbuiltIndex refuses what a declaration asks for and no release will
-// do: a unique TTL index, and a TTL index over several fields (spec §6.1).
+// do: a unique TTL index, and a TTL index over several fields.
 func refuseUnbuiltIndex(spec store.IndexSpec, label string) error {
 	if spec.Unique && spec.TTL != nil {
 		return fmt.Errorf("the index on %s asks for both unique and expire_after_seconds: a TTL index cannot be unique, because documents "+
@@ -370,7 +369,7 @@ func (s *Server) rangeTypeWarner(database, bucket string) func(index string) {
 
 // describeIndexes renders a bucket's indexes for describe: the name, then
 // what the name does not say — "Email_1 (unique)", "CreatedAt_1 (ttl 3600s)" —
-// and a state that is not ready. The response stays a []string (spec §3.6).
+// and a state that is not ready. The response stays a []string.
 func describeIndexes(specs []store.IndexSpec) []string {
 	if len(specs) == 0 {
 		return nil

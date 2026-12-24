@@ -4,8 +4,6 @@ import (
 	"net"
 	"strings"
 	"testing"
-
-	"github.com/hoarddb/hoarddb-server/transport"
 )
 
 func hostOf(t *testing.T, address string) string {
@@ -17,20 +15,15 @@ func hostOf(t *testing.T, address string) string {
 	return host
 }
 
-// TestDefaultListenAddressesAreLoopback is SEC-1. A binary
-// started with no arguments listens on this machine only; the Dockerfile opts
-// the container into every interface.
+// TestDefaultListenAddressesAreLoopback. A binary started with no arguments
+// listens on this machine only; the Dockerfile opts the container into every
+// interface.
 func TestDefaultListenAddressesAreLoopback(t *testing.T) {
 	defaults := DefaultConfig()
-	internode, err := transport.InternodePeerAddr(defaults.Server.Listen)
-	if err != nil {
-		t.Fatalf("derive internode address: %v", err)
-	}
 	listeners := map[string]string{
-		"client (HOARDDB_TCP_LISTEN)":       defaults.TCP.Listen,
-		"ring base (HOARDDB_LISTEN)":        defaults.Server.Listen,
-		"internode (derived from the ring)": internode,
-		"metrics (HOARDDB_METRICS_LISTEN)":  defaults.Metrics.Listen,
+		"client (HOARDDB_TCP_LISTEN)":      defaults.TCP.Listen,
+		"ring base (HOARDDB_LISTEN)":       defaults.Server.Listen,
+		"metrics (HOARDDB_METRICS_LISTEN)": defaults.Metrics.Listen,
 	}
 	for name, address := range listeners {
 		if host := hostOf(t, address); host != "127.0.0.1" {
@@ -108,18 +101,6 @@ func TestClusterListenAddressesThatAreReachableAreAccepted(t *testing.T) {
 				t.Fatalf("Validate: %v", err)
 			}
 		})
-	}
-}
-
-func TestClusteredNodeWithLoopbackInternodeOverrideIsRefused(t *testing.T) {
-	cfg := clusterConfig(t, "192.0.2.1:4433", "192.0.2.2:4433")
-	cfg.TCP.InternodeListen = "127.0.0.1:4434"
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("Validate accepted a loopback internode listener with seeds on other hosts")
-	}
-	if !strings.Contains(err.Error(), "HOARDDB_TCP_INTERNODE_LISTEN") {
-		t.Errorf("error %q does not name HOARDDB_TCP_INTERNODE_LISTEN", err)
 	}
 }
 

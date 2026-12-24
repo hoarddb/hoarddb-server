@@ -8,9 +8,9 @@ import (
 	"github.com/hoarddb/hoarddb-server/config"
 )
 
-// The root password of a cluster member (ring user store spec 6.5, step M2b.1): only a data node
-// that starts a new cluster and has no Raft state may ask for one on a terminal; a joiner, a
-// witness and a restarted member never prompt and never refuse for want of one.
+// The root password of a cluster member: only a data node that starts a new cluster and has no
+// Raft state may ask for one on a terminal; a joiner, a witness and a restarted member never
+// prompt and never refuse for want of one.
 
 // clusterStartConfig is a cluster member's configuration in a fresh working directory, its peer
 // listener on a free loopback port.
@@ -26,8 +26,6 @@ func clusterStartConfig(t *testing.T, id string, seeds ...string) *config.Config
 		t.Fatal(err)
 	}
 	cfg.TCP.Listen = "127.0.0.1:0"
-	// Left empty, the internode listener binds the ring port plus one, which nothing reserved.
-	cfg.TCP.InternodeListen = "127.0.0.1:0"
 	cfg.Metrics.Enabled = false
 	cfg.Server.NodeID, cfg.Server.NodeIDDefaulted = id, false
 	cfg.Cluster.Enabled = true

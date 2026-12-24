@@ -6,11 +6,11 @@ import (
 	"github.com/hoarddb/hoarddb-server/store"
 )
 
-// TestDeliveryBudgetEqualsTheLargeCommitThreshold pins claim-ack-spec §4.4:
-// the store's delivery budget and the owner's large-commit record threshold
-// are computed the same way from the smallest memtable any member may run, so
-// the store cannot write a batch the cluster would not have recorded as large,
-// and the two cannot drift apart.
+// TestDeliveryBudgetEqualsTheLargeCommitThreshold: the store's delivery budget
+// and the owner's large-commit record threshold are computed the same way from
+// the smallest memtable any member may run, so the store cannot write a batch
+// the cluster would not have recorded as large, and the two cannot drift
+// apart.
 func TestDeliveryBudgetEqualsTheLargeCommitThreshold(t *testing.T) {
 	budgetBytes, budgetKeys := store.DeliveryBudget()
 	if budgetBytes != largeCommitBytes {

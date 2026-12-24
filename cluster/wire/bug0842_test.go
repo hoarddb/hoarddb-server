@@ -171,10 +171,10 @@ func TestAClearTheGateNotedForADeletedRangeIsProposed(t *testing.T) {
 	}
 }
 
-// TestARetiredAnswerNeverCountsTowardThePromotionQuorum (owed by BUG-0834's independent
-// verifier, with this fix): a retired holder raises the target of a promotion but is never one
-// of the ready copies the quorum counts, because it orders and acknowledges nothing more.
-// [BREAK: in Handoff.positionOf, answer counts=true for PositionStateRetired]
+// TestARetiredAnswerNeverCountsTowardThePromotionQuorum (BUG-0834): a retired holder raises
+// the target of a promotion but is never one of the ready copies the quorum counts, because it
+// orders and acknowledges nothing more. [BREAK: in Handoff.positionOf, answer counts=true for
+// PositionStateRetired]
 func TestARetiredAnswerNeverCountsTowardThePromotionQuorum(t *testing.T) {
 	node := newU33Node("B")
 	held := cluster.Position{Epoch: 1, Seq: 9}
@@ -188,12 +188,11 @@ func TestARetiredAnswerNeverCountsTowardThePromotionQuorum(t *testing.T) {
 	}
 }
 
-// TestAJoiningNodesStatusNamesTheCopyItsActivationWaitsFor (owner answer 2026-11-23): a joining
-// or replaced node that has pulled everything may still wait for a copy elsewhere to report (the
-// activation gate above). Its leader's refusal is not shown on the node, so 'status seeding' on it
-// names the copy, the database and the slot: a join held by a copy elsewhere never looks like a
-// silent hang.
-// [BREAK: in nodeSeedingView.Status, add no row for the activation's dropped copy]
+// TestAJoiningNodesStatusNamesTheCopyItsActivationWaitsFor: a joining or replaced node that has
+// pulled everything may still wait for a copy elsewhere to report (the activation gate above). Its
+// leader's refusal is not shown on the node, so 'status seeding' on it names the copy, the
+// database and the slot: a join held by a copy elsewhere never looks like a silent hang. [BREAK:
+// in nodeSeedingView.Status, add no row for the activation's dropped copy]
 func TestAJoiningNodesStatusNamesTheCopyItsActivationWaitsFor(t *testing.T) {
 	st := bug0842Joining(t)
 	dropped, _ := bug0842Dropped(t, st, testSelf)

@@ -35,16 +35,16 @@ func refusedBeforeProposed(t *testing.T, node *Node, ctx context.Context, what s
 }
 
 // TestABufferedCreateIsRefusedBeforeItIsProposed covers Node.CreateDatabaseWithOptions' own
-// refusals of a buffered create (wire/node_cluster.go:Node.bufferedCreateRefusal), which the spec
-// requires ahead of the proposal: R9's RequireFeature sentence below the cluster version that
-// carries durability, and R1 and R2 with the state machine's exact text at it.
-// The state machine refuses the same command with the same words, so the text alone is not enough:
-// this test compares it exactly, and a create that reached a proposal carries the create's context
-// ("creating database ...: ") around the refusal, while the node's pre-check answers the sentence
-// alone. It also reads the Raft log, which a refused create must not grow, and asserts nothing was
-// created. The creates at the end are the control: at the level they are appended and they apply.
-// Against: deleting the RequireFeature call (a create below the level is proposed and answered by
-// the leader's own vocabulary check), deleting the copies check (R1) or the memory check (R2).
+// refusals of a buffered create (wire/node_cluster.go:Node.bufferedCreateRefusal), which come
+// ahead of the proposal: the RequireFeature sentence below the cluster version that carries
+// durability, and the state machine's exact text at it. The state machine refuses the same command
+// with the same words, so the text alone is not enough: this test compares it exactly, and a
+// create that reached a proposal carries the create's context ("creating database ...: ") around
+// the refusal, while the node's pre-check answers the sentence alone. It also reads the Raft log,
+// which a refused create must not grow, and asserts nothing was created. The creates at the end
+// are the control: at the level they are appended and they apply. Against: deleting the
+// RequireFeature call (a create below the level is proposed and answered by the leader's own
+// vocabulary check), deleting the copies check or the memory check.
 func TestABufferedCreateIsRefusedBeforeItIsProposed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -76,8 +76,8 @@ func TestABufferedCreateIsRefusedBeforeItIsProposed(t *testing.T) {
 	refusedBeforeProposed(t, node, ctx, "a buffered create with two copies", CreateDatabaseRequest{Name: "log", RF: 2, Durability: "buffered"}, cluster.BufferedRFRefusal("log", 2))
 	refusedBeforeProposed(t, node, ctx, "a buffered memory create", CreateDatabaseRequest{Name: "log", RF: 1, Storage: AdminStorageMemory, Durability: "buffered"}, cluster.BufferedMemoryRefusal("log"))
 
-	// The write path is not built (D1b), so the test opens the switch on this node.
-	// The control: at the level, the creates the refusals prescribed are proposed and apply.
+	// The write path is not built, so the test opens the switch on this node. The control:
+	// at the level, the creates the refusals prescribed are proposed and apply.
 	before := node.RaftLastIndex()
 	if _, err := node.CreateDatabaseWithOptions(ctx, CreateDatabaseRequest{Name: "log", RF: 1, Durability: "buffered"}); err != nil {
 		t.Fatalf("a buffered create at cluster version %d: %v", cluster.StateLevel, err)

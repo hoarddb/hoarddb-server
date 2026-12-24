@@ -83,9 +83,9 @@ func TestClusterEnabledFalseIsRefusedBeforeAnyFileIsWritten(t *testing.T) {
 	}
 }
 
-// TestAnOldSingleNodeDirectoryIsRefusedWithDumpAndRestore (A2a-3, A2a-4): a data directory with
-// users.json or auth.token.key is refused before any file is written, with the dump-and-restore
-// text; a directory with ring/ and no marker, or with auth.cluster.pepper, is not refused as one.
+// TestAnOldSingleNodeDirectoryIsRefusedWithDumpAndRestore: a data directory with users.json or
+// auth.token.key is refused before any file is written, with the dump-and-restore text; a
+// directory with ring/ and no marker, or with auth.cluster.pepper, is not refused as one.
 func TestAnOldSingleNodeDirectoryIsRefusedWithDumpAndRestore(t *testing.T) {
 	refused := []struct{ marker, description string }{
 		{"users.json", "the old single-node user list"},
@@ -167,11 +167,10 @@ func clusterMemberDirectory(t *testing.T) *config.Config {
 	return cfg
 }
 
-// TestAClusterMemberDirectoryWithALeftoverKeyFileStarts (review F1): v1.1 and v1.2 built
-// auth.token.key on every node, so a cluster member's directory can hold one beside its
-// auth.cluster.pepper. It is a harmless leftover: the start succeeds and says it is not read. A
-// users.json beside the pepper is refused with the move-it text, not the dump recipe, which would
-// lose the cluster's users.
+// TestAClusterMemberDirectoryWithALeftoverKeyFileStarts: v1.1 and v1.2 built auth.token.key on
+// every node, so a cluster member's directory can hold one beside its auth.cluster.pepper. It is
+// a harmless leftover: the start succeeds and says it is not read. A users.json beside the pepper
+// is refused with the move-it text, not the dump recipe, which would lose the cluster's users.
 func TestAClusterMemberDirectoryWithALeftoverKeyFileStarts(t *testing.T) {
 	cfg := clusterMemberDirectory(t)
 	if err := os.WriteFile(filepath.Join(cfg.Storage.DataDir, "auth.token.key"), []byte("old"), 0o600); err != nil {

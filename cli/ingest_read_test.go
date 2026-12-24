@@ -12,8 +12,8 @@ import (
 )
 
 // countingSource serves a generated stream and records how far ahead of the
-// consumer the reader has pulled: the streaming guard for T18 (buffering a whole
-// stream is the failure it catches).
+// consumer the reader has pulled: the streaming guard (buffering a whole stream
+// is the failure it catches).
 type countingSource struct {
 	t         *testing.T
 	generate  func(index int) []byte
@@ -49,7 +49,7 @@ func (s *countingSource) Read(p []byte) (int, error) {
 	return filled, nil
 }
 
-// TestIngestStreamsRatherThanBuffering is T18: a 400 MB virtual input is never
+// TestIngestStreamsRatherThanBuffering: a 400 MB virtual input is never
 // materialised, and after ten documents the reader has pulled no more than one
 // batch (2 MiB) beyond what it handed back.
 func TestIngestStreamsRatherThanBuffering(t *testing.T) {
@@ -161,9 +161,9 @@ func TestBSONReaderOversizedDocumentIsSkippedWithoutBuffering(t *testing.T) {
 	}
 }
 
-// TestJSONLRefusesTrailingContentAndDuplicateKey is T23 at the reader: the
-// Extended JSON decoder stops after the first value and reports success
-// (characterisation C8), so a missing newline would drop documents.
+// TestJSONLRefusesTrailingContentAndDuplicateKey: the Extended JSON decoder
+// stops after the first value and reports success, so a missing newline would
+// drop documents.
 func TestJSONLRefusesTrailingContentAndDuplicateKey(t *testing.T) {
 	input := strings.Join([]string{
 		`{"ok":1}`,
@@ -232,7 +232,7 @@ func TestJSONLLineOverTheDocumentLimitIsPerDocument(t *testing.T) {
 }
 
 // TestJSONLKeepsExtendedJSONTypes: a plain ISO string stays a string, and the
-// Extended JSON wrappers keep their types (spec §4.3, T3).
+// Extended JSON wrappers keep their types.
 func TestJSONLKeepsExtendedJSONTypes(t *testing.T) {
 	line := `{"when":{"$date":"2021-03-04T05:06:07Z"},"text":"2021-03-04T05:06:07Z","oid":{"$oid":"000000000000000000000001"},"n":5}` + "\n"
 	document, err := newJSONLReader(strings.NewReader(line), readerStart{totalBytes: int64(len(line))}).Next()
@@ -305,7 +305,8 @@ func TestDetectFormatByNameAndOverride(t *testing.T) {
 	}
 }
 
-// TestDetectFormatRefusesGzipByMagicAndSuffix is T11.
+// TestDetectFormatRefusesGzipByMagicAndSuffix: gzip is refused by its magic
+// bytes and by its suffix.
 func TestDetectFormatRefusesGzipByMagicAndSuffix(t *testing.T) {
 	tests := []struct {
 		name  string

@@ -132,7 +132,7 @@ func TestAggregateListRefusesNineEntriesAndDuplicates(t *testing.T) {
 // the bytes of its declaration entry and nothing else: it adds only field 12, whose size is a 2-byte
 // header, a 4-byte header per store field and 4 + fLen + 1 + bLen bytes per aggregate (the id, kind, state
 // and field length, the field path, the by length, the by path). It writes no key under any store. The
-// resident cost of a cached declaration is stated in spec section 9, not measured here.
+// resident cost of a cached declaration is stated, not measured here.
 func TestIdleAggregatesCostOnlyDeclarationBytes(t *testing.T) {
 	plain, err := EncodeDeclaration(personDeclaration())
 	if err != nil {

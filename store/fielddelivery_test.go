@@ -374,9 +374,9 @@ func fdRaw(t *testing.T, kv storage.KV, ref FieldRef, kind byte) []byte {
 	return stored
 }
 
-// TestFieldClaimPositionRecordIsByteExact pins the 'p' value of conventions
-// section 1: [epoch:8 BE][seq:8 BE][leaseID:16][until:8 BE], the outcome of the
-// claim at that position, with the lease id zero when nothing was leased.
+// TestFieldClaimPositionRecordIsByteExact pins the 'p' value: [epoch:8
+// BE][seq:8 BE][leaseID:16][until:8 BE], the outcome of the claim at that
+// position, with the lease id zero when nothing was leased.
 func TestFieldClaimPositionRecordIsByteExact(t *testing.T) {
 	kv := fdOpen(t, t.TempDir())
 	defer func() { _ = kv.Close() }()

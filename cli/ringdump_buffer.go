@@ -20,7 +20,7 @@ const dumpCopyChunkBytes = 64 << 10
 
 // dumpRecordSink is what one entity's records are written to: the dump stream itself
 // (*dumpWriter), or a buffer that holds them in memory or in a spill file until the
-// entity's turn in page order (section 3.3).
+// entity's turn in page order.
 type dumpRecordSink interface {
 	WriteRecord(record any) error
 }
@@ -30,9 +30,9 @@ type dumpRecordSink interface {
 var dumpSpillBytes = 1 << 20
 
 // dumpSpiller creates and counts the spill files of one dump run. Both counters are
-// atomic because the parallel readers of slice Db3 spill from several goroutines. The
-// file names carry ".spill." because section 3.5 tells the operator to delete
-// `.spill.*` after a run that was killed.
+// atomic because the parallel readers spill from several goroutines. The file names
+// carry ".spill." because the operator is told to delete `.spill.*` after a run that
+// was killed.
 type dumpSpiller struct {
 	directory string
 	finalName string
@@ -78,8 +78,8 @@ func (s *dumpSpiller) remove(path string) error {
 }
 
 // dumpEntityBuffer holds one entity's records encoded exactly as the stream would carry
-// them: in memory until they would pass dumpSpillBytes, then in one spill file
-// (section 3.3). A buffer under the limit never touches the disk.
+// them: in memory until they would pass dumpSpillBytes, then in one spill file. A buffer
+// under the limit never touches the disk.
 //
 // counts is the caller's, not the buffer's: only the code that reads the ring knows what
 // the entity adds to the dump's entity and element totals, and it adds them only when the
@@ -217,7 +217,7 @@ func (b *dumpEntityBuffer) close() error {
 
 // writeBuffered appends the bytes of a buffered entity to the partial file and to the
 // running checksum, and adds its records to the writer's count only once every byte is
-// written. Section 3.3 forbids rewinding the stream or the checksum, so the copy is an
+// written. Neither the stream nor the checksum may be rewound, so the copy is an
 // ordinary covered write of the same bytes WriteRecord would have written. A failed
 // writeCovered leaves the writer unusable, exactly as for WriteRecord.
 func (w *dumpWriter) writeBuffered(source io.Reader, records int64) error {

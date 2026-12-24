@@ -24,6 +24,8 @@ type peerLinks struct {
 	net   *peer.Network
 	hello func() transport.Handshake
 	decl  func(db, bucket uint64) (machine.Declaration, bool)
+	// version is the committed cluster version; a nil version is a build below every feature.
+	version func() uint8
 	// onAck hands a WRITE_ACK that arrived as a reply to the replicator.
 	onAck func(WriteAck)
 }
@@ -42,6 +44,12 @@ type WriteForwarder interface {
 	// ForwardWrite sends req, whose Hop is already counted, to owner and returns its answer
 	// or its refusal.
 	ForwardWrite(ctx context.Context, owner string, req WriteRequest) (WriteAnswer, error)
+	// ForwardRewrite sends req, which carries a RewriteSpec and whose Hop is already counted, to
+	// owner, which builds the rewrite from the spec and runs it. It returns what a local write
+	// with that rewrite returns: the answer, the owner's refusal tagged with the outcome the
+	// owner knows, or the sentinel the rewrite's guard returned there. An alter's built-on
+	// version is handed to the spec's OnBuilt.
+	ForwardRewrite(ctx context.Context, owner string, req WriteRequest) (WriteAnswer, error)
 }
 
 func (l *peerLinks) envelope(kind byte, epoch uint64, slot uint16, db uint64) transport.Envelope {
@@ -51,7 +59,8 @@ func (l *peerLinks) envelope(kind byte, epoch uint64, slot uint16, db uint64) tr
 // linkCallTimeout bounds one replication, catch-up, handoff or declaration-read call, so a
 // peer that is stopped with its sockets open costs one timeout and not the replicator's
 // whole pass, and a declaration read that waits in vain reports itself in 2 s. A forwarded
-// client request keeps the client's own deadline.
+// client request keeps the client's own deadline; a rewrite forwarded from the sweep loop, which
+// has none, is bounded by this too (WriteRequest.ForwardBound, set by DropBucket.finishSwept).
 const linkCallTimeout = 2 * time.Second
 
 // catchUpServeTimeout bounds the log read an owner does for one CATCHUP_REQ of one of its copies,
@@ -290,11 +299,56 @@ func (l *peerLinks) ForwardWrite(ctx context.Context, owner string, req WriteReq
 	}
 	reply, err := l.call(ctx, owner, peer.LaneForward, l.envelope(transport.KindForwardWrite, l.hello().Epoch, req.Slot, req.DBID), body, transport.KindForwardWriteReply)
 	if err != nil {
-		// The owner may have applied the write before the connection broke.
-		return WriteAnswer{}, unknownOutcome(unreachableOwner(ctx, cluster.CondForwardWriteUnreachable, owner, fmt.Errorf("forwarding the write to %s: %w", owner, err)))
+		return WriteAnswer{}, brokenForward(ctx, owner, fmt.Errorf("forwarding the write to %s: %w", owner, err))
 	}
 	answer, err := DecodeForwardWriteReply(reply.Body)
 	return answer, clientFacing(err, owner)
+}
+
+// brokenForward is the error of a forwarded write whose owner was not heard from: the connection
+// broke or the call ran out of time. The owner may have applied the write first, so the outcome
+// is unknown, and the server never sends such a write again: the caller repeats the statement.
+func brokenForward(ctx context.Context, owner string, cause error) error {
+	return unknownOutcome(unreachableOwner(ctx, cluster.CondForwardWriteUnreachable, owner, cause))
+}
+
+// ForwardRewrite implements WriteForwarder.
+func (l *peerLinks) ForwardRewrite(ctx context.Context, owner string, req WriteRequest) (WriteAnswer, error) {
+	body, err := EncodeForwardRewriteBody(req)
+	if err != nil {
+		return WriteAnswer{}, notApplied(err)
+	}
+	reply, err := l.call(ctx, owner, peer.LaneForward, l.envelope(transport.KindForwardRewrite, l.hello().Epoch, req.Slot, req.DBID), body, transport.KindForwardRewriteReply)
+	if err != nil {
+		return WriteAnswer{}, brokenForward(ctx, owner, fmt.Errorf("forwarding the declaration rewrite to %s: %w", owner, err))
+	}
+	answer, builtOn, err := DecodeForwardRewriteReply(reply.Body, req.RewriteSpec.Kind)
+	if err != nil {
+		return WriteAnswer{}, clientFacing(err, owner)
+	}
+	if req.RewriteSpec.OnBuilt != nil {
+		req.RewriteSpec.OnBuilt(builtOn)
+	}
+	return answer, nil
+}
+
+// DumpPin sends one DUMP_PIN to member on the forward lane, as FORWARD_REWRITE is sent, and returns
+// its answer; a member's refusal comes back in DumpPinReply.Refusal, and the error is for a call
+// that did not complete. The envelope carries the sender's committed epoch, slot and database 0.
+func (l *peerLinks) DumpPin(ctx context.Context, member string, req DumpPinRequest) (DumpPinReply, error) {
+	body, err := EncodeDumpPin(req)
+	if err != nil {
+		return DumpPinReply{}, fmt.Errorf("encoding DUMP_PIN for %s: %w", member, err)
+	}
+	reply, err := l.call(ctx, member, peer.LaneForward, l.envelope(transport.KindDumpPin, l.hello().Epoch, 0, 0), body, transport.KindDumpPinReply)
+	if err != nil {
+		return DumpPinReply{}, fmt.Errorf("sending DUMP_PIN to %s: %w", member, err)
+	}
+	answer, err := DecodeDumpPinReply(reply.Body)
+	if err != nil {
+		return DumpPinReply{}, fmt.Errorf("reading the DUMP_PIN_REPLY of %s: %w", member, err)
+	}
+	return answer, nil
 }
 
 // readStored asks owner for the stored fields of one document of the _buckets bucket.
@@ -310,6 +364,31 @@ func (l *peerLinks) readStored(ctx context.Context, owner string, read Declarati
 	return DecodeForwardReadStored(reply.Body)
 }
 
+// vouchable reports whether the cluster carries the vouched declaration read, so a member sends
+// sub-kind 4 only to peers that decode it.
+func (l *peerLinks) vouchable() bool {
+	return l.version != nil && cluster.RequireFeature(l.version(), cluster.FeatureVouchedDeclarationRead) == nil
+}
+
+// readVouched asks owner for the stored fields of one declaration and the version it vouches for,
+// where asked is the version the caller needs the owner to have published. Below the feature's level it
+// sends the plain stored read and returns machine.NoVouch, because an older owner would refuse sub-kind 4.
+func (l *peerLinks) readVouched(ctx context.Context, owner string, read DeclarationRead, asked int64) (stored map[uint16][]byte, found bool, vouched int64, err error) {
+	if !l.vouchable() {
+		stored, found, err = l.readStored(ctx, owner, read)
+		return stored, found, machine.NoVouch, err
+	}
+	body, err := EncodeForwardReadBody(ForwardReadBody{Vouched: true, Asked: asked, Req: ReadRequest{BucketID: store.BucketsBucketID, EncID: read.EncodedID}})
+	if err != nil {
+		return nil, false, 0, fmt.Errorf("encoding the vouched read of a declaration for %s: %w", owner, err)
+	}
+	reply, err := l.call(ctx, owner, peer.LaneDecl, l.envelope(transport.KindForwardRead, l.hello().Epoch, read.Slot, read.DBID), body, transport.KindForwardReadReply)
+	if err != nil {
+		return nil, false, 0, fmt.Errorf("reading a declaration at %s: %w", owner, err)
+	}
+	return DecodeForwardReadVouched(reply.Body)
+}
+
 // networkDeclarations reads a declaration from the node that owns its slot: this node's
 // own Badger when that is itself, the owner's data channel otherwise.
 type networkDeclarations struct {
@@ -319,9 +398,12 @@ type networkDeclarations struct {
 	// miss refuses a miss of the local store while this node's pair is not proven current
 	// (Node.missRefusal); nil is always final.
 	miss func(slot uint16, db uint64) *cluster.Error
-	// wait parks on the hold of this node's own pair and reports whether it ended (Node.awaitMissHold);
+	// missInSection is miss for a read made under a pair's lock (DeclarationRead.InPairSection): it
+	// takes neither the Handoff's lock nor a pair's (Node.missRefusalInSection). Nil uses miss.
+	missInSection func(slot uint16, db uint64) *cluster.Error
+	// wait parks on the hold of this node's own pair and returns nil when it ended here (Node.awaitMissHold);
 	// nil never waits. Only a read with WaitOnHold uses it (BUG-1062).
-	wait func(ctx context.Context, slot uint16, db uint64) bool
+	wait func(ctx context.Context, slot uint16, db uint64) error
 	// warn logs a refusal this reader hands to its caller (Node.warnMissRefused); nil logs nothing.
 	warn func(slot uint16, db uint64, refusal *cluster.Error)
 }
@@ -332,6 +414,14 @@ func (r networkDeclarations) refused(slot uint16, db uint64, refusal *cluster.Er
 		r.warn(slot, db, refusal)
 	}
 	return refusal
+}
+
+// missOf is the refusal of a miss of the local store for read, nil when the miss is final.
+func (r networkDeclarations) missOf(read DeclarationRead) *cluster.Error {
+	if read.InPairSection && r.missInSection != nil {
+		return r.missInSection(read.Slot, read.DBID)
+	}
+	return r.miss(read.Slot, read.DBID)
 }
 
 var _ DeclarationReader = networkDeclarations{}
@@ -346,23 +436,93 @@ func (r networkDeclarations) ReadDeclaration(ctx context.Context, owner cluster.
 	if err != nil || found || r.miss == nil {
 		return stored, found, err
 	}
-	refusal := r.miss(read.Slot, read.DBID)
+	refusal := r.missOf(read)
 	if refusal == nil {
 		return stored, found, nil
 	}
-	if !read.WaitOnHold || r.wait == nil || !r.wait(ctx, read.Slot, read.DBID) {
-		return nil, false, r.refused(read.Slot, read.DBID, refusal)
+	found, err = r.settleMiss(ctx, read, refusal, func() (bool, error) {
+		var again error
+		stored, found, again = r.local.ReadDeclaration(ctx, owner, read)
+		return found, again
+	})
+	return stored, found, err
+}
+
+var _ VouchedDeclarationReader = networkDeclarations{}
+
+// ReadVouched implements VouchedDeclarationReader: a remote owner through the vouched frame, this
+// node's own store through the same read the owner's frame handler runs. A miss of the local store
+// is refused or waited out exactly as ReadDeclaration does, but only once the owner has caught up with
+// asked: the at-once answer below it is not a miss.
+func (r networkDeclarations) ReadVouched(ctx context.Context, owner cluster.Member, read DeclarationRead, asked int64) (VouchedRead, error) {
+	if owner.ID != r.self {
+		stored, found, vouched, err := r.links.readVouched(ctx, owner.ID, read, asked)
+		return VouchedRead{Stored: stored, Found: found, Vouched: vouched}, err
 	}
-	// The hold ended: one more read and one more verdict. A pair held for a reason the Handoff
-	// does not end meets the same cause here and is refused, so there is no loop.
-	stored, found, err = r.local.ReadDeclaration(ctx, owner, read)
-	if err != nil || found {
-		return stored, found, err
+	answer, err := r.local.ReadVouched(ctx, owner, read, asked)
+	behind := answer.Vouched != machine.NoVouch && answer.Vouched < asked
+	if err != nil || answer.Found || behind || r.miss == nil {
+		return answer, err
 	}
-	if refusal = r.miss(read.Slot, read.DBID); refusal != nil {
-		return nil, false, r.refused(read.Slot, read.DBID, refusal)
+	refusal := r.missOf(read)
+	if refusal == nil {
+		return answer, nil
 	}
-	return nil, false, nil
+	answer.Found, err = r.settleMiss(ctx, read, refusal, func() (bool, error) {
+		var again error
+		answer, again = r.local.ReadVouched(ctx, owner, read, asked)
+		return answer.Found, again
+	})
+	return answer, err
+}
+
+// missPoll is how often a read whose hold keeps reopening looks again; the hold has no signal to
+// park on between a release and the next opening.
+const missPoll = 5 * time.Millisecond
+
+// endsWithAHold says a refusal's cause is a hold the Handoff ends, so waiting on it again is
+// worth the budget. Boot replay, the undecided window (the latter is waited out by
+// awaitMissHold itself) and a pair waiting for a down member (text A: the Handoff refuses it
+// at once, and its pair stays closed for that member) are refused at once when they survive a
+// release.
+func endsWithAHold(refusal *cluster.Error) bool {
+	return strings.Contains(refusal.Message, restartHoldCause) || strings.Contains(refusal.Message, handoffHoldCause)
+}
+
+// settleMiss turns a refused miss of this node's own store into the final answer of a DDL read
+// (BUG-1062, BUG-1063): while the miss is refused and the budget (defaultHeldWriteBudget, or the
+// caller's context) remains, it waits on the hold and reads again, polling at missPoll so a hold that
+// reopens between a release and the re-check cannot spin. found and err are those of reread; a
+// refusal that outlives the budget is returned as the error, with the hold's error wrapped in when
+// the wait itself failed.
+func (r networkDeclarations) settleMiss(ctx context.Context, read DeclarationRead, refusal *cluster.Error, reread func() (bool, error)) (bool, error) {
+	budget := time.NewTimer(defaultHeldWriteBudget)
+	defer budget.Stop()
+	for first := true; ; first = false {
+		if !read.WaitOnHold || r.wait == nil || (!first && !endsWithAHold(refusal)) {
+			return false, r.refused(read.Slot, read.DBID, refusal)
+		}
+		if waitErr := r.wait(ctx, read.Slot, read.DBID); waitErr != nil {
+			refusal = r.refused(read.Slot, read.DBID, refusal)
+			if errors.Is(waitErr, errMissHoldNotLocal) {
+				return false, refusal
+			}
+			return false, fmt.Errorf("%w (the wait for it failed: %v)", refusal, waitErr)
+		}
+		if found, err := reread(); err != nil || found {
+			return found, err
+		}
+		if refusal = r.missOf(read); refusal == nil {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, r.refused(read.Slot, read.DBID, refusal)
+		case <-budget.C:
+			return false, r.refused(read.Slot, read.DBID, refusal)
+		case <-time.After(missPoll):
+		}
+	}
 }
 
 // ReadBucketName implements DeclarationReader.
@@ -370,8 +530,12 @@ func (r networkDeclarations) ReadBucketName(ctx context.Context, owner cluster.M
 	if owner.ID == r.self {
 		name, found, err := r.local.ReadBucketName(ctx, owner, read)
 		if err == nil && !found && r.miss != nil {
-			if refusal := r.miss(read.Slot, read.DBID); refusal != nil {
-				return "", false, r.refused(read.Slot, read.DBID, refusal)
+			if refusal := r.missOf(read); refusal != nil {
+				found, err = r.settleMiss(ctx, read, refusal, func() (bool, error) {
+					var again error
+					name, found, again = r.local.ReadBucketName(ctx, owner, read)
+					return found, again
+				})
 			}
 		}
 		return name, found, err
@@ -394,8 +558,12 @@ func (r networkDeclarations) ReadReverseState(ctx context.Context, owner cluster
 	if owner.ID == r.self {
 		state, found, err := r.local.ReadReverseState(ctx, owner, read)
 		if err == nil && !found && r.miss != nil {
-			if refusal := r.miss(read.Slot, read.DBID); refusal != nil {
-				return "", false, r.refused(read.Slot, read.DBID, refusal)
+			if refusal := r.missOf(read); refusal != nil {
+				found, err = r.settleMiss(ctx, read, refusal, func() (bool, error) {
+					var again error
+					state, found, again = r.local.ReadReverseState(ctx, owner, read)
+					return found, again
+				})
 			}
 		}
 		return state, found, err
@@ -445,6 +613,7 @@ func (l *peerLinks) ScanList(ctx context.Context, owner string, req cluster.Slot
 	body, err := EncodeSlotList(SlotListRequest{
 		DBID: req.DBID, BucketID: req.BucketID, Filter: req.Filter, Mask: req.Mask[:],
 		ResumeSlot: req.ResumeSlot, ResumeID: req.ResumeID, Want: int32(req.Want), MaxBytes: req.MaxBytes, Fields: req.Fields,
+		Snapshot: req.Snapshot,
 	})
 	if err != nil {
 		return cluster.SlotListReply{}, err
@@ -467,11 +636,17 @@ func (l *peerLinks) ScanList(ctx context.Context, owner string, req cluster.Slot
 
 // QueryPositions implements HandoffLink: one POSITION_BATCH_QUERY for the slots of database db.
 func (l *peerLinks) QueryPositions(ctx context.Context, target string, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
+	return l.QueryPositionsOn(ctx, target, peer.LaneMain, db, slots)
+}
+
+// QueryPositionsOn is QueryPositions on a named lane. The armed log cut asks on peer.LaneLogCut; callOn gives
+// that lane no bound of its own, so the caller's context must carry the deadline.
+func (l *peerLinks) QueryPositionsOn(ctx context.Context, target string, lane peer.Lane, db uint64, slots []uint16) ([]PositionBatchEntry, error) {
 	body, err := EncodePositionBatchQuery(PositionBatchQuery{Bitmap: BitmapOfSlots(slots)})
 	if err != nil {
 		return nil, err
 	}
-	reply, err := l.call(ctx, target, peer.LaneMain, l.envelope(kindPositionBatchQuery, l.hello().Epoch, 0, db), body, kindPositionBatchReply)
+	reply, err := l.call(ctx, target, lane, l.envelope(kindPositionBatchQuery, l.hello().Epoch, 0, db), body, kindPositionBatchReply)
 	if err != nil {
 		return nil, fmt.Errorf("asking %s for the positions of %d slots of database %d: %w", target, len(slots), db, err)
 	}

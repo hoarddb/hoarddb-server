@@ -8,7 +8,7 @@ import (
 	"github.com/hoarddb/hoarddb-go/ring"
 )
 
-// ringMaxDeclaredFields is the most fields a bucket holds (entry-ring-conventions.md section 3).
+// ringMaxDeclaredFields is the most fields a bucket holds.
 const ringMaxDeclaredFields = 999
 
 // tooManyFieldsError is the refusal of a file with more distinct top-level field names than a

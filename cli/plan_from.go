@@ -12,8 +12,8 @@ import (
 
 // planDatabaseSource is every ring call `hoarddb plan --from` makes. It has no
 // method that reads a document, so the rule that --from reads declarations and
-// never documents (spec section 4.4) is enforced by the type, and a test can
-// answer it without a server and list what was asked.
+// never documents is enforced by the type, and a test can answer it without a
+// server and list what was asked.
 type planDatabaseSource interface {
 	// ShowBuckets is one page of the buckets of database. The server reads the
 	// listing from every owner of a slot, so a cluster of several members answers

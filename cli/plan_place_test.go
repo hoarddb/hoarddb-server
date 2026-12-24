@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// blogWithTrace is the blog model plus the four traced reads of spec 4.2 that
-// name its kinds. The author_id line is the cross-owner read.
+// blogWithTrace is the blog model plus the four traced reads that name its
+// kinds. The author_id line is the cross-owner read.
 func blogWithTrace(t *testing.T, withAuthorRead bool) *PlanModel {
 	t.Helper()
 	model := loadBlogModel(t)
@@ -66,8 +66,8 @@ func TestPlanBlogPlacement(t *testing.T) {
 	}
 }
 
-// TestPlanCrossOwnerReadOverridesOwnership is spec T4: the author_id read
-// turns a trace-grade store field into a conflict, and removing it restores trace.
+// TestPlanCrossOwnerReadOverridesOwnership: the author_id read turns a trace-grade
+// store field into a conflict, and removing it restores trace.
 func TestPlanCrossOwnerReadOverridesOwnership(t *testing.T) {
 	without := storeFieldOf(planKindNamed(placeBlog(t, blogWithTrace(t, false), nil), "Post"), "Comments")
 	if without == nil || without.Grade != GradeTrace {
@@ -89,7 +89,8 @@ func TestPlanNoTraceLeavesOrderOpen(t *testing.T) {
 	}
 }
 
-// TestPlanAnswersOverrideEvidence is spec T7.
+// TestPlanAnswersOverrideEvidence: a given answer wins over the detected
+// evidence.
 func TestPlanAnswersOverrideEvidence(t *testing.T) {
 	kinds := placeBlog(t, blogWithTrace(t, true), planAnswers{"comments.placement": "store-field"})
 	comments := storeFieldOf(planKindNamed(kinds, "Post"), "Comments")
@@ -117,8 +118,8 @@ func TestPlanAnswersOverrideEvidence(t *testing.T) {
 	}
 }
 
-// TestPlanMarksStoresTheBuildCannotWrite is spec T6: a priority take lands on
-// heapStore, which has no push in ring mode, so the alternative travels with it.
+// TestPlanMarksStoresTheBuildCannotWrite: a priority take lands on heapStore,
+// which has no push in ring mode, so the alternative travels with it.
 func TestPlanMarksStoresTheBuildCannotWrite(t *testing.T) {
 	id := ModelField{Name: "_id", Type: "string", PresentPermille: 1000, DistinctPermille: 1000}
 	model := &PlanModel{Version: 1, Source: "hand", Kinds: []ModelKind{
@@ -134,9 +135,9 @@ func TestPlanMarksStoresTheBuildCannotWrite(t *testing.T) {
 	}
 }
 
-// TestPlanNeverProposesBucketPerInstance is spec T5: 300 files of one shape are
-// one bucket named for the kind, not one bucket per file. The model comes from
-// reading the directory, so it is the multi-instance input the rule is about.
+// TestPlanNeverProposesBucketPerInstance: 300 files of one shape are one bucket
+// named for the kind, not one bucket per file. The model comes from reading the
+// directory, so it is the multi-instance input the rule is about.
 func TestPlanNeverProposesBucketPerInstance(t *testing.T) {
 	dir := t.TempDir()
 	writeSameShapedFiles(t, dir, 300)

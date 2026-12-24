@@ -15,8 +15,9 @@ its reads.
    "The sum of this account's expenses this month."
 3. **Give each read a store on the entity it belongs to.** Newest first is a
    LIFO. Oldest first, or a queue of work, is a FIFO. Looked up by key is a hash.
-   Ordered by key is a btree. Highest priority first is a heap. Bytes are a
-   blob. The store lives on the document whose read it serves.
+   Ordered by key is a btree. Highest priority first is a heap. Bytes stay on
+   your own storage, with a small pointer document on the entity whose read they
+   serve ([Example: large file stores](large-files.md)).
 4. **Decide what crosses an entity.** A read that starts from one entity and
    needs another ("the names of this room's members") is a keyed read per id.
    A read that must find entities by a field ("every room this user is in") is

@@ -17,10 +17,10 @@ import (
 // reports it.
 var errNoRoom = fmt.Errorf("simulated fallocate on a full disk: %w", syscall.ENOSPC)
 
-// requireOnRefusalText fails t unless err is the spec §4.3 refusal of a
-// preallocating log whose segments are size bytes: it names the directory, the
-// segment size, the room to free with the command that shows it, and the key
-// that stops the reservation.
+// requireOnRefusalText fails t unless err is the refusal of a preallocating
+// log whose segments are size bytes: it names the directory, the segment size,
+// the room to free with the command that shows it, and the key that stops the
+// reservation.
 func requireOnRefusalText(t *testing.T, err error, dir, size, room string) {
 	t.Helper()
 	if err == nil {
@@ -53,8 +53,8 @@ func fillToRotationPoint(t *testing.T, w *WAL) int {
 
 // TestWALPreallocENOSPCRefusesWithTheFix: a preallocating log whose next
 // segment cannot be filled for want of room refuses the entry with the text
-// that says what to free and how (spec §4.3), and changes nothing: the current
-// segment stays active and byte for byte the same, the log is not poisoned, no
+// that says what to free and how, and changes nothing: the current segment
+// stays active and byte for byte the same, the log is not poisoned, no
 // sequence is drawn. WriteRefusal reports it. For 10 s every append is refused
 // at once without another fill; then, once there is room, appends resume and
 // ReadBatch from 1 has no hole. The B2 check refuses the same way without
@@ -168,15 +168,15 @@ func TestWALPreallocENOSPCRefusesWithTheFix(t *testing.T) {
 }
 
 // TestWALOpenWithoutRoomStartsAndRefusesWrites: an open that cannot bear its
-// new segment still opens, with no active segment (spec §3.4 step 7, §4.3).
-// Reads work. Append, AppendUnsyncedFrom, SyncThrough above what is synced and
-// FastForward are refused with the §4.3 text, and WriteRefusal says so for as
-// long as there is no segment, past the 10 s between attempts (HEALTH_CHECK
-// and /ready read it); SyncThrough at or below what is synced returns nil. Once
-// there is room, the next write activates a segment and lands at the next
-// sequence. Break by: failing the open; AppendUnsyncedFrom or FastForward
-// writing with no active segment; a WriteRefusal that clears after 10 s while
-// there is still no segment; poisoning.
+// new segment still opens, with no active segment. Reads work. Append,
+// AppendUnsyncedFrom, SyncThrough above what is synced and FastForward are
+// refused with the no-room text, and WriteRefusal says so for as long as there
+// is no segment, past the 10 s between attempts (HEALTH_CHECK and /ready read
+// it); SyncThrough at or below what is synced returns nil. Once there is room,
+// the next write activates a segment and lands at the next sequence. Break by:
+// failing the open; AppendUnsyncedFrom or FastForward writing with no active
+// segment; a WriteRefusal that clears after 10 s while there is still no
+// segment; poisoning.
 func TestWALOpenWithoutRoomStartsAndRefusesWrites(t *testing.T) {
 	for _, preallocate := range []bool{true, false} {
 		t.Run(fmt.Sprintf("preallocate=%v", preallocate), func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestWALOpenWithoutRoomStartsAndRefusesWrites(t *testing.T) {
 					}
 					return realFallocate(f, size)
 				}
-				// The off mode's birth is its 24-byte header.
+				// The off mode's birth is its 32-byte header.
 				sys.writeAt = func(f *os.File, b []byte, off int64) (int, error) {
 					if full.Load() && !preallocate && filepath.Base(f.Name()) == walSpareTmpName {
 						return 0, fmt.Errorf("simulated header write on a full disk: %w", syscall.ENOSPC)
@@ -289,10 +289,10 @@ func TestWALOpenWithoutRoomStartsAndRefusesWrites(t *testing.T) {
 }
 
 // TestWALOffModeSegmentFailureText: a log that does not preallocate and cannot
-// create its next 24-byte segment says so, and does not send the operator to
-// a preallocation key that is already off (spec §4.3, the off variant), at the
-// open and at a rotation, even when the cause is a full disk. Break by: the on
-// mode's text in off mode.
+// create its next segment, a header, says so, and does not send the operator to
+// a preallocation key that is already off (the off variant), at the open and at
+// a rotation, even when the cause is a full disk. Break by: the on mode's text
+// in off mode.
 func TestWALOffModeSegmentFailureText(t *testing.T) {
 	check := func(t *testing.T, err error, dir string) {
 		t.Helper()
@@ -352,8 +352,8 @@ func TestWALOffModeSegmentFailureText(t *testing.T) {
 // TestWALWriteRefusalReportsAPoisonedLog: a log poisoned by a failed flush
 // refuses every write with "restart the node", and WriteRefusal says so, so
 // HEALTH_CHECK and /ready take the node out of service instead of reporting it
-// ready while every write it is sent fails (S6 verifier open item). Break by:
-// WriteRefusal reading only the directory guard and the rotation refusal.
+// ready while every write it is sent fails. Break by: WriteRefusal reading
+// only the directory guard and the rotation refusal.
 func TestWALWriteRefusalReportsAPoisonedLog(t *testing.T) {
 	for _, mode := range walFlushModes {
 		t.Run(mode.name, func(t *testing.T) {

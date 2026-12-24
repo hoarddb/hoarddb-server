@@ -36,11 +36,11 @@ func bloomReaderNode(t *testing.T, dir string, fresh bool) *Node {
 	return node
 }
 
-// TestReadersUseTheFilter is the prefix bloom spec's T11: a ring node's get asks the filter
-// under the document rule, and a store-field list, a fifo peek and a lifo peek under the store
-// rule; each returns the right result from the memtable, after a restart (which flushes the
-// memtable into a table), and after an update or a push on top of that table.
-// Against: building the IterOptions by hand in readStoredDocument or FieldRef.elementBounds.
+// TestReadersUseTheFilter: a ring node's get asks the filter under the document rule, and a
+// store-field list, a fifo peek and a lifo peek under the store rule; each returns the right
+// result from the memtable, after a restart (which flushes the memtable into a table), and
+// after an update or a push on top of that table. Against: building the IterOptions by hand in
+// readStoredDocument or FieldRef.elementBounds.
 func TestReadersUseTheFilter(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
@@ -177,12 +177,12 @@ func TestReadersUseTheFilter(t *testing.T) {
 	}
 }
 
-// TestAllScalarsReadsThroughTheFilter covers the third reader of the prefix bloom spec's §3.3:
-// allScalars, the whole-document read behind a refused guard's answer and behind an update or
-// delete that returns the document as it was. It walks one document's keys, so it asks the
-// filter under the document rule, and it returns the newest value of every key when a field
-// was last written into a table that does not hold the document's header.
-// Against: building the IterOptions by hand in allScalars.
+// TestAllScalarsReadsThroughTheFilter covers the filter's third reader: allScalars, the
+// whole-document read behind a refused guard's answer and behind an update or delete that
+// returns the document as it was. It walks one document's keys, so it asks the filter under
+// the document rule, and it returns the newest value of every key when a field was last
+// written into a table that does not hold the document's header. Against: building the
+// IterOptions by hand in allScalars.
 func TestAllScalarsReadsThroughTheFilter(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *storage.BadgerKV {

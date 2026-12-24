@@ -7,12 +7,12 @@ import (
 	"github.com/hoarddb/hoarddb-bson/bson"
 )
 
-// TestARecoveredPairIsQueuedForItsCopies (BUG-0865, F2): a replay moves a pair's TailCursor
-// without queueing anything for the copies, and the bounded lane read never looks past what was
-// queued. A pair this node owns and has just recovered (a promoted copy whose logged record had
-// failed to apply) is queued at its new tail, so that record does not wait for the pair's next
-// write. The stream here has forgotten the pair, as a promoted node's has.
-// [GUARD: no ShipTail after Recovered]
+// TestARecoveredPairIsQueuedForItsCopies (BUG-0865): a replay moves a pair's TailCursor without
+// queueing anything for the copies, and the bounded lane read never looks past what was queued.
+// A pair this node owns and has just recovered (a promoted copy whose logged record had failed
+// to apply) is queued at its new tail, so that record does not wait for the pair's next write.
+// The stream here has forgotten the pair, as a promoted node's has. [GUARD: no ShipTail after
+// Recovered]
 func TestARecoveredPairIsQueuedForItsCopies(t *testing.T) {
 	node := s0OpenClusterNode(t, t.TempDir(), nil)
 	dbID := s0Schema(t, node)

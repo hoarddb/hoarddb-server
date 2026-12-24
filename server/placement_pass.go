@@ -8,21 +8,21 @@ import (
 	"github.com/hoarddb/hoarddb-server/storage"
 )
 
-// The placement pass (replication spec §20.8.2, build doc step 9.5).
+// The placement pass.
 //
 // After a node adopts an epoch, it compares the previous ring with the new one
 // for every bucket it holds — the walk the sweep already makes — and records,
 // for the buckets whose placement changed for it and for no others, two marks:
 //
-//	'h' ‖ storage.PlacementKey(database, bucket)  →  {moved, outside}
+//	'h' ‖ storage.PlacementKey(database, bucket) → {moved, outside}
 //
 // moved: the bucket's owner at this epoch is not its owner at the previous
 // one. outside: this node was in the bucket's set and no longer is. A mark is
-// never overwritten by a later pass; dispatch 10 clears them. The record 'h'
-// with no suffix holds the epoch the last pass finished for, so a node that
-// stopped in the middle of one runs it again at its next start. At rest, with
-// nothing unsettled, there is no mark at all. The marks are also held in
-// memory (Cluster.unsettled), loaded at start by one prefix scan.
+// never overwritten by a later pass. The record 'h' with no suffix holds the
+// epoch the last pass finished for, so a node that stopped in the middle of
+// one runs it again at its next start. At rest, with nothing unsettled, there
+// is no mark at all. The marks are also held in memory (Cluster.unsettled),
+// loaded at start by one prefix scan.
 
 const (
 	placementRecordKind byte = 'h'

@@ -9,10 +9,10 @@ import (
 	"github.com/hoarddb/hoarddb-server/cluster"
 )
 
-// TestTheRestOfAReplaceIsRetriedWhileTheStateMoves: [GUARD BUG-0870 review B-6: the rest of a
-// replace's join commits against the state the leader read, and the seed reporters commit
-// concurrently, so a STATE_MOVED answer is retried a bounded number of times before the operator is
-// told to run the statement again; any other error is returned at once]. Red while the step runs once.
+// TestTheRestOfAReplaceIsRetriedWhileTheStateMoves: [GUARD BUG-0870: the rest of a replace's join
+// commits against the state the leader read, and the seed reporters commit concurrently, so a
+// STATE_MOVED answer is retried a bounded number of times before the operator is told to run the
+// statement again; any other error is returned at once]. Red while the step runs once.
 func TestTheRestOfAReplaceIsRetriedWhileTheStateMoves(t *testing.T) {
 	moved := fmt.Errorf("joining n2: %w", &cluster.Error{Code: cluster.CodeStateMoved, Message: "cluster state moved"})
 	calls := 0
@@ -36,10 +36,10 @@ func TestTheRestOfAReplaceIsRetriedWhileTheStateMoves(t *testing.T) {
 	}
 }
 
-// TestAnUnfinishedAcceptedLossNamesTheFlagToRunAgain: [GUARD BUG-0870 narrow review B-3: a replace
-// that accepted a loss and was cut after its commit leaves a joining row whose bits are cleared, and
-// the gate counts its pairs again on the repeat; the advice must name --accept-loss, or the advised
-// statement is refused with R4 (the held-reports harness test runs that repeat with the flag and it
+// TestAnUnfinishedAcceptedLossNamesTheFlagToRunAgain: [GUARD BUG-0870: a replace that accepted a
+// loss and was cut after its commit leaves a joining row whose bits are cleared, and the gate counts
+// its pairs again on the repeat; the advice must name --accept-loss, or the advised statement is
+// refused by the loss gate (the held-reports harness test runs that repeat with the flag and it
 // finishes)]. BREAK: drop the flag from the advice.
 func TestAnUnfinishedAcceptedLossNamesTheFlagToRunAgain(t *testing.T) {
 	cause := errors.New("the ask timed out")
