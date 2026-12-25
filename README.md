@@ -8,6 +8,12 @@ A bucket declares fields, and a field can be a store. Each document gets its own
 - Nodes form a ring and share the buckets between them.
 - Licensed under the Business Source License 1.1. See [LICENSE](LICENSE).
 
+## hoardDB is in beta
+
+Releases today are **-CURRENT**. A new release may stop working with older servers, tools, drivers, dump files or data directories. You may have to load your data again from your own copy, so don't make hoardDB the only place you keep it. Read the release notes before you upgrade.
+
+We plan to offer **-STABLE** releases that stay backwards compatible. There are none yet. To make one, we'll freeze a release, work out compatibility, and publish it as -STABLE, while new work carries on as -CURRENT.
+
 ## Quickstart
 
 You need Go at the version on the `go` line of `go.mod` or newer (`go version`). A Go that manages toolchains downloads the right one on the first build.
